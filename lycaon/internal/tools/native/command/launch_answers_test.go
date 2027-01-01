@@ -38,6 +38,7 @@ func TestTheAnswerToACallHoldsForAllItsPrograms(t *testing.T) {
 		"file once":          {line: program + " one; cat $FILE; " + program + " two", path: hitl.ApprovalRungOnce, want: []string{"one", "text", "two"}},
 		"programs in a loop": {line: "for n in one two; do " + program + " $n; cat $FILE; done", path: hitl.ApprovalRungChat, want: []string{"one", "text", "two", "text"}},
 		"programs in a pipe": {line: "cat $FILE; " + program + " one | " + program + " two", path: hitl.ApprovalRungChat, want: []string{"text", "two"}},
+		"a file edited":      {line: program + " one; cat $FILE; sed -i s/t/u/ a.txt; " + program + " two", path: hitl.ApprovalRungChat, want: []string{"one", "text", "two"}},
 		"grant taken back": {line: program + " one; cat $FILE; " + program + " two", path: hitl.ApprovalRungChat, want: []string{"one", "text", "two"},
 			meanwhile: func(t *testing.T, mgr *pipelineCheckpointMgr, _, early, _ string) {
 				found, err := mgr.gate.RevokeGrant(early)
@@ -66,6 +67,8 @@ func TestTheAnswerToACallHoldsForAllItsPrograms(t *testing.T) {
 				testutil.FailErr(t, "write the file", os.WriteFile(file, []byte("text\n"), 0o600))
 
 				af, mgr := newPipelineApprovalFixture(t)
+				reviewChanges(af, "sed", false)
+				testutil.FailErr(t, "write the edited file", os.WriteFile(filepath.Join(af.Dir, "a.txt"), []byte("text\n"), 0o600))
 				af.Runtime.Executor.Boundary.SetPathGrantsSource(mgr.gate.PathGrants)
 				chat := ""
 				mgr.answer = func(plan *hitl.ApprovalPlan) hitl.ApprovalOptionRung {
@@ -96,10 +99,12 @@ func TestTheAnswerToACallHoldsForAllItsPrograms(t *testing.T) {
 						t.Fatalf("call %d: %+v, want output %v", call, got, tc.want)
 					}
 					about := mgr.cardCount() - mgr.cardsAbout(hitl.ApprovalSubjectKind(capability))
-					if asks := tc.path != "" && (call == 1 || tc.path == hitl.ApprovalRungOnce); asks != (about > fileCards) {
-						t.Fatalf("call %d: asked %d times about the file before and %d after: %s", call, fileCards, about, cardTitles(mgr))
+					if tc.path != "" && (call == 1 || tc.path == hitl.ApprovalRungOnce) {
+						fileCards++
 					}
-					fileCards = about
+					if about != fileCards {
+						t.Fatalf("call %d: asked %d times about files so far, want %d: %s", call, about, fileCards, cardTitles(mgr))
+					}
 					cards := mgr.cardsAbout(hitl.ApprovalSubjectKind(capability)) - asked
 					want := 1
 					if tc.asksAgain && capability != "host_execution" {
