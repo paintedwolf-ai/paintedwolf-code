@@ -72,7 +72,10 @@ func TestAnEndAToolResultShowsStartsNoTurn(t *testing.T) {
 						UNION ALL SELECT created_at || ' turn of ' || origin FROM turns WHERE session_id = ?1
 						UNION ALL SELECT opened_at || ' result owed' FROM owed_results WHERE session_id = ?1
 						ORDER BY line)`, session).Scan(&order))
-					t.Fatalf("the read settled %d results and %d turns followed:\n%s", byRead, hostTurns, order)
+					var shown string
+					testutil.FailErr(t, "read what the call showed", h.DB.QueryRowContext(t.Context(),
+						`SELECT coalesce(max(content), '') FROM messages WHERE session_id = ? AND tool_result_call_id = 'read-end'`, session).Scan(&shown))
+					t.Fatalf("the read settled %d results and %d turns followed; it showed %q:\n%s", byRead, hostTurns, shown, order)
 				}
 			})
 		}

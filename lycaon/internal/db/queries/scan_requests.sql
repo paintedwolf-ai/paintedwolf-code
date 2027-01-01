@@ -25,7 +25,7 @@ UPDATE scan_requests SET state = 'started', scan_ids_json = sqlc.arg(scan_ids_js
 WHERE id = sqlc.arg(id) AND state = 'requested';
 
 -- name: FailScanRequest :exec
-UPDATE scan_requests SET state = 'failed', error = sqlc.arg(error)
+UPDATE scan_requests SET state = 'failed', error = sqlc.arg(error), scan_ids_json = sqlc.arg(scan_ids_json)
 WHERE id = sqlc.arg(id) AND state = 'requested';
 
 -- name: GetScanSuccession :one

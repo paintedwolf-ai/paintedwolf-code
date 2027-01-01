@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 bb6fb30df31c9f886e7ec8c7981786c9b5a9453ced95648ee4d52d2f4fe7ae7f
+DDL SHA-256 0edd325168033bea07decd41c36c5dfd1852b70ecbac42a451cd2e66e735cd2e
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -776,7 +776,7 @@ CREATE TABLE scan_details(id TEXT NOT NULL PRIMARY KEY, categories TEXT, finding
 ## records.scan_requests
 
 ```sql
-CREATE TABLE scan_requests(request_id TEXT NOT NULL PRIMARY KEY, categories TEXT /* JSON array of categories; every category when left out */, paths TEXT /* JSON array of files and folders; left out, a coordinator scans its whole folder as one pass and a worker its own copy */, state TEXT CHECK(state IN ('requested', 'started', 'settled', 'failed')) /* settled once every scan that it started has ended, in whatever way; failed when nothing started */, pass_id TEXT /* the pass of a whole folder */, scan_ids TEXT /* JSON array of scan_runs.scan_id; the scanners of a pass join as they start */, selection_fault TEXT /* why the last known scanners ran: the selection of the project could not be read */, error TEXT /* why nothing started */, created_at TEXT);
+CREATE TABLE scan_requests(request_id TEXT NOT NULL PRIMARY KEY, categories TEXT /* JSON array of categories; every category when left out */, paths TEXT /* JSON array of files and folders; left out, a coordinator scans its whole folder as one pass and a worker its own copy */, state TEXT CHECK(state IN ('requested', 'started', 'settled', 'failed')) /* settled once every scan that it started has ended, in whatever way; failed when not all of it started */, pass_id TEXT /* the pass of a whole folder */, scan_ids TEXT /* JSON array of scan_runs.scan_id; the scanners of a pass join as they start */, selection_fault TEXT /* why the last known scanners ran: the selection of the project could not be read */, error TEXT /* why not all of it started */, created_at TEXT);
 ```
 
 ## records.verification_details

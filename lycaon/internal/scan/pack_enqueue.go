@@ -13,7 +13,8 @@ type scanEnqueue interface {
 }
 
 // EnqueueMatchingScanners enqueues one row per overlapping registry scanner.
-// Each row carries the engine's declared categories.
+// Each row carries the engine's declared categories. An error comes with the
+// scans enqueued before it.
 func EnqueueMatchingScanners(ctx context.Context, coord scanEnqueue, candidates []ScannerMeta, req EnqueueRequest) ([]*api.CodeScan, error) {
 	if coord == nil {
 		return nil, fmt.Errorf("scan coordinator not configured")
@@ -25,7 +26,7 @@ func EnqueueMatchingScanners(ctx context.Context, coord scanEnqueue, candidates 
 		sub.Categories = normalizeCategories(append([]api.ScanCategory(nil), meta.Categories...))
 		rec, err := coord.Enqueue(ctx, sub)
 		if err != nil {
-			return nil, fmt.Errorf("enqueue %s: %w", meta.ID, err)
+			return out, fmt.Errorf("enqueue %s: %w", meta.ID, err)
 		}
 		out = append(out, rec)
 	}
