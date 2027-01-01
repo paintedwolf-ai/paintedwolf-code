@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
@@ -18,15 +21,15 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceblob"
 )
 
-// RestorePathLimitError reports that a restore operation resolved to more
-// distinct Git target paths than the per-call bound permits.
+// RestorePathLimitError reports a restore that changes more files than one call
+// may.
 type RestorePathLimitError struct {
 	Count int
 	Max   int
 }
 
 func (e *RestorePathLimitError) Error() string {
-	return fmt.Sprintf("git restore resolved %d distinct targets; the maximum is %d", e.Count, e.Max)
+	return fmt.Sprintf("git restore changes %d files; the maximum is %d", e.Count, e.Max)
 }
 
 // RestoreFile describes one exact file Git will restore, including index-only changes.
@@ -71,6 +74,9 @@ type restoreReview struct {
 	files                      []RestoreFile
 	inputs                     map[string]RestoreContent
 	previewBytes               int64
+	// changed lists each file the restore changes once; a replaced folder link
+	// is only in files.
+	changed []string
 	// replacedLink is the last linked folder listed; files are visited in order.
 	replacedLink string
 }
@@ -117,7 +123,8 @@ func prepareRestoreReview(ctx context.Context, dir, source string, staged, workt
 		r.close()
 		return nil, err
 	}
-	if source == "" {
+	fromIndex := source == ""
+	if fromIndex {
 		source = r.indexTree
 	}
 	frozen, err := restoreGit(ctx, dir, hermeticOpts(0), "rev-parse", "--verify", "--end-of-options", source+"^{tree}")
@@ -132,7 +139,7 @@ func prepareRestoreReview(ctx context.Context, dir, source string, staged, workt
 			return nil, err
 		}
 	}
-	if err := r.prepareFiles(ctx, dir, staged, worktree, paths); err != nil {
+	if err := r.prepareFiles(ctx, dir, restoreMode{staged: staged, worktree: worktree, fromIndex: fromIndex}, paths); err != nil {
 		r.close()
 		return nil, err
 	}
@@ -159,146 +166,195 @@ func (r *restoreReview) readIndexTree(ctx context.Context, dir string) (string, 
 	return strings.TrimSpace(string(tree)), err
 }
 
-func checkRestoreTargetLimit(ctx context.Context, dir, source string, paths []string) (string, error) {
-	scratch, err := gitexec.MakeScratch(ctx, "restore-limit-*")
-	if err != nil {
-		return "", err
-	}
-	r := &restoreReview{scratch: scratch}
-	defer r.close()
-	indexSHA, err := r.readIndexTree(ctx, dir)
-	if err != nil {
-		return "", err
-	}
-	r.indexTree = indexSHA
-	explicitSource := source != ""
-	resolvedSource := source
-	if resolvedSource == "" {
-		resolvedSource = indexSHA
-	}
-	frozen, err := restoreGit(ctx, dir, hermeticOpts(0), "rev-parse", "--verify", "--end-of-options", resolvedSource+"^{tree}")
-	if err != nil {
-		return "", err
-	}
-	frozenSHA := strings.TrimSpace(string(frozen))
-	r.source = frozenSHA
-	_, _, ordered, _, err := r.resolveTargets(ctx, dir, paths)
-	if err != nil {
-		return "", err
-	}
-	if len(ordered) > DefaultGitRestoreMaxPaths {
-		return "", &RestorePathLimitError{Count: len(ordered), Max: DefaultGitRestoreMaxPaths}
-	}
-	if explicitSource {
-		return frozenSHA, nil
-	}
-	return "", nil
-}
+type restoreMode struct{ staged, worktree, fromIndex bool }
 
-func (r *restoreReview) resolveTargets(ctx context.Context, dir string, paths []string) (top, prefix string, ordered, sourcePaths []string, err error) {
+// prepareFiles lists the files that differ from the source on the sides the
+// mode restores, at or below the given paths.
+func (r *restoreReview) prepareFiles(ctx context.Context, dir string, mode restoreMode, paths []string) error {
 	top, ok, _ := probeToplevel(ctx, dir)
 	if !ok {
-		return "", "", nil, nil, fmt.Errorf("restore repository root is unavailable")
+		return fmt.Errorf("restore repository root is unavailable")
 	}
 	canonicalDir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return "", "", nil, nil, err
+		return err
 	}
-	prefix, err = filepath.Rel(top, canonicalDir)
+	prefix, err := filepath.Rel(top, canonicalDir)
 	if err != nil {
-		return "", "", nil, nil, err
+		return err
 	}
 	selected := make([]string, 0, len(paths))
 	for _, path := range paths {
 		selected = append(selected, filepath.ToSlash(filepath.Join(prefix, path)))
 	}
-	rehearsal := gitstate.Rehearse(ctx)
-	beforePaths, err := r.listTreePaths(rehearsal, top, "before", r.indexTree, selected)
-	if err != nil {
-		return "", "", nil, nil, err
-	}
-	afterPaths := beforePaths
-	if r.source != r.indexTree {
-		afterPaths, err = r.listTreePaths(rehearsal, top, "after", r.source, selected)
-		if err != nil {
-			return "", "", nil, nil, err
-		}
-	}
-	all := make(map[string]bool, len(beforePaths)+len(afterPaths))
-	for _, path := range beforePaths {
-		all[path] = true
-	}
-	for _, path := range afterPaths {
-		all[path] = true
-	}
-	ordered = make([]string, 0, len(all))
-	for path := range all {
-		ordered = append(ordered, path)
-	}
-	sort.Strings(ordered)
-	return top, prefix, ordered, afterPaths, nil
-}
-
-func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, worktree bool, paths []string) error {
-	top, prefix, ordered, sourcePaths, err := r.resolveTargets(ctx, dir, paths)
+	scope, err := r.restoreScope(ctx, top, mode, selected)
 	if err != nil {
 		return err
 	}
-	if len(ordered) > DefaultGitRestoreMaxPaths {
-		return &RestorePathLimitError{Count: len(ordered), Max: DefaultGitRestoreMaxPaths}
-	}
 	var afterDir string
-	if worktree {
-		label := "after"
-		if r.source == r.indexTree {
-			label = "before"
-		}
-		afterDir, err = r.checkoutTreePaths(gitstate.Rehearse(ctx), top, label, sourcePaths)
-		if err != nil {
+	if mode.worktree {
+		if afterDir, err = r.checkoutSource(ctx, top, scope); err != nil {
 			return err
 		}
 	}
-	for _, path := range ordered {
+	for _, path := range scope.candidates {
 		rel, err := filepath.Rel(prefix, filepath.FromSlash(path))
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return fmt.Errorf("restore target is outside the project")
 		}
-		if worktree {
-			before, link, err := readRestoreWorktree(top, path)
+		if mode.worktree {
+			file, err := r.worktreeChange(top, prefix, afterDir, path, scope.stored[path])
 			if err != nil {
 				return err
 			}
-			after, err := readRestoreContent(filepath.Join(afterDir, path))
-			if err != nil {
-				return err
-			}
-			if link != "" && link != r.replacedLink && after.Exists {
-				if err := r.appendReplacedLink(top, prefix, link); err != nil {
-					return err
-				}
-			}
-			file := RestoreFile{Path: filepath.ToSlash(rel), Before: before, After: after}
-			if link != "" {
-				if file.link, err = filepath.Rel(prefix, link); err != nil {
-					return err
-				}
-			}
-			r.appendFile(file)
+			file.Path = filepath.ToSlash(rel)
+			r.appendChange(file)
 		}
-		if staged {
+		if mode.staged {
 			before, err := readRestoreTreeFile(ctx, top, r.indexTree, path)
 			if err != nil {
 				return err
+			}
+			if !before.Exists && scope.tracked[path] {
+				before = intentToAddContent()
 			}
 			after, err := readRestoreTreeFile(ctx, top, r.source, path)
 			if err != nil {
 				return err
 			}
-			r.appendFile(RestoreFile{Path: filepath.ToSlash(rel), IndexOnly: true, Before: before, After: after})
+			r.appendChange(RestoreFile{Path: filepath.ToSlash(rel), IndexOnly: true, Before: before, After: after})
 		}
+	}
+	return checkRestoreLimit(len(r.changed))
+}
+
+func checkRestoreLimit(files int) error {
+	if files > DefaultGitRestoreMaxPaths {
+		return &RestorePathLimitError{Count: files, Max: DefaultGitRestoreMaxPaths}
 	}
 	return nil
 }
+
+// worktreeChange compares the file Git would find at path with the source's
+// version, and lists the linked parent folder that writing it replaces.
+func (r *restoreReview) worktreeChange(top, prefix, afterDir, path string, stored bool) (RestoreFile, error) {
+	before, link, err := readRestoreWorktree(top, path)
+	if err != nil {
+		return RestoreFile{}, err
+	}
+	file := RestoreFile{Before: before}
+	if stored {
+		if file.After, err = readRestoreContent(filepath.Join(afterDir, path)); err != nil {
+			return RestoreFile{}, err
+		}
+	}
+	if link == "" {
+		return file, nil
+	}
+	if link != r.replacedLink && file.After.Exists {
+		if err := r.appendReplacedLink(top, prefix, link); err != nil {
+			return RestoreFile{}, err
+		}
+	}
+	file.link, err = filepath.Rel(prefix, link)
+	return file, err
+}
+
+// intentToAddContent is an index entry that git add -N made; the index tree
+// leaves such an entry out.
+func intentToAddContent() RestoreContent {
+	empty := sha256.Sum256(nil)
+	return RestoreContent{Exists: true, Mode: gitFileMode(0), SHA256: hex.EncodeToString(empty[:])}
+}
+
+// appendChange keeps a file whose content or mode the restore changes.
+func (r *restoreReview) appendChange(file RestoreFile) {
+	before, after := file.Before, file.After
+	if before.Exists == after.Exists && before.Mode == after.Mode && before.SHA256 == after.SHA256 {
+		return
+	}
+	if n := len(r.changed); n == 0 || r.changed[n-1] != file.Path {
+		r.changed = append(r.changed, file.Path)
+	}
+	r.appendFile(file)
+}
+
+type restoreScope struct {
+	// tracked and stored are the selected paths in the index and the source.
+	tracked, stored map[string]bool
+	candidates      []string
+}
+
+func (r *restoreReview) restoreScope(ctx context.Context, top string, mode restoreMode, selected []string) (restoreScope, error) {
+	scope := restoreScope{tracked: map[string]bool{}, stored: map[string]bool{}}
+	index := hermeticOpts(0)
+	source := hermeticOpts(0)
+	source.IndexFile = r.sourceIndex()
+	if _, err := changeGit(gitstate.Rehearse(ctx), top, source, "read-tree", r.source); err != nil {
+		return scope, err
+	}
+	within := map[string]bool{}
+	for _, side := range []struct {
+		opts  gitexec.Opts
+		paths map[string]bool
+	}{{index, scope.tracked}, {source, scope.stored}} {
+		args := append([]string{"--literal-pathspecs", "ls-files", "-z", "--"}, selected...)
+		if err := gitexec.RunRecords(ctx, top, args, side.opts, func(raw []byte) error {
+			name := string(raw)
+			side.paths[name] = true
+			for ; !within[name]; name = filepath.ToSlash(filepath.Dir(name)) {
+				within[name] = true
+			}
+			return nil
+		}); err != nil {
+			return scope, err
+		}
+	}
+	candidates, differ := map[string]bool{}, map[string]bool{}
+	for _, path := range selected {
+		if !within[path] {
+			return scope, fmt.Errorf("pathspec '%s' did not match any file(s) known to git", path)
+		}
+		// Git's comparison skips a file marked unchanged; a named file is read.
+		if scope.stored[path] || scope.tracked[path] && !mode.fromIndex {
+			candidates[path] = true
+		}
+	}
+	// A submodule's own files are not restored.
+	var sides [][]string
+	if mode.worktree {
+		sides = append(sides, []string{"--ignore-submodules=all"})
+	}
+	if mode.staged {
+		sides = append(sides, []string{"--ignore-submodules=dirty", "--cached", "--ita-visible-in-index"})
+	}
+	for _, side := range sides {
+		args := append([]string{"--literal-pathspecs", "diff", "--name-only", "--no-renames", "-z"}, side...)
+		args = append(append(args, r.source, "--"), selected...)
+		differing, err := gitPaths(ctx, top, args...)
+		if err != nil {
+			return scope, err
+		}
+		for _, path := range differing {
+			// The index holds no content for an intent-to-add entry, so a restore
+			// from the index leaves that file alone.
+			if !mode.fromIndex || scope.stored[path] {
+				candidates[path], differ[path] = true, true
+			}
+		}
+	}
+	// Refused before any content is read.
+	if err := checkRestoreLimit(len(differ)); err != nil {
+		return scope, err
+	}
+	for path := range candidates {
+		scope.candidates = append(scope.candidates, path)
+	}
+	sort.Strings(scope.candidates)
+	return scope, nil
+}
+
+func (r *restoreReview) sourceIndex() string { return filepath.Join(r.scratch, "source.index") }
 
 // appendReplacedLink records a linked parent folder that Git removes to write
 // the files below it.
@@ -326,27 +382,18 @@ func (r *restoreReview) appendFile(file RestoreFile) {
 	r.files = append(r.files, file)
 }
 
-func (r *restoreReview) listTreePaths(effect gitstate.Effect, top, label, tree string, paths []string) ([]string, error) {
+// checkoutSource writes the source's version of each candidate into scratch,
+// with the conversions a checkout applies.
+func (r *restoreReview) checkoutSource(ctx context.Context, top string, scope restoreScope) (string, error) {
 	opts := hermeticOpts(0)
-	opts.IndexFile = filepath.Join(r.scratch, label+".index")
-	if _, err := changeGit(effect, top, opts, "read-tree", tree); err != nil {
-		return nil, err
+	opts.IndexFile = r.sourceIndex()
+	var stored []string
+	for _, path := range scope.candidates {
+		if scope.stored[path] {
+			stored = append(stored, path)
+		}
 	}
-	args := append([]string{"--literal-pathspecs", "ls-files", "-z", "--"}, paths...)
-	var selected []string
-	if err := gitexec.RunRecords(effect, top, args, opts, func(path []byte) error {
-		selected = append(selected, string(path))
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	return selected, nil
-}
-
-func (r *restoreReview) checkoutTreePaths(effect gitstate.Effect, top, label string, selected []string) (string, error) {
-	opts := hermeticOpts(0)
-	opts.IndexFile = filepath.Join(r.scratch, label+".index")
-	for _, path := range selected {
+	for _, path := range stored {
 		for parent := filepath.Dir(path); ; parent = filepath.Dir(parent) {
 			if err := r.captureInput(filepath.Join(top, parent, ".gitattributes")); err != nil {
 				return "", err
@@ -356,15 +403,14 @@ func (r *restoreReview) checkoutTreePaths(effect gitstate.Effect, top, label str
 			}
 		}
 	}
-	output := filepath.Join(r.scratch, label)
+	output := filepath.Join(r.scratch, "source")
 	if err := os.Mkdir(output, 0o700); err != nil {
 		return "", err
 	}
 	// Each path is already an exact index entry; bounded batches avoid argv limits.
-	for start := 0; start < len(selected); start += 100 {
-		end := min(start+100, len(selected))
-		args := append([]string{"checkout-index", "--force", "--prefix=" + output + string(filepath.Separator), "--"}, selected[start:end]...)
-		if _, err := changeGit(effect, top, opts, args...); err != nil {
+	for batch := range slices.Chunk(stored, 100) {
+		args := append([]string{"checkout-index", "--force", "--prefix=" + output + string(filepath.Separator), "--"}, batch...)
+		if _, err := changeGit(gitstate.Rehearse(ctx), top, opts, args...); err != nil {
 			return "", err
 		}
 	}
@@ -389,6 +435,9 @@ func readRestoreWorktree(root, path string) (content RestoreContent, link string
 		if info.Mode()&os.ModeSymlink != 0 {
 			return RestoreContent{}, path[:i], nil
 		}
+		if !info.IsDir() {
+			return RestoreContent{}, "", nil
+		}
 	}
 	content, err = readOperationContent(root, path)
 	return content, "", err
@@ -396,7 +445,7 @@ func readRestoreWorktree(root, path string) (content RestoreContent, link string
 
 func readRestoreContent(path string) (RestoreContent, error) {
 	info, err := os.Lstat(path)
-	if os.IsNotExist(err) {
+	if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
 		return RestoreContent{}, nil
 	}
 	if err != nil {

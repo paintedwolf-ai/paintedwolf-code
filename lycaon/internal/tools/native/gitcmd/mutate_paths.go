@@ -7,11 +7,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"syscall"
 
-	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -117,53 +115,6 @@ func repoRelPaths(ctx context.Context, p Prepared, dir, repoRoot string, rawPath
 		}
 		out = append(out, filepath.ToSlash(rel))
 	}
-	return out, nil
-}
-
-func expandRestorePaths(ctx context.Context, p Prepared, dir, repoRoot string, rawPaths []string, source string) ([]string, error) {
-	rels, err := repoRelPaths(ctx, p, dir, repoRoot, rawPaths)
-	if err != nil {
-		return nil, err
-	}
-	seen := map[string]bool{}
-	var out []string
-	add := func(rel string) {
-		rel = filepath.ToSlash(rel)
-		if rel != "" && rel != "." && !seen[rel] {
-			seen[rel] = true
-			out = append(out, rel)
-		}
-	}
-	for _, rel := range rels {
-		full := filepath.Join(repoRoot, filepath.FromSlash(rel))
-		info, statErr := os.Stat(full)
-		if rel != "." && (statErr != nil || !info.IsDir()) {
-			add(rel)
-			continue
-		}
-		if err := p.prepareWorktree(ctx); err != nil {
-			return nil, err
-		}
-		changed, err := p.owners.Git.ChangedPaths(ctx, repoRoot)
-		if err != nil {
-			return nil, err
-		}
-		for _, c := range changed {
-			if matchesDirPrefix(c, rel) {
-				add(c)
-			}
-		}
-		if strings.TrimSpace(source) != "" {
-			differing, err := git.PathsDifferingFrom(ctx, repoRoot, source, rel)
-			if err != nil {
-				return nil, err
-			}
-			for _, path := range differing {
-				add(path)
-			}
-		}
-	}
-	sort.Strings(out)
 	return out, nil
 }
 

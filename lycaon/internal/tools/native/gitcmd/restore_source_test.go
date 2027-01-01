@@ -1,9 +1,14 @@
 package gitcmd
 
 import (
+	"context"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func TestRestoreFolderFromSourceKeepsExactNames(t *testing.T) {
@@ -48,12 +53,213 @@ func TestRestoreFolderFromSourceKeepsExactNames(t *testing.T) {
 	}
 }
 
-func TestRestoreFolderReportsAnUnknownSource(t *testing.T) {
+// reviewed collects the repository paths of each review.
+func (h *harness) reviewed() *[]string {
+	paths := &[]string{}
+	h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+		for _, change := range changes {
+			rel, err := filepath.Rel(h.root, change.Path)
+			if err != nil {
+				return err
+			}
+			*paths = append(*paths, string(change.Preview.Target)+":"+filepath.ToSlash(rel))
+		}
+		return nil
+	}
+	return paths
+}
+
+func TestRestoreFolderFromSourceLeavesFilesGitDoesNotTrack(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.git("reset", "-q", "--hard")
-	r := h.exec("git", "restore", "-s", "no-such-commit", "sub")
-	if r.err != nil || r.result.Status != 128 || r.result.EffectCertainty != toolcontract.EffectNone {
+	h.git("tag", "old")
+	h.write("sub/b.txt", "changed\n")
+	h.write("sub/later.txt", "later\n")
+	h.git("add", "-A")
+	h.git("commit", "-q", "-m", "later")
+	h.git("rm", "-q", "sub/later.txt")
+	h.write("sub/new.txt", "untracked\n")
+	reviewed := h.reviewed()
+
+	r := h.exec("git", "restore", "-s", "old", "sub")
+	if r.err != nil || r.result.Status != 0 || r.result.EffectCertainty != toolcontract.EffectCompleted {
 		t.Fatalf("restore: %+v err=%v stderr=%q", r.result, r.err, r.stderr)
+	}
+	if got := h.read("sub/b.txt"); got != "bee\n" {
+		t.Errorf("sub/b.txt = %q", got)
+	}
+	if got := h.read("sub/new.txt"); got != "untracked\n" {
+		t.Errorf("untracked file = %q", got)
+	}
+	if want := []string{":sub/b.txt"}; !slices.Equal(*reviewed, want) {
+		t.Errorf("reviewed %q, want %q", *reviewed, want)
+	}
+}
+
+func TestRestoreFolderReviewsOnlyTheSideItRestores(t *testing.T) {
+	t.Parallel()
+	index := string(tools.FileChangeTargetIndex) + ":"
+	for _, tc := range []struct {
+		name  string
+		flags []string
+		want  []string
+	}{
+		{"work tree from index", nil, []string{":sub/b.txt", ":sub/index.txt"}},
+		{"work tree from source", []string{"-s", "HEAD"}, []string{":sub/b.txt"}},
+		{"index", []string{"--staged"}, []string{index + "sub/index.txt"}},
+		{"both", []string{"-s", "HEAD", "--staged", "--worktree"}, []string{":sub/b.txt", index + "sub/index.txt"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.git("reset", "-q", "--hard")
+			h.write("sub/index.txt", "committed\n")
+			h.git("add", "-A")
+			h.git("commit", "-q", "-m", "index file")
+			h.write("sub/index.txt", "staged\n")
+			h.exec("git", "add", "sub/index.txt")
+			h.write("sub/index.txt", "committed\n")
+			h.write("sub/b.txt", "edited\n")
+			reviewed := h.reviewed()
+			r := h.exec(append(append([]string{"git", "restore"}, tc.flags...), "sub")...)
+			if r.err != nil || r.result.Status != 0 {
+				t.Fatalf("restore: %+v err=%v stderr=%q", r.result, r.err, r.stderr)
+			}
+			if !slices.Equal(*reviewed, tc.want) {
+				t.Errorf("reviewed %q, want %q", *reviewed, tc.want)
+			}
+			recorded := sessionStaged(h.owners, h.tc.ChatSessionID(), h.root)
+			if unstaged := slices.Contains(tc.flags, "--staged"); slices.Contains(recorded, "sub/index.txt") == unstaged {
+				t.Errorf("recorded as staged: %q", recorded)
+			}
+		})
+	}
+}
+
+func TestRestoreBringsBackADeletedFolder(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.git("reset", "-q", "--hard")
+	h.write("sub/c.txt", "sea\n")
+	h.git("add", "-A")
+	h.git("commit", "-q", "-m", "two files")
+	h.git("tag", "old")
+	h.git("rm", "-q", "-r", "sub")
+	h.git("commit", "-q", "-m", "without the folder")
+	h.write("sub", "a file with the folder's name\n")
+	h.git("add", "-A")
+	h.git("commit", "-q", "-m", "file instead")
+	reviewed := h.reviewed()
+	r := h.exec("git", "restore", "-s", "old", "sub")
+	if r.err != nil || r.result.Status != 0 {
+		t.Fatalf("restore: %+v err=%v stderr=%q", r.result, r.err, r.stderr)
+	}
+	if want := []string{":sub", ":sub/b.txt", ":sub/c.txt"}; !slices.Equal(*reviewed, want) {
+		t.Errorf("reviewed %q, want %q", *reviewed, want)
+	}
+	if h.read("sub/b.txt") != "bee\n" || h.read("sub/c.txt") != "sea\n" {
+		t.Error("the folder's files did not come back")
+	}
+}
+
+// Git itself deletes or empties a file recorded with git add -N.
+func TestIntendedFileIsKeptOrReviewed(t *testing.T) {
+	t.Parallel()
+	index := string(tools.FileChangeTargetIndex) + ":sub/intended.txt"
+	for _, tc := range []struct {
+		argv []string
+		// kept: the restore leaves the file alone.
+		kept bool
+		want string
+	}{
+		{argv: []string{"restore", "sub"}, kept: true},
+		{argv: []string{"restore", "sub/intended.txt"}, kept: true},
+		{argv: []string{"restore", "--staged", "sub"}, kept: true, want: index},
+		{argv: []string{"restore", "-s", "HEAD", "sub"}, want: ":sub/intended.txt"},
+		{argv: []string{"checkout", "--", "sub"}},
+		{argv: []string{"checkout", "HEAD", "--", "sub"}},
+		{argv: []string{"reset", "--", "sub"}, kept: true},
+		{argv: []string{"reset", "--hard"}},
+		{argv: []string{"stash"}},
+		{argv: []string{"switch", "topic"}},
+		{argv: []string{"clean", "-fd"}},
+	} {
+		t.Run(strings.Join(tc.argv, " "), func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.git("reset", "-q", "--hard")
+			h.write("sub/intended.txt", "typed\n")
+			h.git("add", "-N", "sub/intended.txt")
+			h.write("sub/b.txt", "edited\n")
+			reviewed := h.reviewed()
+			r := h.exec(append([]string{"git"}, tc.argv...)...)
+			content, exists := h.lookup("sub/intended.txt")
+			kept := exists && content == "typed\n"
+			t.Logf("status %d, err %v, kept %v, reviewed %q", r.result.Status, r.err, kept, *reviewed)
+			if !kept && !slices.Contains(*reviewed, ":sub/intended.txt") {
+				t.Fatal("the file was lost without a review")
+			}
+			if tc.kept && (!kept || r.err != nil || r.result.Status != 0) {
+				t.Fatalf("status %d, err %v, stderr %q", r.result.Status, r.err, r.stderr)
+			}
+			if tc.want != "" && !slices.Contains(*reviewed, tc.want) {
+				t.Fatalf("the review lacks %q", tc.want)
+			}
+			if tc.argv[0] != "stash" || kept {
+				return
+			}
+			if r := h.exec("git", "stash", "pop"); r.err != nil || r.result.Status != 0 || h.read("sub/intended.txt") != "typed\n" {
+				t.Fatalf("stash pop: %+v err=%v stderr=%q", r.result, r.err, r.stderr)
+			}
+		})
+	}
+}
+
+func TestRestoreReadsAFileMarkedUnchangedAndLeavesSubmodules(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.git("reset", "-q", "--hard")
+	commit := strings.TrimSpace(h.git("rev-parse", "HEAD"))
+	h.git("update-index", "--add", "--cacheinfo", "160000,"+commit+",sub/module")
+	h.git("commit", "-q", "-m", "submodule")
+	h.write("sub/module/work.txt", "inside\n")
+	h.git("update-index", "--assume-unchanged", "sub/b.txt")
+	h.write("sub/b.txt", "edited\n")
+	h.write("a.txt", "edited\n")
+	reviewed := h.reviewed()
+	if r := h.exec("git", "restore", "-s", "HEAD", ".", "sub/b.txt"); r.err != nil || r.result.Status != 0 {
+		t.Fatalf("restore: %+v err=%v stderr=%q", r.result, r.err, r.stderr)
+	}
+	if want := []string{":a.txt", ":sub/b.txt"}; !slices.Equal(*reviewed, want) {
+		t.Errorf("reviewed %q, want %q", *reviewed, want)
+	}
+	if h.read("sub/b.txt") != "bee\n" || h.read("sub/module/work.txt") != "inside\n" {
+		t.Error("the named file did not come back or the submodule changed")
+	}
+}
+
+func TestRestoreRefusesWhatGitCannotRestore(t *testing.T) {
+	t.Parallel()
+	for name, argv := range map[string][]string{
+		"unknown source":   {"-s", "no-such-commit", "sub"},
+		"range":            {"-s", "v1..HEAD", "sub"},
+		"untracked folder": {"-s", "HEAD", "sub", "fresh"},
+		"untracked file":   {"new.txt"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.write("fresh/only.txt", "untracked\n")
+			h.write("sub/b.txt", "edited\n")
+			reviewed := h.reviewed()
+			r := h.exec(append([]string{"git", "restore"}, argv...)...)
+			if r.err != nil || r.result.Status != 128 || r.result.EffectCertainty != toolcontract.EffectNone {
+				t.Fatalf("restore: %+v err=%v stderr=%q", r.result, r.err, r.stderr)
+			}
+			if len(*reviewed) != 0 || h.read("sub/b.txt") != "edited\n" {
+				t.Errorf("a refused restore reviewed %q, file = %q", *reviewed, h.read("sub/b.txt"))
+			}
+		})
 	}
 }

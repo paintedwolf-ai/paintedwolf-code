@@ -115,24 +115,6 @@ func (m *gitDiffStatusManager) Blame(ctx context.Context, projectDir string, opt
 	return parseBlamePorcelain(out)
 }
 
-// PathsDifferingFrom lists the files at or below path whose staged or working
-// version differs from source. A renamed file counts under both names.
-func PathsDifferingFrom(ctx context.Context, repoRoot, source, path string) ([]string, error) {
-	if err := validateGitRef(source, "restore source"); err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, side := range [][]string{nil, {"--cached"}} {
-		args := append([]string{"--literal-pathspecs", "diff", "--name-only", "--no-renames", "-z"}, side...)
-		paths, err := gitPaths(ctx, repoRoot, append(args, source, "--", path)...)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, paths...)
-	}
-	return out, nil
-}
-
 // Restore applies Git's native restore modes to explicit paths. Beside an error
 // the result says whether Git had started, and which files it may have filled.
 func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, opts GitRestoreOpts) (OperationResult, error) {
@@ -157,7 +139,6 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 			return result, err
 		}
 	}
-	var reviewed []RestoreFile
 	refuseIgnored := func() error {
 		if !worktree {
 			return nil
@@ -168,39 +149,31 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 		}
 		return refuseReplacingIgnored(ctx, dir, writes)
 	}
+	if err := refuseIgnored(); err != nil {
+		return result, err
+	}
+	prepared, err := prepareRestoreReview(ctx, dir, source, staged, worktree, opts.Paths)
+	if err != nil {
+		return result, err
+	}
+	defer prepared.close()
+	if len(prepared.files) == 0 {
+		return result, nil
+	}
 	if opts.Review != nil {
-		if err := refuseIgnored(); err != nil {
-			return result, err
-		}
-		prepared, err := prepareRestoreReview(ctx, dir, source, staged, worktree, opts.Paths)
-		if err != nil {
-			return result, err
-		}
-		defer prepared.close()
 		if err := opts.Review(ctx, prepared.files); err != nil {
 			return result, err
 		}
-		release, err := gitlease.Repository(ctx, dir)
-		if err != nil {
-			return result, err
-		}
-		defer release()
-		if err := prepared.validate(ctx, dir); err != nil {
-			return result, err
-		}
-		source, reviewed = prepared.source, prepared.files
-	} else {
-		release, err := gitlease.Repository(ctx, dir)
-		if err != nil {
-			return result, err
-		}
-		defer release()
-		frozenSource, err := checkRestoreTargetLimit(ctx, dir, source, opts.Paths)
-		if err != nil {
-			return result, err
-		}
-		source = frozenSource
 	}
+	release, err := gitlease.Repository(ctx, dir)
+	if err != nil {
+		return result, err
+	}
+	defer release()
+	if err := prepared.validate(ctx, dir); err != nil {
+		return result, err
+	}
+	source = prepared.source
 	if err := refuseIgnored(); err != nil {
 		return result, err
 	}
@@ -209,22 +182,21 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 		return result, err
 	}
 	defer finish()
-	args := []string{"--literal-pathspecs", "restore"}
-	if source != "" {
-		args = append(args, "--source="+source)
-	}
+	args := []string{"--literal-pathspecs", "restore", "--source=" + source, "--pathspec-from-file=-", "--pathspec-file-nul"}
 	if staged {
 		args = append(args, "--staged")
 	}
 	if worktree {
 		args = append(args, "--worktree")
 	}
-	args = append(args, "--")
-	args = append(args, opts.Paths...)
-	result.Attempted, result.Paths = true, opts.Paths
-	out, code, err := gitexec.Change(effect, dir, args, hermeticOpts(0))
+	// Git gets the compared files, not the folders: it cannot reach a file the
+	// review did not show.
+	run := hermeticOpts(0)
+	run.Input = []byte(strings.Join(prepared.changed, "\x00"))
+	result.Attempted, result.Paths = true, prepared.changed
+	out, code, err := gitexec.Change(effect, dir, args, run)
 	notifyRepoChange(effect, dir, repochange.WorktreeChanged)
-	result.Changed, _ = observeFiles(dir, reviewed) // A file without the reviewed content says so itself.
+	result.Changed, _ = observeFiles(dir, prepared.files) // A file without the reviewed content says so itself.
 	if err != nil {
 		return result, err
 	}

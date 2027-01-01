@@ -8,10 +8,10 @@ when: paintedwolf.operation == "git_restore" && paintedwolf.rejection_code == "G
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
-message: Too many paths for one restore
-what: The restore names {{ paintedwolf.requested }} paths; one restore takes at most {{ paintedwolf.max_paths }}.
-why: Restoring a path replaces the work in it.
-fix: Restore the intended paths in groups of at most {{ paintedwolf.max_paths }}, from the same source. Add no other paths.
+message: Too many files for one restore
+what: This restore would change {{ paintedwolf.requested }} files; one restore changes at most {{ paintedwolf.max_paths }}. Nothing was changed.
+why: Restoring a file replaces the work in it.
+fix: Restore the intended files in groups of at most {{ paintedwolf.max_paths }}, from the same source. Add no other paths.
 x-paintedwolf-scenarios:
   - id: default
     vars:
