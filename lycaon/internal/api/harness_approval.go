@@ -238,6 +238,9 @@ func applyHarnessPathSubjects(
 	if strings.EqualFold(strings.TrimSpace(req.ReuseCeiling), "none") {
 		opts = append(opts, hitl.WithPathReuseCeiling(gate.ScopeNone))
 	}
+	for _, subject := range subjects {
+		opts = append(opts, hitl.WithPathCreations(subject.Path, harnessPathCreations(subject)))
+	}
 	plan, err := hitl.PathAccessPlan(subjects, *cpReq.ProposedAction, opts...)
 	if err != nil {
 		return err
@@ -245,6 +248,20 @@ func applyHarnessPathSubjects(
 	cpReq.Title = plan.Subject.Title
 	cpReq.ApprovalPlan = plan
 	return nil
+}
+
+// harnessPathCreations describes creations under a folder that need not exist.
+// The parent identity matches no real folder, so nothing can be created from it.
+func harnessPathCreations(subject pathgrant.Subject) []hitl.ApprovedWriteRootCreation {
+	creations := make([]hitl.ApprovedWriteRootCreation, 0, len(subject.Create))
+	for i, entry := range subject.Create {
+		creation := hitl.ApprovedWriteRootCreation{Path: entry, File: subject.CreationIsFile(entry)}
+		if i == 0 {
+			creation.ParentIdentity = "harness"
+		}
+		creations = append(creations, creation)
+	}
+	return creations
 }
 
 // applyHarnessDeclaredEndpoints seeds a provider destination set.

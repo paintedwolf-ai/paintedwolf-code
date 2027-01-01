@@ -518,3 +518,38 @@ func TestHarnessPathCardIsRaisedByTheGateForItsAccess(t *testing.T) {
 		}
 	}
 }
+
+func TestHarnessPathCardOffersCreationUnderAFolderThatDoesNotExist(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		subject hitl.ApprovalPathSubject
+	}{
+		{"folder", hitl.ApprovalPathSubject{
+			Path: "/harness/absent/out", Access: pathgrant.AccessWrite, Folder: true,
+			Create: []string{"/harness/absent/out"},
+		}},
+		{"file with its parents", hitl.ApprovalPathSubject{
+			Path: "/harness/absent/a/f.txt", Access: pathgrant.AccessWrite,
+			Create: []string{"/harness/absent/a", "/harness/absent/a/f.txt"},
+		}},
+	} {
+		req := harnessToolApprovalReq{PathSubjects: []hitl.ApprovalPathSubject{tc.subject}}
+		cp := hitl.CheckpointRequest{ProposedAction: &hitl.ProposedAction{
+			Invocation:   hitl.ActionInvocation{Tool: "command"},
+			Presentation: hitl.ActionPresentation{Command: "mkdir"},
+			Scope:        hitl.ActionScope{SessionID: "s1", ProjectID: "p1"},
+		}}
+		if err := applyHarnessPathSubjects(&cp, req, "mkdir", "", ""); err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		for _, option := range cp.ApprovalPlan.Options {
+			for _, delta := range option.Authority {
+				if delta.Grant != nil && len(delta.CreateDirectories) != len(tc.subject.Create) {
+					t.Errorf("%s: %s creates %v, want %v", tc.name, option.ID, delta.CreateDirectories, tc.subject.Create)
+				}
+			}
+		}
+	}
+}
