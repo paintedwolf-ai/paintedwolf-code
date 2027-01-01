@@ -433,16 +433,20 @@ func resolveCitationAsNamed(
 // observationOfQuotedPlace finds the record that holds a quoted place when the
 // citation names a different one. Path, line and quotation identify the place
 // without the handle, so the record that showed exactly that text there is the
-// source. A quotation found on another line does not count.
+// source. A quotation found on another line does not count, and neither does a
+// named record that showed this line itself: the quotation contradicts it.
 func observationOfQuotedPlace(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger) (evidence.Resolution, bool) {
-	if _, known := evidence.ResolveHandle(ev, finding.Evidence); !known || finding.Line <= 0 ||
-		strings.TrimSpace(finding.Path) == "" || strings.TrimSpace(finding.Excerpt) == "" {
+	named, known := evidence.ResolveHandle(ev, finding.Evidence)
+	if !known || finding.Line <= 0 || strings.TrimSpace(finding.Path) == "" || strings.TrimSpace(finding.Excerpt) == "" {
 		return evidence.Resolution{}, false
 	}
 	finding.Evidence = ""
 	res := resolveCitationAsNamed(roots, finding, ev)
 	rec, ok := evidence.ResolveHandle(ev, res.Handle)
 	if !ok || rec.Survey || res.Verdict != evidence.VerdictMatched || res.LineCorrectedFrom != 0 {
+		return evidence.Resolution{}, false
+	}
+	if named.PrimaryLedgerPath() == rec.PrimaryLedgerPath() && evidence.LineInRanges(finding.Line, named.LineRanges) {
 		return evidence.Resolution{}, false
 	}
 	res.Verdict = evidence.VerdictBound

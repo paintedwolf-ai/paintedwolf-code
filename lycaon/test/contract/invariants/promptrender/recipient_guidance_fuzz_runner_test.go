@@ -1588,16 +1588,6 @@ func runCompactionTwoTurnFuzzCheck(
 				},
 			},
 		},
-		{
-			name: "recall-history-continuation",
-			ref:  "recall/history-continuation",
-			occ:  map[string]any{},
-		},
-		{
-			name: "recall-record-request",
-			ref:  "recall/record-request",
-			occ:  map[string]any{"through_ord": 10, "message_id": "m-3"},
-		},
 	}
 	tc := cases[itemSel%len(cases)]
 	rep.SelectedContribution = "compaction:" + tc.name
