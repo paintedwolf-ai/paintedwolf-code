@@ -13,6 +13,7 @@ import (
 func TestWritersInterruptBackgroundReads(t *testing.T) {
 	d := NewDirectory(t.TempDir(), nil)
 	var commits []Commit
+	d.project = "s"
 	d.OnCommit(func(c Commit) { commits = append(commits, c) })
 	f := &Frame{area: &Area{directory: d}}
 	app, other := Entry{Key: "a", Name: "app.db"}, Entry{Key: "b", Name: "app.db"}
@@ -25,7 +26,7 @@ func TestWritersInterruptBackgroundReads(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	context.AfterFunc(reading, cancel)
-	if _, err := d.write(ctx, app, "s"); !errors.Is(err, context.Canceled) {
+	if _, err := d.write(ctx, app.Key); !errors.Is(err, context.Canceled) {
 		t.Fatalf("writer got the database while a read held it: %v", err)
 	}
 	if !errors.Is(context.Cause(reading), ErrBusy) || unrelated.Err() != nil {
@@ -34,7 +35,7 @@ func TestWritersInterruptBackgroundReads(t *testing.T) {
 	release()
 
 	for _, attempt := range []bool{false, true} {
-		done, err := d.write(t.Context(), app, "s")
+		done, err := d.write(t.Context(), app.Key)
 		testutil.FailErr(t, "write", err)
 		if _, _, err := f.Observe(t.Context(), app); !errors.Is(err, ErrBusy) {
 			t.Fatalf("read beside a writer: %v", err)

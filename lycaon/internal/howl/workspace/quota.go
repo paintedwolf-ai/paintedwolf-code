@@ -122,7 +122,10 @@ func (d *Directory) withPlacementWriter(ctx context.Context, key string, fn func
 	if err != nil {
 		return err
 	}
-	defer free()
+	// Opening a database places what was decided for it, also for a background
+	// read, so this writer does not interrupt reads. One that is in the way
+	// keeps the change waiting.
+	defer d.telling(key, free)()
 	return fn()
 }
 
@@ -223,10 +226,7 @@ func (d *Directory) publish(ctx context.Context, key string, n int64, commit fun
 	if _, err := sidecars(filepath.Join(d.dir, key+".sqlite")); err != nil {
 		return err
 	}
-	if u.attempted == nil {
-		u.attempted = map[string]bool{}
-	}
-	u.attempted[key] = true
+	d.attempting(key)
 	if err := commit(); err != nil {
 		return err
 	}

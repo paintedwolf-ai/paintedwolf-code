@@ -214,7 +214,7 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease, e Entry) (func(),
 	key := e.Key
 	if !l.ReadOnly {
 		l.Acquire = func(ctx context.Context) (func(), error) {
-			return b.frame.area.directory.write(ctx, e, b.frame.area.scope.Project)
+			return b.frame.area.directory.write(ctx, key)
 		}
 		l.Publish = func(ctx context.Context, n int64, commit func() error) error {
 			return b.frame.area.directory.publish(ctx, key, n, commit)

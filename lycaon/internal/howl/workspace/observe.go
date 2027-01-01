@@ -58,15 +58,21 @@ func (f *Frame) Observe(ctx context.Context, e Entry) (context.Context, func(), 
 	}), nil
 }
 
-// write reserves e for one writer and ends the background reads in its way.
-func (d *Directory) write(ctx context.Context, e Entry, project string) (func(), error) {
-	release, err := d.acquire(ctx, e.Key)
+// write reserves database key for one writer.
+func (d *Directory) write(ctx context.Context, key string) (func(), error) {
+	return d.writeOver(ctx, key, d.acquire)
+}
+
+// writeOver reserves database key for the writer that reserve admits, and ends
+// the background reads in its way.
+func (d *Directory) writeOver(ctx context.Context, key string, reserve func(context.Context, string) (func(), error)) (func(), error) {
+	release, err := reserve(ctx, key)
 	if err != nil {
 		return nil, err
 	}
 	d.publishMu.Lock()
 	var reading []*observer
-	for o := range d.observers[e.Key] {
+	for o := range d.observers[key] {
 		reading = append(reading, o)
 	}
 	d.publishMu.Unlock()
@@ -81,15 +87,29 @@ func (d *Directory) write(ctx context.Context, e Entry, project string) (func(),
 			return nil, ctx.Err()
 		}
 	}
+	return d.telling(key, release), nil
+}
+
+// telling returns release followed by the notice of the commit that the writer
+// attempted, if it attempted one.
+func (d *Directory) telling(key string, release func()) func() {
 	return sync.OnceFunc(func() {
 		d.publishMu.Lock()
 		// An attempt counts even when its outcome is unknown.
-		attempted := d.usage.attempted[e.Key]
-		delete(d.usage.attempted, e.Key)
+		attempted, project := d.usage.attempted[key], d.project
+		delete(d.usage.attempted, key)
 		d.publishMu.Unlock()
 		release()
 		if attempted && d.committed != nil {
-			d.committed(Commit{Project: project, Database: e.Key})
+			d.committed(Commit{Project: project, Database: key})
 		}
-	}), nil
+	})
+}
+
+// attempting notes that the writer of key begins a commit. d.publishMu is held.
+func (d *Directory) attempting(key string) {
+	if d.usage.attempted == nil {
+		d.usage.attempted = map[string]bool{}
+	}
+	d.usage.attempted[key] = true
 }
