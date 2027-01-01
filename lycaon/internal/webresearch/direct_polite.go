@@ -53,7 +53,8 @@ func (crawler *Crawler) gateForLocked(host string) *hostGate {
 			delete(crawler.gates, oldestKey)
 		}
 		g = &hostGate{
-			interval:      crawler.interval,
+			turnLine:      turnLine{interval: crawler.interval},
+			running:       make(map[*searchStats]int),
 			readingRobots: make(chan struct{}, 1),
 		}
 		crawler.gates[host] = g

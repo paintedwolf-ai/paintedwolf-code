@@ -152,7 +152,11 @@ func (crawler *Crawler) verifyHitsWithDetails(ctx context.Context, picks []index
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			probeStart := time.Now()
-			probes[idx] = crawler.fetchPageProbe(ctx, picks[idx].URL)
+			if apiSnippetFallbackEligible(picks[idx]) {
+				probes[idx] = crawler.fetchDescribedPageProbe(ctx, picks[idx].URL)
+			} else {
+				probes[idx] = crawler.fetchPageProbe(ctx, picks[idx].URL)
+			}
 			elapsed := time.Since(probeStart)
 			probeMs[idx] = elapsed.Milliseconds()
 			stats.addProbe(elapsed)

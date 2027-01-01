@@ -369,7 +369,7 @@ func filterLinksByRobots(robotsBody string, links []siteIndexLink, source candid
 }
 
 func (crawler *Crawler) discoverSiteIndexes(ctx context.Context, siteBase string, rankPhrases []string) []indexCandidate {
-	ctx, cancel := context.WithTimeout(ctx, siteCrawlTimeout)
+	ctx, cancel := withWorkTime(ctx, siteCrawlTimeout)
 	defer cancel()
 
 	if crawler.indexes != nil {
@@ -491,14 +491,14 @@ func (crawler *Crawler) discoverSiteIndexes(ctx context.Context, siteBase string
 // one that it names before the crawl ends. Below that a crawl finds nothing and
 // takes the turn of a page.
 func (crawler *Crawler) leavesRoomForIndex(ctx context.Context, siteBase string) bool {
-	deadline, ok := ctx.Deadline()
-	if !ok {
+	left, bounded := workLeft(ctx)
+	if !bounded {
 		return true
 	}
 	g := crawler.gateFor(urlHost(siteBase))
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return time.Now().Add(2 * g.interval).Before(deadline)
+	return 2*g.interval < left
 }
 
 func (crawler *Crawler) expandCachedSiteBase(ctx context.Context, base siteIndexBase, rankPhrases []string) []indexCandidate {
