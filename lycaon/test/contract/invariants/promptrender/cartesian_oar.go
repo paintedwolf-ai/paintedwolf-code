@@ -786,5 +786,6 @@ func runBoundedWorkerRejectionMatrix(
 	runP35ResultChangesNotAdmittedMatrix(ctx, harness, overlayCells, checkRefusal)
 	// 6. INSTRUCT_WORKER_RECOVERING across everything a worker recovers from.
 	runInstructRecoveringMatrix(ctx, harness, overlayCells, checkRefusal)
-	return nil
+	// 7. TOOL_BATCH_NOT_RUN (static banner template) across what kept the call from starting.
+	return runBatchNotRunMatrix(s, formatter, cells, sum)
 }
