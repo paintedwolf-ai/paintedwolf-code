@@ -2,6 +2,7 @@ package sqlshape
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -635,7 +636,7 @@ func TestAStatementOutsideTheStrictGrammarIsRefusedForItsOwnReason(t *testing.T)
 	} {
 		_, ref := Analyze(AnalyzeRequest{SQL: statement, Mode: ModeSatisfied}, testCatalog(),
 			AuthorizerFacts{Compiled: true, Reads: []AuthorizerRead{{Schema: "main", Relation: "scan_findings", Column: "id"}}})
-		if ref == nil || *ref != want {
+		if ref == nil || !reflect.DeepEqual(*ref, want) {
 			t.Errorf("%s gives %+v, want %+v", statement, ref, want)
 		}
 	}

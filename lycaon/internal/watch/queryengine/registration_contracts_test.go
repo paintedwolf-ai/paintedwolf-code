@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -496,6 +497,12 @@ func TestWaitJobSpecsOptionsAndMalformedExpiry(t *testing.T) {
 	p, err := ParseWaitArgs([]string{"%1", "%2"}, true)
 	if err != nil || p.Kind != BuiltinBashJobWait || len(p.JobIDs) != 2 || p.JobIDs[0] != "%1" || p.JobIDs[1] != "%2" {
 		t.Fatalf("expected wait %%1 %%2 as bash job wait, got %+v err=%v", p, err)
+	}
+	// A continued program names its jobs by their handles.
+	handles := []string{"d2026b00-84b0-4e4a-b0e9-36abc2352016", "4ac76415-bf7a-4314-9f0b-5de14c2f9e01"}
+	p, err = ParseWaitArgs(handles, true)
+	if err != nil || p.Kind != BuiltinBashJobWait || !slices.Equal(p.JobIDs, handles) {
+		t.Fatalf("expected a wait on two job handles, got %+v err=%v", p, err)
 	}
 	p, err = ParseWaitArgs([]string{"-n", "%1", "%2"}, true)
 	if err != nil || p.Kind != BuiltinBashJobWait || !p.WaitNext {

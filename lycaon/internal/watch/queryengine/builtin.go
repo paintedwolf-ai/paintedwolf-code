@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 )
 
@@ -364,9 +365,14 @@ func isWatchHandle(s string) bool {
 	return strings.HasPrefix(s, "watch#") || strings.HasPrefix(s, "w_")
 }
 
+// isJobRef reports whether a names a job: by its handle, its number, its process
+// or as %job.
 func isJobRef(a string) bool {
 	if a == "" {
 		return false
+	}
+	if uuid.Validate(a) == nil {
+		return true
 	}
 	if a == "%" || a == "%%" || a == "%+" || a == "%-" {
 		return true

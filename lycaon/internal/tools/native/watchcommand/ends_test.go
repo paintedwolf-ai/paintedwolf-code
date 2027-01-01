@@ -146,7 +146,8 @@ func (w *endingWatch) take(t *testing.T, res WaitResult, err error) bool {
 		if reject == nil || reject.Code != policycode.WaitHandleDrained && reject.Code != policycode.CommandOperandInvalid {
 			t.Fatalf("a wait ends with %v", err)
 		}
-		if stored := w.storedReason(t); reject.Code == policycode.WaitHandleDrained && reject.Data["watch_end"] != string(stored) {
+		// The subscription of a waited query leaves no row.
+		if stored := w.storedReason(t); reject.Code == policycode.WaitHandleDrained && (reject.Data["watch_end"] == "" || stored != "" && reject.Data["watch_end"] != string(stored)) {
 			t.Fatalf("a wait says that the subscription ended for %v, want %s", reject.Data["watch_end"], stored)
 		}
 		return false
