@@ -129,9 +129,9 @@ func TestARowStartsAScanThatItsRecordsFollow(t *testing.T) {
 func TestARowThatCannotScanStartsNothing(t *testing.T) {
 	s := scannedProject(t, allowScan)
 	for id, c := range map[string]struct{ values, code string }{
-		"category": {"(categories) VALUES (json_array('unheard-of'))", policycode.ScanPackCategoryInvalid.String()},
+		"category":   {"(categories) VALUES (json_array('unheard-of'))", policycode.ScanPackCategoryInvalid.String()},
 		"no-scanner": {"(categories) VALUES (json_array('lint'))", policycode.ScanPackNoHostEngine.String()},
-		"no-list":  {"(categories) VALUES ('secret')", policycode.ToolArgsInvalid.String()},
+		"no-list":    {"(categories) VALUES ('secret')", policycode.ToolArgsInvalid.String()},
 	} {
 		s.models.use(s.session, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
 			Pattern:      "refuse " + id,
