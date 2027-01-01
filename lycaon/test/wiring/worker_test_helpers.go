@@ -303,3 +303,19 @@ func describeWorkers(ctx context.Context, h *Harness, projectID string) string {
 	}
 	return out.String()
 }
+
+// FailOnFruitlessWorker also fails t when a job completed with a failed result and no change
+// to land. It is for waits that need what the worker produced, not only the end of its round.
+func FailOnFruitlessWorker(t testing.TB, h *Harness, ctx context.Context, projectID string) {
+	t.Helper()
+	FailOnEndedWorker(t, h, ctx, projectID)
+	completed, err := h.Workers.Tasks.List(ctx, projectID, api.WorkerStatusComplete)
+	testutil.FailErr(t, "list completed worker jobs", err)
+	for _, task := range completed {
+		succeeded := task.Result != nil && api.WorkerSummaryStatus(task.Result.Status).IsSucceeded()
+		if !succeeded && !api.WorkerTaskOverlayOpen(&task) {
+			result, _ := json.Marshal(task.Result)
+			t.Fatalf("worker job %s (%s) completed with a failed result and no change to land: %s", task.ID, task.AgentType, result)
+		}
+	}
+}
