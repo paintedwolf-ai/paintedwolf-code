@@ -9,7 +9,7 @@ import (
 )
 
 func awaitOutcomeProjection(domain string) invariants.Exemption {
-	members := []string{"canceled", "completed", "coverage_exceeded", "denied", "dismissed", "error", "expired", "failed", "interrupted", "kept", "matched", "message", "needs_decision", "notice", "redacted", "rejected", "resync", "revoked", "running", "satisfied", "source_lost", "stopped", "timed_out", "unavailable", "unpublished"}
+	members := []string{"canceled", "completed", "coverage_exceeded", "denied", "dismissed", "error", "expired", "failed", "interrupted", "kept", "matched", "message", "needs_decision", "notice", "redacted", "rejected", "resync", "revoked", "running", "satisfied", "source_lost", "timed_out", "unavailable", "unpublished"}
 	return invariants.Exemption{Call: "check", Finding: "violation", Key: copyIdentity("lycaon/internal/await/outcome.go", "=outcomeFailed", "map", domain, members),
 		Reason: "TestEveryOutcomeDeclaresWhetherItFailed checks the complete await.Outcome table across tool, turn and approval events.",
 	}
