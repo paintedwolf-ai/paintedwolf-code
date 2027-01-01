@@ -2,12 +2,12 @@ id: implement
 description: Implementer with write tools and deferred command
 command_effects: [read_only, mutation, external_exec, network_egress]
 command_tokens: [session-owned-process-control]
+record_write_operations:
+  - shared_findings.insert
 tools:
   inspect_source: sticky
   recall: sticky
-  record_finding: sticky
   pack_board: sticky
-  read_findings: sticky
   read_review: sticky
   request_decision: sticky
   message_coordinator: sticky

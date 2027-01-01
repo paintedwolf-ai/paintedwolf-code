@@ -1,6 +1,12 @@
 id: coordinator
 description: Coordinator tools without inline commands, landing tools, questions, answers or worker instructions
 command_effects: [read_only, mutation, external_exec, network_egress]
+record_write_operations:
+  - plan.insert
+  - plan.update
+  - plan.remove
+  - plan_checks.insert
+  - result_acknowledgements.insert
 tools:
   restore_version: true
   terminal_open: sticky
@@ -8,7 +14,6 @@ tools:
   pack_board: sticky
   read_review: sticky
   plan_from_blueprint: sticky
-  update_progress: sticky
   task: sticky
   worker_cancel: sticky
   worker_history: sticky

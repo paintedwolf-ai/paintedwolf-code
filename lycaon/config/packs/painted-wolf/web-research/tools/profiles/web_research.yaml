@@ -7,10 +7,9 @@ root_relations: [scans]
 record_write_operations:
   - shared_findings.insert
 tools:
+  command: sticky
   recall: sticky
-  record_finding: sticky
   pack_board: sticky
-  read_findings: sticky
   read_review: sticky
   request_decision: sticky
   message_coordinator: sticky
@@ -23,7 +22,6 @@ tools:
 deny_tools:
   - write
   - grep
-  - command
   - secret_*
   - git_*
   - plan_from_blueprint

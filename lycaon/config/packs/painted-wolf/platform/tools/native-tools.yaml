@@ -66,8 +66,6 @@ multi_root:
     # skills_read addresses a host resource through the selected skill.
     - skills_read
     - workflow_transition
-    - record_finding
-    - update_progress
     - request_decision
     - message_coordinator
     - workflow_compose
@@ -79,7 +77,6 @@ multi_root:
     - fanout_plan
     - submit_verdict
     - plan_from_blueprint
-    - read_findings
     - read_review
     - state_start
     - web_search
@@ -297,7 +294,6 @@ grant_identity_neutral_args:
 # Codegen: ./task codegen:native-tool-contracts
 survey_neutral:
   - request_tools
-  - update_progress
 
 # Tool classes. Each list is the only definition of its class: codegen
 # compiles it into the tool contracts, and OAR facts, workflow conditions,
@@ -509,11 +505,9 @@ approval_reversibility:
   plan_from_blueprint: reversible
   promote_overlay: reversible
   python: recoverable
-  read_findings: reversible
   read_review: reversible
   recall: reversible
   message_coordinator: reversible
-  record_finding: reversible
   reject_overlay: reversible
   render_view: recoverable
   restore_version: reversible
@@ -538,7 +532,6 @@ approval_reversibility:
   terminal_read: recoverable
   terminal_send: recoverable
   terminal_snapshot: recoverable
-  update_progress: reversible
   view_image: reversible
   view_video: reversible
   wait: reversible
@@ -575,11 +568,9 @@ owner:
   preview_overlay: worker_merge
   promote_overlay: worker_merge
   python: processes
-  read_findings: findings
   read_review: board
   recall: sessions
   message_coordinator: workers
-  record_finding: findings
   reject_overlay: worker_merge
   render_view: visual
   restore_version: filesystem
@@ -604,7 +595,6 @@ owner:
   terminal_read: terminals
   terminal_send: terminals
   terminal_snapshot: terminals
-  update_progress: progress
   view_image: visual
   view_video: visual
   wait: loop_wake
@@ -641,11 +631,9 @@ batch_policy:
   plan_from_blueprint: serial
   promote_overlay: serial
   python: serial
-  read_findings: shared
   read_review: shared
   recall: shared
   message_coordinator: serial
-  record_finding: serial
   reject_overlay: serial
   render_view: serial
   restore_version: serial
@@ -670,7 +658,6 @@ batch_policy:
   terminal_read: serial
   terminal_send: serial
   terminal_snapshot: serial
-  update_progress: serial
   view_image: shared
   view_video: shared
   wait: serial
@@ -718,11 +705,9 @@ lifecycle:
   plan_from_blueprint: db_transaction
   promote_overlay: journaled_mutation
   python: effect_attempt
-  read_findings: read_only
   read_review: read_only
   recall: read_only
   message_coordinator: db_transaction
-  record_finding: db_transaction
   reject_overlay: effect_attempt
   render_view: effect_attempt
   restore_version: effect_attempt
@@ -747,7 +732,6 @@ lifecycle:
   terminal_read: ephemeral_control
   terminal_send: ephemeral_control
   terminal_snapshot: ephemeral_control
-  update_progress: db_transaction
   view_image: read_only
   view_video: read_only
   wait: db_transaction
@@ -776,10 +760,8 @@ ask_allowed:
   - message_coordinator
   - pack_board
   - python
-  - read_findings
   - read_review
   - recall
-  - record_finding
   - request_decision
   - request_tools
   - scan_compare
@@ -790,7 +772,6 @@ ask_allowed:
   - skills_read
   - source_history
   - task
-  - update_progress
   - wait
   - watch
   - watch_control

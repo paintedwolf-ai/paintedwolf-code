@@ -2171,8 +2171,6 @@ host_facts:
    type: bool
  - name: paintedwolf.can_wait
    type: bool
- - name: paintedwolf.can_update_progress
-   type: bool
  - name: paintedwolf.can_preview_overlay
    type: bool
  - name: paintedwolf.can_fetch_url
