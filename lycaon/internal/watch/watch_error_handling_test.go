@@ -6,6 +6,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watchkind"
@@ -57,7 +58,7 @@ func TestCancelPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenStopped(
 		woke = append(woke, lease.ID)
 	})
 
-	parked, err := store.SelectOrPark(ctx, SelectRequest{
+	parked, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{rec.Handle},
 		AllowPark: true,
@@ -65,7 +66,7 @@ func TestCancelPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenStopped(
 			SessionID: owner.SessionID, ProjectID: owner.ProjectID,
 			ToolCallID: "wait-cancel-1", ProfileID: "implement",
 			Deadline:   clock.Now().Add(60 * time.Second),
-			Conditions: []awaitstore.Condition{rec.WaitCondition},
+			Conditions: []awaitstore.Condition{MatchOf(rec.Handle)},
 			Reason:     "wait for cmd-cancel-wake",
 		},
 	})
@@ -107,7 +108,7 @@ func TestCancelPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenStopped(
 	})
 	testutil.FailErr(t, "Register stopped session", err)
 
-	stoppedParked, err := store.SelectOrPark(ctx, SelectRequest{
+	stoppedParked, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     stoppedOwner,
 		Handles:   []string{stoppedRec.Handle},
 		AllowPark: true,
@@ -115,7 +116,7 @@ func TestCancelPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenStopped(
 			SessionID: stoppedOwner.SessionID, ProjectID: stoppedOwner.ProjectID,
 			ToolCallID: "wait-cancel-stopped", ProfileID: "implement",
 			Deadline:   clock.Now().Add(60 * time.Second),
-			Conditions: []awaitstore.Condition{stoppedRec.WaitCondition},
+			Conditions: []awaitstore.Condition{MatchOf(stoppedRec.Handle)},
 			Reason:     "wait for cmd-cancel-stopped",
 		},
 	})
@@ -153,7 +154,7 @@ func TestRetireOwnerPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenSto
 		woke = append(woke, lease.ID)
 	})
 
-	parked, err := store.SelectOrPark(ctx, SelectRequest{
+	parked, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     owner,
 		Handles:   []string{rec.Handle},
 		AllowPark: true,
@@ -161,7 +162,7 @@ func TestRetireOwnerPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenSto
 			SessionID: owner.SessionID, ProjectID: owner.ProjectID,
 			ToolCallID: "wait-retire-1", ProfileID: "implement",
 			Deadline:   clock.Now().Add(60 * time.Second),
-			Conditions: []awaitstore.Condition{rec.WaitCondition},
+			Conditions: []awaitstore.Condition{MatchOf(rec.Handle)},
 			Reason:     "wait for cmd-retire-wake",
 		},
 	})
@@ -197,7 +198,7 @@ func TestRetireOwnerPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenSto
 	})
 	testutil.FailErr(t, "Register stopped session", err)
 
-	stoppedParked, err := store.SelectOrPark(ctx, SelectRequest{
+	stoppedParked, err := SelectOrPark(ctx, t, store, SelectRequest{
 		Owner:     stoppedOwner,
 		Handles:   []string{stoppedRec.Handle},
 		AllowPark: true,
@@ -205,7 +206,7 @@ func TestRetireOwnerPreservesLeaseWakeAcrossStopCheckFailureAndSuppressesWhenSto
 			SessionID: stoppedOwner.SessionID, ProjectID: stoppedOwner.ProjectID,
 			ToolCallID: "wait-retire-stopped", ProfileID: "implement",
 			Deadline:   clock.Now().Add(60 * time.Second),
-			Conditions: []awaitstore.Condition{stoppedRec.WaitCondition},
+			Conditions: []awaitstore.Condition{MatchOf(stoppedRec.Handle)},
 			Reason:     "wait for cmd-retire-stopped",
 		},
 	})
@@ -579,7 +580,7 @@ func TestStopLateSettleLeavesRunBegunAfterStopWithinSameSecondAlone(t *testing.T
 	}
 }
 
-func TestRecoverReturnsErrorWhenStoppedSessionReconcileFailsBeforeCommit(t *testing.T) {
+func TestRecoverArmsNothingOfAStoppedChatItCannotSettle(t *testing.T) {
 	t.Parallel()
 	store, _, database, activeOwner := openTestWatchStore(t)
 	ctx := t.Context()
@@ -612,8 +613,13 @@ func TestRecoverReturnsErrorWhenStoppedSessionReconcileFailsBeforeCommit(t *test
 
 	testutil.FailErr(t, "FenceSessions", store.FenceSessions(ctx, []string{"stopped-a", "stopped-b"}))
 
-	// Inject a failure inside the reconcile transaction before commit so both
-	// stopped sessions roll back.
+	_, err = database.ExecContext(ctx, `INSERT INTO wait_leases
+		(id, session_id, project_id, tool_call_id, profile_id, status, until_complete, conditions_json, deadline_at, created_at, updated_at)
+		VALUES ('lease-stopped-a', 'stopped-a', ?, 'call-wait', 'coordinator', 'armed', 0, '[]', '2099-01-01T00:00:00Z', '2026-12-21T12:00:00Z', '2026-12-21T12:00:00Z')`,
+		activeOwner.ProjectID)
+	testutil.FailErr(t, "insert wait of stopped-a", err)
+
+	// The stop of one chat cannot be settled.
 	_, err = database.ExecContext(ctx, `CREATE TRIGGER fail_cancel_stopped_a
 		BEFORE UPDATE ON watch_registrations
 		WHEN OLD.session_id = 'stopped-a' AND NEW.state = 'terminal'
@@ -622,17 +628,21 @@ func TestRecoverReturnsErrorWhenStoppedSessionReconcileFailsBeforeCommit(t *test
 		END`)
 	testutil.FailErr(t, "create trigger fail_cancel_stopped_a", err)
 
-	if err := store.Recover(ctx); err == nil {
-		t.Fatal("Recover returned nil error when stopped-session reconcile failed before commit; want error")
+	items, fault := bootrecovery.SplitItems(store.Recover(ctx))
+	if fault != nil || len(items) != 1 || items[0].ID != "stopped-a" {
+		t.Fatalf("unsettled = %v, fault = %v, want stopped-a alone", items, fault)
 	}
-
-	// Because the transaction rolled back and Recover aborted, stopped watches
-	// must not have been armed into the live deadline heap.
+	if store.heap.byKey[DeadlineKey{KindWaitDeadline, "lease-stopped-a"}] != nil {
+		t.Fatal("the wait of the stopped chat was armed")
+	}
+	if store.heap.byKey[DeadlineKey{KindWatchExpiry, activeRec.WatchID}] == nil {
+		t.Fatal("the watch of the active chat was not armed beside the damaged one")
+	}
 	if store.heap.byKey[DeadlineKey{KindWatchExpiry, stoppedRecA.WatchID}] != nil {
-		t.Fatalf("stopped watch %s armed in deadline heap after pre-commit reconcile failure", stoppedRecA.WatchID)
+		t.Fatalf("stopped watch %s armed although its chat is stopped", stoppedRecA.WatchID)
 	}
 	if store.heap.byKey[DeadlineKey{KindWatchExpiry, stoppedRecB.WatchID}] != nil {
-		t.Fatalf("stopped watch %s armed in deadline heap after pre-commit reconcile failure", stoppedRecB.WatchID)
+		t.Fatalf("stopped watch %s armed although its chat is stopped", stoppedRecB.WatchID)
 	}
 
 	// Once the transient failure clears, Recover commits the cancellations and arms active watches.

@@ -181,18 +181,18 @@ WHERE job_id = sqlc.arg(job_id) AND settled_at IS NULL;
 
 -- name: InsertWorkerMessage :exec
 INSERT INTO worker_messages (
-    id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
+    id, worker_id, seq, sender_role, sender_id, recipient_role, kind, round_ordinal,
     body, artifact_ref, needs_reply, operation_id, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetWorkerMessageBySeq :one
-SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
+SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, kind, round_ordinal,
        body, artifact_ref, needs_reply, operation_id, created_at
 FROM worker_messages
 WHERE worker_id = sqlc.arg(worker_id) AND seq = sqlc.arg(seq);
 
 -- name: ListOutstandingWorkerMessages :many
-SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
+SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.kind, m.round_ordinal,
        m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
 FROM worker_messages m
 LEFT JOIN worker_round_openings o
@@ -203,6 +203,7 @@ LEFT JOIN worker_message_blocks b
   ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
 WHERE m.worker_id = sqlc.arg(worker_id)
   AND m.recipient_role = sqlc.arg(recipient_role)
+  AND (sqlc.narg(kind) IS NULL OR m.kind = sqlc.narg(kind))
   AND m.seq > sqlc.arg(after_seq)
   AND (sqlc.narg(max_seq) IS NULL OR m.seq <= sqlc.narg(max_seq))
   AND (CAST(sqlc.arg(exclude_openings) AS INTEGER) = 0 OR o.seq IS NULL)
@@ -237,7 +238,7 @@ INSERT OR IGNORE INTO worker_round_openings (worker_id, round, seq)
 VALUES (sqlc.arg(worker_id), sqlc.arg(round), sqlc.arg(seq));
 
 -- name: ListWorkerRoundOpeningMessages :many
-SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
+SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.kind, m.round_ordinal,
        m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
 FROM worker_round_openings o
 JOIN worker_messages m ON m.worker_id = o.worker_id AND m.seq = o.seq
@@ -255,10 +256,10 @@ ORDER BY r.ordinal DESC LIMIT 1;
 -- name: ListCurrentWorkerInstructions :many
 -- What a round works on once its brief is done: everything asked since the
 -- latest round that an instruction started, which a continued round keeps.
-SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
+SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.kind, m.round_ordinal,
        m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
 FROM worker_messages m
-WHERE m.worker_id = sqlc.arg(worker_id) AND m.recipient_role = 'worker'
+WHERE m.worker_id = sqlc.arg(worker_id) AND m.kind = 'instruction'
   AND EXISTS (SELECT 1 FROM worker_rounds r
               WHERE r.worker_id = m.worker_id AND r.ordinal > sqlc.arg(after_round) AND r.ordinal <= sqlc.arg(round)
                 AND r.ordinal >= COALESCE((SELECT MAX(s.ordinal) FROM worker_rounds s
@@ -276,7 +277,7 @@ SELECT CAST(EXISTS (
     SELECT 1
     FROM worker_rounds r
     JOIN workers w ON w.id = r.worker_id
-    JOIN worker_messages m ON m.worker_id = r.worker_id AND m.recipient_role = 'worker'
+    JOIN worker_messages m ON m.worker_id = r.worker_id AND m.kind = 'instruction'
     WHERE r.job_id = sqlc.arg(job_id) AND r.settled_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM worker_round_openings o
                       WHERE o.worker_id = r.worker_id AND o.round = r.ordinal AND o.seq = m.seq)
@@ -296,7 +297,7 @@ UPDATE sessions SET agent_type = sqlc.arg(agent_type), updated_at = sqlc.arg(upd
 WHERE id = sqlc.arg(id) AND parent_session_id = sqlc.arg(parent_session_id);
 
 -- name: ListWorkerMessagesBefore :many
-SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal,
+SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, kind, round_ordinal,
        body, artifact_ref, needs_reply, operation_id, created_at
 FROM worker_messages
 WHERE worker_id = sqlc.arg(worker_id) AND seq < sqlc.arg(before_seq)
@@ -643,6 +644,18 @@ SELECT reason, CAST(COALESCE(deadline_at, '') AS TEXT) AS deadline_at
 FROM wait_leases
 WHERE worker_job_id = sqlc.arg(worker_job_id) AND status = 'armed'
 ORDER BY created_at DESC, id DESC LIMIT 1;
+
+-- name: CountUnreadWorkerNotes :one
+SELECT COUNT(*)
+FROM worker_messages m
+LEFT JOIN worker_message_reads r
+  ON r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = sqlc.arg(reader_session_id)
+LEFT JOIN worker_message_blocks b
+  ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
+WHERE m.worker_id = sqlc.arg(worker_id) AND m.recipient_role = 'worker' AND m.kind = 'note'
+  AND r.seq IS NULL AND b.seq IS NULL
+  AND m.seq <= COALESCE((SELECT MAX(s.message_seq) FROM worker_rounds u JOIN worker_stops s ON s.worker_job_id = u.job_id
+                         WHERE u.worker_id = m.worker_id AND u.settled_at IS NULL), m.seq);
 
 -- name: CountUnreadCoordinatorWorkerMessages :one
 SELECT COUNT(*)

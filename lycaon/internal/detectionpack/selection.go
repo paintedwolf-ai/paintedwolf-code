@@ -27,6 +27,9 @@ type fieldMatcher struct {
 	// rather than as a matcher — `~/Library/Keychains` is a path, the fold is not.
 	raw     []string
 	regexps []*regexp.Regexp
+	// folded holds the patterns of a path field without case, for files on a
+	// filesystem that ignores it.
+	folded []*regexp.Regexp
 }
 
 type selection struct {
@@ -45,7 +48,10 @@ func (s selection) match(lookup func(string) (any, bool)) bool {
 
 func (m fieldMatcher) match(got any) bool {
 	var elems []string
+	var folds map[string]bool
 	switch v := got.(type) {
+	case pathNames:
+		elems, folds = v.names, v.folds
 	case string:
 		elems = []string{v}
 	case []string:
@@ -54,7 +60,7 @@ func (m fieldMatcher) match(got any) bool {
 		return false
 	}
 	if m.op == opRegex {
-		return m.matchRegex(elems)
+		return m.matchRegex(elems, folds)
 	}
 	lowered := make([]string, len(elems))
 	for i, e := range elems {
@@ -76,14 +82,14 @@ func (m fieldMatcher) match(got any) bool {
 	return false
 }
 
-func (m fieldMatcher) matchRegex(elems []string) bool {
+func (m fieldMatcher) matchRegex(elems []string, folds map[string]bool) bool {
 	if m.all {
 		// Rejected at compile time.
 		return false
 	}
-	for _, re := range m.regexps {
+	for i, re := range m.regexps {
 		for _, e := range elems {
-			if re.MatchString(e) {
+			if re.MatchString(e) || folds[e] && m.folded[i].MatchString(e) {
 				return true
 			}
 		}
@@ -115,6 +121,9 @@ func anyElemMatches(elems []string, want string, op matchOp) bool {
 	}
 	return false
 }
+
+// pathFields name files.
+var pathFields = map[string]struct{}{"TargetFile": {}, "WrittenFile": {}}
 
 var allowedModifiers = map[string]struct{}{
 	"contains":   {},
@@ -201,6 +210,13 @@ func compileFieldMatcher(key string, raw any, allowedFields map[string]struct{})
 				return fieldMatcher{}, fmt.Errorf("unsupported modifier: re (%w)", err)
 			}
 			fm.regexps = append(fm.regexps, re)
+			if _, path := pathFields[field]; path {
+				folded, err := regexp.Compile("(?i)" + v)
+				if err != nil {
+					return fieldMatcher{}, fmt.Errorf("unsupported modifier: re (%w)", err)
+				}
+				fm.folded = append(fm.folded, folded)
+			}
 		}
 		return fm, nil
 	}

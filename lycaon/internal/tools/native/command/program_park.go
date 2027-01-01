@@ -100,8 +100,8 @@ func (p *programPark) Block(_ context.Context, state commandprogram.WaitState) (
 	}, nil
 }
 
-// considerLocked signals a wait that ends after the inline budget. A wait only
-// jobs can end has no known wake, so it signals if it still holds the program
+// considerLocked signals a wait that ends after the inline budget. A wait that
+// no timer ends has no known wake, so it signals if it still holds the program
 // when the budget runs out.
 func (p *programPark) considerLocked(blocked *blockedWait) {
 	if p.parked || p.settled {
@@ -198,6 +198,12 @@ func (p *programPark) planWith(plan func(commandprogram.WaitState) json.RawMessa
 	p.plan = plan
 }
 
+func (p *programPark) onWorkers() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.blocked != nil && p.blocked.state.Workers
+}
+
 func (p *programPark) currentResume() json.RawMessage {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -267,7 +273,7 @@ func screenSignaled(ctx context.Context, projector *captureprojection.Projector,
 // carriesSecret reports text that output screening would redact or cannot screen.
 func carriesSecret(ctx context.Context, projector *captureprojection.Projector, run *programRun, text string) bool {
 	screening := run.capture.Screening
-	screening.Policy = secretmatch.StreamPolicy{ManagedEchoes: true}
+	screening.Policy = secretmatch.StreamPolicy{ManagedEchoes: true, Cut: false}
 	screened, err := projector.ScreenStream(ctx, run.capture.Scope, "capture.native", strings.NewReader(text), io.Discard, screening)
 	return err != nil || screened.Redacted
 }

@@ -4,17 +4,15 @@ description: >-
   reconciling worker results, and closing delivered work.
 slot: procedures
 order: 5
-attaches: [update_progress]
+attaches: [plan.insert]
 hosts: [coordinator]
 ---
-Store deliverable rows with `update_progress`: seed a request's plan with `replace=[{"label": "…"}]` (the host mints row IDs `p1`, `p2`, …; `state` defaults to `"pending"`), patch rows in place with `update=[{"id": "p1", "state": "done"}]`, insert discovered scope with `add=[{"label": "…", "after_id": "p1"}]` (`"start"` prepends; omitting `after_id` appends; additions sharing an anchor keep their input order), and drop obsolete rows with `remove=["p2"]`. Assistant reply text never updates progress.
+Keep the deliverables of a request in the `plan` table; what you write in a reply changes no row. {% include "partials/act-keep-plan.md" %}
 
-Each user request needs its own plan; completed earlier plans are history. Seed it with `replace` before the first {% if progress_gated_tools %}{% for tool in progress_gated_tools %}{% if not forloop.First %}{% if forloop.Last %}{% if forloop.Counter > 2 %}, or {% else %} or {% endif %}{% else %}, {% endif %}{% endif %}`{{ tool }}`{% endfor %}{% else %}governed work{% endif %}, using one pending row per deliverable{% if visual_show_available %}; for UI/CLI work or demos, include a `Snapshot the running UI` or `Snapshot the terminal` row separate from behavior verification{% endif %}. Reads, deletion, explanations, and scratch/saved-output commands need none.
+Add the rows before {% if progress_gated_tools %}the first change to a file{% if can_write.workers_insert %}, and before you start or instruct a worker{% endif %}{% elif can_write.workers_insert %}you start or instruct a worker{% else %}the work begins{% endif %}, one for each deliverable{% if visual_show_available %}; for UI/CLI work or demos, include a `Snapshot the running UI` or `Snapshot the terminal` row separate from behavior verification{% endif %}. Each request gets rows of its own; the done rows of earlier requests stay. Reads, deletion, explanations, and scratch/saved-output commands need none.
 
-Row states: `"pending"` open deliverable; `"done"` completed; `"na"` terminal will-not-pursue, never in-progress; `"optional"` trailing non-blocking note. Patch only changed rows. The result names the rows a call changed and the rows still open; with none open, call it again only for new scope.
+States: `pending` is open, `done` is delivered, `na` will not be done, `optional` is a note that holds nothing up. Mark a row `done` only when it is; a row that is no longer wanted becomes `na`.
 
-Keep unfinished rows pending; `initialization_required` means seed the plan with `replace` before gated work. When the snapshot lists worker results awaiting acknowledgement, review those rounds and pass their `result_handle`s in `acknowledge_results` before further governed work (`PROGRESS_RECONCILIATION_REQUIRED`).{% if profile_has_instruct_worker %} Calling `instruct_worker` accounts for that worker's result.{% endif %}{% if profile_has_reject_overlay %} Calling `reject_overlay` accounts for the discarded result.{% endif %}{% if profile_has_shelve_overlay %} Calling `shelve_overlay` accounts for the shelved result.{% endif %}{% if profile_has_task %} Calling `task` with `review_of` accounts for the reviewed result.{% endif %} Record completed rows honestly; acknowledgement never requires closing unfinished rows or rewriting labels.
-
-{% if progress_ungated_lifecycle_tools %}Lifecycle tools are never gated: {% for tool in progress_ungated_lifecycle_tools %}`{{ tool }}`{% if not forloop.Last %}, {% endif %}{% endfor %}.
+{% if can_write.result_acknowledgements_insert %}When the host lists worker results that wait for you, review them first, then say so: {% include "partials/act-acknowledge-result.md" %}. Until then changes to files and new work for workers are refused (`PROGRESS_RECONCILIATION_REQUIRED`). Sending the worker on, reviewing its result with another worker, or landing, rejecting or shelving its changes says the same. It closes no row of the plan.
 
 {% endif %}Reconcile progress. Continue open work. Answer when settled.

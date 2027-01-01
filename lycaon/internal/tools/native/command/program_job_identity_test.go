@@ -206,20 +206,6 @@ func TestAKillNamesItsTargetAndItsEndIsNoFailure(t *testing.T) {
 	}
 }
 
-// A receipt names a bounded number of signaled programs and counts the rest.
-func TestAKillOfManyCountsTheTargetsItDoesNotName(t *testing.T) {
-	f := newStopFixture(t, "")
-	const jobs = 10
-	for range jobs {
-		f.run(t, "sleep 60 &")
-	}
-	out := f.run(t, "pkill -f 'sleep 60'")
-	if out.Status != 0 || len(out.Signaled) == 0 || len(out.Signaled)+out.OmittedSignaled != jobs || out.OmittedSignaled == 0 {
-		t.Fatalf("stop of %d jobs names %d and omits %d", jobs, len(out.Signaled), out.OmittedSignaled)
-	}
-	f.wantRunning(t)
-}
-
 // A job of the same line does not exist when the command is reviewed. The card
 // waits for it and names no earlier job.
 func TestStopOfAJobStartedInTheSameLineNamesThatJob(t *testing.T) {

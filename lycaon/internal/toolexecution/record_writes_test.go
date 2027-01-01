@@ -5,12 +5,15 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -18,6 +21,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -64,6 +70,37 @@ func TestACommitTellsItsCallWhatItDidToThePlan(t *testing.T) {
 	}
 }
 
+// A row decides how the turn of its call goes on only once it is applied.
+func TestOnlyAnAppliedRowDecidesTheTurn(t *testing.T) {
+	requests := []recordrelations.WriteRequest{{Operation: "host_resources.insert", Turn: recordrelations.TurnEnds}}
+	rows := []recordcommits.RowResult{{Relation: recordrelations.HostResources, RowID: "row", JobID: "job", Changed: true}}
+	for status, want := range map[recordcommits.Status]*tools.TurnEffect{
+		recordcommits.StatusApplied:   {Kind: recordrelations.TurnEnds, Operation: "host_resources.insert", RowID: "row", JobID: "job"},
+		recordcommits.StatusUnchanged: nil,
+		recordcommits.StatusRefused:   nil,
+	} {
+		tc, records := recordCall(RecordWrites{})
+		records.requests(tc).Ended(recordcommits.Record{EndRequests: requests, EndOutcome: &recordcommits.Outcome{Status: status, Rows: rows}})
+		if got := tc.Effects.Out.TurnEffect; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: turn effect = %+v, want %+v", status, got, want)
+		}
+	}
+}
+
+// The call names an operation once for each row that it changed, also from a
+// stage of its program, and nothing for a row that stayed as it was.
+func TestACallNamesTheOperationsItCarriedOut(t *testing.T) {
+	requests := []recordrelations.WriteRequest{{Operation: "workers.insert"}, {Operation: "workers.insert"}, {Operation: "workers.stop"}}
+	rows := []recordcommits.RowResult{{Changed: true}, {Changed: true}, {}}
+	tc, records := recordCall(RecordWrites{})
+	records.requests(tc).Applied(recordcommits.Record{CommitRequests: requests, CommitOutcome: &recordcommits.Outcome{Status: recordcommits.StatusApplied, Rows: rows}})
+	var call tools.ToolInvocationOut
+	call.MergeChild(t.Context(), tc.Effects.Out, tools.MergeStageFailed)
+	if got, want := call.Operations(), []string{"workers.insert", "workers.insert"}; !slices.Equal(got, want) {
+		t.Errorf("operations = %v, want %v", got, want)
+	}
+}
+
 // A row's ID comes from the service that numbers its relation, for the session
 // of the call. Every other relation gets a UUID.
 func TestARowIsNumberedByTheServiceOfItsRelation(t *testing.T) {
@@ -96,7 +133,7 @@ func TestRecordCommitRequiresBothLiveAndFrozenOperations(t *testing.T) {
 	boundary := sandbox.NewBoundary(sandbox.Config{}, profiles)
 	boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{live} })
 	r := &Records{}
-	r.SetWrites(RecordWrites{Profiles: boundary, Current: func(_ context.Context, tc tools.ToolContext) (tools.ToolContext, error) { return tc, nil }})
+	r.SetWrites(RecordWrites{Profiles: boundary, Rules: recordcommitstest.NoRules, Current: func(_ context.Context, tc tools.ToolContext) (tools.ToolContext, error) { return tc, nil }})
 	c := recordCommit{r: r}
 	c.tc.Identity.Agent, c.tc.Identity.SessionID = live.ID, "session"
 	session := sandbox.WithSessionID(t.Context(), "session")
@@ -341,4 +378,87 @@ func TestRecordsCollectOutcomeNoticesUnknownOnCorruptOutcomeAndFailingQuery(t *t
 			t.Fatalf("store.LiveCalls() = %d after End, want 0", store.LiveCalls())
 		}
 	})
+}
+
+// Every declared operation of every relation goes past the rules of the posture,
+// the workflow and the project with its own name and values, whatever its
+// approval says. Where the rules cannot be asked, no row is written.
+func TestTheRulesAreAskedAboutEveryDeclaredOperation(t *testing.T) {
+	asked := 0
+	for _, relation := range recordrelations.All() {
+		if relation.Write == nil {
+			continue
+		}
+		for _, op := range relation.Write.Operations {
+			asked++
+			request := recordrelations.WriteRequest{
+				Relation: relation.Name, Operation: op.ID, Position: 3,
+				Before: map[string]any{"kept": "before", "changed": "before"}, Values: map[string]any{"changed": "after"},
+			}
+			r := &Records{}
+			c := recordCommit{r: r}
+			c.tc.Identity.SessionID = "session"
+			if err := c.askRules(t.Context(), request); !errors.Is(err, toolpolicy.ErrRulesUnavailable) {
+				t.Fatalf("%s without rules: %v", op.ID, err)
+			}
+			r.SetWrites(RecordWrites{Rules: func(_ context.Context, session string, judged recordrelations.WriteOperation, row map[string]any) error {
+				if session != "session" || judged.ID != op.ID || row["kept"] != "before" || row["changed"] != "after" {
+					t.Errorf("%s judged as %s in %q with %v", op.ID, judged.ID, session, row)
+				}
+				return &toolrejection.ToolReject{Code: policycode.ApprovalRuleDenied, Data: map[string]any{"reason": "house"}}
+			}})
+			var refused *recordrelations.RequestRefusedError
+			if err := c.askRules(t.Context(), request); !errors.As(err, &refused) || refused.Code != policycode.ApprovalRuleDenied ||
+				refused.Relation != relation.Name || refused.Position != 3 || refused.Data["reason"] != "house" {
+				t.Errorf("%s refused by a rule: %v", op.ID, err)
+			}
+		}
+	}
+	if asked == 0 {
+		t.Fatal("no relation can be written")
+	}
+}
+
+// One refused row refuses its whole commit before any service prepares a row and
+// before a person is asked.
+func TestARuleRefusesAWholeCommitBeforeAnythingElse(t *testing.T) {
+	bench := recordcommitstest.New(t, "session")
+	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{
+		ID: "fixture", Records: []recordrelations.Kind{"session", "root", "coordination", "sandbox"}, RecordWriteOperations: recordcommitstest.Operations(),
+	}})
+	r := &Records{}
+	judged := 0
+	r.SetWrites(RecordWrites{
+		Store: bench.Store, Relations: recordcommitstest.Relations(), Profiles: boundary,
+		Current: func(_ context.Context, tc tools.ToolContext) (tools.ToolContext, error) { return tc, nil },
+		Rules: func(context.Context, string, recordrelations.WriteOperation, map[string]any) error {
+			if judged++; judged == 2 {
+				return &toolrejection.ToolReject{Code: policycode.ApprovalRuleDenied}
+			}
+			return nil
+		},
+		Preparers: map[string]func(tools.ToolContext) recordcommits.Preparer{recordcommitstest.Findings: func(tools.ToolContext) recordcommits.Preparer {
+			t.Error("a service prepared a row of a refused commit")
+			return nil
+		}},
+	})
+	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session", Agent: "fixture"}}
+	admission := r.requests(tc).Admission()
+	admission.Approve = func(context.Context, []recordrelations.WriteRequest, recordcommits.Answered) error {
+		t.Error("a person was asked about a refused commit")
+		return nil
+	}
+	call := bench.Store.Begin("session", "call", "session")
+	var rows []recordrelations.WriteRequest
+	for _, name := range []string{"one", "two"} {
+		rows = append(rows, recordrelations.WriteRequest{
+			Relation: recordrelations.SharedFindings, Service: recordcommitstest.Findings, Operation: "shared_findings.insert", Op: recordrelations.RequestInsert,
+			Columns: []string{"summary"}, Values: map[string]any{"finding_id": name, "summary": name}, ID: name, Settles: recordrelations.SettleCommit,
+		})
+	}
+	_, err := call.Propose(sandbox.WithSessionID(t.Context(), "session"), "rows", rows, admission)
+	var refused *recordrelations.RequestRefusedError
+	if !errors.As(err, &refused) || refused.Position != 2 || judged != 2 {
+		t.Fatalf("judged %d rows: %v", judged, err)
+	}
 }

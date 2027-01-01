@@ -13,14 +13,17 @@ import (
 	"testing"
 
 	"github.com/BurntSushi/toml"
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testsecret"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
-	"gopkg.in/yaml.v3"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // Each value has parts that no spelling changes, so a part that shows up
@@ -68,9 +71,16 @@ var secretFiles = map[string]struct {
 }
 
 // approvingGate is a person who approves what the review shows.
-type approvingGate struct{ shown *bytes.Buffer }
+type approvingGate struct {
+	native.ContentReview
+	shown *bytes.Buffer
+}
 
-func (g approvingGate) GateApply(_ context.Context, _, _ string, before *string, after string, tc tools.ToolContext) (string, error) {
+func (g approvingGate) PrepareReview(context.Context, string, projectpaths.Resolved, tools.ToolContext) (native.ContentReview, error) {
+	return g, nil
+}
+
+func (g approvingGate) ApproveText(_ context.Context, before *string, after string, tc tools.ToolContext) (string, error) {
 	shown := tc.Effects.Secrets.ReferenceEchoes(after)
 	g.shown.WriteString(tc.Effects.Secrets.ReferenceEchoes(*before) + shown)
 	return tc.Effects.Secrets.RestoreReviewed(shown, *before, after)
@@ -146,7 +156,7 @@ func newSecretRun(t *testing.T, format, value string) *secretRun {
 		}
 		return run.reviewError
 	}
-	run.deps.Write.ContentApply = approvingGate{&run.shown}
+	run.deps.Write.ContentApply = approvingGate{shown: &run.shown}
 
 	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build the matcher", err)

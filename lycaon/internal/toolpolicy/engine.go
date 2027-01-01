@@ -3,10 +3,11 @@ package toolpolicy
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolfeedback"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/toolfeedback"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -45,7 +46,6 @@ type EngineDeps struct {
 	BlockPlane       *toolfeedback.BlockPlane
 	PreInvoke        PreInvokeGuard
 	ProjectRootCount func(context.Context, *api.Session) (int, error)
-	ProjectChat      func(context.Context, *api.Session) (bool, error)
 	OverlayRootPaths func(context.Context, *api.Session) ([]string, error)
 	WorkspaceRoots   func(context.Context, *api.Session) ([]projectroot.RootRef, error)
 }
@@ -92,17 +92,6 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 		}
 		filter.ProjectRootCount = count
 		filter.Rootless = filter.ProjectRootCount == 0
-	}
-	if profileID != toolcontract.CoordinatorProfileID {
-		filter.OmitStandingDraft = true
-	} else if e.deps.ProjectChat != nil && sess != nil {
-		belongs, err := e.deps.ProjectChat(ctx, sess)
-		if err != nil {
-			return nil, err
-		}
-		filter.OmitStandingDraft = !belongs
-	} else if sess != nil && strings.TrimSpace(sess.ProjectID) == "" {
-		filter.OmitStandingDraft = true
 	}
 	base := tools.ListToolsForProfile(ctx, e.deps.ToolLister, filter)
 	workerChild := sess.IsWorkerChild()

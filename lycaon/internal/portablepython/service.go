@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
+
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -36,7 +38,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonnative"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretcap"
-	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 const (
@@ -66,22 +68,39 @@ var protectedPaths = []string{
 	".kube",
 }
 
-// ProtectedPath reports whether path is an entry below root that a program may
-// not use, however its volume compares names.
+// ProtectedPath reports whether path is an entry below root that a program uses
+// only on a person's answer, however its volume compares names.
 func ProtectedPath(root, path string) bool {
 	return slices.ContainsFunc(protectedPaths, func(protected string) bool {
 		return confine.PathAtOrUnder(path, filepath.Join(root, filepath.FromSlash(protected)))
 	})
 }
 
-// protectedTarget finds an entry through the folder of its root.
-func protectedTarget(roots []pythondocuments.HostRootConfig) func(pythonruntime.CanonicalTarget) bool {
-	return func(target pythonruntime.CanonicalTarget) bool {
-		dir := string(filepath.Separator)
+// protectedOperation reports an operation on a protected entry that raises no
+// question: asks says whether opening the file, or changing it, would.
+func protectedOperation(roots []pythondocuments.HostRootConfig, asks func(path string, write bool) bool) func(pythonruntime.ReachedOperation) bool {
+	return func(op pythonruntime.ReachedOperation) bool {
+		target, dir := op.Target, string(filepath.Separator)
 		if at := slices.IndexFunc(roots, func(r pythondocuments.HostRootConfig) bool { return r.ID == target.RootID && r.Branch == target.Branch }); at >= 0 {
 			dir = roots[at].Dir
 		}
-		return ProtectedPath(dir, filepath.Join(dir, filepath.FromSlash(target.RelPath)))
+		path := filepath.Join(dir, filepath.FromSlash(target.RelPath))
+		if !ProtectedPath(dir, path) {
+			return false
+		}
+		if asks == nil {
+			return true
+		}
+		change := op.Family == pythonruntime.EffectFilesystemWrite
+		flags, opens := op.Args["flags"].(uint32)
+		if !change && !opens || change && !asks(path, true) {
+			return true
+		}
+		if !opens || !pythonruntime.OpenFlags(flags).ReadsExistingContent() {
+			return false
+		}
+		info, err := os.Lstat(path)
+		return err == nil && info.IsDir() || !asks(path, false)
 	}
 }
 
@@ -500,6 +519,10 @@ type ToolRequest struct {
 	Roots        []pythondocuments.HostRootConfig
 	Editor       pythondocuments.EditorBridge
 	MutationDoor pythondocuments.MutationDoor
+	// ReadRules may be nil: no rule holds a file.
+	ReadRules pythondocuments.ReadRules
+	// FileAsks may be nil: no question opens a protected entry.
+	FileAsks func(path string, write bool) bool
 
 	// Admission & authority configuration.
 	AllowedEffects *pythonadmission.AllowedEffects
@@ -525,6 +548,7 @@ type ToolResponse struct {
 	Databases                *DatabaseSettlement                    `json:"databases,omitempty"`
 	Untrusted                bool                                   `json:"untrusted,omitempty"`
 	CopyRefused              *shell.CopyRefusedError                `json:"-"`
+	ReadRefused              *toolrejection.ToolReject              `json:"-"`
 	UnlistedValues           []shell.UnlistedValue                  `json:"-"`
 	UnresolvedPlaces         []pythonruntime.ReferencePlace         `json:"-"`
 	OutsidePaths             *pythonruntime.OutsidePathSummary      `json:"-"`
@@ -538,6 +562,8 @@ type ToolResponse struct {
 	InlineBudgetBytes        int                                    `json:"inline_budget_bytes,omitempty"`
 	StdoutTruncated          bool                                   `json:"stdout_truncated,omitempty"`
 	StderrTruncated          bool                                   `json:"stderr_truncated,omitempty"`
+	StdoutCut                bool                                   `json:"-"`
+	StderrCut                bool                                   `json:"-"`
 	RetainedStdoutArtifactID string                                 `json:"retained_stdout_artifact_id,omitempty"`
 	RetainedStderrArtifactID string                                 `json:"retained_stderr_artifact_id,omitempty"`
 	RedactedCount            int                                    `json:"redacted_count,omitempty"`
@@ -664,6 +690,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	limits := applyDefaultLimits(req.Limits)
 
 	store, rootSpecs := buildDocumentStore(req)
+	reads := &readGuard{rules: req.ReadRules}
 	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
 		ExecutionID:    execID,
 		Store:          store,
@@ -672,6 +699,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		BlockedPaths:   req.TempLayout.BlockedPaths,
 		SharedTempPath: req.TempLayout.SharedTempDir,
 		Evidence:       memDoc,
+		ReadRules:      reads,
 		Now:            s.clock.Now,
 	})
 	defer overlay.Close()
@@ -698,6 +726,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	cancel := func() { end(context.Canceled) }
 	defer cancel()
 	stopLatch := pythonruntime.NewStopLatch(cancel)
+	reads.latch = stopLatch
 
 	observer := pythonadmission.NewAdmissionObserver(pythonadmission.ObserverConfig{
 		ExecutionID:    execID,
@@ -707,7 +736,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Surface:        req.Surface,
 		ReadOnly:       req.ReadOnly,
 		AllowedEffects: req.AllowedEffects,
-		Protected:      protectedTarget(req.Roots),
+		Protected:      protectedOperation(req.Roots, req.FileAsks),
 		MaxHostWork:    limits.MaxHostWork,
 		StopLatch:      stopLatch,
 		Clock:          s.clock,
@@ -718,6 +747,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "http.server" {
 		selected, _ := pythonadmission.CheckStdlibHTTPServerSelected(execCtx, overlay, req.CWD)
 		if selected {
+			reads.serving = true
 			startedAt := s.clock.Now().UTC()
 			resp, err := s.executePreview(execCtx, req, execID, overlay, observer, stopLatch, memAdm, memDoc)
 			if err == nil {
@@ -847,7 +877,10 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		CleanCompletion:    res.CleanCompletion,
 		Stdout:             stdoutBuf.String(),
 		Stderr:             stderrOut,
+		StdoutCut:          res.StdoutCut,
+		StderrCut:          res.StderrCut,
 		Stop:               res.Stop,
+		ReadRefused:        reads.refused,
 		Settlement:         res.Settlement,
 		SharedTempChanged:  tempHostFS.Changed(),
 		RuntimeDiagnostics: res.Diagnostics,

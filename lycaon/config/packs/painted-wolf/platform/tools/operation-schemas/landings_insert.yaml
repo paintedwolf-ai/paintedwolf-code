@@ -1,0 +1,51 @@
+description: >-
+  Land the changes of a worker's result in the project, all or none. A path that conflicts needs a choice.
+path_arguments: []
+schema:
+  type: object
+  properties:
+    overlay_id:
+      type: string
+      description: Handle of the result.
+    resolutions:
+      type: array
+      description: One object per conflicting path; put action, content or hunks beside path
+      items:
+        type: object
+        additionalProperties: false
+        properties:
+          path:
+            description: "Session-folder-relative conflict path matching the overlay's changed paths (not an addressed path)."
+            type: string
+          action:
+            type: string
+            enum: [keep_both, keep_theirs, keep_ours, drop]
+            description: keep_both=the union the host joined, never for overlapping edits · keep_theirs=the worker's side of the conflict; where text conflicts, its whole version · keep_ours or drop=leave project path as-is
+          content:
+            type: string
+            description: Optional — your own merged file (overrides action)
+          hunks:
+            type: array
+            description: Line-range patches in the project; lines are counted before any of them is applied
+            items:
+              type: object
+              additionalProperties: false
+              properties:
+                start_line:
+                  description: "1-based start line in the project."
+                  type: integer
+                end_line:
+                  description: "Optional 1-based end line."
+                  type: integer
+                content:
+                  description: "Replacement text for the hunk range."
+                  type: string
+              required: [start_line, content]
+        required: [path]
+    dropped_paths:
+      type: array
+      items:
+        type: string
+      description: Paths or folders to leave as-is in the project; a folder covers everything below it. Reported as `dropped`; nothing is created or removed.
+  required: [overlay_id]
+  additionalProperties: false

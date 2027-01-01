@@ -49,7 +49,7 @@ func TestProgressSurveysSourceOnlyForVerificationEvidence(t *testing.T) {
 	before := ledger.Snapshots.Metrics()
 	for _, required := range []bool{false, true} {
 		if required {
-			progresstest.SeedRows(t, rows, sess.ID, progress.RowSpec{Label: "Verify"})
+			progresstest.SeedRows(t, rows, sess.ID, progresstest.Item{Label: "Verify"})
 		}
 		checks.SetWorkflow(verificationPhase(required))
 		current := state.ForSession(ctx, sess)
@@ -87,8 +87,8 @@ func TestBatchReadyForSynthesisStaysClosedOnUnidentifiedSourceAndOpensOnExhauste
 	checks.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
 	checks.SetWorkflow(verificationPhase(true))
 	rows := progresstest.New(t, sess.ID)
-	seeded := progresstest.SeedRows(t, rows, sess.ID, progress.RowSpec{Label: "Verify"})
-	snap := progresstest.UpdateRows(t, rows, sess.ID, progress.UpdateRowSpec{
+	seeded := progresstest.SeedRows(t, rows, sess.ID, progresstest.Item{Label: "Verify"})
+	snap := progresstest.UpdateRows(t, rows, sess.ID, progresstest.Change{
 		ID:    seeded.Rows[0].ID,
 		State: progresstest.State(progress.ProgressStateDone),
 	})

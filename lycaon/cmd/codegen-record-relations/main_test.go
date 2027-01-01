@@ -66,7 +66,7 @@ func TestGenerationRequiresClosure(t *testing.T) {
 	}
 	types, err := columnTypes(filepath.Join(configlayout.FindModuleRoot(), "..", "docs", "openapi", "vocab"))
 	testutil.FailErr(t, "columnTypes failed", err)
-	if _, err := render(closed, tables, types, nil, catalog.OutcomeNoticesUnknown); err != nil {
+	if _, err := render(closed, tables, types, nil, catalog); err != nil {
 		t.Fatalf("product DDL does not render: %v", err)
 	}
 }
@@ -89,7 +89,7 @@ func TestGenerationRejectsUnsupportedColumnTypesAndInvalidUntrustedMarker(t *tes
 	testutil.FailErr(t, "baseline product DDL Close", err)
 	types, err := columnTypes(filepath.Join(configlayout.FindModuleRoot(), "..", "docs", "openapi", "vocab"))
 	testutil.FailErr(t, "columnTypes failed", err)
-	if _, err := render(baseClosed, baseTables, types, nil, catalog.OutcomeNoticesUnknown); err != nil {
+	if _, err := render(baseClosed, baseTables, types, nil, catalog); err != nil {
 		t.Fatalf("baseline product DDL render: %v", err)
 	}
 
@@ -107,7 +107,7 @@ func TestGenerationRejectsUnsupportedColumnTypesAndInvalidUntrustedMarker(t *tes
 	testutil.FailErr(t, "readTables optional non-marker columns", err)
 	optClosed, err := recordrelations.Close(catalog, optTables, vocab)
 	testutil.FailErr(t, "optional non-marker columns Close", err)
-	if _, err := render(optClosed, optTables, types, nil, catalog.OutcomeNoticesUnknown); err != nil {
+	if _, err := render(optClosed, optTables, types, nil, catalog); err != nil {
 		t.Fatalf("optional non-marker columns render: %v", err)
 	}
 

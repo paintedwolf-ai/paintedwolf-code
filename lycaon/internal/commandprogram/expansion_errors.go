@@ -14,19 +14,16 @@ import (
 // Limit, Unit, Maximum and Observed describe an exceeded catalog ceiling.
 // The containing command never dispatches after one.
 type ExpansionError struct {
-	Code             policycode.Code
-	Span             toolcontract.SourceSpan
-	Expected         string
-	Limit            string
-	Unit             string
-	Maximum          int64
-	Observed         int64
-	UnsignedObserved uint64
-	Field            string
-	SecretPlace      string
-	// SecretPart is the part of a text that brought a reference the program did
-	// not state itself.
-	SecretPart             string
+	Code                   policycode.Code
+	Span                   toolcontract.SourceSpan
+	Expected               string
+	Limit                  string
+	Unit                   string
+	Maximum                int64
+	Observed               int64
+	UnsignedObserved       uint64
+	Field                  string
+	SecretPlace            string
 	SecretVariable         string
 	OpaqueOperation        string
 	UnsetVariable          string

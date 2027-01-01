@@ -296,6 +296,11 @@ func TestScanRootsVisibleUsesSessionToolProfile(t *testing.T) {
 		if ok, err := r.visible(ctx, coordSess.ID, rootID); err == nil || ok {
 			t.Fatalf("workflow coordinator with default boundary = (%v, %v), want error", ok, err)
 		}
+		unread := errors.New("workflow state unavailable")
+		profSvc.SetCoordinatorProfile(func(context.Context, string) (string, error) { return "", unread })
+		if ok, err := r.visible(ctx, coordSess.ID, rootID); ok || !errors.Is(err, unread) {
+			t.Fatalf("unread workflow with a usable default profile = (%v, %v)", ok, err)
+		}
 	})
 
 	t.Run("worker uses agent tool profile", func(t *testing.T) {

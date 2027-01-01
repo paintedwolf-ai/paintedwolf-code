@@ -524,7 +524,7 @@ func skillUnreachableNames(text string, declared, reachable map[string]bool) []s
 		if !declared[name] {
 			continue
 		}
-		if reachable[name] || toolcontract.CommandLanguageReachable(name, reachable) {
+		if toolcontract.HoldsTool(name, reachable) || toolcontract.CommandLanguageReachable(name, reachable) {
 			continue
 		}
 		seen[name] = true

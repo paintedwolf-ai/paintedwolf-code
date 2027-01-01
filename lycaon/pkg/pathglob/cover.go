@@ -167,6 +167,12 @@ func (c Cover) Below(from string) ([]string, bool) {
 	return out, false
 }
 
+// Anywhere reports that the pattern counts from no place: what it names can lie
+// in any folder.
+func (c Cover) Anywhere() bool {
+	return len(c.segments) > 0 && c.segments[0].text == "**" && !c.segments[0].literal
+}
+
 // Covers reports whether path or a folder above it matches.
 func (c Cover) Covers(path string) bool { return c.At(path).Covered }
 

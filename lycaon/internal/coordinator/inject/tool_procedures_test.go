@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/promptunit"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -32,10 +33,14 @@ func testProcedureReader(t *testing.T, profileID string, offered []string) promp
 	if visible == nil {
 		visible = []string{}
 	}
+	planService, err := recordrelations.WriteService(recordrelations.Plan)
+	testutil.FailErr(t, "plan service", err)
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:        profiles,
+		RootCount:       1,
+		WebSearch:       true,
+		RecordsDatabase: `"$db/records.db"`,
+		RecordServices:  []string{planService},
 	}, prompts.TurnProjection{
 		ProfileID: profileID,
 		Plan:      readerLoadedPlan(toolsurface.Compile(offered, nil), loaded),
@@ -49,7 +54,7 @@ func TestToolProceduresRenderTheUnitsTheirOfferedToolsAttach(t *testing.T) {
 	renderer := promptstest.InjectRenderer(t)
 	catalog, err := renderer.UnitCatalog()
 	testutil.FailErr(t, "load instruction catalog", err)
-	selection := promptunit.Selection{Host: promptunit.HostCoordinator, Held: map[string]bool{"command_external_exec": true, "update_progress": true}}
+	selection := promptunit.Selection{Host: promptunit.HostCoordinator, Held: map[string]bool{"command_external_exec": true, "plan.insert": true}}
 	rendered := catalog.Rendered(selection)
 	for _, id := range []string{"coordinator-progress-procedure", "visual-show-the-design"} {
 		found := false
@@ -94,7 +99,7 @@ func TestToolProcedureUnitsAreTheUnitsTheBlockRenders(t *testing.T) {
 	for _, unit := range units {
 		if len(unit.Attaches) > 0 {
 			attached++
-			if !unit.AttachedTo(reader.Held()) {
+			if !unit.AttachedTo(sel.Held) {
 				t.Fatalf("unit %q attaches none of the held entries", unit.ID)
 			}
 		}
@@ -120,7 +125,7 @@ func TestToolProcedureInputsTracksRenderedProcedureFactInputsAndExcludesUnrelate
 		t.Fatalf("base inputs unexpectedly contain unoffered task: %v", baseInputs)
 	}
 
-	// Offering task participates in coordinator-progress-procedure via progress_gated_tools / profile_has_task.
+	// Offering task participates in coordinator-progress-procedure via progress_gated_tools.
 	withTaskReader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "update_progress", "task"})
 	withTaskInputs, err := inject.ToolProcedureInputs(t.Context(), renderer, withTaskReader, withTaskReader.Offered())
 	testutil.FailErr(t, "with-task ToolProcedureInputs", err)
@@ -214,7 +219,7 @@ func TestToolProcedureInputsJudgesEachToolAlike(t *testing.T) {
 			t.Fatalf("%s alone = %v, together = %v", tool, alone, together)
 		}
 	}
-	unoffered, err := inject.ToolProcedureInputs(t.Context(), renderer, reader, []string{"wait"})
+	unoffered, err := inject.ToolProcedureInputs(t.Context(), renderer, reader, []string{"terminal_open"})
 	testutil.FailErr(t, "judge an unoffered tool", err)
 	if len(unoffered) != 0 {
 		t.Fatalf("unoffered tool participates: %v", unoffered)

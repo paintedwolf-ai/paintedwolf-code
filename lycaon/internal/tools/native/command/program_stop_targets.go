@@ -116,7 +116,7 @@ func pkillOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) N
 		stopped := map[int]bool{}
 		for _, m := range matches {
 			if m.job {
-				plan.targets = append(plan.targets, stopTarget{handle: m.handle, line: m.cmd})
+				plan.targets = append(plan.targets, stopTarget{handle: m.handle, line: jobs.line(m.handle, m.cmd)})
 				stopped[m.process.PID] = m.process.PID > 0
 			}
 		}
@@ -129,14 +129,20 @@ func pkillOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) N
 	})
 }
 
+// line is how a job is named: the statement that started it, or other where the
+// job has none.
+func (j *SessionJobs) line(handle, other string) string {
+	line, _ := j.Registry.CommandLine(j.SessionID, handle)
+	return cmp.Or(line, other)
+}
+
 // stopTarget resolves one word of kill to the program it names now. A job
 // that has ended reports running false.
 func (j *SessionJobs) stopTarget(ctx context.Context, word string) (target stopTarget, running bool, err error) {
 	handle, err := j.Resolve(word)
 	if err == nil {
-		line, _ := j.Registry.CommandLine(j.SessionID, handle)
 		_, running = j.Registry.State(j.SessionID, handle)
-		return stopTarget{handle: handle, line: cmp.Or(line, word)}, running, nil
+		return stopTarget{handle: handle, line: j.line(handle, word)}, running, nil
 	}
 	pid, convErr := strconv.Atoi(word)
 	if convErr != nil || pid <= 0 {

@@ -52,7 +52,7 @@ rules:
 
   # An orchestrate-mode request keeps the dispatch surface until its batch is out:
   # a refused or corrected dispatch is a later call of the same request, and
-  # pulling `task` from under it would strand the batch.
+  # taking worker starts away from it would strand the batch.
   - when: { workflow_declared_mode: orchestrate, workers_in_flight: 0, batch_ready_for_synthesis: false }
     surface: implement_dispatch
 

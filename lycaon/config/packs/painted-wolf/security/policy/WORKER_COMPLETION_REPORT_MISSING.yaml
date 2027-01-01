@@ -24,4 +24,4 @@ x-paintedwolf-scenarios:
       detail: missing report
       path: src/main.go
       session_role: coordinator
-      tool: task
+      tool: command

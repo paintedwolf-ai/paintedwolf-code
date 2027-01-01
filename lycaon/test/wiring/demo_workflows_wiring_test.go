@@ -34,7 +34,7 @@ func TestSecuritySurveyFanOutWorkflowEndToEnd(t *testing.T) {
 		{AgentType: "security-reviewer", Subject: "Dependencies", Prompt: "Survey dependency risk", DoneWhen: []string{"Account for dependency risk and unexamined scope"}},
 		{AgentType: "security-reviewer", Subject: "Sign-in", Prompt: "Survey auth patterns", DoneWhen: []string{"Trace authentication boundaries and unexamined scope"}},
 	}
-	satisfyFanoutPlannedAndAdvance(t, h, ctx, sess, run.ID, dir, surveyLegs, "HTTP service; unauthenticated clients on the public internet; session cookie is the auth boundary", "execute")
+	satisfyFanoutPlannedAndAdvance(t, h, ctx, sess, run.ID, surveyLegs, "HTTP service; unauthenticated clients on the public internet; session cookie is the auth boundary", "execute")
 	satisfyWorkerCycleAndAdvance(t, h, ctx, sess, run.ID, dir, surveyLegs, "execute", "claims")
 
 	assertManifestBoundSurface(t, h, ctx, sess, surface.HostLoopWakeSentinel, "review_adjudicate")
@@ -119,7 +119,7 @@ func TestReconPackFanOutWorkflowEndToEnd(t *testing.T) {
 		{AgentType: "path-explorer", Subject: "Packages", Prompt: "List top-level packages", DoneWhen: []string{"Name every top-level package"}},
 		{AgentType: "path-explorer", Subject: "Test entrypoints", Prompt: "Find test entrypoints", DoneWhen: []string{"Name every test entrypoint"}},
 	}
-	satisfyFanoutPlannedAndAdvance(t, h, ctx, sess, run.ID, dir, reconLegs, "", "execute")
+	satisfyFanoutPlannedAndAdvance(t, h, ctx, sess, run.ID, reconLegs, "", "execute")
 	satisfyWorkerCycleAndAdvance(t, h, ctx, sess, run.ID, dir, reconLegs, "execute", "reconcile")
 	_, err = h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "report", workflowdef.TransitionActorCoordinator)
 	testutil.FailErr(t, "FireTransition report", err)
@@ -213,4 +213,18 @@ func investigateSecurityQuestion(t *testing.T, h *Harness, ctx context.Context, 
 	}
 	appendSucceededReviewAgent(t, h, ctx, sess, "repo-researcher", "question/c1")
 	appendSucceededReviewAgent(t, h, ctx, sess, "skeptic", "question/c1/review")
+}
+
+func securityCoverageFixture(t *testing.T, h *Harness, ctx context.Context, runID string) string {
+	t.Helper()
+	run, err := h.Workflows.Manager.Store.Runs.Get(ctx, runID)
+	testutil.FailErr(t, "load coverage run", err)
+	manifest, err := h.Workflows.Manager.Resolver.ForRunID(ctx, runID)
+	testutil.FailErr(t, "load coverage manifest", err)
+	facts, err := h.Workflows.Manager.Coverage.CoverageFacts(ctx, run, manifest)
+	testutil.FailErr(t, "load coverage facts", err)
+	review := coverageReviewFixture(facts)
+	raw, err := json.Marshal(review)
+	testutil.FailErr(t, "marshal coverage review", err)
+	return string(raw)
 }

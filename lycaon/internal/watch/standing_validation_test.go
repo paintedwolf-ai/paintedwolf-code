@@ -2,14 +2,13 @@ package watch_test
 
 import (
 	"errors"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/watch"
 )
 
@@ -149,34 +148,12 @@ func TestRegisterRefusesInvalidOwnerDeliveryAndConditions(t *testing.T) {
 	}
 }
 
-// TestWatchToolRefusesBadExpiryAndUngrantedLoopback checks the code the watch
-// tool returns for malformed expiries and for loopback probes without a grant.
-func TestWatchToolRefusesBadExpiryAndUngrantedLoopback(t *testing.T) {
-	h := newStandingHarness(t, time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC))
-	timer := []any{map[string]any{"kind": "timer", "delay_ms": float64(60_000)}}
-	for i, tc := range []struct {
-		args map[string]any
-		want policycode.Code
-	}{
-		{map[string]any{"conditions": timer, "expires_at": 5}, policycode.WatchExpiryInvalid},
-		{map[string]any{"conditions": timer, "expires_at": "tomorrow"}, policycode.WatchExpiryInvalid},
-		{map[string]any{"conditions": []any{map[string]any{"kind": "port_ready", "port": float64(8080)}}}, policycode.SandboxTryLoopbackConnect},
-		{map[string]any{"conditions": []any{map[string]any{"kind": "http_ready", "url": "http://127.0.0.1:8080/health"}}}, policycode.SandboxTryLoopbackConnect},
-	} {
-		_, err := h.execTool(t.Context(), "watch", tc.args, "watch-refusal-"+strconv.Itoa(i))
-		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != tc.want {
-			t.Fatalf("watch %v: err = %v want %s", tc.args, err, tc.want)
-		}
-	}
-}
-
 func TestCalendarTimesRejectSignedDigitsAcrossParsers(t *testing.T) {
 	h := newStandingHarness(t, time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC))
 	// Signed digits (+9:00, -0:00, 09:+5, 09:-0) test the signed-digit guard;
 	// 9:00, 24:00, and 12:60 are shape/range controls.
 	invalid := []string{"+9:00", "-0:00", "09:+5", "09:-0", "9:00", "24:00", "12:60"}
-	for i, tm := range invalid {
+	for _, tm := range invalid {
 		t.Run(tm+"/standing_create", func(t *testing.T) {
 			in := watch.StandingWatchInput{
 				ProjectID: h.projectID,
@@ -194,20 +171,11 @@ func TestCalendarTimesRejectSignedDigitsAcrossParsers(t *testing.T) {
 			}
 		})
 
-		t.Run(tm+"/watch_tool", func(t *testing.T) {
-			args := map[string]any{
-				"conditions": []any{map[string]any{
-					"kind": "timer",
-					"calendar": map[string]any{
-						"days":  []any{"every_day"},
-						"times": []any{tm},
-					},
-				}},
-			}
-			_, err := h.execTool(t.Context(), "watch", args, "watch-cal-invalid-"+strconv.Itoa(i))
-			var reject *toolrejection.ToolReject
-			if !errors.As(err, &reject) || reject.Code != policycode.WatchConditionInvalid {
-				t.Fatalf("watch tool(%q): err = %v, want WatchConditionInvalid", tm, err)
+		t.Run(tm+"/proposal", func(t *testing.T) {
+			_, err := h.propose(t.Context(), "Calendar check", "Check status.", "", watch.OnWeekdays(tm, "UTC"))
+			var refused *recordrelations.RequestRefusedError
+			if !errors.As(err, &refused) || refused.Code != policycode.WatchDraftInvalid {
+				t.Fatalf("proposal at %q: err = %v, want WatchDraftInvalid", tm, err)
 			}
 		})
 	}

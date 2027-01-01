@@ -2,7 +2,6 @@ package prompts
 
 import (
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 
@@ -32,8 +31,6 @@ type SpawnAgentView struct {
 	Delegates bool
 	// SurfaceVariable reports whether the active surface supplies its tools.
 	SurfaceVariable bool
-	// CheckIns are the agent's tools that reach the coordinator.
-	CheckIns []CheckIn
 }
 
 // SpawnRosterData is the coordinator's effective spawn roster.
@@ -148,7 +145,6 @@ func spawnAgentView(
 		CanCommand:   prof.Tools["command"],
 		RunsPrograms: command.externalExec,
 		ReadsProject: len(orderedEnabledTools(surveyToolDisplayOrder, prof.Tools)) > 0,
-		CheckIns:     CheckIns(enabled),
 	}, nil
 }
 
@@ -176,7 +172,7 @@ func surfaceVariableAgentView(agent agentdef.Profile, toolProfile string, surfac
 		CanCommand:      set["command"],
 		RunsPrograms:    commandEffectFlags(set["command"], surface.CommandEffects).externalExec,
 		ReadsProject:    len(orderedEnabledTools(surveyToolDisplayOrder, set)) > 0,
-		Delegates:       set["task"] || set["instruct_worker"],
+		Delegates:       set["command"],
 		SurfaceVariable: true,
 	}
 }
@@ -208,7 +204,6 @@ func SpawnRosterTemplateVars(data SpawnRosterData, excludedDisclosures []SpawnAg
 	}
 	return map[string]any{
 		"spawn_agents":         spawnCtx,
-		"reach_groups":         reachGroups(data.SpawnAgents),
 		"program_agent_ids":    programIDs,
 		"excluded_disclosures": excludedCtx,
 		"max_in_flight":        data.MaxInFlight,
@@ -237,26 +232,6 @@ func SpawnRosterRoleVars(data SpawnRosterData) map[string]any {
 		"spawn_read_agent_ids":  readIDs,
 		"spawn_write_agent_ids": writeIDs,
 	}
-}
-
-// reachGroups puts the workers that reach the coordinator with the same tools
-// in one group, in roster order.
-func reachGroups(agents []SpawnAgentView) []map[string]any {
-	var groups []map[string]any
-	var checkIns [][]CheckIn
-	for _, a := range agents {
-		if len(a.CheckIns) == 0 {
-			continue
-		}
-		at := slices.IndexFunc(checkIns, func(group []CheckIn) bool { return slices.Equal(group, a.CheckIns) })
-		if at < 0 {
-			checkIns = append(checkIns, a.CheckIns)
-			groups = append(groups, map[string]any{"agent_ids": []string{a.ID}, "check_ins": CheckInVars(a.CheckIns)})
-			continue
-		}
-		groups[at]["agent_ids"] = append(groups[at]["agent_ids"].([]string), a.ID)
-	}
-	return groups
 }
 
 func spawnAgentTemplateVars(a SpawnAgentView) map[string]any {

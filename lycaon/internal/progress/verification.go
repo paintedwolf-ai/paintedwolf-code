@@ -1,10 +1,8 @@
 package progress
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -260,7 +258,7 @@ type VerificationAttempt struct {
 	verificationID string
 }
 
-// checkLengths holds a check's texts to the limits that the update_progress schema
+// checkLengths holds a check's texts to the limits that the schema of plan_checks
 // states, in characters.
 func (s ObjectiveSpec) checkLengths() error {
 	for _, text := range []struct {
@@ -281,77 +279,22 @@ func (s ObjectiveSpec) checkLengths() error {
 	return nil
 }
 
-func decodeObjective(v any) (*ObjectiveSpec, error) {
-	if v == nil {
-		return nil, nil
-	}
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	var spec ObjectiveSpec
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&spec); err != nil {
-		return nil, fmt.Errorf("objective: %w", err)
-	}
-	return &spec, nil
-}
-
 func equalRows(a, b []Row) bool {
 	return slices.EqualFunc(a, b, func(x, y Row) bool {
 		return x.ID == y.ID && x.State == y.State && x.Label == y.Label && reflect.DeepEqual(x.Verification, y.Verification)
 	})
 }
 
-func applyVerificationEdits(session string, m Mutation, opts ApplyOptions, edit *rowEditOutcome) error {
-	declarations := make(map[string]*ObjectiveSpec)
-	for i, r := range m.Replace {
-		declarations[edit.addedIDs[i]] = r.Objective
-	}
-	for i, r := range m.Add {
-		declarations[edit.addedIDs[i]] = r.Objective
-	}
-	for _, r := range m.Update {
-		declarations[r.ID] = r.Objective
-	}
-	skip := make(map[string]bool)
-	for _, u := range m.Update {
-		if u.State != nil && *u.State == ProgressStateNA {
-			skip[u.ID] = true
-		}
-	}
-	for i := range edit.plan.rows {
-		row := &edit.plan.rows[i]
-		if spec := declarations[row.ID]; spec != nil {
-			objective, err := declareObjective(session, opts.TurnID, row.ID, *spec)
-			if err != nil {
-				return err
-			}
-			if row.Verification != nil && row.Verification.Objective != objective {
-				return errors.New("verification objective already bound; create a new objective for a changed subject")
-			}
-			if row.Verification == nil {
-				row.Verification = declareCheck(edit.plan.takeCheckID(), objective)
-			}
-		}
-		if skip[row.ID] {
-			row.skipCheck()
-		}
-	}
-	return nil
-}
-
 // observeCheckTx records an observation in the check it names and returns that
 // check. The first end recorded of a run stands. A check that its item no longer
 // has keeps its own record; what is observed of it never reaches the check that
 // came after.
-func observeCheckTx(ctx context.Context, tx *sql.Tx, session string, opts ApplyOptions, plan *plan) (Check, error) {
-	observed := *opts.Observation
+func observeCheckTx(ctx context.Context, tx *sql.Tx, session string, seen Observed, plan *plan) (Check, error) {
+	observed := seen.Observation
 	ended := false
-	if opts.Run != nil {
+	if seen.Run != nil {
 		var err error
-		if ended, err = runEndedTx(ctx, tx, opts.Run.Start.verificationID()); err != nil {
+		if ended, err = runEndedTx(ctx, tx, seen.Run.Start.verificationID()); err != nil {
 			return Check{}, err
 		}
 	}
@@ -361,7 +304,7 @@ func observeCheckTx(ctx context.Context, tx *sql.Tx, session string, opts ApplyO
 			if ended {
 				return Check{ItemID: row.ID, Record: row.Verification}, nil
 			}
-			next, err := row.Verification.observe(opts.CurrentArtifact, observed, opts.Run)
+			next, err := row.Verification.observe(seen.Artifact, observed, seen.Run)
 			if err != nil {
 				return Check{}, err
 			}
@@ -381,7 +324,7 @@ func observeCheckTx(ctx context.Context, tx *sql.Tx, session string, opts ApplyO
 	if ended {
 		return check, nil
 	}
-	if check.Record, err = check.Record.observe(opts.CurrentArtifact, observed, opts.Run); err != nil {
+	if check.Record, err = check.Record.observe(seen.Artifact, observed, seen.Run); err != nil {
 		return Check{}, err
 	}
 	return check, WriteCheckTx(ctx, tx, check.Record, plan.nextCheck)

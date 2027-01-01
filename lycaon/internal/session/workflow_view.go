@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
@@ -34,11 +35,6 @@ type WorkflowDomains struct {
 	Reports    WorkflowReports
 	Recovery   WorkflowRecovery
 	Cleanup    WorkflowCleanup
-	Reviews    WorkflowReviews
-}
-
-type WorkflowReviews interface {
-	RecordReviewToolResult(context.Context, string, api.Message) error
 }
 
 type WorkflowRuns interface {
@@ -145,7 +141,6 @@ func (m *Host) SetWorkflowDomains(v *WorkflowDomains) {
 	m.Coordinator.Context.ActivateAgentWorkflow = nil
 	m.Coordinator.Projection.Workflow = nil
 	m.Coordinator.Inbox.Decisions.SetAnswers(nil)
-	m.Coordinator.Projection.Reviews = nil
 	m.Coordinator.Assembly.Workflow = promptsource.AssemblyWorkflow{}
 	m.Coordinator.Loop.ActiveRuns = nil
 	if v != nil {
@@ -163,7 +158,6 @@ func (m *Host) SetWorkflowDomains(v *WorkflowDomains) {
 		if v.Asks != nil {
 			m.Coordinator.Inbox.Decisions.SetAnswers(v.Asks)
 		}
-		m.Coordinator.Projection.Reviews = v.Reviews
 		var manifests assembly.WorkflowManifestSource
 		if v.Policy != nil {
 			manifests = workflowManifestAdapter{policy: v.Policy}

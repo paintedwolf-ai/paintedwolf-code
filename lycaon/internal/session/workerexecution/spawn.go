@@ -126,6 +126,7 @@ func (m *Service) WorkerSummaryFinalizeOpts(ctx context.Context, child *api.Sess
 		return workercloseout.WorkerSummaryFinalizeOpts{}, err
 	}
 	return workercloseout.WorkerSummaryFinalizeOpts{
+		Deliveries:        m.deliveries,
 		MaxChars:          maxChars,
 		WorkflowHints:     m.workflowHints,
 		RenderWorkerKick:  m.RenderKick,
@@ -138,7 +139,7 @@ func (m *Service) WorkerSummaryFinalizeOpts(ctx context.Context, child *api.Sess
 }
 
 // DecisionPending reports whether the child is parked on an unanswered
-// request_decision. A failed read is an error: it never means there is none.
+// question. A failed read is an error: it never means there is none.
 func (m *Service) DecisionPending(ctx context.Context, childSessionID string) (bool, error) {
 	if m == nil || m.decisions == nil || strings.TrimSpace(childSessionID) == "" {
 		return false, nil

@@ -370,6 +370,50 @@ func (q *Queries) ListRecoveringTurnsForSession(ctx context.Context, sessionID s
 	return items, nil
 }
 
+const listSessionsWithTurnsToRecover = `-- name: ListSessionsWithTurnsToRecover :many
+SELECT turns.session_id FROM turns
+WHERE turns.status IN (
+    -- codegen:TurnStatus.unpublished:start
+    'running', 'recovering'
+    -- codegen:TurnStatus.unpublished:end
+)
+UNION
+SELECT turns.session_id FROM turn_attempts JOIN turns ON turns.id = turn_attempts.turn_id
+WHERE turn_attempts.status = 'running'
+UNION
+SELECT prompt_submissions.session_id FROM prompt_submissions
+JOIN turn_submissions ON turn_submissions.submission_id = prompt_submissions.id
+WHERE prompt_submissions.status = 'running'
+UNION
+SELECT turns.session_id FROM session_turn_heads head JOIN turns ON turns.id = head.turn_id
+WHERE turns.origin = 'loop_wake' AND turns.status = 'interrupted' AND turns.stopped_by = 'app_exit'
+ORDER BY 1
+`
+
+// Chats with a turn, an attempt or a prompt that an ended app left open.
+func (q *Queries) ListSessionsWithTurnsToRecover(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionsWithTurnsToRecover)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var session_id string
+		if err := rows.Scan(&session_id); err != nil {
+			return nil, err
+		}
+		items = append(items, session_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTurnAttemptTools = `-- name: ListTurnAttemptTools :many
 SELECT receipt.tool_name
 FROM model_outputs output
@@ -456,7 +500,7 @@ type ListUnpublishedTurnAttemptsRow struct {
 	ProviderCompleted int64  `json:"provider_completed"`
 }
 
-// Boot and explicitly fenced single-session repair share this query.
+// The recovery of prompts asks for every chat with an empty filter.
 func (q *Queries) ListUnpublishedTurnAttempts(ctx context.Context, sessionFilter interface{}) ([]ListUnpublishedTurnAttemptsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listUnpublishedTurnAttempts, sessionFilter)
 	if err != nil {
@@ -482,30 +526,44 @@ func (q *Queries) ListUnpublishedTurnAttempts(ctx context.Context, sessionFilter
 
 const recoverRunningTurnsForSession = `-- name: RecoverRunningTurnsForSession :exec
 UPDATE turns
-SET status = CASE WHEN continuation_handoff >= 0 AND origin IN (
+SET status = CASE WHEN status = 'interrupted' OR (continuation_handoff >= 0 AND loss_recovered = 0 AND origin IN (
     -- codegen:TurnOrigin.resumable:start
     'user', 'loop_wake', 'worker'
     -- codegen:TurnOrigin.resumable:end
-) AND loss_recovered = 0 THEN 'recovering' ELSE 'interrupted' END,
+)) THEN 'recovering' ELSE 'interrupted' END,
     continuation_handoff = 0,
-    revision = revision + 1, updated_at = ?,
-    completed_at = CASE WHEN continuation_handoff >= 0 AND origin IN (
+    revision = revision + 1, updated_at = ?1,
+    completed_at = CASE WHEN status = 'interrupted' OR (continuation_handoff >= 0 AND loss_recovered = 0 AND origin IN (
         -- codegen:TurnOrigin.resumable:start
         'user', 'loop_wake', 'worker'
         -- codegen:TurnOrigin.resumable:end
-    ) AND loss_recovered = 0 THEN NULL ELSE ? END,
-    error = 'host stopped during turn execution', stopped_by = 'app_loss', loss_recovered = 1
-WHERE turns.session_id = ? AND turns.status = 'running'
+    )) THEN NULL ELSE ?2 END,
+    error = 'host stopped during turn execution',
+    stopped_by = CASE WHEN status = 'running' THEN 'app_loss' ELSE stopped_by END,
+    loss_recovered = CASE WHEN status = 'running' THEN 1 ELSE loss_recovered END
+WHERE turns.session_id = ?3 AND (status = 'running'
+   OR (CAST(?4 AS INTEGER) = 1 AND origin = 'loop_wake' AND status = 'interrupted' AND stopped_by = 'app_exit'
+       AND EXISTS (SELECT 1 FROM session_turn_heads head WHERE head.turn_id = turns.id)))
 `
 
 type RecoverRunningTurnsForSessionParams struct {
 	UpdatedAt   string         `json:"updated_at"`
 	CompletedAt sql.NullString `json:"completed_at"`
 	SessionID   string         `json:"session_id"`
+	AtStart     int64          `json:"at_start"`
 }
 
+// A turn the app lost runs again once; a turn lost again while recovered waits
+// for the person. A closeout or grounding turn belongs to its worker job's
+// claim, which runs it again. The app's own exit interrupted the last host turn
+// on purpose, so that one always continues at the next start.
 func (q *Queries) RecoverRunningTurnsForSession(ctx context.Context, arg RecoverRunningTurnsForSessionParams) error {
-	_, err := q.db.ExecContext(ctx, recoverRunningTurnsForSession, arg.UpdatedAt, arg.CompletedAt, arg.SessionID)
+	_, err := q.db.ExecContext(ctx, recoverRunningTurnsForSession,
+		arg.UpdatedAt,
+		arg.CompletedAt,
+		arg.SessionID,
+		arg.AtStart,
+	)
 	return err
 }
 

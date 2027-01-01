@@ -30,21 +30,21 @@ func (e *Approvals) awaitApproval(
 ) (map[string]any, error) {
 	tc := *tcPtr
 	action := hitl.ProposedAction{
-		Mutations: hitl.ActionMutations{
-			AgentPolicy: policyWriteTargets(confReq, tc.ActiveRootPath()),
-		},
+		Mutations: callMutations(confReq, tc.Invocation.Row, tc.ActiveRootPath()),
 		Invocation: hitl.ActionInvocation{
+			Row:                tc.Invocation.Row,
 			NativeInputs:       tc.Invocation.NativeInputs,
 			BoundStages:        toolcontract.CloneExecutionStages(tc.Invocation.NativeStages),
 			Tool:               tool,
 			ActionEntry:        tc.Invocation.ActionEntry,
 			Args:               args,
-			Files:              append(filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation), policyWritePaths(confReq)...),
+			Files:              append(invocationFiles(tool, args, tc.Invocation), policyWritePaths(confReq)...),
 			EntryFiles:         append(EntryApprovalFiles(tool, args, tc), policyWritePaths(confReq)...),
 			ResolvedFiles:      append(ResolvedApprovalFiles(tool, args, tc), policyWritePaths(confReq)...),
-			NativePathTargets:  nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation),
+			NativePathTargets:  invocationTargets(tool, args, tc.Invocation),
 			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 			ActionID:           tc.EffectActionID(),
+			OnlyReads:          onlyReads(tc.Invocation.NativeOperation),
 		},
 		Resources: hitl.ActionResources{
 			HostResources:        append([]string(nil), tc.Host.HostResources...),
@@ -101,7 +101,10 @@ func (e *Approvals) awaitApproval(
 	if approvalResult != nil {
 		action.Presentation.FurtherStages = approvalResult.FurtherStages
 	}
-	return e.awaitActionApproval(ctx, action, args, tc, approvalResult)
+	if _, err := e.awaitActionApproval(ctx, action, args, tc, approvalResult); err != nil {
+		return nil, err
+	}
+	return args, nil
 }
 
 // callSockets lists a call's sockets and those already approved for it. Every
@@ -124,7 +127,19 @@ func callEgress(tc tools.ToolContext) hitl.ActionEgress {
 	}
 }
 
-func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, approvalResult *hitl.ApprovalResult) (map[string]any, error) {
+func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, approvalResult *hitl.ApprovalResult) (*hitl.CheckpointResponse, error) {
+	final, err := e.answerForAction(ctx, action, args, tc, approvalResult)
+	if err != nil {
+		return nil, err
+	}
+	if !hitl.CheckpointAuthorizes(final) {
+		return nil, e.declineErr(final)
+	}
+	return final, nil
+}
+
+// answerForAction asks about one action and returns how the request ended.
+func (e *Approvals) answerForAction(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, approvalResult *hitl.ApprovalResult) (*hitl.CheckpointResponse, error) {
 	tool := action.Invocation.Tool
 	approvalMatches := approvalRuleMatches(approvalResult)
 	decision := approvalDecision(approvalResult)
@@ -144,9 +159,15 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 			Who:       copy.Who,
 			IfWrong:   copy.IfWrong,
 			AllowLine: copy.AllowLine,
+
+			ProgramRead: copy.ProgramRead,
 		}
 	}
 	title := fmt.Sprintf("Approve %s", tool)
+	presented := tool
+	if row := action.Invocation.Row; row != nil {
+		title, presented = row.Title, row.Title
+	}
 	if len(approvalMatches) > 0 && approvalMatches[0].Command != "" {
 		title = fmt.Sprintf("Approve command: %s", approvalMatches[0].Command)
 	}
@@ -171,7 +192,7 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 		Detection:              detection,
 		AIRationalePending:     rationaleComing,
 		AttachRationale:        rationaleComing,
-		Rationale:              toolapproval.AIRationaleAttachRequest{ToolContext: tc, Tool: tool, Args: args},
+		Rationale:              toolapproval.AIRationaleAttachRequest{ToolContext: tc, Tool: presented, Args: args},
 		GrantOffers:            offers,
 		SkipGrantOfferAutofill: true,
 		GrantDelta:             grantDelta,
@@ -181,20 +202,27 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 	if err != nil {
 		return nil, err
 	}
+	if permission != nil && approvalResult != nil {
+		approvalResult.FurtherStages = ""
+	}
+	var opens []hitl.ProgramRead
+	if review.Plan == nil && explanation != nil && explanation.ProgramRead != nil {
+		opens = hitl.ProgramReads(action, decision)
+	}
 	final, err := e.raiseAndWaitToolApproval(ctx, review)
 	if err != nil {
 		return nil, err
 	}
 	if hitl.CheckpointAuthorizes(final) {
 		approveSecretPermission(tc.Effects.Secrets, permission)
-		if permission != nil && approvalResult != nil {
-			// The card was about this stage's secret too.
-			approvalResult.FurtherStages = ""
-		}
 		recordAuthorizedCheckpoint(ctx, action, final)
-		return args, nil
+		// A lasting answer installed a grant instead, which can be revoked
+		// while the program runs.
+		if len(final.Result.GrantIDs) == 0 {
+			tc.Files.ProgramReads.Open(opens)
+		}
 	}
-	return nil, e.declineErr(final)
+	return final, nil
 }
 
 // declineErr classifies unanswered and rejected reviews for tools and record writes.

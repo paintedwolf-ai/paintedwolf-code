@@ -109,7 +109,7 @@ func TestActiveWorkflowInjectRendersFlowBrief(t *testing.T) {
 		"Gates:",
 		"[ ] `evidence_passed:plan_review`",
 		"### Phase exit",
-		"call `workflow_advance`",
+		"INSERT INTO phase_exits(transition_id) VALUES ('next')",
 		"Next: approve",
 	} {
 		if !strings.Contains(block, want) {
@@ -211,7 +211,7 @@ func TestActiveWorkflowInjectListsChoiceTransitions(t *testing.T) {
 		},
 	}
 	block := renderTestActiveWorkflow(t, runCtx, snap, nil, nil)
-	for _, want := range []string{"`deepen`", "`critique`", "workflow_transition"} {
+	for _, want := range []string{"VALUES ('deepen')", "VALUES ('critique')"} {
 		if !strings.Contains(block, want) {
 			t.Fatalf("missing %q in:\n%s", want, block)
 		}

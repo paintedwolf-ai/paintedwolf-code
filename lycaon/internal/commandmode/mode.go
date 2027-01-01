@@ -35,6 +35,8 @@ func selectMode(spec toolcontract.CommandSpecification, bound commandprogram.Bou
 		return curlModeFromBound(spec, bound), true
 	case toolcontract.ModeSelectorFzfInvocation:
 		return FzfModeFromBound(bound)
+	case toolcontract.ModeSelectorWait:
+		return waitMode(bound), true
 	}
 	return spec.SelectMode(facts)
 }

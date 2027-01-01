@@ -220,7 +220,7 @@ func TestWorkerFrameDamageSettlesOnce(t *testing.T) {
 					t.Fatalf("first frame ok=%t error=%v", ok, err)
 				}
 				if reported {
-					acceptReport(t, q, task.ID, child.ID)
+					acceptReport(t, q, task.ID)
 				}
 				_, err := q.store.db.ExecContext(ctx, "UPDATE workers SET criteria_json='[null]' WHERE id=?", lane.workerID)
 				testutil.FailErr(t, "damage instructions", err)

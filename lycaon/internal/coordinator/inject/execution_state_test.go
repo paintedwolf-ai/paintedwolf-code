@@ -23,7 +23,7 @@ func TestExecutionStateRetainsRejectedOperationAfterChecklist(t *testing.T) {
 	progress := executionReceipt("update_progress", "progress", api.InvocationStatusCompleted, "")
 	history := []api.Message{rejected, progress}
 	vars := executionStateVars(t.Context(), history, ExecutionStateScope{})
-	if len(vars["operations"].([]map[string]any)) != 1 || vars["operations"].([]map[string]any)[0]["checklist_after"] != true {
+	if len(vars["operations"].([]map[string]any)) != 1 || vars["operations"].([]map[string]any)[0]["record_after"] != true {
 		t.Fatalf("checklist erased rejected restore: %#v", vars)
 	}
 	other := executionReceipt("restore_version", "different", api.InvocationStatusCompleted, "")
@@ -77,6 +77,36 @@ func TestExecutionStateKeepsOutcomeSeparateFromInvocation(t *testing.T) {
 	}
 	if vars["declared_command"] != `"project-check"` {
 		t.Fatalf("lost declared check: %#v", vars)
+	}
+}
+
+func TestExecutionStateStatesHowACommandEnded(t *testing.T) {
+	ended := func(call, command string, status int) api.Message {
+		message := executionReceipt("command", call, api.InvocationStatusCompleted, "")
+		receipt := message.ToolResult.Invocation
+		receipt.SourceVerdict = api.SourceVerdictPassed
+		if status != 0 {
+			receipt.SourceVerdict = api.SourceVerdictFailed
+		}
+		message.ToolResult.ToolArgs = map[string]any{"command": command}
+		message.ToolResult.CommandProgram = &api.CommandProgramReceipt{ID: "program-" + call, ParentReceiptID: receipt.ID, State: api.CommandProgramStateCompleted, StatusCode: new(status)}
+		return message
+	}
+	plain := []api.Message{ended("list", "ls missing", 2), ended("build", "make", 0)}
+	vars := executionStateVars(t.Context(), plain, ExecutionStateScope{})
+	for i, want := range []int{2, 0} {
+		row := vars["executions"].([]map[string]any)[i]
+		if row["exited"] != true || row["exit_status"] != want || row["source_verdict"] != "" {
+			t.Fatalf("command that is no check = %#v, want exit status %d and no verdict", row, want)
+		}
+	}
+	if vars["verdict_stated"] != false {
+		t.Fatalf("a verdict was announced without a check: %#v", vars)
+	}
+	vars = executionStateVars(t.Context(), append(plain, ended("check", "make test | verify", 1)), ExecutionStateScope{})
+	row := vars["executions"].([]map[string]any)[2]
+	if row["exit_status"] != 1 || row["source_verdict"] != api.SourceVerdictFailed || vars["verdict_stated"] != true {
+		t.Fatalf("check = %#v in %#v, want its exit status and verdict", row, vars)
 	}
 }
 
@@ -159,7 +189,7 @@ func TestExecutionStatePrerequisitesAreOrderedPerRejectedCall(t *testing.T) {
 	before, _ := json.Marshal(history)
 	vars := executionStateVars(t.Context(), history, ExecutionStateScope{})
 	rows := vars["operations"].([]map[string]any)
-	if rows[0]["checklist_after"] != true || rows[1]["checklist_after"] != nil || rows[0]["tool_request_after"] != nil || rows[1]["tool_request_after"] != true {
+	if rows[0]["record_after"] != true || rows[1]["record_after"] != nil || rows[0]["tool_request_after"] != nil || rows[1]["tool_request_after"] != true {
 		t.Fatalf("prerequisites lost event ordering: %#v", rows)
 	}
 	after, _ := json.Marshal(history)
@@ -184,11 +214,11 @@ func TestExecutionStatePrerequisiteScopingAndPathRetirement(t *testing.T) {
 			if len(rows) != 2 {
 				t.Fatalf("expected 2 operations, got %d", len(rows))
 			}
-			if rows[0]["checklist_after"] != nil {
-				t.Fatalf("EDITOR_DOCUMENT_READ_REQUIRED received checklist_after: %#v", rows[0])
+			if rows[0]["record_after"] != nil {
+				t.Fatalf("EDITOR_DOCUMENT_READ_REQUIRED received record_after: %#v", rows[0])
 			}
-			if rows[1]["checklist_after"] != true {
-				t.Fatalf("%s did not receive checklist_after: %#v", code, rows[1])
+			if rows[1]["record_after"] != true {
+				t.Fatalf("%s did not receive record_after: %#v", code, rows[1])
 			}
 
 			restored := executionReceipt("restore_version", "restore-new", api.InvocationStatusCompleted, "")
@@ -217,7 +247,7 @@ func TestExecutionStateSuccessfulExecutionPathIsSilent(t *testing.T) {
 	if got := executionStateVars(t.Context(), []api.Message{passed}, ExecutionStateScope{Check: "project-check"}); got != nil {
 		t.Fatalf("successful path retained recovery guidance: %#v", got)
 	}
-	poll := executionReceipt("command_output", "poll", api.InvocationStatusCompleted, "")
+	poll := executionReceipt("terminal_read", "poll", api.InvocationStatusCompleted, "")
 	if got := executionStateVars(t.Context(), []api.Message{rejected, poll}, ExecutionStateScope{Check: "project-check"}); got == nil {
 		t.Fatal("output retrieval hid failed execution")
 	}

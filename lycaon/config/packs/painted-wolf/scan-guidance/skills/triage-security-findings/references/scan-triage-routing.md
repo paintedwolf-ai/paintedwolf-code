@@ -1,16 +1,21 @@
 # Scan triage routing reference
 
-Maintained sources of truth: the live scan tool schemas and structured rejection `Code:` guidance. Scanner results are bounded evidence from configured engines, not proof that unreported code is safe.
+Scanner results are bounded evidence from configured engines, not proof that unreported code is safe.
 
-## Resolve and drill
+## Find and read
 
-{% if profile_has_scan_list %}- Find stored runs with `scan_list` — use a full returned id; omit project paths the host already knows.
-{% endif %}{% if profile_has_scan_summary %}- Check completion and category totals with `scan_summary` — summary first; full view only when ingest audit rows matter.
-{% endif %}{% if profile_has_scan_query %}- Inspect findings with `scan_query` — filter and paginate; retain the scan id with every conclusion.
-{% endif %}{% if profile_has_scan_pack %}- Run configured scanners with `scan_pack` — use supported categories; completion may be asynchronous.
-{% endif %}{% if profile_has_scan_compare %}- Prove a fix changed scanner state with `scan_compare` — use the bound comparison pair; choose latest/baseline only when unbound.
+Run these with `sqlite3 -readonly` on the folder's database under Workspace folders. Each folder has its own.
+
+- Which scans there are, and whether they ended: {% include "partials/read-scan-state.md" %}
+- How many findings, by severity: `SELECT severity, finding_count, scope_complete, withheld FROM scan_totals('<scan_id>') WHERE finding_count > 0`
+- The same findings as groups: `SELECT group_id, rule_id, level, finding_count, location_count, message FROM scan_groups WHERE scan_id = '<scan_id>' AND state = 'open' ORDER BY finding_count DESC`
+- The findings: `SELECT severity, rule_id, path, line, summary FROM scan_findings WHERE scan_id = '<scan_id>' AND state = 'open' ORDER BY severity_rank, path LIMIT 50`
+- What the scan could not look at: `SELECT path, warning_kind, detail FROM scan_coverage WHERE scan_id = '<scan_id>'`
+- What a fix changed: `SELECT change_kind, severity, rule_id, path, line FROM scan_comparison('<new_scan_id>', '<old_scan_id>') WHERE change_kind <> 'persisted'`; without the second id it compares with the previous comparable scan
+{% if can_write.scan_requests_insert %}
+Start a scan only when one is asked for: {% include "partials/act-start-scan.md" %}. It runs in the background; {% include "partials/act-wait-scan.md" %} returns when it has ended.
 {% endif %}
-Keep workflow-bound scan ids throughout. On `SCAN_NOT_FOUND`, report a missing bound run{% if profile_has_scan_list %}; use `scan_list` to resolve ids only for unbound work{% endif %}. On incomplete-scan rejection, wait for or report completion rather than querying around it. When the list is empty, distinguish no stored scan from a clean completed scan.
+Keep the scan ids of a workflow throughout. On `SCAN_NOT_FOUND`, report a missing bound scan; look for another one only in unbound work. No row in `scan_runs` means that nothing was scanned, not that the project is clean.
 
 ## Adjudicate a finding
 

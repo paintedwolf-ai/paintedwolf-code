@@ -2,6 +2,7 @@ package settings
 
 import (
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -60,6 +61,24 @@ func GrantPredicateForAction(action hitl.ProposedAction) ApprovalRule {
 	default:
 		return ApprovalRule{Category: ApprovalCategoryTool, Pattern: tool}
 	}
+}
+
+// rowAnswerSubject is what an answer about a row covers: the released tool that
+// the asking rules are about, with every operation that stands for it, or the
+// one operation where a rule names it alone.
+func rowAnswerSubject(row hitl.ActionInvocation, asking []hitl.ApprovalRuleMatch) string {
+	reaches := func(pattern, tool string) bool {
+		return matchedToolName(pattern, hitl.ActionInvocation{Tool: tool}) != ""
+	}
+	for _, tool := range row.Row.ReleasedTools {
+		if !slices.ContainsFunc(asking, func(rule hitl.ApprovalRuleMatch) bool {
+			return rule.Category == string(ApprovalCategoryTool) && !reaches(rule.Pattern, tool) &&
+				slices.ContainsFunc(append([]string{row.Tool}, row.Row.ReleasedTools...), func(name string) bool { return reaches(rule.Pattern, name) })
+		}) {
+			return tool
+		}
+	}
+	return row.Tool
 }
 
 // opaqueEgressAction reads the broker-stamped transport.

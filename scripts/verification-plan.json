@@ -2230,6 +2230,45 @@
         "dependencies"
       ]
     },
+    "parser": {
+      "targets": [
+        "test:digest"
+      ],
+      "arguments": [
+        "github.com/odvcencio/gotreesitter"
+      ],
+      "minutes": 60,
+      "profiles": [
+        "integration",
+        "nightly",
+        "release"
+      ],
+      "suite": "behavior",
+      "setup": "verification",
+      "changes": [
+        "parser"
+      ]
+    },
+    "parser-snapshots": {
+      "targets": [
+        "test:digest"
+      ],
+      "arguments": [
+        "-run=^TestCorrectnessSnapshots$",
+        "github.com/odvcencio/gotreesitter/grammars"
+      ],
+      "minutes": 60,
+      "profiles": [
+        "integration",
+        "nightly",
+        "release"
+      ],
+      "suite": "behavior",
+      "setup": "verification",
+      "changes": [
+        "parser"
+      ]
+    },
     "race-changes": {
       "targets": [
         "test:race"
@@ -2612,8 +2651,7 @@
         "lycaon/internal/watchkind/kinds.generated.go",
         "lycaon/pkg/api/watch_condition_kinds.generated.go",
         "docs/openapi/components/schemas/watch-condition-kind.generated.yaml",
-        "lycaon/internal/secretmatch/http_arguments.generated.go",
-        "lycaon/internal/progress/check_limits.generated.go"
+        "lycaon/internal/secretmatch/http_arguments.generated.go"
       ]
     },
     "codegen:worker-branch-tools:check": {
@@ -2805,6 +2843,12 @@
           "lycaon/internal/commandsurface/*",
           "lycaon/internal/tools/native/search/*"
         ]
+      },
+      "parser": {
+        "paths": [
+          "third_party/gotreesitter/*"
+        ],
+        "reached_only_by_paths": true
       }
     },
     "machinery": [

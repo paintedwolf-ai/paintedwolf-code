@@ -36,32 +36,65 @@ func TestTurnStateNamesEachWorkerForItsAdmittedActions(t *testing.T) {
 					Reader: reader, Workers: workerroster.Roster{Rows: pair}.Vars(),
 				})
 				testutil.FailErr(t, "RenderTurnStateBlock", err)
-				for tool, admits := range map[string]func(workerroster.Row) bool{
-					"instruct_worker": func(row workerroster.Row) bool {
+				writes, _ := reader.Facts()["can_write"].(map[string]bool)
+				reads, _ := reader.Facts()["can_read"].(map[string]bool)
+				for act, c := range map[string]struct {
+					can      bool
+					sentence string
+					named    func(workerroster.Row) string
+					admits   func(workerroster.Row) bool
+				}{
+					"instruct": {writes["instructions_insert"], outsideRoster(block), func(row workerroster.Row) string { return row.Name }, func(row workerroster.Row) bool {
 						return row.TakesInstruction && (mode != api.SessionModeAsk || row.ScopeMode == string(api.TaskScopeModeRead))
-					},
-					"preview_overlay": func(row workerroster.Row) bool { return slices.Contains(row.ResultOps, workerstate.OpPreview) },
-					"promote_overlay": func(row workerroster.Row) bool { return slices.Contains(row.ResultOps, workerstate.OpPromote) },
-					"reject_overlay":  func(row workerroster.Row) bool { return slices.Contains(row.ResultOps, workerstate.OpReject) },
-					"shelve_overlay":  func(row workerroster.Row) bool { return slices.Contains(row.ResultOps, workerstate.OpShelve) },
+					}},
+					"look":   {reads["result_changes"], sentenceOf(block, "FROM result_changes"), resultHandle, admitsResult(workerstate.OpPreview)},
+					"land":   {writes["landings_insert"], sentenceOf(block, "INTO landings"), resultHandle, admitsResult(workerstate.OpPromote)},
+					"reject": {writes["rejections_insert"], sentenceOf(block, "INTO rejections"), resultHandle, admitsResult(workerstate.OpReject)},
+					"shelve": {writes["shelvings_insert"], sentenceOf(block, "INTO shelvings"), resultHandle, admitsResult(workerstate.OpShelve)},
 				} {
-					offered, _ := reader.Facts()["profile_has_"+tool].(bool)
-					var lines strings.Builder
-					for line := range strings.Lines(block) {
-						if strings.Contains(line, "`"+tool+"`") {
-							lines.WriteString(line)
-						}
-					}
 					for _, row := range pair {
-						admitted := offered && admits(row)
-						if named := strings.Contains(lines.String(), "`"+row.Name+"`"); named != admitted {
-							t.Errorf("%s: %s of %s beside %s: named = %t, admitted = %t:\n%s", mode, tool, row.Name, pairOther(pair, row), named, admitted, block)
+						admitted := c.can && c.admits(row)
+						if named := strings.Contains(c.sentence, "`"+c.named(row)+"`"); named != admitted {
+							t.Errorf("%s: %s of %s beside %s: named = %t, admitted = %t:\n%s", mode, act, row.Name, pairOther(pair, row), named, admitted, block)
 						}
 					}
 				}
 			}
 		}
 	}
+}
+
+func resultHandle(row workerroster.Row) string { return row.Result.Handle }
+
+func admitsResult(op workerstate.Operation) func(workerroster.Row) bool {
+	return func(row workerroster.Row) bool { return slices.Contains(row.ResultOps, op) }
+}
+
+// outsideRoster is the block without the entries of the roster.
+func outsideRoster(block string) string {
+	var out strings.Builder
+	for line := range strings.Lines(block) {
+		if !strings.HasPrefix(line, "- ") && !strings.HasPrefix(line, "  ") {
+			out.WriteString(line)
+		}
+	}
+	return out.String()
+}
+
+// sentenceOf is the line that carries a statement, or the line that introduces
+// its fenced block.
+func sentenceOf(block, statement string) string {
+	before, _, found := strings.Cut(block, statement)
+	if !found {
+		return ""
+	}
+	if fence := strings.LastIndex(before, "```sh"); fence >= 0 && !strings.Contains(before[fence+3:], "```") {
+		intro := strings.TrimSpace(before[:fence])
+		return intro[strings.LastIndex(intro, "\n")+1:]
+	}
+	line := block[strings.LastIndex(before, "\n")+1:]
+	line, _, _ = strings.Cut(line, "\n")
+	return line
 }
 
 func pairOther(pair []workerroster.Row, row workerroster.Row) string {

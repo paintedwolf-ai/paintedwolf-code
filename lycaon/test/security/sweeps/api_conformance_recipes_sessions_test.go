@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/db"
@@ -24,6 +25,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -394,7 +396,7 @@ func sessionPrepareFeedback(ctx context.Context, s *conformanceSweep, _ *conform
 	return sessionJSON(map[string]string{"id": run.id, "phase_id": "clarify"}, map[string]any{"expected_revision": run.revision, "response": "Use REST"}), nil
 }
 
-// sessionPrepareWorkflowSecret opens a secret ask the way ask_user does and
+// sessionPrepareWorkflowSecret opens a secret ask the way a question row does and
 // answers it with a sentinel the sweep scans every response for.
 func sessionPrepareWorkflowSecret(ctx context.Context, s *conformanceSweep, op *conformanceOp) (successInputs, error) {
 	run, err := sessionStartFixtureRun(ctx, s, sessionAdvanceWorkflow, nil)
@@ -561,7 +563,7 @@ func sessionPrepareResolveCheckpoint(ctx context.Context, s *conformanceSweep, _
 	before := "conformance\n"
 	resp, err := s.host.Sessions.Checkpoints.RequestCheckpoint(ctx, hitl.CheckpointRequest{
 		SessionID: s.fixture.session.ID, Kind: wire.CheckpointKindContentApply,
-		ContentApply: &hitl.ContentApplyPayload{Tool: "edit", ToolCallID: uuid.NewString(), Path: "README.md", Before: &before, After: "changed\n"},
+		ContentApply: &hitl.ContentApplyPayload{Tool: toolcontract.ToolWrite, ToolCallID: uuid.NewString(), Path: "README.md", Before: &before, After: "changed\n"},
 	})
 	if err != nil {
 		return successInputs{}, err

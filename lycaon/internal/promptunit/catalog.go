@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -157,6 +158,9 @@ var knownAttachTargets = sync.OnceValues(func() (map[string]bool, error) {
 	for _, mark := range toolcontract.ReachCommandMarks() {
 		out[mark] = true
 	}
+	for _, id := range recordrelations.WriteOperations() {
+		out[id] = true
+	}
 	return out, nil
 })
 
@@ -170,7 +174,7 @@ func validateAttaches(stem string, attaches []string) error {
 	}
 	for _, name := range attaches {
 		if !known[name] {
-			return fmt.Errorf("unit %q: attaches %q is not a registered tool or command reach mark", stem, name)
+			return fmt.Errorf("unit %q: attaches %q is not a registered tool, command reach mark or record operation", stem, name)
 		}
 	}
 	return nil

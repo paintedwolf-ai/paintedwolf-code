@@ -259,6 +259,10 @@ func sessionDomainBindings() []domainFactBinding {
 	return []domainFactBinding{
 		bindScalar(KeyUnpublishedToolTextPending, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Session.UnpublishedToolTextPending }),
+		bindScalar(KeyParksOnHostCondition, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Session.ParksOnHostCondition }),
+		bindScalar(KeyWaitReached, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Session.WaitReached }),
 		bindScalar(KeyMidTurnCitationsRequired, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Session.MidTurnCitationsRequired }),
 		bindScalar(KeyMidTurnCitationAttempted, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,

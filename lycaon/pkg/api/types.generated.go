@@ -2957,6 +2957,10 @@ type ContentApplyPayload struct {
 	Path       string  `json:"path"`
 	Before     *string `json:"before,omitempty"`
 	After      string  `json:"after"`
+	// Name of the workflow whose content review asks. Absent when a review rule asks.
+	Workflow string `json:"workflow,omitempty"`
+	// True when this change can only be approved or rejected as a whole, such as a removal or binary change.
+	WholeOnly bool `json:"whole_only,omitempty"`
 	// Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition.
 	Hunks []ContentApplyHunk `json:"hunks"`
 }
@@ -2976,8 +2980,14 @@ type ContentReviewRule struct {
 	Tool   string `json:"tool,omitempty"`
 	Path   string `json:"path"`
 	Reason string `json:"reason,omitempty"`
-	// Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again. Set by the edit-review card's time-boxed skip.
+	// Optional pause on this rule. While this instant is in the future, edits matching the rule apply without content review; afterwards the rule asks again.
 	DisabledUntilAt *time.Time `json:"disabled_until_at,omitempty"`
+}
+
+// ContentReviewSkip
+type ContentReviewSkip struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
 }
 
 // ContinuationNotice
@@ -5982,6 +5992,15 @@ type IndexWarmingMeta struct {
 	SkipReason string               `json:"skip_reason,omitempty"`
 }
 
+// InheritedContentReviewRule
+type InheritedContentReviewRule struct {
+	Rule ContentReviewRule `json:"rule"`
+	// The settings layer that holds the rule.
+	Origin string `json:"origin"`
+	// Host path of the file that holds a global rule.
+	File string `json:"file,omitempty"`
+}
+
 // InvocationEvidence
 type InvocationEvidence struct {
 	Kind     string `json:"kind"`
@@ -7023,7 +7042,7 @@ func (v OverlayPromotion) MarshalJSON() ([]byte, error) {
 type PendingFeedback struct {
 	// Route key and stable identity for the pending input.
 	PhaseID string `json:"phase_id"`
-	// Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area).
+	// Card question (one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area).
 	Prompt       string               `json:"prompt"`
 	ResponseType FeedbackResponseType `json:"response_type,omitempty"`
 	// Choice options for single_choice/multi_choice asks.
@@ -8495,12 +8514,15 @@ type RevertEditorDocumentChangeRequest struct {
 
 // ReviewSettingsResponse
 type ReviewSettingsResponse struct {
-	Scope       SettingsScope       `json:"scope"`
+	Scope SettingsScope `json:"scope"`
+	// Effective review rules for this scope.
 	ReviewPaths []ContentReviewRule `json:"review_paths"`
 	// Rules owned directly by the requested scope (editable layer).
 	OwnedReviewPaths []ContentReviewRule `json:"owned_review_paths"`
-	// Read-only rules inherited from lower layers (bundled or global).
-	InheritedReviewPaths []ContentReviewRule `json:"inherited_review_paths"`
+	// Rules of the layers below, which also apply.
+	InheritedReviewPaths []InheritedContentReviewRule `json:"inherited_review_paths"`
+	// Files a person left out of review from an edit's card. Empty on global scope.
+	Skips []ContentReviewSkip `json:"skips"`
 	// Canonical digest of owned_review_paths for optimistic concurrency on PATCH.
 	Revision   string   `json:"revision,omitempty"`
 	MergedFrom []string `json:"merged_from"`
@@ -8519,7 +8541,10 @@ func (v ReviewSettingsResponse) MarshalJSON() ([]byte, error) {
 		value.OwnedReviewPaths = []ContentReviewRule{}
 	}
 	if value.InheritedReviewPaths == nil {
-		value.InheritedReviewPaths = []ContentReviewRule{}
+		value.InheritedReviewPaths = []InheritedContentReviewRule{}
+	}
+	if value.Skips == nil {
+		value.Skips = []ContentReviewSkip{}
 	}
 	if value.MergedFrom == nil {
 		value.MergedFrom = []string{}
@@ -10005,13 +10030,6 @@ type SkillActivation struct {
 	AllowedTools string `json:"allowed_tools,omitempty"`
 }
 
-// SkipReviewPathRequest
-type SkipReviewPathRequest struct {
-	Path string `json:"path"`
-	Tool string `json:"tool,omitempty"`
-	Mode string `json:"mode"`
-}
-
 // SourceAttributedText Character range in UTF-16 code units after CRLF is normalized to LF. The comparison endpoints retain their original text and saved hashes.
 type SourceAttributedText struct {
 	Index        uint32              `json:"index"`
@@ -10114,6 +10132,8 @@ type SourceChatLocation struct {
 	ID string `json:"id"`
 	// The root chat the location belongs to.
 	SessionID string `json:"session_id"`
+	// The worker whose row under Workers holds this location. Absent for a location in the outside section.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// The project's outside namespace, which addresses the location's files in source history.
 	RootID string `json:"root_id"`
 	// The anchor's outside-namespace path, its host path without the leading slash.
@@ -12288,12 +12308,14 @@ type ToolResult struct {
 	UiVisibility ToolResultUiVisibility `json:"ui_visibility,omitempty"`
 	// Producer-stated worker dispatch identity.
 	Dispatch *WorkerDispatch `json:"dispatch,omitempty"`
-	// What an instruct_worker call did.
+	// What an instruction to a worker did.
 	Instruction *WorkerInstructReceipt `json:"instruction,omitempty"`
 	// Producer-stated asynchronous or lifecycle completion fact.
 	Completion *ToolCompletion `json:"completion,omitempty"`
 	// Report accepted against this worker job's observations and policy.
 	WorkerReport *WorkerReportAcceptance `json:"worker_report,omitempty"`
+	// The applied record row that ended or parked the turn of this call. Absent when the turn goes on.
+	TurnEffect *TurnEffect `json:"turn_effect,omitempty"`
 	// Transcript reads carry one summary and reference per recorded file edit, in order, in place of the edits' text.
 	FileEditPreviews  []FileEditPreview `json:"file_edit_previews,omitempty"`
 	PromotionPreviews []FileEditPreview `json:"promotion_previews,omitempty"`
@@ -12301,6 +12323,8 @@ type ToolResult struct {
 	FilesChanged *bool `json:"files_changed,omitempty"`
 	// True when the call may have changed files and its own record of that is lost, such as after a stop of the host. Absent otherwise.
 	FilesChangedUnknown bool `json:"files_changed_unknown,omitempty"`
+	// Relations of the records database in which the call changed a record, such as plan. Absent when it changed none, and for a result stored before the host recorded it.
+	RecordsChanged []string `json:"records_changed,omitempty"`
 	// Text changes the call made, one per file, from the text before its first write to the text after its last, in the order the files were first written.
 	FileEdits []FileEditSnapshot `json:"file_edits,omitempty"`
 	// Further text changes the call made that file_edits does not hold because the result reached its bound. Source history holds them.
@@ -12420,6 +12444,17 @@ type TurnComparisonSource struct {
 	SessionID     string `json:"session_id"`
 	Turn          int    `json:"turn"`
 	MarkUserEdits *bool  `json:"mark_user_edits,omitempty"`
+}
+
+// TurnEffect What an applied record row did to the turn of the call that wrote it.
+type TurnEffect struct {
+	Kind TurnEffectKind `json:"kind"`
+	// Declared record operation that wrote the row.
+	Operation string `json:"operation"`
+	// ID of the row.
+	RowID string `json:"row_id,omitempty"`
+	// Worker job whose round the row ended or parked. Absent for the coordinator's own turn.
+	JobID string `json:"job_id,omitempty"`
 }
 
 // TurnLoad One decision the local decision engine recorded for a chat: what it offered a turn before the model's first call, or how it matched a request the model made. The transcript page carries the decisions of the turns it shows; the turn_load event carries each one as it lands. An abstained decision is recorded like any other, with its reason.
@@ -12948,7 +12983,7 @@ type ViewSelection struct {
 type ViewWorkerFile struct {
 	// Worker workspace key addressing the worker workspace.
 	WorkspaceKey string `json:"workspace_key"`
-	// Worker session name (the board name, matching instruct_worker).
+	// Worker session name (the board name, as its instructions name it).
 	WorkerName string `json:"worker_name"`
 	RootID     string `json:"root_id"`
 	// Root-relative slash path.
@@ -13532,7 +13567,7 @@ type WorkerJobChangedFile struct {
 }
 
 // WorkerJobChangesResponse Files a worker job has changed on its own overlay. These have not landed
-// on the project roots — the coordinator lands them with promote_overlay,
+// on the project roots — the coordinator lands them,
 // and only then do they appear on the project's change lens.
 type WorkerJobChangesResponse struct {
 	Files []WorkerJobChangedFile `json:"files"`
@@ -13817,7 +13852,7 @@ type WorkflowFailure struct {
 type WorkflowFeedbackMeta struct {
 	// The workflow phase that asked; absent for a worker's decision
 	PhaseID string `json:"phase_id,omitempty"`
-	// Card question shown to the user. ask_user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling.
+	// Card question shown to the user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling.
 	Prompt       string               `json:"prompt"`
 	ResponseType FeedbackResponseType `json:"response_type"`
 	Options      []string             `json:"options,omitempty"`

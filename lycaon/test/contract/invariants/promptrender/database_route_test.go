@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	_ "modernc.org/sqlite"
+
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -16,7 +18,6 @@ import (
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
-	_ "modernc.org/sqlite"
 )
 
 // The full sweep owns every state. This test isolates the distinct recipient
@@ -72,7 +73,6 @@ func TestDatabaseRouteTransitions(t *testing.T) {
 	if err := runDatabaseOAR(ctx, stock, h, append(transitions, boundaries...), &summary); err != nil {
 		contractcheck.FailErr(t, "runDatabaseOAR failed", err)
 	}
-	contractcheck.FailErr(t, "runPlanOAR failed", runPlanOAR(ctx, stock, h, append(transitions, boundaries...), &summary))
 	if len(summary.Violations) > 0 {
 		t.Fatal(summary.Violations)
 	}

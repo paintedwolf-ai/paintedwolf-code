@@ -1,6 +1,6 @@
 ## Overlay promote turn
 
-Review delivered worker results against the requested outcome{% if profile_has_preview_overlay %}: preview{% endif %}{% if profile_has_promote_overlay %}, promote{% endif %}{% if profile_has_reject_overlay %}, reject{% endif %}{% if profile_has_shelve_overlay %}, shelve{% endif %}{% if profile_has_instruct_worker %}, instruct the worker for follow-up{% endif %}{% if profile_has_task %}, or start a reviewer with `task` and `review_of`{% endif %}.
+Review delivered worker results against the requested outcome.{% if can_write.landings_insert %} Land, reject or shelve each{% if can_write.instructions_insert %}, instruct its worker for follow-up{% endif %}{% if can_write.workers_insert %}, or start a reviewer with its handle in `review_of`{% endif %}.{% endif %}
 
 {% if profile_command_external_exec or profile_can_request.command %}{% include "partials/coordinator-verify-before-close.md" %}{% endif %}
 

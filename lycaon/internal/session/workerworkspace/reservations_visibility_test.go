@@ -87,9 +87,10 @@ func (s siblingJobs) ListBySession(context.Context, string, string, ...api.Worke
 }
 
 func TestOtherWorkersAreTheOpenOnesOfTheChat(t *testing.T) {
-	own := api.WorkerTask{ID: "own", ChildSessionID: "child", Status: api.WorkerStatusRunning}
+	own := api.WorkerTask{ID: "own", WorkerRecordID: "worker", ChildSessionID: "child", Status: api.WorkerStatusRunning}
+	next := api.WorkerTask{ID: "next", WorkerRecordID: "worker", Status: api.WorkerStatusPending}
 	ended := api.WorkerTask{ID: "ended", ChildSessionID: "other", Status: api.WorkerStatusComplete}
-	open := api.WorkerTask{ID: "open", ChildSessionID: "other", Status: api.WorkerStatusPending}
+	open := api.WorkerTask{ID: "open", ChildSessionID: "other", WorkerRecordID: "peer", Status: api.WorkerStatusPending}
 	failure := errors.New("store unread")
 	for _, tc := range []struct {
 		jobs siblingJobs
@@ -97,6 +98,8 @@ func TestOtherWorkersAreTheOpenOnesOfTheChat(t *testing.T) {
 	}{
 		{siblingJobs{}, inject.OtherWorkersNone},
 		{siblingJobs{jobs: []api.WorkerTask{own, ended}}, inject.OtherWorkersNone},
+		{siblingJobs{jobs: []api.WorkerTask{next, own}}, inject.OtherWorkersNone},
+		{siblingJobs{jobs: []api.WorkerTask{own, next, open}}, inject.OtherWorkersOpen},
 		{siblingJobs{jobs: []api.WorkerTask{own, ended, open}}, inject.OtherWorkersOpen},
 		{siblingJobs{err: failure}, inject.OtherWorkersUnread},
 	} {

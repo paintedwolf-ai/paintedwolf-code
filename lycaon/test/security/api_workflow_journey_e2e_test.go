@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -107,10 +108,10 @@ func assertPlanWriteAllowed(t *testing.T, h *wiring.Harness, sessionID string) {
 	loaded, err := h.Store.Sessions.Get(ctx, sessionID)
 	testutil.FailErr(t, "h.Store.Get failed", err)
 	planPath := settingsoverlay.Rel("blueprints/plan.md")
-	err = h.Sessions.Manager.Coordinator.Guards.Policy().EvaluateInvoke(ctx, loaded, "write", map[string]any{
-		"path": planPath, "content": conditionstest.PlanWithTasks,
+	err = h.Sessions.Manager.Coordinator.Guards.Policy().EvaluateInvoke(ctx, loaded, toolcontract.ToolCommand, map[string]any{
+		"command": "cat > " + planPath + " <<'PLAN'\n" + conditionstest.PlanWithTasks + "\nPLAN",
 	})
-	testutil.FailErr(t, "write invoke policy", err)
+	testutil.FailErr(t, "plan write policy", err)
 }
 
 func finishPlanWorkflow(

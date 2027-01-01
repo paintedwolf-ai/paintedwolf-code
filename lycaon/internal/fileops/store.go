@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -237,22 +238,9 @@ func (s *Store) List(ctx context.Context, projectID, personID string) ([]Request
 
 // Recover settles outstanding requests from their journal results.
 func (s *Store) Recover(ctx context.Context, reconcile Reconcile) error {
-	cursor := ""
-	for {
-		requests, err := s.recoveryPage(ctx, cursor)
-		if err != nil {
-			return err
-		}
-		if len(requests) == 0 {
-			return nil
-		}
-		for _, r := range requests {
-			if err := s.recoverRequest(ctx, r, reconcile); err != nil {
-				return err
-			}
-			cursor = r.ID
-		}
-	}
+	return bootrecovery.EachPage(ctx, "file request", s.recoveryPage, func(r Request) string { return r.ID }, func(ctx context.Context, r Request) error {
+		return s.recoverRequest(ctx, r, reconcile)
+	})
 }
 
 func (s *Store) recoveryPage(ctx context.Context, after string) ([]Request, error) {
@@ -274,14 +262,19 @@ func (s *Store) recoveryPage(ctx context.Context, after string) ([]Request, erro
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
+	unread := bootrecovery.Items{Kind: "file request"}
 	for rows.Next() {
 		r, err := scanRequest(rows)
-		if err != nil {
+		if err != nil && r.ID == "" {
 			return nil, err
+		}
+		if err != nil {
+			unread.Fail(r.ID, err)
+			continue
 		}
 		requests = append(requests, r)
 	}
-	return requests, rows.Err()
+	return requests, errors.Join(unread.Err(), rows.Err())
 }
 
 func (s *Store) recoverRequest(ctx context.Context, r Request, reconcile Reconcile) error {

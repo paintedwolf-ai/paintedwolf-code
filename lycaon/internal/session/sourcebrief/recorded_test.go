@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -19,7 +20,7 @@ func (s briefRecords) TurnSourceBriefs(context.Context, string) (map[string]stri
 	return s.records, s.err
 }
 
-func TestRecordedBriefPreservesOpeningAndRejectsCorruptRows(t *testing.T) {
+func TestRecordedBriefPreservesOpeningAndReportsAnUnreadableRow(t *testing.T) {
 	brief := inject.SourceChangeBrief{OtherFiles: 2, OtherEffects: 3}
 	raw, err := json.Marshal(brief)
 	if err != nil {
@@ -27,7 +28,7 @@ func TestRecordedBriefPreservesOpeningAndRejectsCorruptRows(t *testing.T) {
 	}
 	s := New(nil, briefRecords{records: map[string]string{"opening": string(raw), "corrupt": "{", "empty": "{}"}}, nil, nil)
 	got := s.Recorded(t.Context(), &api.Session{ID: "session"})
-	if len(got) != 1 || got["opening"].OtherFiles != 2 || got["opening"].OtherEffects != 3 {
+	if len(got) != 2 || got["opening"].OtherFiles != 2 || got["opening"].OtherEffects != 3 || !got["corrupt"].Unread {
 		t.Fatalf("recorded briefs = %+v", got)
 	}
 	if s.Recorded(t.Context(), nil) != nil {
@@ -52,5 +53,21 @@ func TestACBRF06BriefStoredWithoutWorkingSetYieldsTheSameRows(t *testing.T) {
 	}
 	if string(raw) != stored {
 		t.Fatalf("round trip = %s, want the stored bytes", raw)
+	}
+}
+
+type briefOpening struct {
+	Transcript
+	turn messageview.SourceTurn
+}
+
+func (s briefOpening) ReadSourceTurn(context.Context, string, int) (messageview.SourceTurn, error) {
+	return s.turn, nil
+}
+
+func TestUnreadableRecordsAreStatedOnTheRunningTurn(t *testing.T) {
+	s := New(briefOpening{turn: messageview.SourceTurn{Number: 3, OpeningMessageID: "now"}}, briefRecords{err: errRead}, nil, nil)
+	if got := s.Recorded(t.Context(), &api.Session{ID: "session"}); len(got) != 1 || !got["now"].Unread {
+		t.Fatalf("recorded briefs = %+v, want the running turn's marked unread", got)
 	}
 }

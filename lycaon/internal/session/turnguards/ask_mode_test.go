@@ -59,11 +59,11 @@ func TestBeforeToolChecksWorkerScopeInAskMode(t *testing.T) {
 			}, args: map[string]any{"worker": "reviewer"}, reject: true},
 		{name: "read-only instruction", mode: api.SessionModeAsk, tool: "instruct_worker",
 			check: func(*testing.T, string, map[string]any) error { return nil }},
-		{name: "unrelated tool", mode: api.SessionModeAsk, tool: "wait"},
+		{name: "unrelated tool", mode: api.SessionModeAsk, tool: "command"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sess := &api.Session{ID: "coordinator", Mode: tc.mode, Posture: api.SessionPostureBuild}
-			svc := New(stubSessions{sess: sess}, policy, nil, nil, stubState{}, nil, nil, nil, nil, nil, nil, nil)
+			svc := New(stubSessions{sess: sess}, nil, policy, nil, nil, stubState{}, nil, nil, nil, nil, nil, nil, nil)
 			svc.SetSurface(stubSurface{})
 			svc.SetTaskIdentityResolver(workeradmission.TaskIdentityResolver{WorkflowWork: func(_ context.Context, _, id string) (spawn.WorkflowWork, bool, error) {
 				if id == "unavailable" {

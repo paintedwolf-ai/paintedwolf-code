@@ -3,7 +3,6 @@ package confine
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"net/netip"
 	"slices"
 	"strings"
@@ -160,34 +159,42 @@ func (l *ActionLease) Refusals() SandboxRefusals {
 	return l.refusals.snapshot()
 }
 
-// OnListening tells of each port named in the action's listener grant once a
-// process of the action listens on it, including those that already do. An
-// macOS loses kernel reports for seconds at a time, so the returned look reads
-// the sockets of the action's processes and tells of ports not told of yet.
-func (l *ActionLease) OnListening(tell func(port uint16)) (look func(context.Context)) {
+// OnListening calls changed whenever a process of the action may have begun to
+// listen on a port that its listener grant names, also for one that already did.
+// complete is false where a beginning can go unreported: macOS loses kernel
+// reports for seconds at a time.
+func (l *ActionLease) OnListening(changed func()) (complete bool) {
 	if l == nil || l.refusals == nil {
-		return func(context.Context) {}
+		return false
 	}
-	l.refusals.tellListening(tell)
-	if supervisedRefusalReports() {
-		return func(context.Context) {}
-	}
-	return l.lookForListeners
+	l.refusals.onListening(changed)
+	return supervisedRefusalReports()
 }
 
-func (l *ActionLease) lookForListeners(ctx context.Context) {
-	if l.line == nil || l.closed.Load() {
-		return
+// Listening are the ports of the action's listener grant on which its processes
+// listen now. A listener the system does not show is left out.
+func (l *ActionLease) Listening(ctx context.Context) ([]uint16, error) {
+	if l == nil || l.refusals == nil || l.line == nil || l.closed.Load() {
+		return nil, nil
 	}
 	sockets, err := lineage.OwnedSockets(ctx, l.line.ID())
 	if err != nil {
-		slog.DebugContext(ctx, "read the listeners of an action", "error", err)
+		return nil, fmt.Errorf("read the listeners of an action: %w", err)
 	}
+	var ports []uint16
 	for _, socket := range sockets {
-		if socket.Protocol == lineage.ProtocolTCP && socket.Listening && slices.Contains(l.listenPorts, socket.Local.Port()) {
-			l.refusals.listens(socket.Local.Port())
+		port := socket.Local.Port()
+		if socket.Protocol != lineage.ProtocolTCP || !socket.Listening || !slices.Contains(l.listenPorts, port) {
+			continue
 		}
+		// The Linux sandbox lets the system listen as soon as a program binds.
+		if supervisedRefusalReports() && !l.refusals.reportedListening(port) {
+			continue
+		}
+		ports = append(ports, port)
 	}
+	slices.Sort(ports)
+	return slices.Compact(ports), nil
 }
 
 // SettledRefusals waits for the kernel's last reports of an ended action, then

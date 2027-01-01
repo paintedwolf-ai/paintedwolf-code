@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/vocabulary"
@@ -117,34 +118,12 @@ func PhaseImpliesHITLTools(p workflowdef.PhaseDef) bool {
 	return false
 }
 
-// RequiredSurfaceToolsForPhase returns tools needed to leave the phase.
-func RequiredSurfaceToolsForPhase(m workflowdef.Manifest, p workflowdef.PhaseDef) []string {
-	seen := map[string]struct{}{}
-	var out []string
-	add := func(tool string) {
-		tool = strings.TrimSpace(tool)
-		if tool == "" {
-			return
-		}
-		if _, ok := seen[tool]; ok {
-			return
-		}
-		seen[tool] = struct{}{}
-		out = append(out, tool)
-	}
-	if workflowdef.EffectiveAdvancePolicy(m, p) == api.AdvanceWhenGateMetCoordinator {
-		add(toolcontract.ToolWorkflowAdvance)
-	}
-	if PhaseImpliesHITLTools(p) {
-		add(toolcontract.ToolAskUser)
-		add(toolcontract.ToolWait)
-	}
-	// Review loops leave through a recorded verdict.
-	if p.ReviewLoop != nil {
-		add(toolcontract.ToolSubmitVerdict)
-	}
-	return out
-}
+// The rows with which a coordinator leaves a phase.
+const (
+	opLeavePhase  = string(recordrelations.PhaseExits) + ".insert"
+	opGiveVerdict = string(recordrelations.Verdicts) + ".insert"
+	opAskUser     = string(recordrelations.UserQuestions) + ".insert"
+)
 
 // TerminalStampValid reports whether a terminal phase uses the host stamp pair.
 func TerminalStampValid(p workflowdef.PhaseDef) bool {
@@ -154,49 +133,25 @@ func TerminalStampValid(p workflowdef.PhaseDef) bool {
 	return strings.TrimSpace(p.CompleteWhen) == vocabulary.OrchestrationComplete
 }
 
-// ValidateResolvedSurfaceTools checks the tools needed to leave a surface.
-func ValidateResolvedSurfaceTools(m workflowdef.Manifest, p workflowdef.PhaseDef, surfaceID string, surfaceTools []string) []api.ComposeValidationError {
+// ValidateSurfaceExit checks that the coordinator can leave p on its surface.
+// writes are the record operations that a command on that surface can carry out.
+func ValidateSurfaceExit(m workflowdef.Manifest, p workflowdef.PhaseDef, surfaceID string, writes map[string]bool) []api.ComposeValidationError {
 	surfaceID = strings.TrimSpace(surfaceID)
 	if surfaceID == "" {
 		return nil
 	}
 	var out []api.ComposeValidationError
-	for _, tool := range RequiredSurfaceToolsForPhase(m, p) {
-		if containsToolID(surfaceTools, tool) {
-			continue
-		}
-		field := fmt.Sprintf("phases[%s]", p.ID)
-		switch tool {
-		case toolcontract.ToolWorkflowAdvance:
-			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_tool_for_advance_policy"),
-				field+".advance",
-				map[string]any{"phase": p.ID, "tool": tool, "surface": surfaceID}))
-		case toolcontract.ToolAskUser, toolcontract.ToolWait:
-			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_hitl_tools"),
-				field+".gates",
-				map[string]any{"phase": p.ID, "tool": tool, "surface": surfaceID}))
-		case toolcontract.ToolSubmitVerdict:
-			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_review_verdict_tool"),
-				field+".review_loop",
-				map[string]any{"phase": p.ID, "tool": tool, "surface": surfaceID}))
+	needs := func(needed bool, operation, member string, code workflowdiag.Code) {
+		if needed && !writes[operation] {
+			out = append(out, workflowdiag.EmitDefault(code, fmt.Sprintf("phases[%s].%s", p.ID, member),
+				map[string]any{"phase": p.ID, "operation": operation, "surface": surfaceID}))
 		}
 	}
-	out = append(out, ValidateReviewSpawnRoster(m, p, surfaceID)...)
-	out = append(out, ValidateGatedCloseoutAsk(p, surfaceID, surfaceTools)...)
-	return out
-}
-
-// ValidateGatedCloseoutAsk requires a human-input path for gated closeout.
-func ValidateGatedCloseoutAsk(p workflowdef.PhaseDef, surfaceID string, surfaceTools []string) []api.ComposeValidationError {
-	surfaceID = strings.TrimSpace(surfaceID)
-	if !p.Closeout.Gated() || surfaceID == "" || containsToolID(surfaceTools, toolcontract.ToolAskUser) {
-		return nil
-	}
-	return []api.ComposeValidationError{workflowdiag.EmitDefault(
-		workflowdiag.MustCode("missing_gated_closeout_ask"),
-		fmt.Sprintf("phases[%s].controls.closeout", p.ID),
-		map[string]any{"phase": p.ID, "surface": surfaceID},
-	)}
+	needs(workflowdef.EffectiveAdvancePolicy(m, p) == api.AdvanceWhenGateMetCoordinator, opLeavePhase, "advance", workflowdiag.MustCode("missing_tool_for_advance_policy"))
+	needs(p.ReviewLoop != nil, opGiveVerdict, "review_loop", workflowdiag.MustCode("missing_review_verdict_tool"))
+	needs(PhaseImpliesHITLTools(p), opAskUser, "gates", workflowdiag.MustCode("missing_hitl_tools"))
+	needs(p.Closeout.Gated(), opAskUser, "controls.closeout", workflowdiag.MustCode("missing_gated_closeout_ask"))
+	return append(out, ValidateReviewSpawnRoster(m, p, surfaceID)...)
 }
 
 // PhaseRequiresCoordinatorSurface identifies phases with coordinator output.

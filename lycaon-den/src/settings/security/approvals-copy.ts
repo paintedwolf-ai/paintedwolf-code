@@ -68,6 +68,7 @@ export const APPROVALS_COPY = {
         process: "Programs this chat runs can keep or forward it.",
         service: "This service receives it.",
         model_provider: "The AI provider receives it.",
+        comparison: "Nobody receives it. The command learns whether it matches.",
       },
     },
     elevated: {
@@ -88,6 +89,8 @@ export const APPROVALS_COPY = {
       /** A checkpoint kind this version cannot show. */
       unknown: "Review a request",
     },
+    /** Names the workflow whose review asks. */
+    requiredBy: (workflow: string) => `Required by ${workflow}`,
     unknownKind: "This version of Painted Wolf Code can't show this request. Update the app to decide it.",
     /** Primary verbs: Allow for permissions, Apply for bytes; kind-specific only
      * when the verb is the meaning. */
@@ -116,6 +119,7 @@ export const APPROVALS_COPY = {
       service: "service",
       process: "destinations not observed",
       file: "file",
+      comparison: "only the answer leaves",
     } as const satisfies Record<ApprovalSecretDestinationKind, string>,
     /** Host presentation.command when the subject is a path/host/secret, not the argv. */
     causedByLabel: "From",
@@ -134,7 +138,7 @@ export const APPROVALS_COPY = {
       skipDay: "For 1 day",
       skipDayMeta: "this path",
       skipAlways: "Always",
-      skipAlwaysMeta: "review setting",
+      skipAlwaysMeta: "this path",
     },
     /** Coverage and expiry of the face option, under the action row. */
     faceMeta: (coverage: string, expiresWhen: string) =>

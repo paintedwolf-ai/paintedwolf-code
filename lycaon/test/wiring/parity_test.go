@@ -1,51 +1,31 @@
 package wiring
 
 import (
-	"context"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// TestHarnessPostureToolFilterParity verifies production wiring exposes posture rules
-// and filters plan_from_blueprint from spec coordinator tool lists.
-func TestHarnessPostureToolFilterParity(t *testing.T) {
+// The assembled host lets a building chat plan workers from a Blueprint and
+// refuses it to one that still plans.
+func TestHarnessPostureRulesDecideRows(t *testing.T) {
 	h := BuildForTest(t, WithRecordingLLM())
-	ctx := context.Background()
-	policy := h.Sessions.Manager.Coordinator.Guards.Policy()
-	offers := func(sess *wire.Session) (bool, int) {
-		listed, err := policy.ListForPrompt(ctx, sess, orchestration.ProfileCoordinator)
-		testutil.FailErr(t, "list tools", err)
-		for _, meta := range listed {
-			if meta.Name == "plan_from_blueprint" {
-				return true, len(listed)
-			}
-		}
-		return false, len(listed)
+	op, ok := recordrelations.OperationNamed("blueprint_plans.insert")
+	if !ok {
+		t.Fatal("no operation plans workers from a Blueprint")
 	}
-
-	control, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, t.TempDir())
-	testutil.FailErr(t, "create build session", err)
-	if listed, _ := offers(control); !listed {
-		t.Fatal("build coordinator must list plan_from_blueprint")
+	plan := func(posture wire.SessionPosture) error {
+		sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: posture}, t.TempDir())
+		testutil.FailErr(t, "create session", err)
+		return h.Sessions.Manager.Coordinator.Guards.BeforeRow(t.Context(), sess.ID, op, map[string]any{"blueprint_path": "plans/x.md"})
 	}
-	testutil.FailErr(t, "build posture invoke", policy.EvaluateInvoke(ctx, control, "plan_from_blueprint", nil))
-
-	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureSpec}, t.TempDir())
-	testutil.FailErr(t, "create spec session", err)
-	listed, count := offers(sess)
-	if count == 0 {
-		t.Fatal("spec coordinator lists no tools")
-	}
-	if listed {
-		t.Fatal("spec coordinator must omit plan_from_blueprint from listed tools")
-	}
-	reject := toolrejection.AsToolReject(policy.EvaluateInvoke(ctx, sess, "plan_from_blueprint", nil))
+	testutil.FailErr(t, "plan in the build posture", plan(wire.SessionPostureBuild))
+	reject := toolrejection.AsToolReject(plan(wire.SessionPostureSpec))
 	if reject == nil || reject.Code != policycode.SpecPostureDelegationForbidden {
-		t.Fatalf("spec posture invoke refusal = %+v, want SPEC_POSTURE_DELEGATION_FORBIDDEN", reject)
+		t.Fatalf("refusal in the spec posture = %+v, want SPEC_POSTURE_DELEGATION_FORBIDDEN", reject)
 	}
 }

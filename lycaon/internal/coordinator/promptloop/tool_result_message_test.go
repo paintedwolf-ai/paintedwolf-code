@@ -56,7 +56,7 @@ func TestOverlayPromotionSurvivesToolResultRoundTrip(t *testing.T) {
 	}}
 	result := &api.ToolResult{Content: "promoted", ToolCallID: "merge-call"}
 	applyToolResultSidecars(context.Background(), nil, nil, "project", "session", "session",
-		"promote_overlay", result.Content, result, toolCapturesFrom(tools.ToolContext{Effects: tools.InvocationEffects{Out: capture}}))
+		"command", result.Content, result, toolCapturesFrom(tools.ToolContext{Effects: tools.InvocationEffects{Out: capture}}))
 	raw, err := json.Marshal(result)
 	testutil.FailErr(t, "marshal promotion result", err)
 	var restored api.ToolResult

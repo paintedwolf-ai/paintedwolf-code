@@ -2,11 +2,8 @@ package toolexecution
 
 import (
 	"context"
-	"strings"
 
-	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -15,14 +12,14 @@ import (
 // openNamedPlaces gives the host's own file access the path rules that hold for
 // the call. A rule that asks is open at the places the call names, which the
 // review has settled, and stays closed at any other place the call comes to.
-func (e *Boundary) openNamedPlaces(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, confReq confine.Request) error {
+func (e *Boundary) openNamedPlaces(ctx context.Context, tool string, args, inspectArgs map[string]any, tc *tools.ToolContext, confReq confine.Request) error {
 	tc.Files.ClosedPlaces = pathrule.Close(confReq.PathRules)
 	if tc.Files.ClosedPlaces == nil {
 		return nil
 	}
-	targets := nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation)
+	targets := nativePathTargetsFromArgs(tool, inspectArgs, tc.Invocation.NativeOperation)
 	if targets == nil {
-		for _, path := range ResolvedApprovalFiles(tool, args, *tc) {
+		for _, path := range ResolvedApprovalFiles(tool, inspectArgs, *tc) {
 			if path != "" {
 				tc.Files.ClosedPlaces = tc.Files.ClosedPlaces.Open(path, pathrule.Write)
 			}
@@ -51,22 +48,12 @@ func (e *Boundary) openNamedPlaces(ctx context.Context, tool string, args map[st
 	if len(asked) == 0 {
 		return nil
 	}
-	return e.reviewNamedReads(ctx, tc, asked)
-}
-
-// reviewNamedReads asks about the files that a changing command only reads. The
-// question is a read of its own, so it does not carry the command's reviewed
-// inputs, which stand for the change.
-func (e *Boundary) reviewNamedReads(ctx context.Context, tc *tools.ToolContext, paths []string) error {
-	read := *tc
-	read.Invocation.NativeInputs = nil
-	command := strings.Join(paths, " ")
-	if stages := tc.Invocation.NativeStages; len(stages) == 1 && len(stages[0].Argv) > 0 {
-		command = argv.JoinCommandLine(nil, stages[0].Argv[0], stages[0].Argv[1:])
+	// The card also names what the command changes, and its answer holds for the
+	// openings that follow.
+	tc.ShareActionReview(args)
+	review, _ := e.fileReadReview(ctx, tool, args, *tc)
+	if review == nil {
+		return nil
 	}
-	access, err := e.reviewOutsideRead(ctx, read, map[string]any{"command": command}, paths...)
-	if err == nil {
-		tc.Files.ApprovedFileAccess = append([]pathgrant.Path(nil), append(tc.Files.ApprovedFileAccess, access...)...)
-	}
-	return err
+	return review(ctx, tc.Files.ApprovedFileAccess, tools.FileReads{Paths: asked})
 }

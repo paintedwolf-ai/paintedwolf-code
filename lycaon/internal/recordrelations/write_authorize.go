@@ -197,7 +197,10 @@ func (w *WriteSpec) ResolveOperation(
 				ok = true
 			}
 		}
-		if !ok {
+		if !ok || raw == nil {
+			if op.Discriminator.Omitted {
+				matched = append(matched, op)
+			}
 			continue
 		}
 		val, isStr := raw.(string)
@@ -238,6 +241,24 @@ func (r Reach) MayWrite(rel Relation, mode WriteMode, serves func(service string
 	return rel.Write != nil && slices.ContainsFunc(rel.Write.Operations, func(op WriteOperation) bool {
 		return r.opens(rel, op, mode, serves) && slices.ContainsFunc(op.Owner, r.Topology.holds)
 	})
+}
+
+// Operations lists the write operations that this actor may ask for. Values are
+// decided for each row.
+func (r Reach) Operations(mode WriteMode, serves func(service string) bool) []string {
+	var out []string
+	for _, rel := range compiled {
+		if rel.Write == nil {
+			continue
+		}
+		for _, op := range rel.Write.Operations {
+			if r.opens(rel, op, mode, serves) && slices.ContainsFunc(op.Owner, r.Topology.holds) {
+				out = append(out, op.ID)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // MayState is MayWrite for a statement of that form which names cols.

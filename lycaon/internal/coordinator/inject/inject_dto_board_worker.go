@@ -29,7 +29,7 @@ type BoardLineView struct {
 	Text string
 }
 
-// SiblingNoteView is one peer record_finding for worker-leg inject.
+// SiblingNoteView is one finding of another worker for worker-leg inject.
 type SiblingNoteView struct {
 	ID      int64
 	HasBody bool

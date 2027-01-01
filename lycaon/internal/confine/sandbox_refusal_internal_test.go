@@ -222,6 +222,7 @@ func TestNetworkAndProcessRefusalsRouteToTheirCapability(t *testing.T) {
 		{"network-bind", "local:*:8080", RecoverLocalListen, "", "8080"},
 		{"network-bind", "/Users/p/.colima/_lima/_networks/user-v2/user-v2_fd.sock", RecoverHostExecution, "", ""},
 		{"signal", "", RecoverProcessControl, "", ""},
+		{"network-outbound", "/private/var/run/syslog", RecoverNone, "", ""},
 		{"iokit-open", "AppleVirtIOService", RecoverHostExecution, "", ""},
 		{"mach-lookup", "com.apple.system.powerd", RecoverHostExecution, "", ""},
 	} {
@@ -543,10 +544,10 @@ func TestListenReportsReachTheirAction(t *testing.T) {
 	report := func(port string) string {
 		return "Sandbox: Python(91) allow network-inbound local:*:" + port + "\n" + refusalTagPrefix + testTag + " " + listenMarker + port
 	}
-	var told []uint16
+	told := 0
 	deliver(report("8000"))
-	feed.tellListening(func(port uint16) { told = append(told, port) })
-	other.tellListening(func(port uint16) { t.Errorf("another action was told of port %d", port) })
+	feed.onListening(func() { told++ })
+	other.onListening(func() { t.Error("another action was told of a listener") })
 	deliver(report("9000"))
 	deliver("2 duplicate reports for " + report("9000"))
 	for _, message := range []string{
@@ -556,7 +557,7 @@ func TestListenReportsReachTheirAction(t *testing.T) {
 	} {
 		deliver(message)
 	}
-	if !slices.Equal(told, []uint16{8000, 9000}) || len(feed.snapshot().Refusals) != 0 {
-		t.Fatalf("told of ports %v, refusals %+v", told, feed.snapshot().Refusals)
+	if told != 3 || !slices.Equal(feed.listening, []uint16{8000, 9000}) || len(feed.snapshot().Refusals) != 0 {
+		t.Fatalf("told %d times of ports %v, refusals %+v", told, feed.listening, feed.snapshot().Refusals)
 	}
 }

@@ -1,8 +1,5 @@
 steps:
-  - tool: "source_history"
-    args:
-      mode: "effects"
-      path: "{{ paintedwolf.path }}"
+  - program: ["sqlite3", "-readonly", "{{ paintedwolf.file_history_database }}", "{{ paintedwolf.file_history_query }}"]
+    operands: [2]
     complete: true
-    say: "{% if load %}Call {{ load }}, then query{% else %}Query{% endif %} {{ call }} to check recorded history."
-    otherwise: "Inspect the recorded source history for this file."
+    say: "{% if load %}Call {{ load }}, then see{% else %}See{% endif %} with {{ call }} what is recorded of this file."

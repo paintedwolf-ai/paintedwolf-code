@@ -164,3 +164,41 @@ func TestManagerContentApplyUnknownHunkStaysPending(t *testing.T) {
 		t.Fatalf("status = %q, want pending", loaded.Status)
 	}
 }
+
+func TestManagerContentApplyRejectsSkipOnWorkflowReview(t *testing.T) {
+	sqlDB, mgr, sessionID := newTestManager(t)
+	ctx := testdbseed.OwnerCaller(t, context.Background(), sqlDB)
+	insertSession(t, sqlDB, sessionID)
+	resp, err := mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
+		SessionID: sessionID, Kind: api.CheckpointKindContentApply,
+		ContentApply: &hitl.ContentApplyPayload{Tool: "write", Path: "notes.txt", After: "after", Workflow: "release"},
+	})
+	testutil.FailErr(t, "request workflow content_apply", err)
+	_, err = mgr.ResolveCheckpoint(ctx, sessionID, resp.CheckpointID, api.CheckpointKindContentApply, nil, &hitl.ContentApplyResolve{
+		Decision: api.ContentApplyApprove, SkipReview: api.ContentReviewSkipDay,
+	})
+	if !errors.Is(err, hitl.ErrContentApplySelectionInvalid) {
+		t.Fatalf("resolve err = %v, want ErrContentApplySelectionInvalid", err)
+	}
+	loaded, err := mgr.PollCheckpoint(ctx, resp.CheckpointID)
+	testutil.FailErr(t, "reload workflow content_apply", err)
+	if loaded.Status != api.CheckpointStatusPending {
+		t.Fatalf("status = %q, want pending", loaded.Status)
+	}
+}
+
+// A folding volume takes the composed and the decomposed form of a letter for
+// one name, as it does letter case.
+func TestSkippedFileIsTheOneTheVolumeOpens(t *testing.T) {
+	skip := hitl.ContentReviewTarget{RootID: "root", Path: "notes/Caf\u00e9.md"}
+	for path, want := range map[string]struct{ folding, exact bool }{
+		"notes/Caf\u00e9.md":  {true, true},
+		"notes/cafe\u0301.md": {true, false},
+		"notes/cafe.md":       {false, false},
+	} {
+		other := hitl.ContentReviewTarget{RootID: "root", Path: path}
+		if skip.Same(other, true) != want.folding || skip.Same(other, false) != want.exact {
+			t.Errorf("%q is the skipped file: want %+v", path, want)
+		}
+	}
+}

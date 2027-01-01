@@ -73,7 +73,6 @@ func runSed(inv *invocation) error {
 			Memory:       inv.ports.Memory,
 			MaxFileBytes: inv.limit("whole_file_bytes"),
 			ExecutionID:  inv.request.Invocation.Identity.ExecutionID,
-			Regex:        inv.owners.Regex,
 		}, inv.ports.ToolContext, inv.managedWrite)
 		if res.Published {
 			inv.published = true
@@ -262,8 +261,11 @@ func (o *Owners) prepareSed(ctx context.Context, spec toolcontract.CommandSpecif
 	if o.Revisions.Memory == nil {
 		return nil, "", errors.New("text utilities require program memory admission")
 	}
-	prepared, fail := commandmode.PrepareSedArguments(ctx, bound, request.Argv[0], o.Revisions.Memory, sedCompiler{o.Regex})
+	prepared, fail := commandmode.PrepareSedArguments(ctx, bound, request.Argv[0], o.Revisions.Memory, markedSedCompiler{sedCompiler{o.Regex}, request.Marks})
 	if fail != nil {
+		if reject := toolrejection.AsToolReject(fail.Err); reject != nil {
+			return nil, "", reject
+		}
 		if fail.Err != nil {
 			return nil, "", sedRefusalSpec(spec, fail.Word, fail.Err)
 		}

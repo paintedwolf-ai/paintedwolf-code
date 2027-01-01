@@ -205,16 +205,8 @@ func (m *Service) EvidenceRootFor(sess *api.Session) string {
 }
 
 func BackgroundOutcome(completion bgprocess.Completion) string {
-	if completion.BoundaryRefusal != "" {
-		return api.SourceVerdictUnverifiable
-	}
-	if completion.TerminationReason.IsStopped() || completion.TerminationReason == bgprocess.TerminationTimedOut {
-		return api.SourceVerdictFailed
-	}
-	if completion.ExitCode == 0 && completion.Failure == nil {
-		return api.SourceVerdictPassed
-	}
-	return api.SourceVerdictFailed
+	verdict, _ := completion.TerminationReason.Verdict(completion.BoundaryRefusal, completion.ExitCode == 0 && completion.Failure == nil)
+	return verdict
 }
 
 func verifyVerdict(outcome string) evidence.GateVerdict {

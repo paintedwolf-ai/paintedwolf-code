@@ -10,7 +10,7 @@ const (
 
 // captureExclusiveArgs are the command arguments a capture cannot combine
 // with: the host session owns the capture's streams and lifetime.
-var captureExclusiveArgs = []string{CommandTerminalCapture, CommandSnapshotCapture, "progress_update"}
+var captureExclusiveArgs = []string{CommandTerminalCapture, CommandSnapshotCapture}
 
 // CommandRunsAsWritten reports a call whose words reach the program without
 // expansion: a terminal, or a command's capture. A folder is reached there

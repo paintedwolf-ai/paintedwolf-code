@@ -50,7 +50,7 @@ func TestOnlyAStatedCheckCarriesAVerdict(t *testing.T) {
 	} {
 		exec := ContextMessageFromAPI(api.Message{ID: "result", Role: api.MessageRoleTool, Content: "done", ToolResult: &api.ToolResult{
 			Tool: "command", ToolCallID: "call", ToolArgs: map[string]any{"command": command},
-			Invocation: &api.InvocationReceipt{ID: "receipt", Tool: "command", ToolCallID: "call", Invoked: true, Status: "completed", SourceVerdict: "passed"},
+			Invocation: &api.InvocationReceipt{ID: "receipt", Tool: "command", ToolCallID: "call", Invoked: new(true), Status: "completed", SourceVerdict: "passed"},
 		}}).Execution
 		if exec == nil || exec.SourceVerdict != want {
 			t.Errorf("%s: recorded execution = %+v, want verdict %q", command, exec, want)

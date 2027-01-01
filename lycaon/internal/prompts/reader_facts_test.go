@@ -69,6 +69,10 @@ func expectedReaderFactKeySet(t *testing.T, eff *extpacks.EffectiveCatalog) (top
 				for _, table := range recordrelations.QueryTables() {
 					sub[table.Name] = true
 				}
+			case "record_operations":
+				for _, name := range prompts.RecordOperationFacts() {
+					sub[name] = true
+				}
 			}
 			nestedKeys[fam.Prefix] = sub
 			continue
@@ -568,7 +572,7 @@ func TestCheckTemplateVocabularyRejectsCapabilitySetDerivations(t *testing.T) {
 		},
 		{
 			name: "literal string finish note",
-			src:  `{% set finish_note = "complete_leg" %}{{ finish_note }}`,
+			src:  `{% set finish_note = "update_progress" %}{{ finish_note }}`,
 		},
 	}
 	for _, tc := range allowed {

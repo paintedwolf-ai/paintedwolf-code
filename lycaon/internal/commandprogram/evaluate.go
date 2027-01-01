@@ -2,6 +2,7 @@ package commandprogram
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -19,12 +20,10 @@ type EvaluationPorts struct {
 	Dispatch    Dispatch
 	Binder      ArgvBinder
 	Supervision ProgramSupervision
-	// DocumentUnresolvable reports a document body holding text the host would
-	// have to resolve; those bytes are stdin, which no consumer resolves.
-	DocumentUnresolvable func(body string) bool
-	// SecretReferences lists the managed secrets a text names, once for each
-	// place. Nil keeps every document that names one refused.
-	SecretReferences func(text string) []string
+	// SecretMarks are the program's stand-ins for secret values; nil has none.
+	SecretMarks *SecretMarks
+	// SecretComparison compares texts that hold marks; nil refuses them.
+	SecretComparison SecretComparison
 	// Waits receives the program's wait states; nil reports none.
 	Waits  ProgramWaits
 	Memory *toolcontract.ProgramMemory
@@ -74,9 +73,12 @@ type ProgramOutcome struct {
 	Comparison bool
 	Exited     bool
 	Stop       *HostStop
-	Children   []ChildRecord
-	Sources    []SourceRecord
-	Jobs       []string
+	// TurnDecided states that the program ended at the statement that wrote the
+	// record row which ends or parks the turn. That is no failure.
+	TurnDecided bool
+	Children    []ChildRecord
+	Sources     []SourceRecord
+	Jobs        []string
 	// Starts is what the foreground began and left behind.
 	Starts *StatementStarts
 	// CPUTimeUnmeasured reports a time report that counted native
@@ -210,6 +212,10 @@ func Evaluate(ctx context.Context, plan commandsurface.ProgramSnapshot, ports Ev
 	}
 	outcome := e.outcome(root)
 	outcome.Resume = resume
+	var admission *AdmissionStoppedError
+	if outcome.Stop != nil && outcome.Stop.Kind == StopTurnDecided && (err == nil || errors.As(err, &admission)) {
+		outcome.Stop, outcome.TurnDecided, outcome.Status, err = nil, true, 0, nil
+	}
 	if err != nil && outcome.Stop == nil {
 		failure := failedEntry(ports.Invocation, err)
 		outcome.Status, outcome.Stop = failure.Status, failure.Stop

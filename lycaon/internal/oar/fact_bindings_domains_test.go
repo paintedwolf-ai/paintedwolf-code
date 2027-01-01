@@ -5,13 +5,14 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
-	"gopkg.in/yaml.v3"
 )
 
 func compileTestRuleYAML(t *testing.T, loader *Loader, code, src string) *Rule {
@@ -65,6 +66,7 @@ func TestHostBindingsCoverEveryDeclaredFactWithZeroExemptions(t *testing.T) {
 		"paintedwolf.capability_contract_known",
 		"paintedwolf.next_steps",
 		"paintedwolf.database_resume",
+		"paintedwolf.verdict_kept_open",
 		"paintedwolf.reason_cause",
 		"paintedwolf.reason_fix",
 		"paintedwolf.credential_length",

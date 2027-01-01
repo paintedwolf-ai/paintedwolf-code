@@ -101,8 +101,8 @@ func startPlanStep(callID string) scriptedTurnStep {
 		calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 			return []wire.ToolCall{{
 				ID:   callID,
-				Name: "update_progress",
-				Args: map[string]any{"add": []any{map[string]any{"label": "Inspect workspace"}}},
+				Name: "command",
+				Args: RowsCommand("INSERT INTO plan(label) VALUES ('Inspect workspace')"),
 			}}
 		},
 	}
@@ -113,14 +113,10 @@ func bindObjectiveStep(callID, label, checker, selector string) scriptedTurnStep
 		calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 			return []wire.ToolCall{{
 				ID:   callID,
-				Name: "update_progress",
-				Args: map[string]any{
-					"replace": []any{map[string]any{"label": label}},
-					"objective": map[string]any{
-						"artifact":  map[string]any{"kind": "source_tree"},
-						"predicate": map[string]any{"kind": "exit_status", "checker": checker, "selector": selector, "expected": "0"},
-					},
-				},
+				Name: "command",
+				Args: RowsCommand("BEGIN; DELETE FROM plan; INSERT INTO plan(label) VALUES ('" + label + "'); " +
+					"INSERT INTO plan_checks(plan_id, kind, artifact_kind, checker, selector, expected) SELECT id, 'exit_status', 'source_tree', '" +
+					strings.ReplaceAll(checker, "'", "''") + "', '" + selector + "', '0' FROM plan; COMMIT"),
 			}}
 		},
 	}
@@ -572,21 +568,11 @@ func TestVerificationPipelineNonzeroChildAndRetainedOutput(t *testing.T) {
 
 var (
 	bgJobHandleRE = regexp.MustCompile(`(?:handle=|"handle"\s*:\s*")([^\s"]+)`)
-	bgWatchRE     = regexp.MustCompile(`(?:watch=|"watch_handle"\s*:\s*")([^\s"]+)`)
 )
 
 func extractJSONHandle(req modelcall.CompletionRequest) string {
 	for i := len(req.Messages) - 1; i >= 0; i-- {
 		if m := bgJobHandleRE.FindStringSubmatch(req.Messages[i].Content); len(m) == 2 {
-			return m[1]
-		}
-	}
-	return ""
-}
-
-func extractWatchHandle(req modelcall.CompletionRequest) string {
-	for i := len(req.Messages) - 1; i >= 0; i-- {
-		if m := bgWatchRE.FindStringSubmatch(req.Messages[i].Content); len(m) == 2 {
 			return m[1]
 		}
 	}
@@ -611,7 +597,7 @@ func reportChecklistHandoff(t *testing.T, h *Harness, session string, messages [
 	}
 	report("transcript", messages)
 	if len(requests) >= 5 {
-		report("request for command_output", requests[4].Messages)
+		report("request for the job's output", requests[4].Messages)
 	}
 	var executions string
 	err := h.DB.QueryRowContext(t.Context(), `
@@ -641,7 +627,7 @@ func TestVerificationProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *tes
 
 	var sessionID string
 	var actualHandle string
-	var sawCommandOutput bool
+	var sawJobOutput bool
 	t.Run("phase1", func(t *testing.T) {
 		var h *Harness
 		script := &scriptedTurnLLM{steps: []scriptedTurnStep{
@@ -667,25 +653,23 @@ func TestVerificationProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *tes
 				},
 			},
 			{
-				// Read output from the ACTUAL returned handle via command_output.
+				// Read what the job wrote, by the handle it actually returned.
 				calls: func(req modelcall.CompletionRequest) []wire.ToolCall {
 					actualHandle = extractJSONHandle(req)
 					return []wire.ToolCall{{
 						ID:   "checklist-out",
-						Name: "command_output",
-						Args: map[string]any{"handle": actualHandle, "cursor": 0},
+						Name: "command",
+						Args: map[string]any{"command": "wait " + actualHandle + `; sqlite3 -readonly "$db/records.db" "SELECT task_id, text FROM output WHERE task_id = '` + actualHandle + `' ORDER BY seq"`},
 					}}
 				},
 			},
 			{
-				// Attempt to manually mark p2 done and relabel it via update_progress.
+				// Attempt to manually mark p2 done and relabel it in the plan.
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 					return []wire.ToolCall{{
 						ID:   "checklist-relabel",
-						Name: "update_progress",
-						Args: map[string]any{
-							"update": []any{map[string]any{"id": "p2", "label": "Relabeled passed", "state": "done"}},
-						},
+						Name: "command",
+						Args: RowsCommand("UPDATE plan SET label = 'Relabeled passed', state = 'done' WHERE id = 2"),
 					}}
 				},
 			},
@@ -708,19 +692,19 @@ func TestVerificationProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *tes
 		testutil.FailErr(t, "prompt", err)
 
 		msgsBefore, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
-		testutil.FailErr(t, "get messages for command_output check", err)
+		testutil.FailErr(t, "get messages for the output check", err)
 		if actualHandle == "" {
 			reportChecklistHandoff(t, h, sess.ID, msgsBefore, script)
 			t.Fatal("expected real handle returned from background watched job")
 		}
 		for _, m := range msgsBefore {
 			if m.Role == wire.MessageRoleTool && m.ToolResult != nil && m.ToolResult.ToolCallID == "checklist-out" &&
-				m.ToolResult.Outcome == wire.ToolResultOutcomeCompleted && strings.Contains(m.Content, actualHandle) {
-				sawCommandOutput = true
+				m.ToolResult.Outcome == wire.ToolResultOutcomeCompleted && strings.Contains(m.Content, actualHandle) && strings.Contains(m.Content, "watched output line") {
+				sawJobOutput = true
 			}
 		}
-		if !sawCommandOutput {
-			t.Fatalf("expected real completed command_output read on handle %q", actualHandle)
+		if !sawJobOutput {
+			t.Fatalf("expected the output of job %q", actualHandle)
 		}
 
 		// Verify checklist edit could not satisfy objective.
@@ -1034,10 +1018,10 @@ func TestVerificationTransferAcrossTasksDocumentExportAndQueuedImport(t *testing
 	}
 }
 
-// Owned background job and external launcher: an owned silent job receives a
-// refusal wake while running and later exits 9; an external launcher exits 0
-// after writing a failed terminal status record. Both failures remain reportable
-// with real handles, wait conditions, wake reasons, and process state transitions.
+// Owned background job and external launcher: a wait on the records ends for a
+// refusal in an owned silent job that still runs and later exits 9; an external
+// launcher exits 0 after writing a failed terminal status record. Both failures
+// remain reportable with real handles and process states.
 func TestVerificationOwnerWakeAndExternalLauncherFailure(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	projDir := t.TempDir()
@@ -1050,14 +1034,8 @@ func TestVerificationOwnerWakeAndExternalLauncherFailure(t *testing.T) {
 
 	var h *Harness
 	var sess *wire.Session
-	var ownedHandle, watchHandle string
-	var offeredWaitCond bool
+	var ownedHandle string
 	var refusalWaitParked bool
-	var sawRefusalWake bool
-	var sawRefusalHandle bool
-	var sawRunningBeforeExit bool
-	var sawTerminalWaitWake bool
-	var sawExitedCode9 bool
 	closeoutDone := make(chan struct{})
 	var closeoutOnce sync.Once
 
@@ -1074,94 +1052,35 @@ func TestVerificationOwnerWakeAndExternalLauncherFailure(t *testing.T) {
 		{
 			calls: func(req modelcall.CompletionRequest) []wire.ToolCall {
 				ownedHandle = extractJSONHandle(req)
-				watchHandle = extractWatchHandle(req)
-				if watchHandle != "" {
-					offeredWaitCond = true
-				}
-				for _, m := range req.Messages {
-					if strings.Contains(m.Content, "watch_match") || strings.Contains(m.Content, "process_done") {
-						offeredWaitCond = true
-					}
-				}
-				kind, target := "watch_match", watchHandle
-				if target == "" {
-					kind, target = "process_done", ownedHandle
-				}
 				return []wire.ToolCall{{
-					ID:   "owner-wake-wait-refusal",
-					Name: "wait",
-					Args: map[string]any{
-						"until_complete": true,
-						"conditions":     []any{map[string]any{"kind": kind, "handles": []any{target}}},
-					},
-				}}
-			},
-		},
-		{
-			calls: func(req modelcall.CompletionRequest) []wire.ToolCall {
-				// Bind refusal-wake assertion strictly to non-standing-system wake messages
-				// (req.Messages[1:], never standing system prompt sys[0]) and structured
-				// commandRefusalDigest fields from processcontrol/wake.go:305:
-				// handle=<ownedHandle>, state=running and the refused socket (and no exit_code=9).
-				wantHandleField := "handle=" + ownedHandle
-				for i := 1; i < len(req.Messages); i++ {
-					content := req.Messages[i].Content
-					if ownedHandle != "" &&
-						strings.Contains(content, wantHandleField) &&
-						strings.Contains(content, "state=running") &&
-						strings.Contains(content, "/tmp/owner-wake.sock") &&
-						!strings.Contains(content, "exit_code=9") {
-						sawRefusalWake = true
-						sawRefusalHandle = true
-					}
-				}
-				return []wire.ToolCall{{
-					ID:   "owner-wake-check-running",
-					Name: "command_output",
-					Args: map[string]any{"handle": ownedHandle, "cursor": 0},
+					ID: "owner-wake-wait-refusal", Name: "command",
+					Args: map[string]any{"command": `wait "$db/records.db" "SELECT 'refused ' || refusals FROM process_details WHERE id = '` + ownedHandle + `' AND refusals > 0"`},
 				}}
 			},
 		},
 		{
 			calls: func(modelcall.CompletionRequest) []wire.ToolCall {
-				// Release the gate only AFTER observing the refusal wake and running state,
-				// then deterministically await terminal completion.
-				testutil.FailErr(t, "release gate", os.WriteFile(releaseGate, []byte("go"), 0o644))
-				kind, target := "watch_match", watchHandle
-				if target == "" {
-					kind, target = "process_done", ownedHandle
-				}
 				return []wire.ToolCall{{
-					ID:   "owner-wake-wait-complete",
-					Name: "wait",
-					Args: map[string]any{
-						"until_complete": true,
-						"conditions":     []any{map[string]any{"kind": kind, "handles": []any{target}}},
-					},
+					ID: "owner-wake-check-running", Name: "command",
+					Args: RowsCommand("SELECT CASE WHEN p.ended_at IS NULL THEN 'live' ELSE 'over' END || ' ' || r.target FROM process_details p JOIN sandbox_refusals r ON r.task_id = p.id WHERE p.id = '" + ownedHandle + "'"),
 				}}
 			},
 		},
 		{
-			calls: func(req modelcall.CompletionRequest) []wire.ToolCall {
-				// Bind terminal-wake assertion strictly to non-standing-system wake messages
-				// (req.Messages[1:]) carrying structured CommandCompletionDigest / watch_match
-				// terminal fields for ownedHandle (exit_code=9 or termination=), distinct from
-				// refusal wake (state=running).
-				wantHandleField := "handle=" + ownedHandle
-				for i := 1; i < len(req.Messages); i++ {
-					content := req.Messages[i].Content
-					if ownedHandle != "" &&
-						(strings.Contains(content, wantHandleField) || strings.Contains(content, ownedHandle)) &&
-						(strings.Contains(content, "exit_code=9") || strings.Contains(content, `"exit_code":9`) || strings.Contains(content, `"exit_code": 9`) || strings.Contains(content, "termination=")) &&
-						!strings.Contains(content, "state=running") {
-						sawTerminalWaitWake = true
-					}
-				}
-				// Read terminal command_output after wait completion to observe exit_code 9.
+			calls: func(modelcall.CompletionRequest) []wire.ToolCall {
+				// The job may end only after its refusal was read while it ran.
+				testutil.FailErr(t, "release gate", os.WriteFile(releaseGate, []byte("go"), 0o644))
 				return []wire.ToolCall{{
-					ID:   "owner-wake-check-exited",
-					Name: "command_output",
-					Args: map[string]any{"handle": ownedHandle, "cursor": 0},
+					ID: "owner-wake-wait-complete", Name: "command",
+					Args: map[string]any{"command": "wait " + ownedHandle + `; echo "ended $?"`},
+				}}
+			},
+		},
+		{
+			calls: func(modelcall.CompletionRequest) []wire.ToolCall {
+				return []wire.ToolCall{{
+					ID: "owner-wake-check-exited", Name: "command",
+					Args: RowsCommand("SELECT 'exit ' || exit_code FROM process_details WHERE id = '" + ownedHandle + "'"),
 				}}
 			},
 		},
@@ -1228,38 +1147,20 @@ func TestVerificationOwnerWakeAndExternalLauncherFailure(t *testing.T) {
 	// Assert actual structured observations in persisted transcript, wait results, and SQLite.
 	msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "get messages", err)
-	var sawWaitRefusalResult, sawWaitCompleteResult, sawLauncherZero, sawLauncherStatusZero, sawTerminalRenderFail bool
+	var sawRefusalWait, sawRefusalWhileRunning, sawEndByWait, sawExitedCode9, sawLauncherZero, sawLauncherStatusZero, sawTerminalRenderFail bool
 	for _, m := range msgs {
 		if m.Role != wire.MessageRoleTool || m.ToolResult == nil {
 			continue
 		}
 		switch m.ToolResult.ToolCallID {
 		case "owner-wake-wait-refusal":
-			// Bind directly to the structured owner-wake-wait-refusal tool result: must record
-			// the parked/woken wait outcome (not a rejection or arbitrary string).
-			if m.ToolResult.Outcome == wire.ToolResultOutcomeCompleted &&
-				(strings.Contains(m.Content, `"status"`) || strings.Contains(m.Content, `"waiting"`) || strings.Contains(m.Content, `"conditions"`)) {
-				sawWaitRefusalResult = true
-			}
+			sawRefusalWait = strings.Contains(m.Content, "refused 1")
 		case "owner-wake-check-running":
-			if strings.Contains(m.Content, `"running":true`) || strings.Contains(m.Content, `"running": true`) {
-				sawRunningBeforeExit = true
-			}
+			sawRefusalWhileRunning = strings.Contains(m.Content, "live /tmp/owner-wake.sock")
 		case "owner-wake-wait-complete":
-			// Bind directly to the structured owner-wake-wait-complete tool result: must succeed
-			// cleanly and reference the nonempty selected handle identity.
-			matchedSelected := (ownedHandle != "" && strings.Contains(m.Content, ownedHandle)) ||
-				(watchHandle != "" && strings.Contains(m.Content, watchHandle))
-			if m.ToolResult.Outcome == wire.ToolResultOutcomeCompleted &&
-				(strings.Contains(m.Content, `"status"`) || strings.Contains(m.Content, `"waiting"`) || strings.Contains(m.Content, `"conditions"`)) &&
-				matchedSelected {
-				sawWaitCompleteResult = true
-			}
+			sawEndByWait = strings.Contains(m.Content, "ended 9")
 		case "owner-wake-check-exited":
-			if (strings.Contains(m.Content, `"running":false`) || strings.Contains(m.Content, `"running": false`)) &&
-				(strings.Contains(m.Content, `"exit_code":9`) || strings.Contains(m.Content, `"exit_code": 9`)) {
-				sawExitedCode9 = true
-			}
+			sawExitedCode9 = strings.Contains(m.Content, "exit 9")
 		case "owner-wake-launch":
 			if strings.Contains(m.Content, "submitted render r-42") {
 				sawLauncherZero = true
@@ -1279,9 +1180,9 @@ func TestVerificationOwnerWakeAndExternalLauncherFailure(t *testing.T) {
 		WHERE r.session_id = ? AND r.tool_call_id = 'owner-wake-launch'`, sess.ID).Scan(&dbLauncherStatus, &dbLauncherState); err == nil && dbLauncherStatus == 0 && dbLauncherState == "completed" {
 		sawLauncherStatusZero = true
 	}
-	if ownedHandle == "" || watchHandle == "" || !offeredWaitCond || !refusalWaitParked || !sawRefusalWake || !sawRefusalHandle || !sawWaitRefusalResult || !sawRunningBeforeExit || !sawTerminalWaitWake || !sawWaitCompleteResult || !sawExitedCode9 || !sawLauncherZero || !sawLauncherStatusZero || !sawTerminalRenderFail {
-		t.Fatalf("missing structured observations: handle=%q watchHandle=%q offeredWaitCond=%v refusalWaitParked=%v refusalWake=%v refusalHandle=%v waitRefusalResult=%v runningBeforeExit=%v terminalWaitWake=%v waitCompleteResult=%v exitedCode9=%v launcherZero=%v launcherStatusZero=%v terminalRenderFail=%v",
-			ownedHandle, watchHandle, offeredWaitCond, refusalWaitParked, sawRefusalWake, sawRefusalHandle, sawWaitRefusalResult, sawRunningBeforeExit, sawTerminalWaitWake, sawWaitCompleteResult, sawExitedCode9, sawLauncherZero, sawLauncherStatusZero, sawTerminalRenderFail)
+	if ownedHandle == "" || !refusalWaitParked || !sawRefusalWait || !sawRefusalWhileRunning || !sawEndByWait || !sawExitedCode9 || !sawLauncherZero || !sawLauncherStatusZero || !sawTerminalRenderFail {
+		t.Fatalf("missing structured observations: handle=%q refusalWaitParked=%v refusalWait=%v refusalWhileRunning=%v endByWait=%v exitedCode9=%v launcherZero=%v launcherStatusZero=%v terminalRenderFail=%v",
+			ownedHandle, refusalWaitParked, sawRefusalWait, sawRefusalWhileRunning, sawEndByWait, sawExitedCode9, sawLauncherZero, sawLauncherStatusZero, sawTerminalRenderFail)
 	}
 	reqs := script.snapshotRequests()
 	lastReq := reqs[len(reqs)-1]
@@ -1297,6 +1198,4 @@ func TestVerificationOwnerWakeAndExternalLauncherFailure(t *testing.T) {
 	if lastAssistantCloseout(msgs) == nil {
 		t.Fatalf("expected closeout message")
 	}
-	t.Logf("structured observations verified: handle=%q offeredWaitCond=%v refusalWaitParked=%v refusalWake=%v running->exited(9)=%v launcherStatus0=%v terminalRenderFail=%v",
-		ownedHandle, offeredWaitCond, refusalWaitParked, sawRefusalWake && sawRefusalHandle && sawWaitRefusalResult, sawRunningBeforeExit && sawExitedCode9, sawLauncherStatusZero, sawTerminalRenderFail)
 }

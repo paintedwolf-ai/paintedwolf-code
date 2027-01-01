@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -371,9 +370,6 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 		content := run.runErr.Error()
 		if trimmed := strings.TrimSpace(run.output); trimmed != "" {
 			content = trimmed + "\n" + content
-			if l.Deps.AfterToolRun != nil && tooloutput.IsOverlayPromoteTool(run.call.Name) {
-				content = l.Deps.AfterToolRun(ctx, sess, run.call.Name, run.call.Args, content, false, run.toolCtx.Effects.Out)
-			}
 		}
 		// Typed refusals retain their structured facts.
 		if reject, ok := guidance.RefusalFromError(run.runErr); ok {

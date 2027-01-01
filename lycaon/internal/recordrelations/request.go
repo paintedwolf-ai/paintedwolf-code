@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/workflow/review/reviewdetails"
 )
 
 // RequestOp is the row operation a request asks for.
@@ -36,10 +38,9 @@ type WriteRequest struct {
 	// ID is the host-minted ID of an inserted row.
 	ID      any
 	Settles SettlePoint
-	Effect  EffectClass
-	// Tool is the tool whose call the operation stands for, as its declaration
-	// names it, or empty.
-	Tool string
+	// Turn is what the row does to the turn of its call once it is applied.
+	Turn   TurnRule
+	Effect EffectClass
 	// Position is the request's place among the requests of its commit, from 1.
 	Position int
 	// Copied says that the row's text may come from saved rows, or from text that
@@ -49,6 +50,36 @@ type WriteRequest struct {
 	// Prepared is the complete form its service gave the request. The service
 	// applies it unchanged.
 	Prepared json.RawMessage
+}
+
+// Text returns the text of a column without the space around it, or nothing when
+// the column is empty.
+func (r WriteRequest) Text(column string) string {
+	text, _ := r.Values[column].(string)
+	return strings.TrimSpace(text)
+}
+
+// Texts returns the texts of a column that holds a JSON array of them. It
+// refuses any other value.
+func (r WriteRequest) Texts(column string) ([]string, error) {
+	var texts []string
+	if r.Values[column] == nil {
+		return nil, nil
+	}
+	if json.Unmarshal([]byte(r.Text(column)), &texts) != nil || texts == nil {
+		return nil, r.RefuseValue(column, "json_array_of_texts_required")
+	}
+	return texts, nil
+}
+
+// RefuseValue refuses the value of a column for a reason the agent can act on.
+func (r WriteRequest) RefuseValue(column, reason string) error {
+	return r.Refuse(policycode.ToolArgsInvalid, map[string]any{"field": column, "reason": reason})
+}
+
+// Refuse refuses the request with a policy code and its facts.
+func (r WriteRequest) Refuse(code policycode.Code, data map[string]any) error {
+	return &RequestRefusedError{Relation: r.Relation, Position: r.Position, Code: code, Data: data}
 }
 
 // Clone returns a copy that shares no memory with r.
@@ -80,8 +111,8 @@ type storedRequest struct {
 	Before    map[string]Scalar `json:"before,omitempty"`
 	ID        *Scalar           `json:"id,omitempty"`
 	Settles   SettlePoint       `json:"settles"`
+	Turn      TurnRule          `json:"turn,omitempty"`
 	Effect    EffectClass       `json:"effect,omitempty"`
-	Tool      string            `json:"tool,omitempty"`
 	Position  int               `json:"position"`
 	Copied    bool              `json:"copied,omitempty"`
 	Prepared  json.RawMessage   `json:"prepared,omitempty"`
@@ -91,7 +122,7 @@ type storedRequest struct {
 func EncodeRequests(reqs []WriteRequest) ([]byte, error) {
 	stored := make([]storedRequest, len(reqs))
 	for i, r := range reqs {
-		s := storedRequest{Relation: r.Relation, Service: r.Service, Operation: r.Operation, Op: r.Op, Columns: r.Columns, Settles: r.Settles, Effect: r.Effect, Tool: r.Tool, Position: r.Position, Copied: r.Copied, Prepared: r.Prepared}
+		s := storedRequest{Relation: r.Relation, Service: r.Service, Operation: r.Operation, Op: r.Op, Columns: r.Columns, Settles: r.Settles, Turn: r.Turn, Effect: r.Effect, Position: r.Position, Copied: r.Copied, Prepared: r.Prepared}
 		var err error
 		if s.Values, err = encodeRow(r.Values); err != nil {
 			return nil, fmt.Errorf("%s: %w", r.Relation, err)
@@ -130,7 +161,7 @@ func DecodeRequests(raw []byte) ([]WriteRequest, error) {
 		default:
 			return nil, fmt.Errorf("unknown request operation %q", s.Op)
 		}
-		r := WriteRequest{Relation: s.Relation, Service: s.Service, Operation: s.Operation, Op: s.Op, Columns: s.Columns, Settles: s.Settles, Effect: s.Effect, Tool: s.Tool, Position: s.Position, Copied: s.Copied, Prepared: s.Prepared}
+		r := WriteRequest{Relation: s.Relation, Service: s.Service, Operation: s.Operation, Op: s.Op, Columns: s.Columns, Settles: s.Settles, Turn: s.Turn, Effect: s.Effect, Position: s.Position, Copied: s.Copied, Prepared: s.Prepared}
 		var err error
 		if r.Values, err = decodeRow(s.Values); err != nil {
 			return nil, err
@@ -185,6 +216,8 @@ type RequestRefusedError struct {
 	Position int             `json:"position"`
 	Code     policycode.Code `json:"code"`
 	Data     map[string]any  `json:"data,omitempty"`
+	// Review is what a refused review verdict lacks, as its policies read it.
+	Review *reviewdetails.Details `json:"-"`
 }
 
 func (e *RequestRefusedError) Error() string {

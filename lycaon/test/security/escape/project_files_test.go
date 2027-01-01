@@ -23,7 +23,7 @@ func escapeToolBoundary() *sandbox.Boundary {
 		RejectSymlinkEscape: true,
 	}, []sandbox.ToolProfile{{
 		ID:    toolprofiles.DefaultToolProfileID,
-		Tools: map[string]bool{"read": true, "write": true, "edit": true, "chmod": true, "delete": true},
+		Tools: map[string]bool{"read": true, "write": true, "chmod": true, "delete": true},
 	}})
 }
 

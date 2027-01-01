@@ -1,13 +1,9 @@
 package workerops_test
 
 import (
-	"context"
-	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -41,144 +37,6 @@ func admitAndSettleForWorker(t *testing.T, f *fixture, workerID, childID, jobID,
 	f.settle(t, jobID, legStatus, "")
 }
 
-func TestSessionAffordancesDerivedFromWorkerState(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-
-	t.Run("no workers yields empty affordances", func(t *testing.T) {
-		t.Parallel()
-		f := newFixture(t)
-		// Close the default fixture worker so the session has no active/reusable workers.
-		_, err := f.records.Close(ctx, f.coord, op("close-default"), f.workerID, "done")
-		testutil.FailErr(t, "close default", err)
-		aff, err := f.svc.Reader.SessionAffordances(ctx, f.coord, time.Time{})
-		testutil.FailErr(t, "affordances", err)
-		if got := aff.ToolNames(); len(got) != 0 {
-			t.Fatalf("empty session affordances = %v, want none", got)
-		}
-	})
-
-	t.Run("a worker keeps both tools through the request it ran in and no longer", func(t *testing.T) {
-		t.Parallel()
-		for _, leg := range []string{"complete", "partial", "blocked"} {
-			t.Run(leg, func(t *testing.T) {
-				t.Parallel()
-				f := newFixture(t)
-				before := time.Now().UTC().Add(-time.Second)
-				f.round(t, "job-1", leg, "")
-				_, err := f.records.AccountResult(ctx, f.coord, op("acct-1"), "result-job-1")
-				testutil.FailErr(t, "account", err)
-
-				current, err := f.svc.Reader.SessionAffordances(ctx, f.coord, before)
-				testutil.FailErr(t, "affordances in the same request", err)
-				if got := current.ToolNames(); !slices.Equal(got, []string{"instruct_worker", "worker_history"}) || current.ObservedRounds["surveyor"] != 1 {
-					t.Fatalf("same request offers %v with rounds %v", got, current.ObservedRounds)
-				}
-
-				later := time.Now().UTC().Add(time.Millisecond)
-				next, err := f.svc.Reader.SessionAffordances(ctx, f.coord, later)
-				testutil.FailErr(t, "affordances in the next request", err)
-				if got := next.ToolNames(); len(got) != 0 {
-					t.Fatalf("next request offers %v, want none", got)
-				}
-			})
-		}
-	})
-
-	// The host's advice names every worker that needs the coordinator, so the
-	// request must offer the tool that advice uses, whatever the user asked since.
-	t.Run("a worker that needs the coordinator can be instructed until its result is accounted", func(t *testing.T) {
-		t.Parallel()
-		later := time.Now().UTC().Add(time.Hour)
-		for ending, leg := range map[string]string{"no report": "", "blocked": "blocked", "partial": "partial"} {
-			for request, requestedAt := range map[string]time.Time{"unknown request": {}, "newer request": later} {
-				t.Run(ending+"/"+request, func(t *testing.T) {
-					t.Parallel()
-					f := newFixture(t)
-					f.round(t, "job-1", leg, "")
-					before, err := f.svc.Reader.SessionAffordances(ctx, f.coord, requestedAt)
-					testutil.FailErr(t, "affordances", err)
-					if !before.InstructWorker || !before.WorkerHistory {
-						t.Fatalf("unaccounted worker offers %v, want instruct_worker and worker_history", before.ToolNames())
-					}
-					_, err = f.records.AccountResult(ctx, f.coord, op("acct"), "result-job-1")
-					testutil.FailErr(t, "account", err)
-					after, err := f.svc.Reader.SessionAffordances(ctx, f.coord, requestedAt)
-					testutil.FailErr(t, "affordances after accounting", err)
-					if got := after.ToolNames(); len(got) != 0 {
-						t.Fatalf("accounted worker of an earlier request offers %v, want none", got)
-					}
-				})
-			}
-		}
-	})
-
-	t.Run("closed worker clears affordances and is excluded from observed rounds", func(t *testing.T) {
-		t.Parallel()
-		f := newFixture(t)
-		f.round(t, "job-1", "partial", "")
-		_, err := f.records.Close(ctx, f.coord, op("close-1"), f.workerID, "done")
-		testutil.FailErr(t, "close worker", err)
-
-		aff, err := f.svc.Reader.SessionAffordances(ctx, f.coord, time.Now().UTC().Add(-time.Hour))
-		testutil.FailErr(t, "closed affordances", err)
-		if got := aff.ToolNames(); len(got) != 0 || len(aff.ObservedRounds) != 0 {
-			t.Fatalf("closed worker affordances = %+v, want empty", aff)
-		}
-	})
-}
-
-func TestSessionAffordancesLiveWorkerControls(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-
-	t.Run("parked working worker includes wait and worker_cancel", func(t *testing.T) {
-		t.Parallel()
-		f := newFixture(t)
-		f.job(t, "job-1", api.WorkerStatusWaiting, "")
-		_, err := f.records.AdmitRound(ctx, f.coord, op("admit-1"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
-		testutil.FailErr(t, "admit", err)
-
-		aff, err := f.svc.Reader.SessionAffordances(ctx, f.coord, time.Time{})
-		testutil.FailErr(t, "parked affordances", err)
-		want := []string{"instruct_worker", "wait", "worker_cancel", "worker_history"}
-		if got := aff.ToolNames(); !slices.Equal(got, want) {
-			t.Fatalf("parked affordances = %v, want %v", got, want)
-		}
-	})
-
-	t.Run("asking worker includes answer_decision wait and worker_cancel", func(t *testing.T) {
-		t.Parallel()
-		f := newFixture(t)
-		f.job(t, "job-1", api.WorkerStatusHeld, "")
-		_, err := f.records.AdmitRound(ctx, f.coord, op("admit-1"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
-		testutil.FailErr(t, "admit", err)
-		f.dec["child"] = api.WorkerDecisionRequest{WorkerID: "job-1"}
-
-		aff, err := f.svc.Reader.SessionAffordances(ctx, f.coord, time.Time{})
-		testutil.FailErr(t, "asking affordances", err)
-		want := []string{"answer_decision", "wait", "worker_cancel", "worker_history"}
-		if got := aff.ToolNames(); !slices.Equal(got, want) {
-			t.Fatalf("asking affordances = %v, want %v", got, want)
-		}
-	})
-
-	t.Run("prerequisite held worker offers cancel and history but not wait or instruct", func(t *testing.T) {
-		t.Parallel()
-		f := newFixture(t)
-		f.waitingJob(t, "job-1")
-		_, err := f.records.AdmitRound(ctx, f.coord, op("admit-1"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
-		testutil.FailErr(t, "admit", err)
-
-		aff, err := f.svc.Reader.SessionAffordances(ctx, f.coord, time.Time{})
-		testutil.FailErr(t, "held affordances", err)
-		want := []string{"worker_cancel", "worker_history"}
-		if got := aff.ToolNames(); !slices.Equal(got, want) {
-			t.Fatalf("held affordances = %v, want %v", got, want)
-		}
-	})
-}
-
 func TestBatchFiveDirectionsReplaySiblingRejectionClosedMidBatchAndNewerRound(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -196,36 +54,15 @@ func TestBatchFiveDirectionsReplaySiblingRejectionClosedMidBatchAndNewerRound(t 
 		workerIDs[i] = wid
 	}
 
-	enqueued := map[string]int{}
-	makeEnqueue := func(nextJob string) workerops.Enqueuer {
-		return func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks workerops.JobTxHooks) error) (api.WorkerTask, error) {
-			enqueued[job.Worker.Name]++
-			err := write(ctx, nextJob, "local", workerops.JobTxHooks{
-				Insert: func(ctx context.Context, tx *sql.Tx) error {
-					_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-						VALUES (?, ?, 'coord', ?, ?, 'running', 'p', 'b', ?)`, nextJob, testdbseed.DefaultProjectID, job.Worker.ChildSessionID, job.Worker.AgentType, now())
-					return err
-				},
-			})
-			if err != nil {
-				return api.WorkerTask{}, err
-			}
-			task := api.WorkerTask{ID: nextJob, Status: api.WorkerStatusRunning}
-			f.jobs[nextJob] = &task
-			return task, nil
-		}
-	}
-
 	// 1. Five valid directions in a single response batch.
 	receipts := make([]workerops.Receipt, 5)
 	for i := range 5 {
 		name := fmt.Sprintf("w%d", i+1)
-		r, err := f.svc.Instruct(ctx, f.coord, op(fmt.Sprintf("batch-call-%d", i+1)), workerops.Instruction{
-			Worker:        name,
-			Instructions:  fmt.Sprintf("finish gap %d", i+1),
-			RoundCheck:    workerops.RoundCheckExact,
-			ExpectedRound: 1,
-		}, makeEnqueue(fmt.Sprintf("job-r2-%d", i+1)))
+		r, err := f.instruct(t, fmt.Sprintf("batch-call-%d", i+1), workerops.Instruction{
+			Worker:       name,
+			Instructions: fmt.Sprintf("finish gap %d", i+1),
+			Observed:     onRound(1),
+		}, f.enqueue(fmt.Sprintf("job-r2-%d", i+1)))
 		testutil.FailErr(t, "instruct "+name, err)
 		receipts[i] = r
 		if r.Outcome != api.WorkerInstructOutcomeStarted || r.Round != 2 || r.JobID != fmt.Sprintf("job-r2-%d", i+1) {
@@ -233,26 +70,18 @@ func TestBatchFiveDirectionsReplaySiblingRejectionClosedMidBatchAndNewerRound(t 
 		}
 	}
 
-	// 2. Repeat one operation ID: idempotent replay returns original receipt without re-enqueuing or double-accounting.
-	replayed, err := f.svc.Instruct(ctx, f.coord, op("batch-call-1"), workerops.Instruction{
-		Worker:        "w1",
-		Instructions:  "finish gap 1",
-		RoundCheck:    workerops.RoundCheckExact,
-		ExpectedRound: 1,
-	}, makeEnqueue("job-should-not-enqueue"))
+	// 2. An operation carried out again returns its receipt and starts nothing more.
+	replayed, err := f.again(t, "batch-call-1", f.enqueue("job-should-not-enqueue"))
 	testutil.FailErr(t, "replay batch-call-1", err)
-	if replayed != receipts[0] {
-		t.Fatalf("replay receipt = %+v, want %+v", replayed, receipts[0])
-	}
-	if enqueued["w1"] != 1 {
-		t.Fatalf("w1 enqueued %d times, want 1", enqueued["w1"])
+	if replayed != receipts[0] || len(f.enqueued) != 5 {
+		t.Fatalf("replay receipt = %+v, want %+v; started %d", replayed, receipts[0], len(f.enqueued))
 	}
 
 	// 3. Rejected sibling (empty instructions) does not affect admitted calls.
-	if _, err := f.svc.Instruct(ctx, f.coord, op("batch-bad-sibling"), workerops.Instruction{
+	if _, err := f.instruct(t, "batch-bad-sibling", workerops.Instruction{
 		Worker:       "w2",
 		Instructions: "   ",
-	}, makeEnqueue("unused")); !errors.Is(err, workerrecords.ErrInvalidMessage) {
+	}, f.enqueue("unused")); !errors.Is(err, workerrecords.ErrInvalidMessage) {
 		t.Fatalf("rejected sibling err = %v, want ErrInvalidMessage", err)
 	}
 
@@ -260,34 +89,26 @@ func TestBatchFiveDirectionsReplaySiblingRejectionClosedMidBatchAndNewerRound(t 
 	_, err = f.records.Close(ctx, f.coord, op("close-w6"), workerIDs[5], "done")
 	testutil.FailErr(t, "close w6", err)
 	var ref *workerops.Refusal
-	if _, err := f.svc.Instruct(ctx, f.coord, op("batch-call-6"), workerops.Instruction{
-		Worker:        "w6",
-		Instructions:  "too late",
-		RoundCheck:    workerops.RoundCheckExact,
-		ExpectedRound: 1,
-	}, makeEnqueue("unused-w6")); !errors.As(err, &ref) {
+	if _, err := f.instruct(t, "batch-call-6", workerops.Instruction{
+		Worker:       "w6",
+		Instructions: "too late",
+		Observed:     onRound(1),
+	}, f.enqueue("unused-w6")); !errors.As(err, &ref) {
 		t.Fatalf("closed worker err = %v, want *workerops.Refusal", err)
-	}
-	if enqueued["w6"] != 0 {
-		t.Fatalf("closed worker enqueued %d times, want 0", enqueued["w6"])
 	}
 
 	// 5. Newer round (w1 is on round 2) with a new op expecting round 1 -> StaleRoundError.
 	var stale *workerops.StaleRoundError
-	if _, err := f.svc.Instruct(ctx, f.coord, op("batch-stale-op"), workerops.Instruction{
-		Worker:        "w1",
-		Instructions:  "stale round direction",
-		RoundCheck:    workerops.RoundCheckExact,
-		ExpectedRound: 1,
-	}, makeEnqueue("unused-stale")); !errors.As(err, &stale) || stale.ExpectedRound != 1 || stale.ActualRound != 2 {
+	if _, err := f.instruct(t, "batch-stale-op", workerops.Instruction{
+		Worker:       "w1",
+		Instructions: "stale round direction",
+		Observed:     onRound(1),
+	}, f.enqueue("unused-stale")); !errors.As(err, &stale) || stale.ExpectedRound != 1 || stale.ActualRound != 2 {
 		t.Fatalf("stale round err = %v, want StaleRoundError(expected=1, actual=2)", err)
 	}
-	if enqueued["w1"] != 1 {
-		t.Fatalf("stale round must not enqueue a new job; w1 enqueued %d", enqueued["w1"])
+	if len(f.enqueued) != 5 {
+		t.Fatalf("a refused instruction started a round: %+v", f.enqueued)
 	}
-
-	// Silence unused import check for db.
-	_ = db.NullString
 }
 
 func TestInstructObservationContractEnforcesFailClosedAndPreservesDurableState(t *testing.T) {
@@ -296,16 +117,15 @@ func TestInstructObservationContractEnforcesFailClosedAndPreservesDurableState(t
 
 	// 1. Legitimate newly created roundless worker (ordinal 0) is observed with
 	// ExpectedRound=0 and allowed to start round 1.
-	aff0, err := f.svc.Reader.SessionAffordances(ctx, f.coord, time.Time{})
+	aff0, err := f.svc.Reader.SessionAffordances(ctx, f.coord)
 	testutil.FailErr(t, "affordances roundless", err)
 	if got, ok := aff0.ObservedRounds["surveyor"]; !ok || got != 0 {
 		t.Fatalf("roundless worker ObservedRounds = %+v, want surveyor:0", aff0.ObservedRounds)
 	}
-	r1, err := f.svc.Instruct(ctx, f.coord, op("start-roundless"), workerops.Instruction{
-		Worker:        "surveyor",
-		Instructions:  "first round on newly created worker",
-		RoundCheck:    workerops.RoundCheckExact,
-		ExpectedRound: 0,
+	r1, err := f.instruct(t, "start-roundless", workerops.Instruction{
+		Worker:       "surveyor",
+		Instructions: "first round on newly created worker",
+		Observed:     onRound(0),
 	}, f.enqueue("job-r1"))
 	testutil.FailErr(t, "instruct roundless worker", err)
 	if r1.Outcome != api.WorkerInstructOutcomeStarted || r1.Round != 1 || r1.JobID != "job-r1" {
@@ -324,25 +144,10 @@ func TestInstructObservationContractEnforcesFailClosedAndPreservesDurableState(t
 	})
 	testutil.FailErr(t, "settle job-r1", err)
 
-	// 2. Zero-value Instruction (RoundCheck omitted, direct f.svc.Instruct call)
-	// fails closed as StaleRoundUnreadable with zero durable state mutation.
 	enqueuedBefore := len(f.enqueued)
-	var zeroStale *workerops.StaleRoundError
-	if _, err := f.svc.Instruct(ctx, f.coord, op("rej-zero-direct"), workerops.Instruction{
-		Worker:       "surveyor",
-		Instructions: "must not mutate on zero-value instruction",
-	}, f.enqueue("job-should-not-run-zero")); !errors.As(err, &zeroStale) || zeroStale.Reason != workerops.StaleRoundUnreadable || zeroStale.ActualRound != 1 {
-		t.Fatalf("zero-value Instruction err = %v, want StaleRoundError(reason=%q, actual=1)", err, workerops.StaleRoundUnreadable)
-	}
-	if len(f.enqueued) != enqueuedBefore {
-		t.Fatalf("zero-value rejection enqueued a job (%d vs %d)", len(f.enqueued), enqueuedBefore)
-	}
-	if _, _, ok, opErr := f.records.Operation(ctx, f.coord, workerrecords.Op{ID: "rej-zero-direct"}); opErr != nil || ok {
-		t.Fatalf("zero-value rejection recorded operation receipt (ok=%v, err=%v)", ok, opErr)
-	}
 
-	// 3. Explicit rejected observation modes (unknown enum, absent, unreadable,
-	// stale) must all fail closed with zero durable state mutation.
+	// 2. Rejected observation modes (unknown enum, absent, unreadable, stale)
+	// must all fail closed with zero durable state mutation.
 	rejectCases := []struct {
 		name       string
 		opID       string
@@ -358,11 +163,10 @@ func TestInstructObservationContractEnforcesFailClosedAndPreservesDurableState(t
 	for _, tc := range rejectCases {
 		t.Run(tc.name, func(t *testing.T) {
 			var stale *workerops.StaleRoundError
-			_, err := f.svc.Instruct(ctx, f.coord, op(tc.opID), workerops.Instruction{
-				Worker:        "surveyor",
-				Instructions:  "must not mutate",
-				RoundCheck:    tc.check,
-				ExpectedRound: tc.expected,
+			_, err := f.instruct(t, tc.opID, workerops.Instruction{
+				Worker:       "surveyor",
+				Instructions: "must not mutate",
+				Observed:     seen(tc.check, tc.expected),
 			}, f.enqueue("job-should-not-run-"+tc.name))
 			if !errors.As(err, &stale) || stale.Reason != tc.wantReason || stale.ActualRound != 1 {
 				t.Fatalf("%s: err = %v, want StaleRoundError(reason=%q, actual=1)", tc.name, err, tc.wantReason)
@@ -382,11 +186,10 @@ func TestInstructObservationContractEnforcesFailClosedAndPreservesDurableState(t
 	}
 
 	// 3. Matching observed round 1 succeeds and advances to round 2.
-	r2, err := f.svc.Instruct(ctx, f.coord, op("start-round-2"), workerops.Instruction{
-		Worker:        "surveyor",
-		Instructions:  "second round with matching observation",
-		RoundCheck:    workerops.RoundCheckExact,
-		ExpectedRound: 1,
+	r2, err := f.instruct(t, "start-round-2", workerops.Instruction{
+		Worker:       "surveyor",
+		Instructions: "second round with matching observation",
+		Observed:     onRound(1),
 	}, f.enqueue("job-r2"))
 	testutil.FailErr(t, "instruct round 1 -> 2", err)
 	if r2.Outcome != api.WorkerInstructOutcomeStarted || r2.Round != 2 || r2.JobID != "job-r2" {
@@ -419,11 +222,10 @@ func TestInstructRefusalPrecedenceClosedStaleAndAbsent(t *testing.T) {
 		{name: "waiting_unreadable_precedes_state", check: workerops.RoundCheckUnreadable, wantStale: workerops.StaleRoundUnreadable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := f.svc.Instruct(ctx, f.coord, op("prec-"+tc.name), workerops.Instruction{
-				Worker:        "surveyor",
-				Instructions:  "check precedence",
-				RoundCheck:    tc.check,
-				ExpectedRound: tc.expected,
+			_, err := f.instruct(t, "prec-"+tc.name, workerops.Instruction{
+				Worker:       "surveyor",
+				Instructions: "check precedence",
+				Observed:     seen(tc.check, tc.expected),
 			}, f.enqueue("job-never-"+tc.name))
 			if tc.wantStale != "" {
 				var stale *workerops.StaleRoundError
@@ -446,7 +248,7 @@ func TestInstructRefusalPrecedenceClosedStaleAndAbsent(t *testing.T) {
 	testutil.FailErr(t, "settle job-wait", err)
 	_, err = f.records.Close(ctx, f.coord, op("close-surveyor"), f.workerID, "withdrawn")
 	testutil.FailErr(t, "close surveyor", err)
-	aff, err := f.svc.Reader.SessionAffordances(ctx, f.coord, time.Time{})
+	aff, err := f.svc.Reader.SessionAffordances(ctx, f.coord)
 	testutil.FailErr(t, "affordances after close", err)
 	if _, observed := aff.ObservedRounds["surveyor"]; observed {
 		t.Fatalf("closed worker should be omitted from ObservedRounds: %+v", aff.ObservedRounds)
@@ -466,11 +268,10 @@ func TestInstructRefusalPrecedenceClosedStaleAndAbsent(t *testing.T) {
 		{name: "closed_unknown_enum_fails_closed", check: workerops.RoundCheck(99), wantStale: workerops.StaleRoundUnreadable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := f.svc.Instruct(ctx, f.coord, op("prec-"+tc.name), workerops.Instruction{
-				Worker:        "surveyor",
-				Instructions:  "after withdraw",
-				RoundCheck:    tc.check,
-				ExpectedRound: tc.expected,
+			_, err := f.instruct(t, "prec-"+tc.name, workerops.Instruction{
+				Worker:       "surveyor",
+				Instructions: "after withdraw",
+				Observed:     seen(tc.check, tc.expected),
 			}, f.enqueue("job-never-"+tc.name))
 			if tc.wantStale != "" {
 				var stale *workerops.StaleRoundError

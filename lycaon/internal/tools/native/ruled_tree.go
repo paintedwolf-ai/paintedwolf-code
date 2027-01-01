@@ -61,6 +61,11 @@ func ReviewRuledChanges(ctx context.Context, tc tools.ToolContext, memory *toolc
 		}
 		if err = r.add(ctx, change.From.Abs, change.To, info); err == nil && info != nil && info.IsDir() && change.Whole {
 			err = r.walk(ctx, change.From.EffectLocation(), change.From.Abs, change.To)
+			if err == nil && change.Op != api.SourceChangeOpCreate && (r.sources.AsksWhole(change.From.Abs) || r.targets.AsksWhole(change.To)) {
+				// The step that takes the folder is reviewed as a change of the
+				// folder, so this card names it with its files.
+				err = r.take(ctx, change.From.Abs, change.To, info)
+			}
 		}
 		if errors.Is(err, errRuleDenies) {
 			break
@@ -100,6 +105,22 @@ func reviewRuledTree(ctx context.Context, tc tools.ToolContext, memory *toolcont
 		return tc, err
 	}
 	return r.settle(ctx)
+}
+
+// openRuledTree opens the files in folder that rules ask about and returns them
+// for the review of the change that takes the folder, so that one card shows
+// both. A rule that denies one of them refuses the change here.
+func openRuledTree(ctx context.Context, tc tools.ToolContext, memory *toolcontract.ProgramMemory, op api.SourceChangeOp, folder projectpaths.Resolved, to string) (tools.ToolContext, []tools.FileChange, error) {
+	r := ruledReview{tc: tc, memory: memory, op: op, sources: tc.Files.ClosedPlaces, targets: tc.Files.ClosedPlaces}
+	defer r.release()
+	if err := r.walk(ctx, folder.EffectLocation(), folder.Abs, to); err != nil && !errors.Is(err, errRuleDenies) {
+		return tc, nil, err
+	}
+	if r.denied != nil || len(r.changes) > 0 && tc.Files.FileChangeReview == nil {
+		tc, err := r.settle(ctx)
+		return tc, nil, err
+	}
+	return r.open(), r.changes, nil
 }
 
 // ruledFilesIn are the files in folder that reviewRuledTree would ask about or
@@ -164,6 +185,11 @@ func (r *ruledReview) add(ctx context.Context, from, to string, info os.FileInfo
 		r.changes, r.denied = []tools.FileChange{r.change(from, to, info)}, &rule
 		return errRuleDenies
 	}
+	return r.take(ctx, from, to, info)
+}
+
+// take puts an entry on the card and opens it for the steps after the answer.
+func (r *ruledReview) take(ctx context.Context, from, to string, info os.FileInfo) error {
 	release, err := r.memory.ReserveProgramState(ctx, int64(1024+2*(len(from)+len(to))))
 	if err != nil {
 		return err
@@ -205,7 +231,7 @@ func (r *ruledReview) walk(ctx context.Context, location fseffect.Location, fold
 		}
 		return r.add(ctx, filepath.Join(folder, rel), target, info)
 	}
-	return walkMutationTree(ctx, root, location.Rel, ".", nil, visit, nil, r.memory)
+	return walkMutationTree(ctx, root, location.Rel, ".", nil, nil, visit, nil, r.memory)
 }
 
 // settle asks about the collected files and opens what was approved.
@@ -227,14 +253,20 @@ func (r *ruledReview) settle(ctx context.Context) (tools.ToolContext, error) {
 			"path": r.changes[0].Path, "rule_category": "path", "rule_pattern": r.denied.Named,
 		}}
 	}
+	return r.open(), nil
+}
+
+// open is the call with the collected places open.
+func (r *ruledReview) open() tools.ToolContext {
+	tc := r.tc
 	for _, place := range r.opened {
 		tc.Files.ClosedPlaces = tc.Files.ClosedPlaces.Open(place.path, place.access)
 	}
-	return tc, nil
+	return tc
 }
 
 func (r *ruledReview) change(from, to string, info os.FileInfo) tools.FileChange {
-	change := tools.FileChange{Path: to, FromPath: from, Removes: r.op == api.SourceChangeOpDelete}
+	change := tools.FileChange{Path: to, FromPath: from, Removes: r.op == api.SourceChangeOpDelete, Announced: true}
 	if to == "" {
 		change.Path, change.FromPath = from, ""
 	}
@@ -253,7 +285,7 @@ func (r *ruledReview) change(from, to string, info os.FileInfo) tools.FileChange
 		change.Preview.PreviewNote = "This changes a directory."
 	case info.Mode().IsRegular():
 		change.Preview.BeforeBytes = info.Size()
-		change.Preview.PreviewNote = PreviewTextOmitted
+		change.Preview.PreviewNote = tools.PreviewSizeOnly
 	}
 	return change
 }

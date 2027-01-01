@@ -17,7 +17,7 @@ func TestClosedBacktickVocabularyRejectsUnknownProtocolToken(t *testing.T) {
 
 	classified := map[string]toolvocabtest.BacktickKind{
 		"command":                              toolvocabtest.BacktickToolOrOperation,
-		"ask_user(prompt=\"Proceed?\")":        toolvocabtest.BacktickToolOrOperation,
+		"web_search(query=\"Proceed?\")":       toolvocabtest.BacktickToolOrOperation,
 		"cat -n FILE":                          toolvocabtest.BacktickCommandForm,
 		"--max-time":                           toolvocabtest.BacktickCommandForm,
 		"capability_request.host_resources":    toolvocabtest.BacktickSchemaToken,

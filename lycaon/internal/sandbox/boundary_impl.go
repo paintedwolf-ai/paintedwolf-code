@@ -317,24 +317,6 @@ func (b *Boundary) ToolDeferred(profileID, toolName string, access ToolAccess) b
 	return false
 }
 
-// WaitConditions returns the profile's closed condition vocabulary.
-func (b *Boundary) WaitConditions(profileID string) []string {
-	prof, ok := b.lookupProfile(context.Background(), profileID)
-	if !ok {
-		return nil
-	}
-	return append([]string(nil), prof.WaitConditions...)
-}
-
-// WatchConditions returns the profile's closed watch condition vocabulary.
-func (b *Boundary) WatchConditions(profileID string) []string {
-	prof, ok := b.lookupProfile(context.Background(), profileID)
-	if !ok {
-		return nil
-	}
-	return append([]string(nil), prof.WatchConditions...)
-}
-
 // ResolveAbs returns the absolute path for relPath under projectDir after sandbox checks.
 func (b *Boundary) ResolveAbs(projectDir, relPath string) (string, error) {
 	return b.resolveAbs(projectDir, relPath, b.cfg.RejectSymlinkEscape)

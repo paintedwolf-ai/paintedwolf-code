@@ -2,27 +2,9 @@
 # Attach from workflow manifest rules: alongside posture packs.
 
 rules:
-  - id: coordinator_workflow_advance_requires_run
-    when:
-      workflow_not_runnable: true
-      tool_is_workflow_advance: true
-    then:
-      deny:
-        code: WORKFLOW_ADVANCE_INACTIVE
-        message: start or resume a workflow run before calling workflow_advance
-
-  - id: coordinator_workflow_transition_requires_run
-    when:
-      workflow_not_runnable: true
-      tool_is_workflow_transition: true
-    then:
-      deny:
-        code: WORKFLOW_TRANSITION_INACTIVE
-        message: start or resume a workflow run before calling workflow_transition
-
   - id: coordinator_disallowed_agent
     when:
-      tool_names_agent: true
+      starts_worker: true
       disallowed_agent: true
     then:
       deny:

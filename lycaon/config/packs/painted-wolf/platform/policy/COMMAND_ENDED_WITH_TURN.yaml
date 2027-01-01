@@ -1,0 +1,27 @@
+spec_version: "1.0"
+id: COMMAND_ENDED_WITH_TURN
+kind: policy
+on: tool.post_invoke
+selector:
+  tools: [command]
+requires_facts: [paintedwolf.program_unstarted, paintedwolf.program_unstarted_first]
+when: paintedwolf.program_unstarted > 0
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:command_ended_with_turn
+message: Later statements of this command did not run
+what: 'Statements of this command that did not run: {{ paintedwolf.program_unstarted }}.{% if paintedwolf.program_unstarted_first %} The first is `{{ paintedwolf.program_unstarted_first }}`.{% endif %}'
+cause: The command inserted a row that ends the work of this call, and no statement starts after that.
+why: That row and everything before it stand.
+fix: Do not insert the row again. If the later statements are still needed, run them in another call.
+instead: ''
+x-paintedwolf-scenarios:
+  - id: one-statement
+    vars:
+      tool: command
+      program_unstarted: 1
+      program_unstarted_first: echo done
+  - id: text-not-available
+    vars:
+      tool: command
+      program_unstarted: 2

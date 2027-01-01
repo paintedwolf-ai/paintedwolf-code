@@ -19,11 +19,11 @@ import (
 )
 
 func TestOverlayResolutionSchemaRejectsUnsupportedNestedFields(t *testing.T) {
-	cfg, err := toolschema.LoadSchemaDir(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
+	cfg, err := toolschema.LoadSchemaDir(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "tools", "operation-schemas"))
 	testutil.FailErr(t, "load tool schemas", err)
-	meta, ok := cfg.ToolMeta("promote_overlay")
+	meta, ok := cfg.ToolMeta("landings_insert")
 	if !ok {
-		t.Fatal("promote_overlay schema missing")
+		t.Fatal("landings_insert schema missing")
 	}
 	bp := stockBlockPlane(t)
 	for _, tc := range []struct {
@@ -39,17 +39,17 @@ func TestOverlayResolutionSchemaRejectsUnsupportedNestedFields(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			called := false
 			reg := tools.NewDefaultRegistry()
-			registerTestDefinition(t, reg, "promote_overlay", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			registerTestDefinition(t, reg, "landings_insert", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 				called = true
 				return "ok", nil
 			})
-			def, _ := reg.Definition("promote_overlay")
-			def.Meta = tools.ToolMeta{Name: "promote_overlay", ArgsSchema: meta.ArgsSchema}
+			def, _ := reg.Definition("landings_insert")
+			def.Meta = tools.ToolMeta{Name: "landings_insert", ArgsSchema: meta.ArgsSchema}
 			testutil.FailErr(t, "register schema", reg.RegisterDefinition(def))
 			executor := NewExecutor(nil, reg, "implement")
 			executor.Rejections.SetBlockPlane(bp)
 			args := map[string]any{"overlay_id": "worker-1", "resolutions": []any{tc.resolution}}
-			_, err := executor.Invoke(t.Context(), "promote_overlay", args, tools.ToolContext{})
+			_, err := executor.Invoke(t.Context(), "landings_insert", args, tools.ToolContext{})
 			reject := toolrejection.AsToolReject(err)
 			if reject == nil || reject.Code != policycode.ToolArgsInvalid || called {
 				t.Fatalf("invalid nested object reached wrong boundary: called=%v reject=%+v error=%v", called, reject, err)
@@ -83,11 +83,11 @@ func TestOverlayResolutionSchemaRejectsUnsupportedNestedFields(t *testing.T) {
 }
 
 func TestOverlayResolutionPublishedObjectsStayClosed(t *testing.T) {
-	cfg, err := toolschema.LoadSchemaDir(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
+	cfg, err := toolschema.LoadSchemaDir(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "tools", "operation-schemas"))
 	testutil.FailErr(t, "load tool schemas", err)
-	meta, ok := cfg.ToolMeta("promote_overlay")
+	meta, ok := cfg.ToolMeta("landings_insert")
 	if !ok {
-		t.Fatal("promote_overlay schema missing")
+		t.Fatal("landings_insert schema missing")
 	}
 	projected := tools.ProjectProviderToolMeta(tools.ToolMeta{Name: meta.Name, ArgsSchema: meta.ArgsSchema})
 	for name, schema := range map[string]map[string]any{"canonical": meta.ArgsSchema, "provider": projected.ArgsSchema} {

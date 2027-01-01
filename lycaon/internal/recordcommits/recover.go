@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 )
 
@@ -15,11 +16,7 @@ func (s *Store) RecoverAll(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var errs []error
-	for _, id := range sessions {
-		errs = append(errs, s.Recover(ctx, id))
-	}
-	return errors.Join(errs...)
+	return bootrecovery.Each(ctx, "chat", sessions, bootrecovery.Self, s.Recover)
 }
 
 // Recover settles one session's records whose own commit can no longer do it.

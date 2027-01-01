@@ -70,6 +70,7 @@ type CommandWindow struct {
 
 type CommandWindowOpener interface {
 	OpenCommandWindow(context.Context, CommandWindowInput) (*OpenCommandWindow, error)
+	PlaceScratch(ctx context.Context, projectID, sessionID, dir string) error
 }
 
 type OpenCommandWindow struct {

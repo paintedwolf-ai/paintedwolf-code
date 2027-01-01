@@ -32,13 +32,13 @@ Gate rules are reviewed source artifacts, not runtime downloads. Each vendored r
 
 ## Scanner execution
 
-The runner confines each scanner to its declared root, environment, and egress, bounds its output, runs it below normal priority under shared CPU admission, and cancels only the process tree it launched. A soft runtime limit records `long_running` while the scan continues; only a positive hard limit stops it, and the bundled catalog sets none, so repository size never decides whether a scan can finish. The policy is captured on the run, so later catalog edits cannot reinterpret it. Cancellation, supersession, timeout, failure, and completion are distinct terminal outcomes, and none of the first four reports a clean scan.
+The runner confines each scanner to its declared root, environment, and egress, bounds its output, runs it below normal priority under shared CPU admission, and cancels only the process tree it launched. A soft runtime limit records `long_running` while the scan continues; only a positive hard limit stops it, and the bundled catalog sets none, so repository size never decides whether a scan can finish. One file has its own time budget (`file_timeout_ms` in [`runner.yaml`](../lycaon/config/runtime/scanners/runner.yaml)): a file over it is named as unscanned and the scan goes on with the others. The policy is captured on the run, so later catalog edits cannot reinterpret it. Cancellation, supersession, timeout, failure, and completion are distinct terminal outcomes, and none of the first four reports a clean scan.
 
 ## Output normalization
 
 Every driver hands its output to one registered parser; the host stamps identity, scope, and snapshot afterwards ([Evidence binding](scan-findings.md#evidence-binding)). Parser errors, skipped rules, and unscanned targets make coverage `partial`, and infrastructure failures make it `unavailable`. Partial is never clean, and engine limits are coverage limitations, not vulnerabilities ([Agent summary](scan-findings.md#agent-summary)). An incremental run carries untouched findings forward only from a base with the same execution identity; without one, the result is partial rather than an invented full set.
 
-## `scan_compare` (verify-fix diff)
+## `scan_comparison` (verify-fix diff)
 
 Comparison shows how a finding set changed between two immutable inputs:
 

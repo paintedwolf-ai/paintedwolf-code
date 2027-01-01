@@ -260,9 +260,6 @@ func (l *modelTurn) buildTurnCandidate(
 		retained := l.Closeout.Deps.CloseoutStallState(ctx, sessionID)
 		st.citationRepair = retained.Active && retained.CitationRepair
 	}
-	if st != nil && st.spendSoftStopGranted {
-		turnTools = filterSpendSoftStopToolMetas(turnTools, projection.selection)
-	}
 	toolUse := modelcall.ToolUseAllowed
 	callable := turnTools
 	if st != nil && st.proseFinish && len(workerProseOfferedTools(sess)) == 0 {

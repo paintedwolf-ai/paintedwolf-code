@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -126,7 +127,7 @@ func kickOccurrenceProducible(kick string, data map[string]any, reader prompts.R
 	if named, ok := data["tools"].([]string); ok && slices.ContainsFunc(named, func(t string) bool { return !slices.Contains(offered, t) }) {
 		return false
 	}
-	if data["advance_when_gate_met"] == "coordinator" && !slices.Contains(offered, "workflow_advance") {
+	if data["advance_when_gate_met"] == "coordinator" && !reader.CanChangeRecord(runrows.LeavePhase) {
 		return false
 	}
 	mints := reader.Mints()
@@ -280,7 +281,7 @@ func editorTurnReps(ctx context.Context, reps []workerRep) ([]workerRep, error) 
 func (k *kickSweep) workerKicks(ctx context.Context, anchorReg *anchor.Registry, kicks []string, allReps []workerRep) error {
 	var holding []workerRep
 	for _, wr := range allReps {
-		if wr.auth.Reader.Held()["complete_leg"] {
+		if writesRow(wr.auth.Reader, "deliveries_insert") {
 			holding = append(holding, wr)
 		}
 	}
@@ -350,16 +351,16 @@ func (k *kickSweep) workerKick(ctx context.Context, kick string, envBase map[str
 		if closeout {
 			var closeMetas []tools.ToolMeta
 			for _, m := range wr.auth.Metas {
-				if m.Name == "complete_leg" {
+				if m.Name == "command" {
 					closeMetas = append(closeMetas, m)
 				}
 			}
 			target.Metas = closeMetas
 			target.Schemas = map[string]map[string]any{}
 			if len(closeMetas) > 0 {
-				target.Schemas["complete_leg"] = closeMetas[0].ArgsSchema
+				target.Schemas["command"] = closeMetas[0].ArgsSchema
 			}
-			target.Offered = []string{"complete_leg"}
+			target.Offered = []string{"command"}
 		}
 		return checkClaimsOnce(k.s, label, text, target, wr.ws.ParentSessionMode, wr.ws.Posture, subj, followup, nil, nil, true)
 	})
@@ -490,7 +491,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"partial_workers":                   0,
 		"batch_phase":                       "integrate",
 		"guidance":                          "Store secret via Den settings.",
-		"tools":                             []string{"command", "recall"},
+		"tools":                             []string{"command"},
 		"scanner_id":                        "semgrep",
 		"scan_id":                           "scan-1",
 		"scan_status":                       "failed",

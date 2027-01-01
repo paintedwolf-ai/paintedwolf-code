@@ -132,7 +132,7 @@ func TestEveryChangeReservesTheWorkersFiles(t *testing.T) {
 		"removal":     {tools.FileChange{Path: at(branch, "a"), Removes: true}, []tools.WorkerWriteTarget{reserved("a")}},
 		"to scratch":  {tools.FileChange{Path: at(scratch, "a"), FromPath: at(branch, "a")}, []tools.WorkerWriteTarget{reserved("a")}},
 		"in scratch":  {tools.FileChange{Path: at(scratch, "a")}, nil},
-		"new folder":  {tools.FileChange{Path: at(branch, "d"), MakesFolder: true}, []tools.WorkerWriteTarget{{Path: at(branch, "d")}}},
+		"new folder":  {tools.FileChange{Path: at(branch, "d"), Folder: true, Preview: api.ApprovalFileChange{Operation: string(api.SourceChangeOpCreate)}}, []tools.WorkerWriteTarget{{Path: at(branch, "d")}}},
 		"outside":     {tools.FileChange{Path: at(outside, "a")}, []tools.WorkerWriteTarget{{Path: at(outside, "a")}}},
 		"index entry": {tools.FileChange{Path: at(branch, "a"), Preview: api.ApprovalFileChange{Target: tools.FileChangeTargetIndex}}, nil},
 	} {

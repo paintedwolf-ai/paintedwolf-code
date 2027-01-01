@@ -32,25 +32,25 @@ func TestCompletionCoverageValidationUsesDurableWorkerIdentity(t *testing.T) {
 	}
 	args := map[string]any{"leg_status": "complete", "coverage_review": map[string]any{}}
 	invocation := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id}}
-	record, err := runtime.DecodeCompleteLeg(t.Context(), args, invocation, validate)
+	record, err := runtime.CheckDelivery(t.Context(), args, invocation, validate)
 	if record != nil || !errors.Is(err, rejection) || calls != 1 {
 		t.Fatalf("coverage refusal discarded: %+v, %v, calls=%d", record, err, calls)
 	}
 	invocation.Identity.WorkerJobID = "missing-worker"
-	if _, err := runtime.DecodeCompleteLeg(t.Context(), args, invocation, validate); err == nil || calls != 1 {
+	if _, err := runtime.CheckDelivery(t.Context(), args, invocation, validate); err == nil || calls != 1 {
 		t.Fatalf("missing worker bypassed durable validation: %v, calls=%d", err, calls)
 	}
 	// A report requires its own durable worker identity.
 	invocation.Identity.WorkerJobID = ""
-	record, err = runtime.DecodeCompleteLeg(t.Context(), args, invocation, validate)
+	record, err = runtime.CheckDelivery(t.Context(), args, invocation, validate)
 	if err == nil || record != nil || calls != 1 {
 		t.Fatalf("non-worker completion borrowed worker review context: %+v,%v,calls=%d", record, err, calls)
 	}
 	invocation.Identity.WorkerJobID = id
-	if _, err := runtime.DecodeCompleteLeg(t.Context(), map[string]any{}, invocation, validate); err == nil || calls != 1 {
+	if _, err := runtime.CheckDelivery(t.Context(), map[string]any{}, invocation, validate); err == nil || calls != 1 {
 		t.Fatalf("invalid completion reached coverage validator: %v, calls=%d", err, calls)
 	}
-	record, err = runtime.DecodeCompleteLeg(t.Context(), args, invocation, nil)
+	record, err = runtime.CheckDelivery(t.Context(), args, invocation, nil)
 	if err == nil || record != nil {
 		t.Fatalf("missing report services accepted completion: %+v, %v", record, err)
 	}

@@ -50,6 +50,7 @@ func TestAuthorizeWriteDecidesEachRowByItsValues(t *testing.T) {
 			},
 			Operations: []WriteOperation{
 				{
+					Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
 					ID:            "user_questions.ask",
 					Owner:         []WriteOwnerRule{{Role: OwnerSelfSession}},
 					Forms:         []WriteFormSpec{{Kind: WriteFormInsert}, {Kind: WriteFormUpdate, Columns: []string{"prompt"}}},
@@ -61,6 +62,7 @@ func TestAuthorizeWriteDecidesEachRowByItsValues(t *testing.T) {
 					IDColumn:      "question_id",
 				},
 				{
+					Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
 					ID:            "user_questions.ask_secret",
 					Owner:         []WriteOwnerRule{{Role: OwnerSelfSession}},
 					Forms:         []WriteFormSpec{{Kind: WriteFormInsert}},
@@ -138,6 +140,7 @@ func TestWriteOperationsResolutionAndOverlapValidation(t *testing.T) {
 		Columns: map[string]WriteColumnSpec{"text": {Authority: ColumnAgent}},
 		Operations: []WriteOperation{
 			{
+				Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
 				ID:      "op.a",
 				Owner:   []WriteOwnerRule{{Role: OwnerSelfSession}},
 				Forms:   []WriteFormSpec{{Kind: WriteFormInsert}},
@@ -146,6 +149,7 @@ func TestWriteOperationsResolutionAndOverlapValidation(t *testing.T) {
 				Effect:  EffectHostState,
 			},
 			{
+				Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
 				ID:      "op.b",
 				Owner:   []WriteOwnerRule{{Role: OwnerSelfSession}},
 				Forms:   []WriteFormSpec{{Kind: WriteFormInsert}},
@@ -157,6 +161,33 @@ func TestWriteOperationsResolutionAndOverlapValidation(t *testing.T) {
 	}
 	if err := overlapping.validate(); err == nil || !strings.Contains(err.Error(), "overlap") {
 		t.Fatalf("overlapping operations err = %v, want overlap error", err)
+	}
+}
+
+// A row can decide the turn only once its call has ended.
+func TestATurnRuleNeedsTheEndOfTheCall(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		settles SettlePoint
+		turn    TurnRule
+		valid   bool
+	}{
+		{SettleCommit, TurnContinues, true},
+		{SettleInvocationEnd, TurnContinues, true},
+		{SettleInvocationEnd, TurnEnds, true},
+		{SettleInvocationEnd, TurnParks, true},
+		{SettleCommit, TurnEnds, false},
+		{SettleCommit, TurnParks, false},
+		{SettleInvocationEnd, "other", false},
+	} {
+		err := validateWriteOperation(&WriteOperation{
+			ID: "notes.write", Owner: []WriteOwnerRule{{Role: OwnerSelfSession}}, Forms: []WriteFormSpec{{Kind: WriteFormInsert}},
+			Settles: tc.settles, Turn: tc.turn, Service: "github.com/lycaon/lycaon/internal/findings.(*RowService).Apply", Effect: EffectHostState,
+			Approval: RowApproval{Tier: "reversible", Title: "Send a message", Text: "{text}"}, Facts: []OperationFact{},
+		}, map[string]WriteColumnSpec{"text": {Authority: ColumnAgent}})
+		if (err == nil) != tc.valid {
+			t.Errorf("turn %q settling at %s: %v", tc.turn, tc.settles, err)
+		}
 	}
 }
 
@@ -175,6 +206,7 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 			},
 			Operations: []WriteOperation{
 				{
+					Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
 					ID: "notes.write",
 					Owner: []WriteOwnerRule{
 						{Role: OwnerWorkerLeg, HostColumns: []string{"worker_id"}},
@@ -257,6 +289,7 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 			},
 			Operations: []WriteOperation{
 				{
+					Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
 					ID: "dual_coord.insert",
 					Owner: []WriteOwnerRule{
 						{Role: OwnerCoordinatorWorkers},
@@ -309,6 +342,7 @@ func TestWriteOperationHostDefaultsValidation(t *testing.T) {
 	}
 	base := func(hostDefaults []string, defaults map[string]any) *WriteOperation {
 		return &WriteOperation{
+			Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
 			ID:           "workers.insert",
 			Owner:        []WriteOwnerRule{{Role: OwnerCoordinatorSession}},
 			Forms:        []WriteFormSpec{{Kind: WriteFormInsert}},
@@ -348,6 +382,7 @@ func TestJobColumnValidationAndOwnership(t *testing.T) {
 			},
 			Operations: []WriteOperation{
 				{
+					Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
 					ID:        "path_reservations.release",
 					Owner:     []WriteOwnerRule{{Role: OwnerWorkerLeg}},
 					Forms:     []WriteFormSpec{{Kind: WriteFormDelete}},
@@ -441,6 +476,7 @@ func TestWriteSpecOutcomeNotices(t *testing.T) {
 		Columns:        map[string]WriteColumnSpec{"path": {Authority: ColumnAgent}},
 		OutcomeNotices: map[string]string{"blocked": "held by another worker"},
 		Operations: []WriteOperation{{
+			Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
 			ID:      "t.insert",
 			Owner:   []WriteOwnerRule{{Role: OwnerWorkerLeg}},
 			Forms:   []WriteFormSpec{{Kind: WriteFormInsert}},
@@ -477,6 +513,7 @@ func TestAnInsertSaysWhenItsHostKeyIsKnown(t *testing.T) {
 		{"a key of the agent", func(op *WriteOperation) { op.StableKey, op.KeyAtCommit = []string{"text"}, true }, false},
 	} {
 		op := WriteOperation{
+			Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
 			ID: "notes.insert", Owner: []WriteOwnerRule{{Role: OwnerSelfSession}}, Forms: []WriteFormSpec{{Kind: WriteFormInsert}},
 			Settles: SettleCommit, Service: "github.com/lycaon/lycaon/internal/findings.(*RowService).Apply", Effect: EffectHostState,
 			Ask: AskAllowed, StableKey: []string{"id"}, PermanentRows: true, ImmutableRows: true,
@@ -500,6 +537,7 @@ func TestADiscriminatorNamesValuesOfItsColumn(t *testing.T) {
 		spec := &WriteSpec{
 			Columns: map[string]WriteColumnSpec{"id": {Authority: ColumnHost}, "stop": {Authority: ColumnAgent, Values: []string{"requested", "withdrawn"}}},
 			Operations: []WriteOperation{{
+				Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
 				ID: "rows.stop", Owner: []WriteOwnerRule{{Role: OwnerSelfSession}}, Forms: []WriteFormSpec{{Kind: WriteFormUpdate, Columns: []string{"stop"}}},
 				Discriminator: &WriteDiscriminator{Column: "stop", Values: tc.own},
 				Settles:       SettleCommit, Service: "github.com/lycaon/lycaon/internal/findings.(*RowService).Apply", Effect: EffectHostState,

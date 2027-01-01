@@ -86,7 +86,7 @@ func TestBundledSpecRulesResolveViaRegistry(t *testing.T) {
 		t.Fatalf("ValidateBundled failed: %v", diags)
 	}
 	engine := rulestest.BundledEngine(t, reg)
-	out, err := engine.Evaluate(t.Context(), rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "plan_from_blueprint"}})
+	out, err := engine.Evaluate(t.Context(), rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "blueprint_plans.insert"}})
 	testutil.FailErr(t, "engine.Evaluate failed", err)
 	if out.Allowed {
 		t.Fatal("expected deny for delegation in spec posture")

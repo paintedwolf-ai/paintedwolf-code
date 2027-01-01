@@ -2,9 +2,7 @@ spec_version: "1.0"
 id: TASK_REVIEW_FRESH_WORKSPACE_REQUIRED
 kind: policy
 on: tool.rejected
-selector:
-  tools:
-    - task
+selector: {}
 requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.workflow_work_id]
 when: paintedwolf.rejection_code == "TASK_REVIEW_FRESH_WORKSPACE_REQUIRED"
 effect: block
@@ -18,5 +16,5 @@ instead: Start a new reviewer worker with the registered work identity; retain e
 x-paintedwolf-scenarios:
   - id: rejected
     vars:
-      tool: task
+      tool: command
       workflow_work_id: review/question/c1/skeptic

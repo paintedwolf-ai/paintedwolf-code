@@ -32,9 +32,10 @@ func (l *stageLease) ObservedHosts() []confine.EgressHost {
 	defer l.mu.Unlock()
 	return l.hosts
 }
-func (l *stageLease) OnListening(func(port uint16)) func(context.Context) { return nil }
-func (l *stageLease) HostsOmitted() int                                   { return 0 }
-func (l *stageLease) LineageID() string                                   { return "" }
+func (l *stageLease) OnListening(func()) bool                     { return true }
+func (l *stageLease) Listening(context.Context) ([]uint16, error) { return nil, nil }
+func (l *stageLease) HostsOmitted() int                           { return 0 }
+func (l *stageLease) LineageID() string                           { return "" }
 func (l *stageLease) Refusals() confine.SandboxRefusals {
 	l.mu.Lock()
 	defer l.mu.Unlock()

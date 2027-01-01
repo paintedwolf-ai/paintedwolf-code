@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -34,6 +35,7 @@ type SummaryDelivery interface {
 type Summaries struct {
 	sessionStore    Sessions
 	transcriptStore Transcript
+	deliveries      workerdeliveries.Reader
 	evidenceStore   Evidence
 	tasks           workerresults.TaskLookup
 	limits          SummaryLimits
@@ -65,6 +67,7 @@ func (m *Summaries) SetScratch(folders *scratch.Folders) { m.scratch = folders }
 type SummaryPorts struct {
 	SessionStore    Sessions
 	TranscriptStore Transcript
+	Deliveries      workerdeliveries.Reader
 	EvidenceStore   Evidence
 	Tasks           workerresults.TaskLookup
 	Limits          SummaryLimits
@@ -81,7 +84,7 @@ type SummaryPorts struct {
 }
 
 func NewSummaries(p SummaryPorts) *Summaries {
-	return &Summaries{sessionStore: p.SessionStore, transcriptStore: p.TranscriptStore, evidenceStore: p.EvidenceStore, tasks: p.Tasks, limits: p.Limits, decisions: p.Decisions, verification: p.Verification, resources: p.Resources, delivery: p.Delivery, cards: p.Cards, changed: p.Changed, dataDir: p.DataDir, inspectEntries: p.InspectEntries, overlayStatus: p.OverlayStatus, overlayPending: p.OverlayPending}
+	return &Summaries{deliveries: p.Deliveries, sessionStore: p.SessionStore, transcriptStore: p.TranscriptStore, evidenceStore: p.EvidenceStore, tasks: p.Tasks, limits: p.Limits, decisions: p.Decisions, verification: p.Verification, resources: p.Resources, delivery: p.Delivery, cards: p.Cards, changed: p.Changed, dataDir: p.DataDir, inspectEntries: p.InspectEntries, overlayStatus: p.OverlayStatus, overlayPending: p.OverlayPending}
 }
 
 // SetProgramsLeft supplies the durable record of the programs in a worker's folder.

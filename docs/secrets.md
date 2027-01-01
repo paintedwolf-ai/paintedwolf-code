@@ -47,7 +47,7 @@ Chat scope makes a reference usable by the chat and its workers; project scope b
 
 Values have a recognition floor of four runes, the length of a PIN, shared by the mint path and the screen, so the host never creates a capability the screen could not match. Marking a file never edits it.
 
-Every screen hides the same parts of a value: the whole, and, because a diff or an excerpt shows a key line by line, each of its lines. A line counts from eight characters and only where it stands alone; otherwise the `data:` or `true` of a stored configuration would hide ordinary text. The headings of a key are the same in every key and stay readable. Base64 of a longer text around a value or one of its lines is hidden wherever it stands. In an edited review, each hidden part comes back only at a place that the person left unchanged.
+Every screen hides the same parts of a value: the whole and, because diffs and excerpts show a key line by line, each line. A line counts from eight characters and only where it stands alone; otherwise a stored configuration's `data:` or `true` would hide ordinary text. The headings of a key are the same in every key and stay readable. Base64 of a longer text around a value or one of its lines is hidden wherever it stands. In an edited review, each hidden part comes back only at a place that the person left unchanged.
 
 ## Custody
 
@@ -66,9 +66,9 @@ Custody says who supplied a value's current bytes, and so what releasing them re
 
 Protected bytes live only in the vault. The database holds value-free identity, scope, version, lifecycle and use metadata; ordinary API reads and agent tools never return a value, fragment, hash or derived length.
 
-Every managed secret other than a jar has a variable name, unique in its scope. In `command` it is an unexported shell variable holding the reference; in Python it is in `os.environ`. A variable is opaque: it may flow into a declared credential position or into a text that the program saves, and computing on it is refused, because a length or a slice tells something of the value. `yq -i` also answers whether a whole value equals another: replacing a value only where it is the current one gives that answer anyway, and the approval of the write is what protects the secret. The value is substituted only at those declared positions, for the services shown on the card.
+Every managed secret other than a jar has a variable name, unique in its scope. It is in `os.environ` in Python and an unexported shell variable in `command`. While a command runs, the variable holds a stand-in that travels through variables, functions, pipes and the commands that pass text on. The value replaces it at one place, after the approval, where a text is saved, given to a program or sent. So ordinary shell works, and what needs the text itself, such as a length, a slice, a pattern or an order, is refused: the stand-in would give a wrong answer, and the true one would show part of the value. An unquoted secret is never split: it stays one word, and a custom `IFS` that could split it is refused. Whether a whole value equals another is answered from the value, after its own approval, because the chat learns the answer.
 
-A text qualifies when the program states all of it and it goes to exactly one file, as in `cat > FILE <<EOF` or `echo "KEY=$NAME" >> FILE`. The reference reaches the `content` of the ordinary write, so the person reviews the file with the reference in it and no program sees the value. Only references the program states count: a secret variable expanded in the text, or a token typed in the command. A reference that arrived in text read while the program ran stays a reference, because whoever wrote that text would otherwise choose where a secret goes. A value of several lines needs its reference alone on a line; anywhere else the rest of the value would stand outside its place. A new file is created readable only by its person.
+Only references the program states count: a secret variable, or a token typed in the command. A reference that arrived in text read while the program ran stays a reference, because whoever wrote that text would otherwise choose where a secret goes. In SQL a secret can stand only in the text of a row, which keeps the reference. A saved text is an ordinary write with the reference in its `content`, which the person reviews. A value of several lines needs its reference alone on a line; elsewhere its rest would stand outside its place. A new file is readable only by its person.
 
 ```mermaid
 flowchart LR
@@ -93,7 +93,7 @@ Credential files (`.env`, keys, cloud and registry configuration) are indexed pe
 
 ## Protected user responses
 
-A secret answer to `ask_user` goes straight to the vault, and the waiting invocation receives the reference. See [Coordinator ask user](coordinator-ask-user.md#protected-secret-responses).
+A secret answer to a question goes straight to the vault, and the coordinator receives the reference. See [Coordinator ask user](coordinator-ask-user.md#protected-secret-responses).
 
 ## Outbound screening and approval
 
@@ -101,7 +101,7 @@ Before host-built plaintext leaves through a mediated seam, the screen compares 
 
 ### Who receives the send, and which option is faced
 
-Every card names its destination and a closed receiver kind: `model_provider`, `service` or `process`. For a raw detection to a model provider the face is **Protect**, which vaults the value and sends a reference; for a managed value it is the chat release. **Redaction is never the face**: on credential-carrying seams stripping the value fails the call, and command input cannot be rewritten at all. A release covers exactly the reviewed values and recipients; a destination's identity includes its resolved endpoint, so repointing a provider withdraws the release.
+Every card names its destination and a closed receiver kind: `model_provider`, `service`, `process`, `file`, or `comparison` with the command that compares. For a raw detection to a model provider the face is **Protect**, which vaults the value and sends a reference; for a managed value it is the chat release. **Redaction is never the face**: on credential-carrying seams stripping the value fails the call, and command input cannot be rewritten at all. A release covers exactly the reviewed values and recipients; a destination's identity includes its resolved endpoint, so repointing a provider withdraws the release.
 
 ### Images before perception
 
@@ -131,7 +131,7 @@ Requests the host makes for itself (compaction, titles, summaries) never need a 
 
 Outbound rewriting acts on the provider-bound copy; durable redaction is the commit rule for every stored copy, card or not. Redaction precedes truncation, so a cap cannot cut a value into an unrecognized fragment. Den renders masks only from host metadata, never from marker text. Captures are screened by their owners before publication: terminal grids and browser pixels are masked in place without changing geometry, and a projection that cannot complete suppresses output rather than claiming redaction it did not perform.
 
-A value can become known after text that holds it was stored. A sweep then screens the messages and recorded tool results of the chat and its workers again. One matcher screens a result and the message that cites it, so `recall` reads what the transcript shows, and a mask keeps the line breaks it covers so line citations still hold. Every other stored copy, such as raw model output or a backup, keeps the screening it was stored with.
+A value can become known after text that holds it was stored. A sweep then screens the messages and recorded tool results of the chat and its workers again. One matcher screens a result and the message that cites it, so a read of the records shows what the transcript shows, and a mask keeps the line breaks it covers so line citations still hold. Every other stored copy, such as raw model output or a backup, keeps the screening it was stored with.
 
 ## Lifecycle
 

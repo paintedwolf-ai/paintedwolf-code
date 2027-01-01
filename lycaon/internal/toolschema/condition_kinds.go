@@ -1,13 +1,21 @@
 package toolschema
 
 import (
+	"bytes"
 	"fmt"
 	"slices"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/config"
 )
 
-// ConditionKind is one condition kind's entry in a schema's
-// x-paintedwolf-condition-kinds map.
+// ConditionKind is one declared condition of waits and watches.
 type ConditionKind struct {
+	Name                string   `yaml:"name"`
+	Watch               bool     `yaml:"watch,omitempty"`
+	Wait                bool     `yaml:"wait,omitempty"`
 	Arguments           []string `yaml:"arguments,omitempty"`
 	Standing            bool     `yaml:"standing,omitempty"`
 	SourceBacked        bool     `yaml:"source_backed,omitempty"`
@@ -18,87 +26,57 @@ type ConditionKind struct {
 	WorkerDecision      bool     `yaml:"worker_decision,omitempty"`
 }
 
-// conditionKindArgument names the condition field that selects a kind.
-const conditionKindArgument = "kind"
-
 // sourceRootArgument is the argument naming the project root a source-backed
 // kind reads.
 const sourceRootArgument = "root"
 
-// ConditionKindEnum returns the kinds a schema's conditions items enumerate.
-func ConditionKindEnum(schema map[string]any) []string {
-	out, _ := conditionKindEnumChecked(schema)
-	return out
-}
-
-func conditionKindEnumChecked(schema map[string]any) ([]string, error) {
-	props, _ := conditionItem(schema)["properties"].(map[string]any)
-	kind, _ := props[conditionKindArgument].(map[string]any)
-	values, _ := kind["enum"].([]any)
-	out := make([]string, 0, len(values))
-	for _, value := range values {
-		s, ok := value.(string)
-		if !ok {
-			return nil, fmt.Errorf("conditions kind enum contains non-string value %v (%T)", value, value)
-		}
-		out = append(out, s)
-	}
-	return out, nil
-}
-
-// ConditionArguments returns the fields a schema's conditions items declare.
-func ConditionArguments(schema map[string]any) map[string]bool {
-	props, _ := conditionItem(schema)["properties"].(map[string]any)
-	out := make(map[string]bool, len(props))
-	for name := range props {
-		out[name] = true
-	}
-	return out
-}
-
-func conditionItem(schema map[string]any) map[string]any {
-	props, _ := schema["properties"].(map[string]any)
-	conditions, _ := props["conditions"].(map[string]any)
-	items, _ := conditions["items"].(map[string]any)
-	return items
-}
-
-// validateConditionKinds refuses a declaration that names a kind the schema
-// does not enumerate, an argument the condition items do not declare, or an
-// incoherent property combination.
-func validateConditionKinds(entry Entry) error {
-	enum, err := conditionKindEnumChecked(entry.Schema)
+// LoadConditionKinds returns the bundled condition kinds in declared order.
+func LoadConditionKinds() ([]ConditionKind, error) {
+	data, err := config.Read(config.ConditionKinds)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if len(entry.ConditionKinds) == 0 {
-		return nil
+	return ParseConditionKinds(data)
+}
+
+// ParseConditionKinds decodes condition kinds and refuses a duplicate or an
+// incoherent one.
+func ParseConditionKinds(data []byte) ([]ConditionKind, error) {
+	var doc struct {
+		Kinds []ConditionKind `yaml:"kinds"`
 	}
-	arguments := ConditionArguments(entry.Schema)
-	for kind, decl := range entry.ConditionKinds {
-		if !slices.Contains(enum, kind) {
-			return fmt.Errorf("condition kind %q is declared but not in the schema's conditions enum", kind)
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&doc); err != nil {
+		return nil, fmt.Errorf("condition kinds: %w", err)
+	}
+	seen := map[string]bool{}
+	for _, kind := range doc.Kinds {
+		if strings.TrimSpace(kind.Name) == "" || seen[kind.Name] {
+			return nil, fmt.Errorf("condition kind %q is unnamed or declared twice", kind.Name)
 		}
-		for _, arg := range decl.Arguments {
-			if arg == conditionKindArgument || !arguments[arg] {
-				return fmt.Errorf("condition kind %q declares argument %q, which the conditions items do not declare", kind, arg)
-			}
+		seen[kind.Name] = true
+		if err := kind.validate(); err != nil {
+			return nil, err
 		}
-		if decl.OneShot && decl.OneShotWith != "" {
-			return fmt.Errorf("condition kind %q declares both one_shot and one_shot_with", kind)
-		}
-		if decl.OneShotWith != "" && !slices.Contains(decl.Arguments, decl.OneShotWith) {
-			return fmt.Errorf("condition kind %q: one_shot_with %q is not one of its arguments", kind, decl.OneShotWith)
-		}
-		if decl.SourceBacked && !slices.Contains(decl.Arguments, sourceRootArgument) {
-			return fmt.Errorf("condition kind %q is source_backed but does not accept %s", kind, sourceRootArgument)
-		}
-		if decl.Scheduled && !decl.Standing {
-			return fmt.Errorf("condition kind %q is scheduled but not standing", kind)
-		}
-		if decl.WorkerDecision && !decl.CoordinatorSnapshot {
-			return fmt.Errorf("condition kind %q is worker_decision but not coordinator_snapshot", kind)
-		}
+	}
+	return doc.Kinds, nil
+}
+
+func (k ConditionKind) validate() error {
+	switch {
+	case !k.Watch && !k.Wait:
+		return fmt.Errorf("condition kind %q belongs to neither a watch nor a wait", k.Name)
+	case k.OneShot && k.OneShotWith != "":
+		return fmt.Errorf("condition kind %q declares both one_shot and one_shot_with", k.Name)
+	case k.OneShotWith != "" && !slices.Contains(k.Arguments, k.OneShotWith):
+		return fmt.Errorf("condition kind %q: one_shot_with %q is not one of its arguments", k.Name, k.OneShotWith)
+	case k.SourceBacked && !slices.Contains(k.Arguments, sourceRootArgument):
+		return fmt.Errorf("condition kind %q is source_backed but does not accept %s", k.Name, sourceRootArgument)
+	case k.Scheduled && !k.Standing:
+		return fmt.Errorf("condition kind %q is scheduled but not standing", k.Name)
+	case k.WorkerDecision && !k.CoordinatorSnapshot:
+		return fmt.Errorf("condition kind %q is worker_decision but not coordinator_snapshot", k.Name)
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package command
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -36,6 +37,8 @@ type programStream struct {
 	hostSpans []hostOriginSpan
 	// wrote is told after each write.
 	wrote func()
+	// public keeps the program's marks out of what a person or model reads.
+	public commandprogram.PublicText
 }
 
 func newProgramStream(ctx context.Context, limit int64, admission tooloutput.SpillAdmission, memory *toolcontract.ProgramMemory) *programStream {
@@ -45,7 +48,9 @@ func newProgramStream(ctx context.Context, limit int64, admission tooloutput.Spi
 func (r *ProgramRuntime) newProgramStreams(ctx context.Context, run *programRun) (*programStream, *programStream) {
 	outputLimit := programSpillLimit(run)
 	admission := r.sessionResources(run.tc.Identity.SessionID)
-	return newProgramStream(ctx, outputLimit, admission, run.memory), newProgramStream(ctx, outputLimit, admission, run.memory)
+	stdout, stderr := newProgramStream(ctx, outputLimit, admission, run.memory), newProgramStream(ctx, outputLimit, admission, run.memory)
+	stdout.public.Marks, stderr.public.Marks = run.marks, run.marks
+	return stdout, stderr
 }
 
 // programSpillLimit is the catalog's bound on one retained program stream.
@@ -111,7 +116,12 @@ func (s *programStream) writeLocatedWithOrigin(p []byte, hostOrigin bool) (int, 
 		s.spool = spool
 	}
 	start := s.size
-	n, err := s.spool.Write(p)
+	// Offsets count a mark as the reference it becomes: both are equally long.
+	text, n := s.public.Next(p), len(p)
+	written, err := s.spool.Write(text)
+	if err != nil {
+		n = min(written, n)
+	}
 	s.size += int64(n)
 	if hostOrigin && n > 0 {
 		s.hostSpans = append(s.hostSpans, hostOriginSpan{start: start, end: start + int64(n)})
@@ -119,16 +129,16 @@ func (s *programStream) writeLocatedWithOrigin(p []byte, hostOrigin bool) (int, 
 	if s.wrote != nil {
 		s.wrote()
 	}
-	if s.follower != nil && n > 0 {
+	if s.follower != nil && written > 0 {
 		var followErr error
 		if hostOrigin {
 			if hw, ok := s.follower.(hostOriginWriter); ok {
-				_, followErr = hw.WriteHost(p[:n])
+				_, followErr = hw.WriteHost(text[:written])
 			} else {
-				_, followErr = s.follower.Write(p[:n])
+				_, followErr = s.follower.Write(text[:written])
 			}
 		} else {
-			_, followErr = s.follower.Write(p[:n])
+			_, followErr = s.follower.Write(text[:written])
 		}
 		err = errors.Join(err, followErr)
 	}
@@ -145,15 +155,28 @@ func (s *programStream) snapshotInput() (io.Reader, int64, error) {
 		return strings.NewReader(""), 0, nil
 	}
 	reader, err := s.spool.Reader()
+	if rest := s.public.Rest(); err == nil && len(rest) > 0 {
+		return io.MultiReader(reader, bytes.NewReader(rest)), s.size, nil
+	}
 	return reader, s.size, err
+}
+
+// wasCut reports whether the program wrote more than the stream holds.
+func (s *programStream) wasCut() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.truncated
 }
 
 func (s *programStream) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var err error
+	if rest := s.public.Rest(); s.follower != nil && len(rest) > 0 {
+		_, err = s.follower.Write(rest)
+	}
 	if s.spool != nil {
-		err = s.spool.Close()
+		err = errors.Join(err, s.spool.Close())
 		s.spool = nil
 	}
 	s.room.Close()

@@ -28,10 +28,10 @@ templates:
   enrich/overlay-parent-rejected: structural_guidance
   enrich/sqlite3-incomplete: structural_guidance
   enrich/overlay-ready-advisory: structural_guidance
-  enrich/progress-receipt: structural_guidance
   enrich/worker-repositories: structural_guidance
   reject/_reject: structural_guidance
   reject/spec-posture-block: structural_guidance
+  utility/background-output-unchecked: structural_guidance
   utility/call-record: structural_guidance
   utility/call-result-missing: structural_guidance
   utility/catalog-discovery: structural_guidance
@@ -46,5 +46,4 @@ templates:
   synthesis-evidence: structural_inject
   view-context: structural_inject
   worker-charter: structural_inject
-  worker-messages: structural_inject
   worker-round: structural_inject

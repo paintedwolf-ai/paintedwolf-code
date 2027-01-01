@@ -57,16 +57,23 @@ func TestALandingSaysWhereTheWorkersOwnCommitsAre(t *testing.T) {
 	svc.beforeSettle = nil
 	out, err := svc.PromoteOverlay(t.Context(), "parent", id, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "land", err)
-	text, err := formatOverlayPromoteHostContent(t.Context(), id, out, api.ResultWorkerState{}, nil)
-	testutil.FailErr(t, "say what landed", err)
-	_, after, found := strings.Cut(text, "clone `")
+	_, after, found := strings.Cut(out.Repositories, "clone `")
 	folder, _, closed := strings.Cut(after, "`")
 	if !found || !closed {
-		t.Fatalf("the landing does not say what to clone:\n%s", text)
+		t.Fatalf("the landing does not say what to clone:\n%s", out.Repositories)
 	}
 	clone := filepath.Join(t.TempDir(), "clone")
 	gittest.Run(t, source, "clone", "-q", folder, clone)
 	if got := strings.TrimSpace(gittest.Run(t, clone, "rev-parse", "HEAD")); got != oid {
 		t.Fatalf("the clone is at %s, want %s", got, oid)
+	}
+}
+
+// A checkpoint that cannot be read keeps no round from completing. The result says so instead.
+func TestAResultSaysThatItsRepositoriesCouldNotBeRead(t *testing.T) {
+	task := &api.WorkerTask{ID: "job", WorkspaceStateRoot: t.TempDir(), WorkspaceRoot: filepath.Join(t.TempDir(), "gone")}
+	unread := resultRepositories(t.Context(), task, "cp-lost")
+	if none := resultRepositories(t.Context(), task, ""); unread == "" || none != "" {
+		t.Fatalf("unread checkpoint says %q, a round without one %q", unread, none)
 	}
 }

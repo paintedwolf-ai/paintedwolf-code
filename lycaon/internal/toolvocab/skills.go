@@ -98,7 +98,7 @@ func UnreachableNames(c *Catalog, corpus string, reachable map[string]bool) []st
 		}
 	}
 	for _, name := range analysis.toolsIn {
-		if reachable[name] || toolcontract.CommandLanguageReachable(name, reachable) {
+		if toolcontract.HoldsTool(name, reachable) || toolcontract.CommandLanguageReachable(name, reachable) {
 			continue
 		}
 		add(name)
@@ -235,6 +235,12 @@ func skillVocabularyProblems(c *Catalog, skill skills.Skill) []string {
 		if !recordrelations.IsQueryTable(name) {
 			problems = append(problems, fmt.Sprintf(
 				"skill %q lists %q in any_of_relations, which names no table of one database", skill.Name, name))
+		}
+	}
+	for _, id := range skill.AnyOfOperations() {
+		if !recordrelations.ValidWriteOperation(id) {
+			problems = append(problems, fmt.Sprintf(
+				"skill %q lists %q in any_of_operations, which names no declared record change", skill.Name, id))
 		}
 	}
 	return problems
@@ -510,18 +516,22 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 }
 
 // meetsDeclaredNeeds checks what a skill's metadata declares: a tool that can
-// ask for host resources, one of its tools, and one of its tables.
+// ask for host resources, one of its tools, one of its tables, and one of its
+// record changes.
 func meetsDeclaredNeeds(in SkillAdmission, reader prompts.Reader) bool {
 	if in.HostResources && !reader.CanRequestHostResources() {
 		return false
 	}
 	if len(in.AnyOfTools) > 0 {
 		held := reader.Held()
-		if !slices.ContainsFunc(in.AnyOfTools, func(tool string) bool { return held[tool] }) {
+		if !slices.ContainsFunc(in.AnyOfTools, func(tool string) bool { return toolcontract.HoldsTool(tool, held) }) {
 			return false
 		}
 	}
-	return len(in.AnyOfRelations) == 0 || slices.ContainsFunc(in.AnyOfRelations, reader.CanQueryTable)
+	if len(in.AnyOfRelations) > 0 && !slices.ContainsFunc(in.AnyOfRelations, reader.CanQueryTable) {
+		return false
+	}
+	return len(in.AnyOfOperations) == 0 || slices.ContainsFunc(in.AnyOfOperations, reader.CanChangeRecord)
 }
 
 func evalSkillRenderedReach(
@@ -557,7 +567,7 @@ func evalSkillRenderedReach(
 		}
 	}
 	for _, name := range analysis.toolsIn {
-		if reachable[name] || toolcontract.CommandLanguageReachable(name, reachable) {
+		if toolcontract.HoldsTool(name, reachable) || toolcontract.CommandLanguageReachable(name, reachable) {
 			continue
 		}
 		if !slices.Contains(anyOf, name) {

@@ -86,6 +86,8 @@ type StreamResult struct {
 	InputBytes, OutputBytes int64
 	Redacted                bool
 	ClassificationRevision  string
+	// LongestMatch bounds the source bytes that one recognized value can cover.
+	LongestMatch int64
 }
 
 type streamNeedle struct {

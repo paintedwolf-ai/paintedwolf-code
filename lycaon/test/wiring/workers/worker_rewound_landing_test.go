@@ -63,12 +63,12 @@ func TestRewindUndoesALandingForEveryReader(t *testing.T) {
 	f.scripts.Push("implementer", writes("undone.go", undone), delivers("complete", "Wrote undone"))
 	f.start("writer", "implementer", "Write undone.go", "undone.go", "after.go")
 	f.drain()
-	f.run("promote_overlay", map[string]any{"overlay_id": f.result("keeper", 1).ResultID})
+	f.land(f.result("keeper", 1).ResultID, nil)
 	keptScan := gateScan().ID
 
 	anchor := ask("Land the second file")
 	r1 := f.result("writer", 1)
-	f.run("promote_overlay", map[string]any{"overlay_id": r1.ResultID})
+	f.land(r1.ResultID, nil)
 	f.wantPrimary("undone.go", undone)
 	if gateScan().ID == keptScan {
 		t.Fatal("the second landing asks for no scan of its own")
@@ -131,12 +131,12 @@ func TestRewindUndoesALandingForEveryReader(t *testing.T) {
 	write := writes("after.go", after)
 	write.Args["command"] = "test ! -e undone.go && " + write.Args["command"].(string)
 	f.scripts.Push("implementer", write, delivers("complete", "Wrote after"))
-	f.run("instruct_worker", map[string]any{"worker": "writer", "instructions": "Write after.go instead."})
+	f.instruct("writer", "Write after.go instead.")
 	f.drain()
 	if got := f.lane("writer"); got.Generation == lane.Generation {
 		t.Errorf("the next round kept lane %+v, which holds the undone file", got)
 	}
-	f.run("promote_overlay", map[string]any{"overlay_id": f.result("writer", 2).ResultID})
+	f.land(f.result("writer", 2).ResultID, nil)
 	f.wantPrimary("after.go", after)
 	if _, exists := f.primary("undone.go"); exists {
 		t.Error("the next landing brought the undone file back")

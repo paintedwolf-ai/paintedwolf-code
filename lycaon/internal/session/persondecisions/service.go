@@ -23,7 +23,7 @@ type Transcript interface {
 	Append(context.Context, string, ...api.Message) error
 }
 
-// Answers are the answers to ask_user that no message has taken to the model,
+// Answers are the answers to questions of the agent that no message has taken to the model,
 // each created when the person gave it.
 type Answers interface {
 	UndeliveredAnswers(ctx context.Context, sessionID string) ([]api.Message, error)

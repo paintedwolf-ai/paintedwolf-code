@@ -98,6 +98,7 @@ func TestSW07ProcessOutputCursorCatchupBurstCoalescingHostTrailerAndTruncation(t
 
 	// Overflow ring buffer (> 64 bytes) sets truncated=true and explicit cursor=0 catches up from retained head.
 	writeProc([]byte(strings.Repeat("X", 96)))
+	writeProc([]byte(strings.Repeat("Y", 96)))
 	zero := int64(0)
 	wCatchup, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      owner,
@@ -466,9 +467,9 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 	if vTrunk, _ := store.Inspect(t.Context(), coordOwner, coordFileWatch.Handle); vTrunk.PendingMatches != 0 {
 		t.Fatalf("private worker overlay leaked into trunk watch: %+v", vTrunk)
 	}
-	selImmediate, err := store.SelectOrPark(t.Context(), SelectRequest{
+	selImmediate, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     workerOwner,
-		Handles:   workerFileWatch.WaitCondition.Handles,
+		Handles:   []string{workerFileWatch.Handle},
 		AllowPark: true,
 		ParkLease: awaitstore.Lease{SessionID: workerOwner.SessionID, WorkerJobID: workerOwner.WorkerJobID, ProjectID: workerOwner.ProjectID, ToolCallID: "w-wait-1"},
 	})
@@ -476,9 +477,9 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 	if selImmediate.Parked || len(selImmediate.Matches) != 1 {
 		t.Fatalf("expected immediate in-turn delivery for worker file watch, got %+v", selImmediate)
 	}
-	selDec, err := store.SelectOrPark(t.Context(), SelectRequest{
+	selDec, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     coordOwner,
-		Handles:   coordDecWatch.WaitCondition.Handles,
+		Handles:   []string{coordDecWatch.Handle},
 		AllowPark: false,
 	})
 	testutil.FailErr(t, "select independent decision receipt", err)
@@ -503,9 +504,9 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 			wokeWorker <- winner
 		}
 	})
-	parkedWorker, err := store.SelectOrPark(t.Context(), SelectRequest{
+	parkedWorker, err := SelectOrPark(t.Context(), t, store, SelectRequest{
 		Owner:     workerOwner,
-		Handles:   workerFileWatch2.WaitCondition.Handles,
+		Handles:   []string{workerFileWatch2.Handle},
 		AllowPark: true,
 		ParkLease: awaitstore.Lease{
 			SessionID:   workerOwner.SessionID,
@@ -513,7 +514,7 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 			ProjectID:   workerOwner.ProjectID,
 			ToolCallID:  "w-wait-2",
 			Deadline:    clock.Now().Add(5 * time.Minute),
-			Conditions:  []awaitstore.Condition{workerFileWatch2.WaitCondition},
+			Conditions:  []awaitstore.Condition{MatchOf(workerFileWatch2.Handle)},
 		},
 	})
 	testutil.FailErr(t, "park worker on re-armed watch", err)

@@ -90,7 +90,7 @@ func CoverageReadsOf(path string) string { return "reads of `" + path + "`" }
 
 // CoverageReadsOfTree is folder-and-descendants read coverage.
 func CoverageReadsOfTree(path string) string {
-	return "reads of `" + path + "` and files under it"
+	return "reads of `" + path + "` and files under it, except files that need their own question"
 }
 
 // CoverageWritesTo is exact-path write coverage.
@@ -145,7 +145,7 @@ const (
 	// SocketWhatFormat takes the number of local service targets.
 	SocketWhatFormat = "Connect to %d local service target(s)."
 	// SocketReplacedFormat takes the paths of sockets that were allowed before.
-	SocketReplacedFormat = "You allowed %s in this chat before. That answer held until the service or this app was started again, so this asks anew."
+	SocketReplacedFormat = "In this chat you allowed a different socket at %s. This asks about the one that is there now."
 	// SocketWhatOne takes one already-formatted socket path.
 	SocketWhatOne   = "Connect to the local service at %s."
 	SocketIfWrong   = "The command still runs inside the filesystem sandbox, and direct outbound network stays blocked unless separately approved. The service behind each socket acts with its own authority outside the sandbox; a container engine can reach any file it mounts."

@@ -58,27 +58,10 @@ func TestSessionScopedToolsCompileAndRejectByCode(t *testing.T) {
 // outOfScopeRejectSelects reports whether the exact reject card the product
 // emits for an out-of-scope call selects tool.
 func outOfScopeRejectSelects(hints *guidance.HintConfig, tool, scope string) bool {
-	if hints == nil {
+	if hints == nil || scope != string(toolcontract.SessionScopeAddressed) {
 		return false
 	}
-	var code string
-	switch scope {
-	case string(toolcontract.SessionScopeAddressed):
-		code = policycode.OperationAddressedSessionOnly.String()
-	case string(toolcontract.SessionScopeWorkerChild):
-		switch tool {
-		case "complete_leg":
-			code = policycode.CompleteLegAddressedSession.String()
-		case "request_decision":
-			code = policycode.RequestDecisionAddressedSession.String()
-		case "message_coordinator":
-			code = policycode.MessageCoordinatorAddressedSession.String()
-		default:
-			return false
-		}
-	default:
-		return false
-	}
+	code := policycode.OperationAddressedSessionOnly.String()
 	entry, ok := hints.HintCodes[code]
 	return ok && entry.Selects(code, tool, "") == nil
 }
@@ -175,8 +158,8 @@ func TestWorkerProfilesOfferStructuredCompletion(t *testing.T) {
 			t.Errorf("worker %s has missing profile %s", agent.ID, agent.ToolProfile)
 			continue
 		}
-		if !profile.ToolAllowed("complete_leg") || !profile.ToolSticky("complete_leg") {
-			t.Errorf("worker %s cannot complete its leg through profile %s", agent.ID, profile.ID)
+		if !profile.ToolSticky("command") || !slices.Contains(profile.RecordWriteOperations, "deliveries.insert") {
+			t.Errorf("worker %s cannot deliver a result through profile %s", agent.ID, profile.ID)
 		}
 	}
 	if checked == 0 {

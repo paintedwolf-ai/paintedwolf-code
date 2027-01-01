@@ -3,17 +3,27 @@ id: TOOL_NOT_OFFERED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.offered_tools, paintedwolf.rejection_code, paintedwolf.tool_command_forms, paintedwolf.tool_discovery_available, paintedwolf.tool_discovery_has_more, paintedwolf.tool_discovery_status, paintedwolf.tool_loadable, paintedwolf.tool_retired_to_command, paintedwolf.tool_retired_to_content]
+requires_facts: [paintedwolf.next_steps, paintedwolf.offered_tools, paintedwolf.rejection_code, paintedwolf.tool_command_forms, paintedwolf.tool_discovery_available, paintedwolf.tool_discovery_has_more, paintedwolf.tool_discovery_status, paintedwolf.tool_loadable, paintedwolf.tool_record_command, paintedwolf.tool_record_opens, paintedwolf.tool_record_reads, paintedwolf.tool_record_schema, paintedwolf.tool_record_unplaced, paintedwolf.tool_retired_to_command, paintedwolf.tool_retired_to_content, paintedwolf.tool_retired_to_records]
 when: paintedwolf.rejection_code == "TOOL_NOT_OFFERED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
 x-paintedwolf-prerequisite-tool: request_tools
 message: This tool was not offered on this request
-what: '{% if paintedwolf.tool_retired_to_command %}`{{ tool }}` no longer exists as a tool{% else %}{% if paintedwolf.tool_retired_to_content %}`{{ tool }}` no longer exists; updates are assistant text{% else %}{% if paintedwolf.tool_loadable %}`{{ tool }}` is available but its schema is not loaded{% else %}`{{ tool }}` is unavailable on this model call{% endif %}{% endif %}{% endif %}'
-cause: '{% if paintedwolf.tool_retired_to_command %}Native programs now do its work{% else %}{% if paintedwolf.tool_retired_to_content %}Assistant text in a response with tool calls reaches the user when its citations are valid{% else %}{% if paintedwolf.tool_loadable %}The current tool plan permits this tool to be loaded{% else %}The current tool plan provides no loading path for this name{% endif %}{% endif %}{% endif %}'
+what: '{% if paintedwolf.tool_retired_to_command %}`{{ tool }}` no longer exists as a tool{% else %}{% if paintedwolf.tool_retired_to_records %}`{{ tool }}` no longer exists as a tool{% else %}{% if paintedwolf.tool_retired_to_content %}`{{ tool }}` no longer exists; updates are assistant text{% else %}{% if paintedwolf.tool_loadable %}`{{ tool }}` is available but its schema is not loaded{% else %}`{{ tool }}` is unavailable on this model call{% endif %}{% endif %}{% endif %}{% endif %}'
+cause: '{% if paintedwolf.tool_retired_to_command %}Native programs now do its work{% else %}{% if paintedwolf.tool_retired_to_records %}{% if paintedwolf.tool_record_reads %}A query of the host records now does its work{% else %}Writing a row of the host records now does its work{% endif %}{% else %}{% if paintedwolf.tool_retired_to_content %}Assistant text in a response with tool calls reaches the user when its citations are valid{% else %}{% if paintedwolf.tool_loadable %}The current tool plan permits this tool to be loaded{% else %}The current tool plan provides no loading path for this name{% endif %}{% endif %}{% endif %}{% endif %}'
 why: 'A tool call must use a schema offered on the current request. Tools offered now: {% if paintedwolf.offered_tools %}{{ paintedwolf.offered_tools }}{% else %}none{% endif %}.'
-fix: '{% if paintedwolf.tool_retired_to_content %}Write the update as assistant text in your next response, with inline citations such as [path:line]. Once this request has a result to cite, text that cites nothing is not shown to the user. Do not call `{{ tool }}` again.{% endif %}{{ paintedwolf.next_steps }}{% if paintedwolf.tool_discovery_has_more %} To see more entries, pass `discovery.next_need` unchanged as `need`.{% endif %}{% if paintedwolf.tool_retired_to_command %}{% else %}{% if paintedwolf.tool_retired_to_content %}{% else %}{% if paintedwolf.tool_loadable %}{% else %}{% if paintedwolf.tool_discovery_status %}{% else %}{% if paintedwolf.tool_discovery_available %}{% else %}Choose an available tool that can perform the work. Do not request or retry this unavailable name; report the missing capability if the available tools cannot complete the assignment.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}'
+fix: '{% if paintedwolf.tool_retired_to_content %}Write the update as assistant text in your next response, with inline citations such as [path:line]. Once this request has a result to cite, text that cites nothing is not shown to the user. Do not call `{{ tool }}` again.{% endif %}{% if paintedwolf.tool_record_command %}{% if paintedwolf.tool_record_opens %}This prints the path of a file with what the call asked for. Read that file with any program{% if paintedwolf.tool_record_unplaced %}, and apply {{ paintedwolf.tool_record_unplaced }} there{% endif %}{% else %}This does what the call asked for{% if paintedwolf.tool_record_unplaced %}, except {{ paintedwolf.tool_record_unplaced }}, which it does not carry{% endif %}{% endif %}:
+
+
+  ````sh
+
+  {{ paintedwolf.tool_record_command }}
+
+  ````
+
+
+  {% endif %}{{ paintedwolf.next_steps }}{% if paintedwolf.tool_discovery_has_more %} To see more entries, pass `discovery.next_need` unchanged as `need`.{% endif %}{% if paintedwolf.tool_retired_to_command %}{% else %}{% if paintedwolf.tool_record_command %}{% else %}{% if paintedwolf.tool_record_schema %}{% else %}{% if paintedwolf.tool_retired_to_content %}{% else %}{% if paintedwolf.tool_loadable %}{% else %}{% if paintedwolf.tool_discovery_status %}{% else %}{% if paintedwolf.tool_discovery_available %}{% else %}Choose an available tool that can perform the work. Do not request or retry this unavailable name; report the missing capability if the available tools cannot complete the assignment.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}'
 instead: '{% if paintedwolf.tool_retired_to_content %}Write the update as text and keep your other tool calls{% else %}{% if paintedwolf.tool_loadable %}Retry only with the offered schema.{% else %}Do not repeat `{{ tool }}`; use what this request offers or report the constraint{% endif %}{% endif %}'
 x-paintedwolf-scenarios:
   - id: retired-to-command
@@ -22,6 +32,48 @@ x-paintedwolf-scenarios:
       tool_retired_to_command: true
       can_command: true
       tool_command_forms: [cat, head, tail]
+  - id: retired-wait
+    vars:
+      tool: wait
+      tool_retired_to_command: true
+      can_command: true
+      tool_command_forms: [wait, sleep]
+      tool_record_command: "timeout 300 wait \"$db/records.db\" \"SELECT reason, subject FROM requirements WHERE kind = 'workers_idle' AND reason <> 'workers_running'\""
+  - id: retired-to-a-row
+    vars:
+      tool: worker_cancel
+      tool_retired_to_records: true
+      tool_record_command: "sqlite3 \"$db/records.db\" <<'SQL'\nUPDATE workers SET stop = 'requested'\nWHERE name = 'parser-fix';\nSQL"
+      tool_record_unplaced: [force]
+  - id: retired-to-a-query
+    vars:
+      tool: source_history
+      tool_retired_to_records: true
+      tool_record_reads: true
+      tool_record_command: "sqlite3 \"$db/app.db\" <<'SQL'\nSELECT seq, actor, effect_kind FROM source_changes\nWHERE path = 'main.go'\nORDER BY seq DESC;\nSQL"
+  - id: retired-to-a-query-for-a-file
+    vars:
+      tool: source_history
+      tool_retired_to_records: true
+      tool_record_reads: true
+      tool_record_opens: true
+      tool_record_command: "sqlite3 \"$db/app.db\" <<'SQL'\nSELECT version_path FROM source_changes\nWHERE version_id = 'v1';\nSQL"
+      tool_record_unplaced: [offset]
+  - id: retired-to-a-query-without-a-statement
+    vars:
+      tool: source_history
+      tool_retired_to_records: true
+      tool_record_reads: true
+      tool_record_schema: "sqlite3 \"$db/app.db\" '.schema source_changes'"
+  - id: retired-to-a-row-without-a-statement
+    vars:
+      tool: worker_cancel
+      tool_retired_to_records: true
+      tool_record_schema: "sqlite3 \"$db/records.db\" '.schema workers'"
+  - id: retired-to-a-row-this-agent-cannot-write
+    vars:
+      tool: worker_cancel
+      tool_retired_to_records: true
   - id: retired-to-content
     vars:
       tool: read
@@ -37,7 +89,7 @@ x-paintedwolf-scenarios:
       tool_loadable: false
   - id: unavailable-name-with-discovery
     vars:
-      tool: plan_from_blueprint
+      tool: render_view
       tool_loadable: false
       tool_discovery_available: true
       offered_tools: [read, request_tools]

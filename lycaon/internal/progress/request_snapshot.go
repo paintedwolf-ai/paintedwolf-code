@@ -11,7 +11,7 @@ type RequestSnapshot struct {
 	UnaccountedResults     []UnaccountedResult `json:"unaccounted_results"`
 }
 
-// ForRequest formats snapshot for turn-state injection and update_progress results.
+// ForRequest formats snapshot for the turn state.
 func ForRequest(scope string, snapshot Snapshot) RequestSnapshot {
 	rows := slices.Clone(snapshot.Rows)
 	if rows == nil {

@@ -2,7 +2,6 @@ package guidance
 
 import (
 	"context"
-	"maps"
 	"strings"
 	"testing"
 
@@ -90,16 +89,16 @@ func TestRenderCommandOutputOmittedPairedWitnesses(t *testing.T) {
 	}).WithSchemas(map[string]map[string]any{
 		toolreach.ProgramTool: {"type": "object", "properties": map[string]any{}},
 	})
-	withoutCommand := promptstest.StockToolReach(t, "recall")
+	withoutCommand := promptstest.StockToolReach(t, "read")
 
-	pos, err := RenderCommandOutputOmitted(t.Context(), sedAdmitted, "4,182", "184 KB", "$output/prog.stdout", 251, 400, 5000, 200000, true, false, "")
+	pos, err := RenderCommandOutputOmitted(t.Context(), sedAdmitted, "4,182", "184 KB", "$output/prog.stdout", 251, 400, 5000, 200000, true, false, false, "")
 	testutil.FailErr(t, "render with sed admitted", err)
 	if !strings.Contains(pos, `(sed -n '251,400p' "$output/prog.stdout")`) {
 		t.Fatalf("positive witness missing sed command hint: %q", pos)
 	}
 
 	quotedPath := "$output/my file's.stdout"
-	quotedOut, err := RenderCommandOutputOmitted(t.Context(), sedAdmitted, "4,182", "184 KB", quotedPath, 251, 400, 5000, 200000, true, false, "")
+	quotedOut, err := RenderCommandOutputOmitted(t.Context(), sedAdmitted, "4,182", "184 KB", quotedPath, 251, 400, 5000, 200000, true, false, false, "")
 	testutil.FailErr(t, "render quoted path", err)
 	if !strings.Contains(quotedOut, quotedPath) {
 		t.Fatalf("quoted witness lost raw saved path: %q", quotedOut)
@@ -114,7 +113,7 @@ func TestRenderCommandOutputOmittedPairedWitnesses(t *testing.T) {
 		"narrowed no command": narrowedNoCommand,
 		"without command":     withoutCommand,
 	} {
-		neg, err := RenderCommandOutputOmitted(t.Context(), req, "4,182", "184 KB", quotedPath, 251, 400, 5000, 200000, true, false, "")
+		neg, err := RenderCommandOutputOmitted(t.Context(), req, "4,182", "184 KB", quotedPath, 251, 400, 5000, 200000, true, false, false, "")
 		testutil.FailErr(t, "render "+label, err)
 		if strings.Contains(neg, "sed -n") {
 			t.Fatalf("%s witness leaked sed command hint: %q", label, neg)
@@ -125,125 +124,28 @@ func TestRenderCommandOutputOmittedPairedWitnesses(t *testing.T) {
 	}
 }
 
-func cloneNestedSchemaMap(in map[string]any) map[string]any {
-	if in == nil {
-		return nil
-	}
-	out := make(map[string]any, len(in))
-	for k, v := range in {
-		if m, ok := v.(map[string]any); ok {
-			out[k] = cloneNestedSchemaMap(m)
-			continue
-		}
-		out[k] = v
-	}
-	return out
-}
-
-func TestRecallNoticesFollowProjectedArguments(t *testing.T) {
+func TestConflictAfterRebaseShowsHowToLookWhereItCan(t *testing.T) {
 	setTestRenderer(t)
-	fullRecall := promptstest.ProjectedToolSchemas(t, "recall")["recall"]
-	historyOnly := cloneNestedSchemaMap(fullRecall)
-	delete(historyOnly["properties"].(map[string]any), "query")
-
-	historyIndexOnly := cloneNestedSchemaMap(historyOnly)
-	histProps := historyIndexOnly["properties"].(map[string]any)["history"].(map[string]any)["properties"].(map[string]any)
-	delete(histProps, "message_id")
-	delete(histProps, "format")
-
-	queryOnly := cloneNestedSchemaMap(fullRecall)
-	delete(queryOnly["properties"].(map[string]any), "history")
-
-	emptyNestedHistoryWithQuery := map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"history": map[string]any{"type": "object"},
-			"query":   map[string]any{"type": "string"},
-		},
-	}
-
-	for _, tc := range []struct {
-		name           string
-		schemas        map[string]map[string]any
-		wantHistoryIdx bool
-		wantQuery      bool
-	}{
-		{"full schema", map[string]map[string]any{"recall": fullRecall}, true, true},
-		{"history only", map[string]map[string]any{"recall": historyOnly}, true, false},
-		{"history index only", map[string]map[string]any{"recall": historyIndexOnly}, true, false},
-		{"query only", map[string]map[string]any{"recall": queryOnly}, false, true},
-		{"empty nested history object with query", map[string]map[string]any{"recall": emptyNestedHistoryWithQuery}, false, true},
-		{"missing schema", nil, false, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req := toolreach.Offered([]string{"recall"}).WithSchemas(tc.schemas)
-			next, err := RenderGuidanceWithReach(t.Context(), req, "recall/history-continuation", nil)
-			testutil.FailErr(t, "RenderGuidanceWithReach history-continuation", err)
-			if strings.Contains(next, "`next_request`") != tc.wantHistoryIdx {
-				t.Fatalf("history continuation presence = %v, want %v: %q", !tc.wantHistoryIdx, tc.wantHistoryIdx, next)
-			}
-
-			bodyMissing, err := RenderGuidanceWithReach(t.Context(), req, "recall/body-missing", nil)
-			testutil.FailErr(t, "RenderGuidanceWithReach body-missing", err)
-			if strings.Contains(bodyMissing, `query="handle:<returned handle>"`) != tc.wantQuery {
-				t.Fatalf("body-missing query presence = %v, want %v: %q", !tc.wantQuery, tc.wantQuery, bodyMissing)
-			}
-		})
-	}
-}
-
-func TestRenderOverlayRebaseConflictProjectedArgumentWitnesses(t *testing.T) {
-	setTestRenderer(t)
-	offered := []string{"preview_overlay", "promote_overlay", "instruct_worker"}
-	full := promptstest.ProjectedToolSchemas(t, offered...)
 	outcomes := []api.OverlayRebaseOutcome{{
 		OverlayID: "ov-child",
 		Status:    api.WorkerMergeStatusRebasing,
 		Conflicts: []string{"pkg/main.go"},
 	}}
-
-	narrowPromote := maps.Clone(full)
-	narrowPromoteSchema := cloneNestedSchemaMap(full["promote_overlay"])
-	resItemsProps := narrowPromoteSchema["properties"].(map[string]any)["resolutions"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
-	delete(resItemsProps, "content")
-	narrowPromote["promote_overlay"] = narrowPromoteSchema
-
-	emptyNestedPromote := maps.Clone(full)
-	emptyNestedPromoteSchema := cloneNestedSchemaMap(full["promote_overlay"])
-	emptyNestedPromoteSchema["properties"].(map[string]any)["resolutions"].(map[string]any)["items"] = map[string]any{"type": "object"}
-	emptyNestedPromote["promote_overlay"] = emptyNestedPromoteSchema
-
-	missingInstruct := maps.Clone(full)
-	delete(missingInstruct, "instruct_worker")
-
-	for _, tc := range []struct {
-		name         string
-		schemas      map[string]map[string]any
-		wantPreview  bool
-		wantPromote  bool
-		wantInstruct bool
+	for name, tc := range map[string]struct {
+		reach toolreach.Request
+		looks bool
 	}{
-		{"all schemas admitted", full, true, true, true},
-		{"promote_overlay narrowed omits content", narrowPromote, true, false, true},
-		{"promote_overlay empty nested items object", emptyNestedPromote, true, false, true},
-		{"instruct_worker missing schema", missingInstruct, true, true, false},
-		{"all schemas missing", nil, false, false, false},
+		"reads the records": {promptstest.RecordsWriteReach(t, []string{"landings.insert"}, "command"), true},
+		"no records":        {toolreach.Offered([]string{"command"}), false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req := toolreach.Offered(offered).WithSchemas(tc.schemas)
-			out, err := RenderOverlayRebaseConflictBanners(t.Context(), req, "ov-parent", outcomes)
-			testutil.FailErr(t, "RenderOverlayRebaseConflictBanners", err)
+		t.Run(name, func(t *testing.T) {
+			out, err := RenderOverlayRebaseConflictBanners(t.Context(), tc.reach, "ov-parent", outcomes)
+			testutil.FailErr(t, "render the conflict", err)
 			if !strings.Contains(out, "Code: OVERLAY_REBASE_CONFLICT") || !strings.Contains(out, "`pkg/main.go`") {
-				t.Fatalf("conflict header/code missing:\n%s", out)
+				t.Fatalf("conflict header or code missing:\n%s", out)
 			}
-			if strings.Contains(out, "`preview_overlay`") != tc.wantPreview {
-				t.Fatalf("preview_overlay = %v, want %v:\n%s", !tc.wantPreview, tc.wantPreview, out)
-			}
-			if strings.Contains(out, "`promote_overlay`") != tc.wantPromote {
-				t.Fatalf("promote_overlay = %v, want %v:\n%s", !tc.wantPromote, tc.wantPromote, out)
-			}
-			if strings.Contains(out, "`instruct_worker`") != tc.wantInstruct {
-				t.Fatalf("instruct_worker = %v, want %v:\n%s", !tc.wantInstruct, tc.wantInstruct, out)
+			if strings.Contains(out, "result_changes") != tc.looks {
+				t.Fatalf("names the changes = %v, want %v:\n%s", !tc.looks, tc.looks, out)
 			}
 		})
 	}

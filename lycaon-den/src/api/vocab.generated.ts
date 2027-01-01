@@ -72,6 +72,7 @@ import type {
   ConsequenceCode,
   ContentApplyDecision,
   ContentAuthority,
+  ContentReviewSkipDuration,
   ContentTrustTier,
   ContinuationAction,
   ContinuationReason,
@@ -275,6 +276,7 @@ import type {
   TrustSurfaceGroup,
   TrustSurfaceId,
   TurnCancellationSource,
+  TurnEffectKind,
   TurnLoadCacheState,
   TurnLoadColdReason,
   TurnLoadMatchBy,
@@ -965,6 +967,7 @@ export const APPROVAL_SECRET_DESTINATION_KIND = {
   SERVICE: "service",
   PROCESS: "process",
   FILE: "file",
+  COMPARISON: "comparison",
 } as const satisfies Record<string, ApprovalSecretDestinationKind>;
 
 export const APPROVAL_SECRET_ORIGIN_KIND = {
@@ -982,6 +985,7 @@ export const APPROVAL_SECRET_SURFACE = {
   COMMAND: "command",
   TERMINAL: "terminal",
   FILE: "file",
+  COMPARISON: "comparison",
 } as const satisfies Record<string, ApprovalSecretSurface>;
 
 export const APPROVAL_SUBJECT_KIND = {
@@ -1304,6 +1308,11 @@ export const CONTENT_AUTHORITY = {
   NONE: "none",
   UNKNOWN: "unknown",
 } as const satisfies Record<string, ContentAuthority>;
+
+export const CONTENT_REVIEW_SKIP_DURATION = {
+  DAY: "day",
+  ALWAYS: "always",
+} as const satisfies Record<string, ContentReviewSkipDuration>;
 
 export const CONTENT_TRUST_TIER = {
   TRUSTED: "trusted",
@@ -2869,6 +2878,11 @@ export const TURN_CANCELLATION_SOURCE = {
   SHUTDOWN: "shutdown",
 } as const satisfies Record<string, TurnCancellationSource>;
 
+export const TURN_EFFECT_KIND = {
+  ENDS: "ends",
+  PARKS: "parks",
+} as const satisfies Record<string, TurnEffectKind>;
+
 export const TURN_LOAD_CACHE_STATE = {
   WARM: "warm",
   COLD: "cold",
@@ -3309,6 +3323,7 @@ export const WORKER_WORKSPACE_STATE = {
   READY: "ready",
   CLEARED: "cleared",
   GONE: "gone",
+  NONE: "none",
 } as const satisfies Record<string, WorkerWorkspaceState>;
 
 export const WORKFLOW_BOUNDARY_KIND = {

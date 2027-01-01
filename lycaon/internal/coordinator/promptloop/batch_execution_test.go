@@ -38,12 +38,7 @@ func TestExecuteToolCallsInTurnRunsFullSerialTaskBatch(t *testing.T) {
 		}
 		return fmt.Sprintf(`{"job_id":"job-%d","status":"enqueued"}`, n), nil
 	})
-	_ = reg.Register("wait", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
-		if tctx.Effects.Out != nil {
-			tctx.Effects.Out.Completion = &api.ToolCompletion{Operation: "wait", State: "parked", ResourceKind: "wait"}
-		}
-		return `{"status":"sleeping","wake_at":"2099-01-01T00:00:00Z"}`, nil
-	})
+	_ = reg.Register("command", parkingCommand(func() {}))
 
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
@@ -68,7 +63,7 @@ func TestExecuteToolCallsInTurnRunsFullSerialTaskBatch(t *testing.T) {
 			{ID: "tc1", Name: "task", Args: taskArgsWithScope("a", "src/a/**")},
 			{ID: "tc2", Name: "task", Args: taskArgsWithScope("b", "src/b/**")},
 			{ID: "tc3", Name: "task", Args: taskArgsWithScope("c", "src/c/**")},
-			{ID: "tc4", Name: "wait", Args: map[string]any{"timeout_ms": 60_000}},
+			{ID: "tc4", Name: "command", Args: parkingArgs},
 		},
 	}}
 	var appended []api.Message
@@ -100,13 +95,13 @@ func TestExecuteToolCallsInTurnRunsFullSerialTaskBatch(t *testing.T) {
 		t.Fatalf("taskCount=%d want 3", taskCount)
 	}
 	if !breakLoop {
-		t.Fatal("expected wait() to end tool batch")
+		t.Fatal("a parked wait must end the tool batch")
 	}
 	if got := atomic.LoadInt32(&taskCalls); got != 3 {
 		t.Fatalf("task invocations = %d want 3", got)
 	}
-	if len(turnTools) != 4 || turnTools[3] != "wait" {
-		t.Fatalf("turnTools = %v want 3 tasks then wait", turnTools)
+	if len(turnTools) != 4 || turnTools[3] != "command" {
+		t.Fatalf("turnTools = %v want 3 tasks then the command that waits", turnTools)
 	}
 	toolResults := 0
 	for _, msg := range appended {
@@ -177,12 +172,17 @@ func TestCompleteLegSettleToolResultFailsClosedOnWatcherLag(t *testing.T) {
 		t.Fatalf("initial VerificationState empty: rev=%q root=%q", initRev, initRoot)
 	}
 
-	batch := &toolBatch{Tools: &toolInvocations{}}
-	tc := api.ToolCall{ID: "call-complete-leg", Name: "complete_leg"}
+	batch := &toolBatch{Tools: &toolInvocations{Deps: ToolsDeps{SealWorkerReport: func(_ context.Context, jobID, revision, rootDigest string) error {
+		if jobID != "job" || revision != "" || rootDigest != "" {
+			t.Errorf("sealed the delivery of %q with rev=%q root=%q", jobID, revision, rootDigest)
+		}
+		return nil
+	}}}}
+	tc := api.ToolCall{ID: "call-deliver", Name: "command"}
 	toolCtx := tools.ToolContext{
 		Source: tools.InvocationSource{WorkerBranchRoot: root, Observations: ledger.Inventory},
 	}
-	msg := api.Message{ID: "msg-complete-leg"}
+	msg := api.Message{ID: "msg-deliver"}
 
 	entered, release := repochangetest.HoldDeliverySynced(t, root)
 
@@ -190,10 +190,10 @@ func TestCompleteLegSettleToolResultFailsClosedOnWatcherLag(t *testing.T) {
 	repochange.NotifyWorktreeDebounced(ctx, root, []string{"gate.go"}, repochange.SourceWatcher)
 	repochangetest.AwaitDeliveryHeld(t, entered, release)
 
-	settledLag, err := batch.settleToolResult(ctx, tc, toolCtx, msg, toolInvocation{invoked: true})
+	settledLag, err := batch.settleToolResult(ctx, tc, toolCtx, msg, toolInvocation{invoked: true, captures: toolCaptures{workerReport: &api.WorkerReportAcceptance{WorkerID: "job"}}})
 	testutil.FailErr(t, "settleToolResult during lag", err)
 	if settledLag.sourceRevision != "" || settledLag.sourceRootDigest != "" {
-		t.Fatalf("complete_leg stamped revision during watcher lag: rev=%q root=%q (init=%q)",
+		t.Fatalf("delivery stamped revision during watcher lag: rev=%q root=%q (init=%q)",
 			settledLag.sourceRevision, settledLag.sourceRootDigest, initRev)
 	}
 
@@ -201,7 +201,7 @@ func TestCompleteLegSettleToolResultFailsClosedOnWatcherLag(t *testing.T) {
 	settledAfter, err := batch.settleToolResult(ctx, tc, toolCtx, msg, toolInvocation{invoked: true})
 	testutil.FailErr(t, "settleToolResult after flush", err)
 	if settledAfter.sourceRevision == "" || settledAfter.sourceRevision == initRev || settledAfter.sourceRootDigest != initRoot {
-		t.Fatalf("complete_leg after watcher flush = (rev=%q root=%q), want new revision on %q",
+		t.Fatalf("delivery after watcher flush = (rev=%q root=%q), want new revision on %q",
 			settledAfter.sourceRevision, settledAfter.sourceRootDigest, initRoot)
 	}
 }

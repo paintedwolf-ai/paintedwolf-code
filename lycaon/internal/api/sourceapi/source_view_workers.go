@@ -24,6 +24,22 @@ type workerWorkspaceProjection struct {
 	tree           []sourcetree.WorkerWorkspace
 	branchRoots    map[string]struct{}
 	familySessions map[string]struct{}
+	// scratch names the worker row for each worker session's scratch.
+	scratch map[string]string
+}
+
+// showing leaves out workers that have neither a copy of the project nor a
+// folder among the chat's locations.
+func (w workerWorkspaceProjection) showing(locations []wire.SourceChatLocation) workerWorkspaceProjection {
+	empty := func(key string, state workerworkspace.State) bool {
+		return state == workerworkspace.StateNone &&
+			!slices.ContainsFunc(locations, func(location wire.SourceChatLocation) bool { return location.WorkspaceKey == key })
+	}
+	w.details = slices.DeleteFunc(slices.Clone(w.details), func(d wire.WorkerWorkspaceDescriptor) bool {
+		return empty(d.WorkspaceKey, workerworkspace.State(d.State))
+	})
+	w.tree = slices.DeleteFunc(slices.Clone(w.tree), func(ws sourcetree.WorkerWorkspace) bool { return empty(ws.WorkspaceKey, ws.State) })
+	return w
 }
 
 func workerDescriptorsEqual(a, b []wire.WorkerWorkspaceDescriptor) bool {
@@ -43,20 +59,22 @@ func (s *Trees) chatWorkerWorkspaces(ctx context.Context, scope pagedview.Scope,
 	if _, err := uuid.Parse(chatID); err != nil {
 		return workerWorkspaceProjection{}, rejectedSourceIntent("chat_id must be a UUID.")
 	}
-	descriptors, err := s.Views.Workspace.WorkerWorkspaces.Descriptors(ctx, people.Person{ID: scope.Person}, scope.Project, chatID)
+	descriptors, err := s.Views.Workspace.WorkerWorkspaces.Workers(ctx, people.Person{ID: scope.Person}, scope.Project, chatID)
 	if err != nil {
 		return workerWorkspaceProjection{}, err
 	}
 	out := workerWorkspaceProjection{
 		branchRoots:    make(map[string]struct{}, len(descriptors)),
 		familySessions: map[string]struct{}{chatID: {}},
+		scratch:        make(map[string]string, len(descriptors)),
 	}
 	for _, d := range descriptors {
 		if d.ChildSessionID != "" {
 			out.familySessions[d.ChildSessionID] = struct{}{}
+			out.scratch[d.ChildSessionID] = d.WorkspaceKey
 		}
 		if d.State == workerworkspace.StateGone {
-			continue
+			d = d.WithoutCopy()
 		}
 		if root := strings.TrimSpace(d.BranchRoot); root != "" {
 			out.branchRoots[filepath.Clean(root)] = struct{}{}
@@ -126,6 +144,7 @@ func (s *Trees) refreshTreeWorkers(ctx context.Context, view *sourceView) {
 		return
 	}
 	tree := view.navigation.tree
+	proj = proj.showing(view.navigation.outside)
 	changed, err := tree.ReplaceWorkerWorkspaces(ctx, chatID, proj.tree)
 	if err != nil {
 		view.mu.Unlock()

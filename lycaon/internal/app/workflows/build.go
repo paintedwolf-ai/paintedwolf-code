@@ -152,12 +152,6 @@ func Build(ctx context.Context, deps Dependencies, registerRecovery func(bootrec
 			return nil, err
 		}
 		if err := registerRecovery(bootrecovery.Entry{
-			Name: "workflow-review-repairs", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
-			After: []string{"workflow-verdicts"}, Run: workflowMgr.Repairs.Recover,
-		}); err != nil {
-			return nil, err
-		}
-		if err := registerRecovery(bootrecovery.Entry{
 			Name: "workflow-teardowns", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseServe,
 			Run: workflowMgr.Controls.Cleanup.Recover,
 		}); err != nil {

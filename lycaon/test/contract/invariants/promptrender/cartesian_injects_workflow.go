@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -114,14 +115,14 @@ func workflowFrameCompatibleWithAuthority(fr inject.CoordinatorTurnFrame, auth h
 	if pe == nil {
 		return true
 	}
-	if pe.Kind == "review_loop" && !auth.Plan.Addressable("submit_verdict") {
+	if pe.Kind == "review_loop" && !auth.Reader.CanChangeRecord(runrows.GiveVerdict) {
 		return false
 	}
-	if pe.CoordinatorAdvances && !auth.Plan.Addressable("workflow_advance") {
+	if pe.CoordinatorAdvances && !auth.Reader.CanChangeRecord(runrows.LeavePhase) {
 		return false
 	}
 	for _, arm := range pe.ChoiceTransitions {
-		if arm.CoordinatorMayFire && !auth.Plan.Addressable("workflow_transition") {
+		if arm.CoordinatorMayFire && !auth.Reader.CanChangeRecord(runrows.LeavePhase) {
 			return false
 		}
 	}
@@ -447,7 +448,7 @@ func executionStateVariants() []executionStateCase {
 		msg("write", "c-1", "b-1", map[string]any{"path": "a.go"}, rejected(true, "MUTATION_BROKE_PARSE")),
 		msg("write", "c-2", "b-1", map[string]any{"path": "b.go"}, rejected(false, "PROGRESS_MISSING")),
 		msg("write", "c-3", "b-1", nil, rejected(false, "PATH_DENIED")),
-		msg("update_progress", "c-progress", "b-2", nil, completed()),
+		msg("skills_read", "c-skill", "b-2", nil, completed()),
 		msg("request_tools", "c-request", "b-2", nil, completed()),
 		msg("command", "c-4", "b-2", map[string]any{"command": "echo 0"}, completed()),
 		msg("command", "c-5", "b-2", map[string]any{"command": "./task test:short", "cwd": "@primary"}, &api.InvocationReceipt{
@@ -464,18 +465,30 @@ func executionStateVariants() []executionStateCase {
 	}
 	failedJob := completed()
 	failedJob.SourceVerdict = api.SourceVerdictFailed
+	ended := func(callID, command, verdict string, status int) api.Message {
+		receipt := completed()
+		receipt.SourceVerdict = verdict
+		message := msg("command", callID, "b-1", map[string]any{"command": command}, receipt)
+		message.ToolResult.CommandProgram = &api.CommandProgramReceipt{
+			ID: "prog-" + callID, ParentReceiptID: receipt.ID, State: api.CommandProgramStateCompleted, StatusCode: &status,
+		}
+		return message
+	}
 	// A command stopped before it ran, a change whose tool was not offered yet,
-	// and the failed result of a job, whose call names no command.
+	// and the failed end of a job that a later command waited for.
 	stoppedCommand := []api.Message{
 		user,
 		msg("write", "c-9", "b-1", map[string]any{"path": "c.go"}, rejected(false, "TOOL_NOT_OFFERED")),
 		stopped,
 		msg("request_tools", "c-request-2", "b-2", nil, completed()),
-		msg("command_output", "c-11", "b-2", map[string]any{"handle": "cmd-1"}, failedJob),
+		msg("command", "c-11", "b-2", map[string]any{"command": "wait cmd-1"}, failedJob),
 	}
 	return []executionStateCase{
 		{window: full, declared: "./task test:digest"},
 		{window: stoppedCommand},
+		// Commands that ended, with and without a check among them.
+		{window: []api.Message{user, ended("c-12", "ls missing", api.SourceVerdictFailed, 2), ended("c-13", "make", api.SourceVerdictPassed, 0)}},
+		{window: []api.Message{user, ended("c-14", "ls missing", api.SourceVerdictFailed, 2), ended("c-15", "make test | verify", api.SourceVerdictFailed, 1)}},
 		{window: []api.Message{user, msg("command", "c-8", "b-1", map[string]any{"command": "make"}, interrupted(new(true)))}},
 	}
 }
@@ -498,8 +511,7 @@ func runWorkerInjectRenders(
 		firstOfReader[i] = true
 	}
 	for idx, wr := range wReps {
-		waitSchema := wr.auth.Schemas["wait"]
-		wCmd := inject.RenderCommandJobsBlock(ctx, injRenderer, wr.auth.Reader, waitSchema, "wsess", jobs, now, "worker")
+		wCmd := inject.RenderCommandJobsBlock(ctx, injRenderer, wr.auth.Reader, "wsess", jobs, now, "worker")
 		if wCmd != "" {
 			sum.WorkerArtifactCount++
 			viols := checkClaimsOnce(s, "worker/command-jobs ("+wr.ws.ID+")", wCmd, wr.auth, wr.ws.ParentSessionMode, wr.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
@@ -580,11 +592,30 @@ func workerLegContexts() []inject.WorkerLegContext {
 			ReviewHandle:   "rev-1",
 			ReviewWorker:   "impl-a",
 			ViewKind:       "materialized",
+			OtherWorkers:   inject.OtherWorkersOpen,
 		},
 		{
 			WorkspaceKind:     api.WorkerWorkspaceKindOwnFolder,
 			RequiresIsolation: true,
 			ViewKind:          "mounted",
+		},
+		{
+			WorkspaceKind:     api.WorkerWorkspaceKindOwnFolder,
+			RequiresIsolation: true,
+			ViewKind:          "mounted",
+			OtherWorkers:      inject.OtherWorkersOpen,
+		},
+		{
+			WorkspaceKind: api.WorkerWorkspaceKindProject,
+			ViewKind:      "mounted",
+			OtherWorkers:  inject.OtherWorkersOpen,
+			ReservedPaths: []inject.ReservedPath{{Path: "pkg/a.go", Worker: "peer-a"}},
+		},
+		{
+			WorkspaceKind:     api.WorkerWorkspaceKindOwnFolder,
+			RequiresIsolation: true,
+			ViewKind:          "mounted",
+			OtherWorkers:      inject.OtherWorkersUnread,
 		},
 		{
 			WorkspaceKind:       api.WorkerWorkspaceKindReviewedState,
