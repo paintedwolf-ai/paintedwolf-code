@@ -3,7 +3,6 @@ package tools
 import (
 	"context"
 	"errors"
-	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -36,11 +35,11 @@ func PrepareGitView(ctx context.Context, tc ToolContext, manager *privategit.Man
 		return GitView{}, nil, gitViewError("git_view_unavailable", privategit.ErrIdentityMismatch)
 	}
 	if len(tc.Source.Roots) > 1 {
-		rel, _, err := projectroot.WorkerBranchRelative(tc.Source.Roots, tc.Source.ActiveRootID, ".")
+		folder, err := projectroot.ActiveBranchRoot(root, tc.Source.Roots, tc.Source.ActiveRootID)
 		if err != nil {
 			return GitView{}, nil, gitViewError("git_view_unavailable", err)
 		}
-		root = filepath.Join(root, rel)
+		root = folder
 	}
 	dir, finish, managed, err := privategit.PrepareManagerViewOperation(ctx, manager, root, tc.Source.WorkerBranchID)
 	if err != nil {
