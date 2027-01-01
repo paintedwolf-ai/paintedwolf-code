@@ -3,6 +3,7 @@ package guidance
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -443,7 +444,7 @@ func observationOfQuotedPlace(roots evidence.CitationRoots, finding WorkerFindin
 	finding.Evidence = ""
 	res := resolveCitationAsNamed(roots, finding, ev)
 	rec, ok := evidence.ResolveHandle(ev, res.Handle)
-	if !ok || rec.Survey || res.Verdict != evidence.VerdictMatched || res.LineCorrectedFrom != 0 {
+	if !ok || rec.Survey || res.Verdict != evidence.VerdictMatched || res.LineCorrectedFrom != 0 || !holdsQuotation(rec, res.Path, finding) {
 		return evidence.Resolution{}, false
 	}
 	if named.PrimaryLedgerPath() == rec.PrimaryLedgerPath() && evidence.LineInRanges(finding.Line, named.LineRanges) {
@@ -451,6 +452,17 @@ func observationOfQuotedPlace(roots evidence.CitationRoots, finding WorkerFindin
 	}
 	res.Verdict = evidence.VerdictBound
 	return res, true
+}
+
+// holdsQuotation reports whether rec showed the quotation where the finding
+// places it: at its line, or beginning inside its range.
+func holdsQuotation(rec evidence.Record, path string, finding WorkerFindingInput) bool {
+	if evidence.HoldsTextAt(rec, path, finding.Line, finding.Excerpt) {
+		return true
+	}
+	return slices.ContainsFunc(evidence.ExcerptAnchors(rec, path, finding.Excerpt), func(anchor int) bool {
+		return anchor > finding.Line && anchor <= finding.EndLine
+	})
 }
 
 func resolveWorkerFindingCitationExact(

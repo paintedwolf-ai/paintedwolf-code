@@ -48,6 +48,20 @@ func VerifyFileRegion(rec Record, claim Claim) (bool, string) {
 	return pathHolds, ""
 }
 
+// HoldsTextAt reports whether rec showed excerpt at exactly this line of path. A
+// citation that names rec may be a line or two off; one that does not has only
+// its place to say which record it means.
+func HoldsTextAt(rec Record, path string, line int, excerpt string) bool {
+	if line <= 0 || strings.TrimSpace(excerpt) == "" {
+		return false
+	}
+	if rec.SourceDelivery != nil {
+		held, _ := verifyDeliveredSource(rec, Claim{Path: path, Line: line, Excerpt: excerpt})
+		return held
+	}
+	return excerptAtCitedLine(rec, path, line, excerpt, 0)
+}
+
 // pathObservedInRecord reports whether rec observed the file a ledger key names.
 func pathObservedInRecord(rec Record, path string) bool {
 	_, ok := rec.storedPath(path)
