@@ -221,6 +221,7 @@ func (p *EnginePort) beginWait(handle string, unknown Unknown, statement string)
 		}
 		state := commandprogram.WaitState{Statement: statement, Records: true}
 		for relation, kinds := range p.Engine.Reads(handle) {
+			state.Relations = append(state.Relations, relation)
 			state.Workers = state.Workers || recordrelations.AboutWorkers(relation, kinds)
 		}
 		return state

@@ -634,7 +634,7 @@ func (h *Harness) observeCitedRecordVerdict(ctx context.Context, cells []AuthCel
 // the real audit and the same frozen request for all points in the sequence.
 func (h *Harness) observeFindingBreaker(ctx context.Context, cells []AuthCell, emit func(FiredOutcome)) error {
 	for _, cell := range cells {
-		if cell.Role != RecipientWorker || !slices.Contains(cell.Auth.Offered, "record_finding") || !slices.Contains(cell.Auth.Offered, "recall") {
+		if cell.Role != RecipientWorker || !slices.Contains(cell.Auth.Offered, "command") {
 			continue
 		}
 		service := toolhost.GroundingService{
@@ -655,7 +655,7 @@ func (h *Harness) observeFindingBreaker(ctx context.Context, cells []AuthCell, e
 				return fmt.Errorf("finding audit attempt %d: expected tool rejection, got %w", attempt, auditErr)
 			}
 			h.resetExercisedEdges()
-			err := RejectObservation(cctx, h.BlockPlane, "record_finding", cell.ProfileID, session, map[string]any{"ref": "grep#99"}, tr)
+			err := RejectObservation(cctx, h.BlockPlane, "command", cell.ProfileID, session, map[string]any{"ref": "grep#99"}, tr)
 			h.EvalCount++
 			ref, ok := guidance.RefusalFromError(err)
 			if !ok || ref == nil {

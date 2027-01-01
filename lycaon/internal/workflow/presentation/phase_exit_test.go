@@ -134,7 +134,11 @@ func TestProjectPhaseExitReviewLoopNamesOwedReviewers(t *testing.T) {
 		t.Fatalf("review loop key = %q", exit.ReviewLoopKey)
 	}
 	view := exit.InjectView()
-	testutil.FailErr(t, "attach verdict call", verdictcall.Attach(view, catalogSubmitVerdictSchema(t), *challenge.ReviewLoop, m.ReportBrief()))
+	members, err := verdictcall.Shipped()
+	testutil.FailErr(t, "load verdict members", err)
+	verdict, err := members.Compose(*challenge.ReviewLoop, m.ReportBrief())
+	testutil.FailErr(t, "compose the verdict", err)
+	verdictcall.Attach(view, verdict)
 	if !strings.Contains(view.VerdictOutline, "verdict: CHALLENGED|NEEDS_INVESTIGATION}") {
 		t.Fatalf("verdict outline = %q, want the terminal value first", view.VerdictOutline)
 	}

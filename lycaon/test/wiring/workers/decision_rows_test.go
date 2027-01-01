@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -26,7 +27,13 @@ func answerInsert(request, answer string) string {
 // returns what the model reads of it.
 func (f *workerFlow) writesRecords(sql string) string {
 	f.t.Helper()
-	call := runsOnRecords(sql)
+	return f.coordinatorCalls(runsOnRecords(sql))
+}
+
+// coordinatorCalls makes one call in a turn of the coordinator's own and returns
+// what the model reads of it.
+func (f *workerFlow) coordinatorCalls(call api.ToolCall) string {
+	f.t.Helper()
 	f.scripts.Push("coordinator", call)
 	_, err := f.h.Sessions.Manager.Submissions.Prompt(f.ctx, f.sess.ID, "Go on")
 	testutil.FailErr(f.t, "coordinator turn", err)
@@ -37,8 +44,20 @@ func (f *workerFlow) writesRecords(sql string) string {
 			return msg.ToolResult.Content
 		}
 	}
-	f.t.Fatal("the coordinator's command has no result")
+	f.t.Fatal("the coordinator's call has no result")
 	return ""
+}
+
+// oldCall is a call to a removed tool as older chats made it, and the command
+// with the statement that its refusal must offer.
+func oldCall(t *testing.T, tool string, args map[string]any) (old, now api.ToolCall, statement string) {
+	t.Helper()
+	offered, ok := recordrelations.StatementForCall(tool, args, nil)
+	if !ok || len(offered.Unplaced) > 0 {
+		t.Fatalf("%s has no statement for its call: %+v", tool, offered)
+	}
+	return api.ToolCall{ID: uuid.NewString(), Name: tool, Args: args},
+		commandCall(uuid.NewString(), recordrelations.SQLiteCommand(`"$db/records.db"`, offered.SQL)), offered.SQL
 }
 
 // asked returns the request that the worker's summary brought the coordinator.
@@ -110,6 +129,30 @@ func TestAWorkersQuestionHoldsItsRoundUntilOneAnswer(t *testing.T) {
 	if !slices.Equal(answers, []string{"Write a new one"}) {
 		t.Errorf("the worker was answered %q", answers)
 	}
+}
+
+// A model that still calls the removed tools reads the statement that does the
+// same, and the statement works as it is offered.
+func TestCallsOfTheRemovedDecisionToolsLeadToTheirRows(t *testing.T) {
+	f := newWorkerFlow(t, "removed-decision-tools")
+	const question = "The parser's old path is still imported. Keep it?"
+	asks, asksNow, asksSQL := oldCall(t, "request_decision", map[string]any{"question": question, "options": []any{"Keep it", "Remove it; update the imports"}, "blocker_class": "decision"})
+	f.scripts.Push("path-explorer", asks, asksNow, delivers("complete", "Looked at the parser"))
+	f.start("parser", "path-explorer", "Look at the parser")
+	f.drain()
+	if results := f.toolResults("parser"); len(results) != 2 || !strings.Contains(results[0].Content, policycode.ToolNotOffered.String()) || !strings.Contains(results[0].Content, asksSQL) {
+		t.Fatalf("the worker read %+v", results)
+	}
+	f.asked(question)
+
+	answers, answersNow, answersSQL := oldCall(t, "answer_decision", map[string]any{"worker": "parser", "answer": "2"})
+	if got := f.coordinatorCalls(answers); !strings.Contains(got, policycode.ToolNotOffered.String()) || !strings.Contains(got, answersSQL) {
+		t.Errorf("the coordinator read %s", got)
+	}
+	f.wantState("parser", api.WorkerStateAsking, workerstate.ReasonNone)
+	f.coordinatorCalls(answersNow)
+	f.drain()
+	f.wantState("parser", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 }
 
 // Of a question and a result in one command neither counts, in either order and

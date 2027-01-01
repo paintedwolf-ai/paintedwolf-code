@@ -258,7 +258,7 @@ func verifyParkedWatchReceipt(t *testing.T, ws *watch.Store, repos *store.Reposi
 		wokeCalled = true
 		wokeWinner = winner
 	})
-	parkRes, err := ws.SelectOrPark(t.Context(), watch.SelectRequest{
+	parkRes, err := watch.SelectOrPark(t.Context(), t, ws, watch.SelectRequest{
 		Owner:     owner,
 		Handles:   []string{reg.Handle},
 		AllowPark: true,
@@ -450,7 +450,7 @@ func TestWatchMatchReceiptInvariantI7(t *testing.T) {
 				if hasReserved {
 					continue
 				}
-				sel, err := ws.SelectOrPark(t.Context(), watch.SelectRequest{
+				sel, err := watch.SelectOrPark(t.Context(), t, ws, watch.SelectRequest{
 					Owner:     owner,
 					Handles:   []string{reg.Handle},
 					AllowPark: false,

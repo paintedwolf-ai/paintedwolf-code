@@ -342,4 +342,3 @@ func legRunState(rounds []workerrecords.Round) string {
 	}
 	return "started"
 }
-

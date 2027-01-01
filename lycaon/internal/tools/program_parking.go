@@ -40,7 +40,7 @@ type ProgramReceipt struct {
 // ProgramPark is one waiting program to park.
 type ProgramPark struct {
 	ProgramID string
-	// Reason is the waiting statement, e.g. `sleep 30` or `wait %1`.
+	// Reason says for the person what the program waits for.
 	Reason string
 	// Claim takes the park if the program still waits where it asked to park.
 	// The park arms nothing once Claim refuses.

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/await/awaittest"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
@@ -183,10 +184,9 @@ func selectWatch(t *testing.T, f *endingFixture) string {
 	})
 	testutil.FailErr(t, "register the watch", err)
 	lease.Conditions[0].Handles = []string{registered.Handle}
-	selected, err := f.watches.SelectOrPark(t.Context(), watch.SelectRequest{Owner: owner, Handles: []string{registered.Handle}, AllowPark: true, ParkLease: lease})
-	testutil.FailErr(t, "wait on the watch", err)
+	armed := awaittest.ArmOnWatches(t, f.waits, lease, registered.Handle)
 	f.parkJob()
-	return selected.Lease.ID
+	return armed.ID
 }
 
 // deadlinePasses ends whatever the session waits on by its deadline. A chat's

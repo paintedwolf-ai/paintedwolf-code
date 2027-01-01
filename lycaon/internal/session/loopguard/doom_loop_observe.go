@@ -5,7 +5,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // ObserveDoomLoopCodeRepeat reports the bounded rejected-response count and matching action.

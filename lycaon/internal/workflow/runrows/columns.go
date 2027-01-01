@@ -33,8 +33,13 @@ func (p *prepared) read(r recordrelations.WriteRequest) error {
 			if r.Values[column] == nil {
 				continue
 			}
-			var value any
-			c.JSON(column, &value)
+			// Text that is no JSON stays as it is: the refusal of the verdict
+			// says where it breaks.
+			text := c.Text(column)
+			var value any = text
+			if json.Valid([]byte(text)) {
+				c.JSON(column, &value)
+			}
 			p.Verdict[column] = value
 		}
 	default:

@@ -68,7 +68,6 @@ func TestRetirementsAbsentFromActiveSurfacesAndMapped(t *testing.T) {
 	}
 
 	assertSchemaOmitsProps(t, h, "task", "max_tool_loops", "child_session_id")
-	assertSchemaOmitsProps(t, h, "pack_board", "finding_id", "findings_after", "review_view", "assignment_id")
 
 	for _, route := range []string{"/v1/delegations", "/v1/delegations/del-1"} {
 		req := httptest.NewRequest(http.MethodGet, route, nil)
@@ -127,10 +126,7 @@ func TestRetirementsReplacementRoutesAndKeptTools(t *testing.T) {
 			"needs_reply": true,
 		}},
 		api.ToolCall{ID: "observe-mod", Name: "command", Args: map[string]any{"command": "cat -n mod.go"}},
-		api.ToolCall{ID: "f1", Name: "record_finding", Args: map[string]any{
-			"summary": "Input parser skips empty lines",
-			"ref":     "mod.go",
-		}},
+		api.ToolCall{ID: "f1", Name: "command", Args: wiring.RowsCommand("INSERT INTO shared_findings(summary, ref) VALUES ('Input parser skips empty lines', 'mod.go')")},
 		asks("How should empty input be handled?", "decision"),
 		api.ToolCall{ID: "w1", Name: "command", Args: map[string]any{"command": "printf 'package mod\\nvar V = 1\\n' > mod.go"}},
 		wiring.Delivery("d1", map[string]any{"leg_status": "complete", "summary": "Round 1 edit.", "objectives_met": []any{"Edited V=1"}}),
@@ -154,16 +150,10 @@ func TestRetirementsReplacementRoutesAndKeptTools(t *testing.T) {
 func verifyFindingsAndHistoryReplacements(t *testing.T, h *wiring.Harness, ctx context.Context, call tools.ToolContext) {
 	t.Helper()
 	call.Identity.ToolCallID = uuid.NewString()
-	pagedRaw, err := h.ToolRegistry.Run(ctx, "read_findings", map[string]any{"findings_after": float64(0)}, call)
-	testutil.FailErr(t, "read_findings page", err)
-	if !strings.Contains(pagedRaw, "Input parser skips empty lines") {
-		t.Fatalf("read_findings page missing finding summary: %s", pagedRaw)
-	}
-	call.Identity.ToolCallID = uuid.NewString()
-	byIDRaw, err := h.ToolRegistry.Run(ctx, "read_findings", map[string]any{"finding_id": float64(1)}, call)
-	testutil.FailErr(t, "read_findings by id", err)
-	if !strings.Contains(byIDRaw, "mod.go") {
-		t.Fatalf("read_findings by id missing ref: %s", byIDRaw)
+	found, err := h.ToolRegistry.Run(ctx, "command", wiring.RowsCommand("SELECT summary, ref FROM shared_findings"), call)
+	testutil.FailErr(t, "read shared findings", err)
+	if !strings.Contains(found, "Input parser skips empty lines|mod.go") {
+		t.Fatalf("shared_findings lacks the worker's finding: %s", found)
 	}
 
 	call.Identity.ToolCallID = uuid.NewString()
@@ -171,20 +161,6 @@ func verifyFindingsAndHistoryReplacements(t *testing.T, h *wiring.Harness, ctx c
 	testutil.FailErr(t, "worker_history", err)
 	if !strings.Contains(histRaw, "Scope touches validation too.") {
 		t.Fatalf("worker_history missing worker message: %s", histRaw)
-	}
-
-	for _, level := range []string{"compact", "forensic"} {
-		call.Identity.ToolCallID = uuid.NewString()
-		boardRaw, bErr := h.ToolRegistry.Run(ctx, "pack_board", map[string]any{"detail_level": level}, call)
-		testutil.FailErr(t, "pack_board "+level, bErr)
-		var view api.BoardView
-		testutil.FailErr(t, "decode board "+level, json.Unmarshal([]byte(boardRaw), &view))
-		if len(view.Workers) != 1 || view.Workers[0].Name != "mod-fixer" {
-			t.Fatalf("board(%s) workers = %+v, want single mod-fixer row", level, view.Workers)
-		}
-		if level == "forensic" && (view.ForensicWorkers == nil || len(view.ForensicWorkers.Tasks) == 0) {
-			t.Fatalf("forensic pack_board omitted worker tasks: %+v", view.ForensicWorkers)
-		}
 	}
 }
 

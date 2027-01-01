@@ -243,6 +243,7 @@ type Entry struct {
 // Config is the parsed tool-presentation.yaml.
 type Config struct {
 	WaitConditions    []waitCondition  `yaml:"wait_conditions"`
+	ProgramWaits      programWaits     `yaml:"program_waits"`
 	FallbackTitleKeys []string         `yaml:"fallback_title_keys"`
 	RetiredTools      map[string]Entry `yaml:"retired_tools"`
 	RecordCards       map[string]Entry `yaml:"record_cards"`
@@ -289,7 +290,7 @@ func (c Config) Validate(schemas *toolschema.Config, retirements map[string]tool
 
 	if kinds, err := toolschema.LoadConditionKinds(); err != nil {
 		problems = append(problems, err.Error())
-	} else if err := validateWaitConditions(c.WaitConditions, releasedWaitKinds(kinds)); err != nil {
+	} else if err := errors.Join(validateWaitConditions(c.WaitConditions, releasedWaitKinds(kinds)), c.ProgramWaits.validate()); err != nil {
 		problems = append(problems, err.Error())
 	}
 	if len(c.FallbackTitleKeys) == 0 {

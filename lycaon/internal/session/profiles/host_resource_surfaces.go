@@ -115,6 +115,9 @@ func (m *Service) ToolProfile(ctx context.Context, sess *api.Session, profileID 
 	}
 	for _, profile := range view.ToolProfiles {
 		if profile.ID == profileID {
+			if !m.hasFolder(ctx, sess) {
+				profile = profile.ForRecordsOnly()
+			}
 			return profile, true
 		}
 	}

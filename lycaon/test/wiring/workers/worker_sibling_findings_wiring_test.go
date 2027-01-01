@@ -84,11 +84,8 @@ func TestParallelWorkerRecordFindingSiblingInjectWiring(t *testing.T) {
 	tctx.Identity.RootSessionID = parent.ID
 
 	summary := "config resolver lives in internal/config/resolve.go:1"
-	_, err = h.ToolRegistry.Run(ctx, "record_finding", map[string]any{
-		"summary": summary,
-		"ref":     "internal/config/resolve.go:1",
-	}, tctx)
-	testutil.FailErr(t, "record_finding worker a", err)
+	_, err = h.ToolRegistry.Run(ctx, "command", wiring.RowsCommand("INSERT INTO shared_findings(summary, ref) VALUES ('"+summary+"', 'internal/config/resolve.go:1')"), tctx)
+	testutil.FailErr(t, "share the finding of worker a", err)
 
 	notes, _, err := h.Sessions.Manager.Workers.Notes.RecentSiblingNotes(ctx, childB.ID, 0, 5)
 	testutil.FailErr(t, "read sibling notes", err)

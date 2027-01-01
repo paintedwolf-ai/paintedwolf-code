@@ -43,7 +43,7 @@ func TestFindingBreakerPublicationTracksLiveAudit(t *testing.T) {
 		for _, ambient := range []bool{false, true} {
 			gc := oar.NewGuardContext()
 			gc.Anchor = oar.AnchorToolRejected
-			gc.ObserveToolCall("record_finding", nil)
+			gc.ObserveToolCall("command", nil)
 			gc.Grounding.GroundingEscalated = ambient
 			toolfeedback.ApplyToolRejectObservations(gc, tr)
 			values, err := oar.ProjectActivation(gc)

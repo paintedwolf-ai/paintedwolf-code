@@ -91,8 +91,7 @@ func (s *Service) Hold(ctx context.Context, sessionID string) (func(), error) {
 	return s.Plans.Hold(ctx, sessionID)
 }
 
-// Act states the update_progress call that changes the same item or declares the
-// same check.
+// Act states the change of one item, or the check that is declared for it.
 func (s *Service) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
 	id, err := number(r)
 	if err != nil {

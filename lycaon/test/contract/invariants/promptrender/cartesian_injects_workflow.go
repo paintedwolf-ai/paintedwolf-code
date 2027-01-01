@@ -447,7 +447,7 @@ func executionStateVariants() []executionStateCase {
 		msg("write", "c-1", "b-1", map[string]any{"path": "a.go"}, rejected(true, "MUTATION_BROKE_PARSE")),
 		msg("write", "c-2", "b-1", map[string]any{"path": "b.go"}, rejected(false, "PROGRESS_MISSING")),
 		msg("write", "c-3", "b-1", nil, rejected(false, "PATH_DENIED")),
-		msg("update_progress", "c-progress", "b-2", nil, completed()),
+		msg("skills_read", "c-skill", "b-2", nil, completed()),
 		msg("request_tools", "c-request", "b-2", nil, completed()),
 		msg("command", "c-4", "b-2", map[string]any{"command": "echo 0"}, completed()),
 		msg("command", "c-5", "b-2", map[string]any{"command": "./task test:short", "cwd": "@primary"}, &api.InvocationReceipt{

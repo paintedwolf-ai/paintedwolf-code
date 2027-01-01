@@ -232,7 +232,7 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 		effective.CommandEffects = effects
 	}
 	if route == "hidden" {
-		offered = []string{"recall"}
+		offered = []string{"skills_read"}
 	}
 	plan := toolsurface.Compile(offered, nil)
 	frame, err := service.DatabaseFrame(ctx, sess, "fixture")

@@ -334,7 +334,8 @@ observe_synthesis:
   prose_finish: true
   floor: [command, python, web_search, view_image, view_video]
 
-# Rootless turns intersect this floor with their surface.
+# Rootless turns intersect this floor with their surface. Without a folder,
+# command reaches the host's records only.
 no_folder_allowlist:
   publishes_mid_turn_text: true
-  floor: [web_search, fetch_url]
+  floor: [command, web_search, fetch_url]

@@ -36,7 +36,7 @@ func contractRegistryStore(t *testing.T) *db.Store {
 	return sqlDB
 }
 
-func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *db.Store) {
+func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry) {
 	t.Helper()
 	webRT, err := webresearch.WireRuntime(t.Context(), nil)
 	contractcheck.FailErr(t, "webresearch.WireRuntime", err)
@@ -59,7 +59,7 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 	contractcheck.FailErr(t, "toolhost.NewRuntime failed", err)
 	applyStockToolSchemas(t, rt)
 	sqlDB := contractRegistryStore(t)
-	registerCatalogToolsOnto(t, rt.Registry, sqlDB)
+	registerCatalogToolsOnto(t, rt.Registry)
 	secretValues := credentialstoretest.Open(t, credentialstore.Slot{
 		Path:      filepath.Join(t.TempDir(), credentialstore.VaultBasename),
 		Namespace: credentialstore.NamespaceManagedSecrets,
@@ -116,8 +116,7 @@ func RegisterCatalogToolsForContract(t *testing.T) *tools.DefaultRegistry {
 	contractcheck.FailErr(t, "LoadEffectiveRegistrySchemas", err)
 	reg, err := tools.NewCatalogRegistry(schemas)
 	contractcheck.FailErr(t, "NewCatalogRegistry", err)
-	sqlDB := contractRegistryStore(t)
-	registerCatalogToolsOnto(t, reg, sqlDB)
+	registerCatalogToolsOnto(t, reg)
 	return reg
 }
 

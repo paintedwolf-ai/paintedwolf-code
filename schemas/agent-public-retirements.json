@@ -912,13 +912,13 @@
       ]
     },
     "tools": {
-      "source_history": [
-        "command"
-      ],
       "task": [
         "command"
       ],
       "worker_cancel": [
+        "command"
+      ],
+      "source_history": [
         "command"
       ],
       "chmod": [

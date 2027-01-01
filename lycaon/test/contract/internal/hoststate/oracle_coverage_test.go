@@ -266,8 +266,8 @@ func TestCoverageTrackerFlagsDeadAndVacuousBranches(t *testing.T) {
 		Effect: oarcore.EffectBlock,
 		NextSteps: &oar.NextSteps{
 			Steps: []oar.NextStep{{
-				Tool:      "recall",
-				Args:      map[string]any{"query": "x"},
+				Tool:      "skills_read",
+				Args:      map[string]any{"name": "x"},
 				Say:       "Call {% if load %}{{ load }}, then {% endif %}{{ call }}.",
 				Otherwise: "Fallback.",
 			}},
@@ -279,7 +279,7 @@ func TestCoverageTrackerFlagsDeadAndVacuousBranches(t *testing.T) {
 
 	gc := oar.NewGuardContext()
 	gc.Invocation.Tool = "command"
-	gc.Reach = toolreach.Offered([]string{"recall"})
+	gc.Reach = toolreach.Offered([]string{"skills_read"})
 	_, err = pipeline.EvaluateBlock(t.Context(), oar.AnchorToolPreInvoke, gc)
 	contractcheck.FailErr(t, "EvaluateBlock", err)
 	_ = oar.ResolveNextSteps(t.Context(), rule, gc)
