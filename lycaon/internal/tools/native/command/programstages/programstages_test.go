@@ -23,9 +23,9 @@ func (l *stageLease) Refusals() confine.SandboxRefusals {
 	return confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: append([]confine.SandboxRefusal(nil), l.refusals...)}
 }
 
-func (l *stageLease) ObservedHosts() []confine.EgressHost { return nil }
+func (l *stageLease) ObservedHosts() []confine.EgressHost                 { return nil }
 func (l *stageLease) OnListening(func(port uint16)) func(context.Context) { return nil }
-func (l *stageLease) HostsOmitted() int                   { return 0 }
+func (l *stageLease) HostsOmitted() int                                   { return 0 }
 
 func (l *stageLease) LineageID() string { return "" }
 

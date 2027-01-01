@@ -22,11 +22,11 @@ import (
 // refusedLease is the sandbox of a program that was refused one thing.
 type refusedLease struct{ refusals confine.SandboxRefusals }
 
-func (l refusedLease) Refusals() confine.SandboxRefusals { return l.refusals }
-func (refusedLease) ObservedHosts() []confine.EgressHost { return nil }
+func (l refusedLease) Refusals() confine.SandboxRefusals                 { return l.refusals }
+func (refusedLease) ObservedHosts() []confine.EgressHost                 { return nil }
 func (refusedLease) OnListening(func(port uint16)) func(context.Context) { return nil }
-func (refusedLease) HostsOmitted() int                   { return 0 }
-func (refusedLease) LineageID() string                   { return "" }
+func (refusedLease) HostsOmitted() int                                   { return 0 }
+func (refusedLease) LineageID() string                                   { return "" }
 func (l refusedLease) end(failed bool) bgprocess.StageEnd {
 	end := bgprocess.StageEnd{Refusals: l.refusals}
 	if failed {
