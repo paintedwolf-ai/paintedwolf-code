@@ -30,7 +30,7 @@ flowchart LR
     V -->|delivered| T[Commit immutable result handle]
     T --> P[Project onto the round-starting row]
     V -->|asking| H[Hold round with decision request]
-    P --> S[Promote, reject, shelve, review, or instruct next round]
+    P --> S[Land, reject, shelve, review, or instruct next round]
 ```
 
 Worker identity is committed before the first round. The worker's messages and tool calls stay in the child session.
@@ -69,7 +69,7 @@ Nothing a summary omits is lost. A preview naming a folder selects every changed
 
 The board groups open changes under each worker's newest open result. A preview compares the selected paths with other workers' open changes, including earlier rounds. It distinguishes a known overlap from a result it could not inspect. After landing one result, preview the others against the updated project.
 
-Promotion commits the whole changeset atomically. That includes the unlanded results it [was built on](coordination.md#what-a-result-carries). Compatible edits merge; overlapping edits and opaque files need explicit resolution. The host neither prefers the worker's bytes over conflicting project changes nor silently drops a worker change: each path is applied, reported as a conflict, or dropped because the coordinator said so. A dropped path reports `dropped`, is not counted as applied, and keeps exactly what the project had; no directory is created or removed for it. A syntax refusal offers both moves: send the file back to the worker, or drop it.
+Promotion commits the whole changeset atomically. That includes the unlanded results it [was built on](coordination.md#what-a-result-carries). Compatible edits merge; overlapping edits and opaque files need explicit resolution. The host neither prefers the worker's bytes over conflicting project changes nor silently drops a worker change: each path is applied, reported as a conflict, or dropped because the coordinator said so. A dropped path reports `dropped`, is not counted as applied, and keeps exactly what the project had; no directory is created or removed for it. A landing is never refused for the [syntax](supported-languages.md#syntax-health-boundary) of a file; what the host's grammar reports goes to the coordinator with the outcome.
 
 Open editor documents at promoted paths join the same commit, keeping job attribution. If a landing fails, the host restores the project before releasing the claim. If recovery cannot identify a single journal or safely restore the files, the claim stays open for recovery. Landed text is recorded like any file edit: an edit over 512 KiB shows as an omitted-edit count rather than an inline diff, and every version stays in source history.
 

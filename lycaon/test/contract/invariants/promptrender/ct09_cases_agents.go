@@ -42,8 +42,7 @@ func projectAgentPackRoot() string {
 	return filepath.Join(configlayout.FindModuleRoot(), "test", "contract", "invariants", "promptrender", "testdata", "ct09-project-agents")
 }
 
-// projectAgentWorkerStates are the worker states of the project pack's agents
-// and of the stock agents' loaded-tool cases.
+// projectAgentWorkerStates are the worker states of the project pack's agents.
 var projectAgentWorkerStates = sync.OnceValues(func() ([]hoststate.WorkerState, error) {
 	ctx := context.Background()
 	co, err := hoststate.ProjectAgentOverlay(ctx, "project-agents", projectAgentPackRoot(), projectAgentsProjectID)
@@ -63,12 +62,6 @@ var projectAgentWorkerStates = sync.OnceValues(func() ([]hoststate.WorkerState, 
 			out = append(out, ws)
 		}
 	}
-	overlays, err := hoststate.DiscoverPackOverlays(ctx)
-	if err != nil {
-		return nil, err
-	}
-	stock := overlays[0]
-
 	return out, nil
 })
 

@@ -110,9 +110,6 @@ func TestADirectiveBesideToolCallsRepairsTheKeptAnswer(t *testing.T) {
 			}
 			st.stampOfferedToolNames([]tools.ToolMeta{{Name: tc.tool}})
 			st.reader = testCoordinatorReader(t, st.offeredToolNames...)
-			if tc.lastBlock {
-				st.blockedBatchesThisStreak = BlockedLoopAbsoluteCap - 1
-			}
 			sess := &api.Session{ID: "s", WorkspacePath: t.TempDir()}
 			out, err := loop.processPromptLoopAssistantTurn(t.Context(), sess, sess.ID, PromptRunInput{}, 0, 20, "implement_investigate", "inspect", st, carrier, &modelcall.Completion{ToolCalls: carrier.ToolCalls})
 			testutil.FailErr(t, "process the turn", err)

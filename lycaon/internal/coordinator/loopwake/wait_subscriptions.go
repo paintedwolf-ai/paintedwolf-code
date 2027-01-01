@@ -162,6 +162,12 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 				return true, false
 			}
 			if _, parksProgram := lease.Program(); parksProgram {
+				if anchor.AboutRunningWorker(wake) || in.NeedsDecision {
+					pending.ticket.Record(api.WakeStateDeferred, api.WakeReasonWorkerCycle, "", lease.ID)
+					if l.resumeParkedProgram(ctx, sessionID, pending.ticket) != parkIgnored {
+						return true, false
+					}
+				}
 				input := pending.actionableInput(sessionID)
 				if phaseAdvancedWake(input) {
 					if reason, err := l.Nudges.Policy.hostWakeSkipReason(ctx, input); reason != "" {
@@ -322,7 +328,7 @@ func (l *WaitSubscriptions) resolveSubscribedWait(ctx context.Context, sessionID
 			lease: lease, status: "resolved", winner: winner, guard: generationGuard(sessionID, in, winner),
 			settled: func(ctx context.Context, answer waitAnswer) {
 				if answer.won {
-					l.resumeResolvedLease(ctx, lease, winner)
+					l.resumeResolvedLease(ctx, lease, winner, nil)
 					return
 				}
 				l.raiseAgain(ctx, sessionID, delivered, answer)
@@ -452,16 +458,7 @@ func (l *WaitSubscriptions) waitWakeAccepted(ctx context.Context, sessionID stri
 	if isAlwaysWakeInform(pending.inform) || isAlwaysWakeNudge(pending.wake) || !l.Waits.IsSleeping(sessionID) {
 		return waitMatchInput{}, true, false
 	}
-	in = l.activeMatchInput(ctx, sessionID, pending)
-	triggers := l.Waits.Triggers(sessionID)
-	accepted = waitEventMatches(triggers, in)
-	// A query cannot see what a running worker asks, so a parked program that
-	// waits for workers ends for it, as a wait on those workers does.
-	if !accepted && anchor.AboutRunningWorker(pending.wake) && l.parkedOnWorkers(sessionID) {
-		accepted = in.aboutRunningRound()
-		return in, accepted, !accepted && in.unread != nil && (in.nameUnread || !NeedsRepair(in.unread))
-	}
-	return in, accepted, in.undecided(triggers, accepted)
+	return l.concernsActiveWait(ctx, sessionID, pending)
 }
 
 // matchesActiveWait also holds for a wake the wait cannot be asked about yet.
@@ -469,10 +466,23 @@ func (l *WaitSubscriptions) matchesActiveWait(ctx context.Context, sessionID str
 	if !l.Waits.IsSleeping(sessionID) {
 		return false
 	}
-	in := l.activeMatchInput(ctx, sessionID, pending)
+	_, concerns, undecided := l.concernsActiveWait(ctx, sessionID, pending)
+	return concerns || undecided
+}
+
+// concernsActiveWait reports whether a wake ends the wait that holds the
+// session, and whether that cannot be said until in.unread is read.
+func (l *WaitSubscriptions) concernsActiveWait(ctx context.Context, sessionID string, pending pendingLoopWake) (in waitMatchInput, concerns, undecided bool) {
+	in = l.activeMatchInput(ctx, sessionID, pending)
 	triggers := l.Waits.Triggers(sessionID)
-	_, matched := waitConditionForWake(triggers, in)
-	return matched || in.undecided(triggers, matched)
+	concerns = waitEventMatches(triggers, in)
+	// A query cannot see what a running worker asks, so a parked program that
+	// waits for workers ends for it, as a wait on those workers does.
+	if !concerns && anchor.AboutRunningWorker(pending.wake) && l.parkedOnWorkers(sessionID) {
+		concerns = in.aboutRunningRound()
+		return in, concerns, !concerns && in.unread != nil && (in.nameUnread || !NeedsRepair(in.unread))
+	}
+	return in, concerns, in.undecided(triggers, concerns)
 }
 
 func isOwedParentWorkerWake(wake anchor.ID, completingJobID string) bool {
