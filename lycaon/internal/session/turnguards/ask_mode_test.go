@@ -40,24 +40,24 @@ func TestBeforeToolChecksWorkerScopeInAskMode(t *testing.T) {
 		wantErr error
 		reject  bool
 	}{
-		{name: "mutation-capable worker", mode: api.SessionModeAsk, tool: "task",
+		{name: "mutation-capable worker", mode: api.SessionModeAsk, tool: startWorkerRow,
 			args: map[string]any{"agent_type": "implementer"}, reject: true},
-		{name: "planned write scope", mode: api.SessionModeAsk, tool: "task",
+		{name: "planned write scope", mode: api.SessionModeAsk, tool: startWorkerRow,
 			args: map[string]any{"workflow_work_id": "write-leg"}, reject: true},
-		{name: "unavailable planned leg", mode: api.SessionModeAsk, tool: "task",
+		{name: "unavailable planned leg", mode: api.SessionModeAsk, tool: startWorkerRow,
 			args: map[string]any{"workflow_work_id": "unavailable"}, wantErr: lookupErr},
-		{name: "read-only worker", mode: api.SessionModeAsk, tool: "task",
+		{name: "read-only worker", mode: api.SessionModeAsk, tool: startWorkerRow,
 			args: map[string]any{"agent_type": "repo-researcher"}},
-		{name: "Agent write worker", mode: api.SessionModeAgent, tool: "task",
+		{name: "Agent write worker", mode: api.SessionModeAgent, tool: startWorkerRow,
 			args: map[string]any{"agent_type": "implementer"}},
-		{name: "write instruction", mode: api.SessionModeAsk, tool: "instruct_worker",
+		{name: "write instruction", mode: api.SessionModeAsk, tool: instructWorkerRow,
 			check: func(t *testing.T, id string, args map[string]any) error {
-				if id != "coordinator" || args["worker"] != "reviewer" {
+				if id != "coordinator" || args["worker_id"] != "reviewer" {
 					t.Fatalf("instruction context = %q, args = %v", id, args)
 				}
-				return tools.AskModeReject("instruct_worker")
-			}, args: map[string]any{"worker": "reviewer"}, reject: true},
-		{name: "read-only instruction", mode: api.SessionModeAsk, tool: "instruct_worker",
+				return tools.AskModeReject(instructWorkerRow)
+			}, args: map[string]any{"worker_id": "reviewer"}, reject: true},
+		{name: "read-only instruction", mode: api.SessionModeAsk, tool: instructWorkerRow,
 			check: func(*testing.T, string, map[string]any) error { return nil }},
 		{name: "unrelated tool", mode: api.SessionModeAsk, tool: "command"},
 	} {
@@ -77,7 +77,7 @@ func TestBeforeToolChecksWorkerScopeInAskMode(t *testing.T) {
 				})
 			}
 
-			if tc.tool == "task" {
+			if tc.tool == startWorkerRow {
 				tc.args["brief"] = map[string]any{"goal": "Read", "done_when": []string{"Read the notes"}}
 			}
 			_, skipped, err := svc.BeforeTool(t.Context(), sess, nil, tc.tool, tc.args)
