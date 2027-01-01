@@ -266,9 +266,11 @@ func TestAnInstructionToAWorkingWorkerIsQueued(t *testing.T) {
 	}
 }
 
-// A running worker is asked to stop, and one still in line never runs.
-func TestAStopSaysWhatBecomesOfTheRound(t *testing.T) {
-	for status, want := range map[api.WorkerStatus]string{api.WorkerStatusRunning: workerStopping, api.WorkerStatusPending: workerWithdrawn} {
+// A running round is asked to stop, and one still in line never runs.
+func TestAStopEndsTheRoundOrAsksItTo(t *testing.T) {
+	for status, want := range map[api.WorkerStatus]api.WorkerStatus{
+		api.WorkerStatusRunning: api.WorkerStatusRunning, api.WorkerStatusPending: api.WorkerStatusCanceled,
+	} {
 		t.Run(string(status), func(t *testing.T) {
 			f := newWorkerToolsFixture(t)
 			startRunningRound(t, f, "job-1")
@@ -276,8 +278,11 @@ func TestAStopSaysWhatBecomesOfTheRound(t *testing.T) {
 			testutil.FailErr(t, "set the job's status", err)
 			row, err := f.stop(t, "call-1", "surveyor", "changing plan")
 			testutil.FailErr(t, "stop", err)
-			if row.Outcome != want {
-				t.Fatalf("row = %+v, want %s", row, want)
+			stop, err := f.records.JobStop(t.Context(), "job-1")
+			testutil.FailErr(t, "read the stop", err)
+			job, ok := f.queue.reads.Get("job-1")
+			if row.Outcome != workerStopping || stop == nil || stop.Reason != "changing plan" || !ok || job.Status != want {
+				t.Fatalf("row = %+v stop = %+v job = %+v, want %s", row, stop, job, want)
 			}
 		})
 	}
