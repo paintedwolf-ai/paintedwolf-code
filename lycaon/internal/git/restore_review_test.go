@@ -110,7 +110,7 @@ func TestRestoreReviewShowsReplacedFolderLink(t *testing.T) {
 			testutil.FailErr(t, "replace folder with link", os.Symlink(target, docs))
 
 			var reviewed []RestoreFile
-			err = NewManager().Restore(t.Context(), dir, GitRestoreOpts{Paths: []string{"docs/config", "docs/guide"}, Review: func(_ context.Context, files []RestoreFile) error {
+			_, err = NewManager().Restore(t.Context(), dir, GitRestoreOpts{Paths: []string{"docs/config", "docs/guide"}, Review: func(_ context.Context, files []RestoreFile) error {
 				reviewed = files
 				return nil
 			}})
