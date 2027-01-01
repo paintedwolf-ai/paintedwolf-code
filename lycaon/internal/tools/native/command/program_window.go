@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -149,6 +150,22 @@ func (w *programWindow) unobserved(ctx context.Context) (func(), error) {
 	defer w.mu.Unlock()
 	w.missed = true
 	return func() {}, nil
+}
+
+// reportSavesDuring names what others saved while the programs ran and the files
+// no longer hold. A window that did not open in time has no start to ask from.
+func (w *programWindow) reportSavesDuring(ctx context.Context, tc tools.ToolContext) {
+	if !w.launchedExternal() {
+		return
+	}
+	select {
+	case <-w.ready:
+	default:
+		return
+	}
+	if w.window.open != nil {
+		sourceview.ReportSavesDuring(context.WithoutCancel(ctx), tc, w.window.open.Ordinal())
+	}
 }
 
 // settle ends the window when evaluation has ended. An open still in flight has

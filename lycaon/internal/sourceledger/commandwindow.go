@@ -93,6 +93,7 @@ type openCommandWindow struct {
 	turn           int
 	toolCallID     string
 	toolName       string
+	ordinal        int64
 	started        time.Time
 	// interrupted means the app stopped during the window, so what differs now
 	// may be anybody's change.
@@ -300,6 +301,7 @@ func (s *Commands) insertWindow(ctx context.Context, w *openCommandWindow, comma
 	}); err != nil {
 		return err
 	}
+	w.ordinal = ordinal
 	return tx.Commit()
 }
 
@@ -329,6 +331,10 @@ func (o *OpenCommandWindow) Close(ctx context.Context) error {
 	o.closed.Do(func() { err = o.store.closeCommandWindow(ctx, o.window) })
 	return err
 }
+
+// Ordinal is the window's place in the project's history: what was recorded
+// while it is open comes after it.
+func (o *OpenCommandWindow) Ordinal() int64 { return o.window.ordinal }
 
 // Settled closes once settlement has finished, whether or not it succeeded.
 func (o *OpenCommandWindow) Settled() <-chan struct{} {

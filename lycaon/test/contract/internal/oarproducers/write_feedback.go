@@ -182,7 +182,7 @@ func unreadChangeReports() []UnreadChangeState {
 	}
 	var states []UnreadChangeState
 	for _, author := range slices.Sorted(maps.Keys(authors)) {
-		for _, taken := range []string{"unread_replaced", "unread_removed"} {
+		for _, taken := range []string{"unread_replaced", "unread_removed", "unread_saved_during_run"} {
 			for _, kept := range []string{"earlier_content", "earlier_content_missing"} {
 				facts := map[string]any{taken: []string{"src/main.go"}, kept: []string{"src/main.go"}}
 				if kept == "earlier_content" {
