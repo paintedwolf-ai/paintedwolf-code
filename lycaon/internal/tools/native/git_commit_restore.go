@@ -5,12 +5,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -164,33 +166,44 @@ func (m GitMutations) Commit(ctx context.Context, tc tools.ToolContext, request 
 			return "", git.CommitStaging{}, err
 		}
 	}
-	ctx, err = readForCommit(ctx, tc, cwd, staged)
+	ctx, fromIndex, err := readForCommit(ctx, tc, cwd, staged)
 	if err != nil {
 		return "", git.CommitStaging{}, err
 	}
-	hash, err = m.Git.Commit(ctx, cwd, git.GitCommitOpts{Message: request.Message, Paths: staged, Amend: request.Amend,
+	hash, err = m.Git.Commit(ctx, cwd, git.GitCommitOpts{Message: request.Message, Paths: staged, FromIndex: fromIndex, Amend: request.Amend,
 		IdentityName: request.IdentityName, IdentityEmail: request.IdentityEmail})
 	return hash, staging, err
 }
 
-// readForCommit asks about the files whose content goes into the commit, and
-// returns the context in which Git may read them. Git records only the target of
-// a link.
-func readForCommit(ctx context.Context, tc tools.ToolContext, root string, paths []string) (context.Context, error) {
-	if tc.Files.FileReadReview == nil || len(tc.Files.PathRules) == 0 {
-		return ctx, nil
+// readForCommit asks about the files under a rule whose content the commit takes
+// from disk, and returns the context in which Git may read them. Where the index
+// holds the same content already, the commit takes that and nobody is asked. Git
+// records only the target of a link.
+func readForCommit(ctx context.Context, tc tools.ToolContext, root string, paths []string) (reading context.Context, fromIndex []string, err error) {
+	closed := pathrule.Close(tc.Files.PathRules)
+	if tc.Files.FileReadReview == nil || closed == nil {
+		return ctx, nil, nil
+	}
+	ruled := slices.DeleteFunc(slices.Clone(paths), func(rel string) bool {
+		place := filepath.Join(root, filepath.FromSlash(rel))
+		info, err := os.Lstat(place)
+		_, held := closed.At(place, pathrule.Read)
+		return err != nil || !info.Mode().IsRegular() || !held
+	})
+	if fromIndex, err = git.StagedAsOnDisk(ctx, root, ruled); err != nil {
+		return ctx, nil, err
 	}
 	var reads []string
-	for _, rel := range paths {
-		place := filepath.Join(root, filepath.FromSlash(rel))
-		if info, err := os.Lstat(place); err == nil && info.Mode().IsRegular() {
-			reads = append(reads, place)
+	for _, rel := range ruled {
+		if !slices.Contains(fromIndex, rel) {
+			reads = append(reads, filepath.Join(root, filepath.FromSlash(rel)))
 		}
 	}
 	if err := tc.ReviewFileReads(ctx, reads...); err != nil {
-		return ctx, err
+		return ctx, nil, err
 	}
-	return gitexec.Approved(ctx, reads, nil)
+	reading, err = gitexec.Approved(ctx, reads, nil)
+	return reading, fromIndex, err
 }
 
 func assertGitCommitPath(

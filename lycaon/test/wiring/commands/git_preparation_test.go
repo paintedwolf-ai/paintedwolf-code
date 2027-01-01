@@ -258,7 +258,7 @@ func TestAGitPreparationRunsNothingOfTheProject(t *testing.T) {
 	}
 	seed := func(t *testing.T, change gitChange) *commandProgramSession {
 		t.Helper()
-		s := p.program(t, change.command, "")
+		s := p.program(t, change.command, pathRule("held.txt", "ask"))
 		s.add(t, map[string]string{".gitattributes": "*.txt filter=probe diff=probe merge=probe\n"})
 		change.seed(t, s, false)
 		return s

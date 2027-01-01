@@ -48,8 +48,9 @@ var gitChanges = map[string][]gitChange{
 	"git rm":          {{command: "git rm held.txt"}},
 	"git mv":          {{command: "git mv held.txt moved.txt"}},
 	"git add":         {{command: "git add .", edited: true}},
-	"git commit":      {{command: "git commit -a -m change", edited: true}, {command: "git commit -m change -- held.txt", edited: true}},
-	"git bisect":      {{command: "git bisect start theirs main~1", from: "theirs"}},
+	"git commit": {{command: "git commit -a -m change", edited: true}, {command: "git commit -m change -- held.txt", edited: true},
+		{command: "git add held.txt && git commit -m change", edited: true}},
+	"git bisect": {{command: "git bisect start theirs main~1", from: "theirs"}},
 }
 
 // gitRefChanges change branches, tags or a remote, and no file.
@@ -172,6 +173,9 @@ func TestAGitCommandAsksTheSameHoweverARuleNamesTheFile(t *testing.T) {
 					free := run(t, change, link, "", true)
 					placed := run(t, change, link, pathRule("./held.txt", "ask"), true)
 					named := run(t, change, link, pathRule("held.txt", "ask"), true)
+					if named.cards > 1 {
+						t.Errorf("%d questions for one act", named.cards)
+					}
 					if placed.cards != named.cards || !slices.Equal(placed.state, named.state) {
 						t.Errorf("the rule on the place gave %+v, on the name %+v", placed, named)
 					}
