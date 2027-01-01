@@ -40,7 +40,7 @@ type toolConditionFault struct{ key, text string }
 // the catalog declares about it.
 func toolConditionFaults(reg *conditions.ConditionRegistry, cfg nativemanifest.Config, offered []string) ([]toolConditionFault, error) {
 	everything := func(string) bool { return true }
-	changing := slices.Concat(cfg.PathMutatingTools(), cfg.FileChanges.LandsWorkerFiles,
+	changing := slices.Concat(cfg.PathMutatingTools(),
 		toolcontract.FileChangingTools(everything, toolcontract.AllCommandEffects()))
 	for _, tool := range offered {
 		if toolcontract.ChangesFiles(tool) {
