@@ -43,6 +43,8 @@ func sqlStateList(states []DeclarationState) string {
 // declarations. No source line text or credential values are stored.
 // The incarnation belongs only to this derived database. It survives handle
 // eviction but changes if the database is recreated, including inode reuse.
+//
+//nolint:gosec // The replaced lists are fixed state names.
 var schema = strings.NewReplacer("{states}", sqlStateList(declarationStates), "{issue_states}", issueStateList).Replace(`
 CREATE TABLE IF NOT EXISTS decl_incarnation (
     id INTEGER PRIMARY KEY CHECK(id=1),

@@ -56,7 +56,7 @@ func StrategyForAdapterFacts(facts adapter.AdapterFacts) ProvisionStrategy {
 
 // chooseWorkspaceAdapter applies the selection rule to one worker's roots. An overrun is the copy that
 // just passed its budget, which moves the rule on to the mount.
-func (m *Manager) chooseWorkspaceAdapter(
+func (p branchPlacement) chooseWorkspaceAdapter(
 	ctx context.Context,
 	branchRoot string,
 	grants []adapter.RootGrant,
@@ -65,20 +65,20 @@ func (m *Manager) chooseWorkspaceAdapter(
 	overrun *adapter.BudgetOverrunError,
 	keepMounted bool,
 ) (WorkspaceStrategySelection, error) {
-	selector := m.selector
+	selector := p.selector
 	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
 	// Placement already probed a clone from the sources to this branch's volume.
 	clone := func(context.Context, adapter.RootGrant) (bool, error) { return decision.Clonable, nil }
 	choice, err := selector.Choose(ctx, adapter.ChooseRequest{
-		Probe:          adapter.ProbeConfig{RuntimeDir: filepath.Join(m.branchRoot, adapterRuntimeDirName)},
+		Probe:          adapter.ProbeConfig{RuntimeDir: filepath.Join(p.branchRoot, adapterRuntimeDirName)},
 		Grants:         withIndexFacts(ctx, projectID, grants),
 		CloneAvailable: clone,
 		Disk: func() (adapter.DiskSpace, error) {
-			available, known, err := m.filesystem.AvailableStorage(filepath.Dir(metaDir))
+			available, known, err := p.filesystem.AvailableStorage(filepath.Dir(metaDir))
 			return adapter.DiskSpace{Path: filepath.Dir(metaDir), Available: available, Known: known}, err
 		},
 		Overrun:     overrun,
-		HiddenPaths: m.hiddenEnginePaths(),
+		HiddenPaths: p.hiddenEnginePaths(),
 		KeepMounted: keepMounted,
 	})
 	if err != nil {

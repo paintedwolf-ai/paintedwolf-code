@@ -155,8 +155,7 @@ func (g *MemoryDoomLoopGuard) Check(ctx context.Context, sessionID, responseID, 
 			strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolUpdateProgress) && st.progressRecovery.matches(args) ||
 			resolvedProgressCode != "" && st.lastCode == resolvedProgressCode
 		if st.lastCode == policycode.EditorDocumentReadRequired.String() && st.readDocumentID != "" {
-			basis, known := reads.Basis(st.readDocumentID)
-			resolved = known && basis.Revision > 0 && (basis.Whole || len(basis.Spans) > 0)
+			_, resolved = reads.Basis(st.readDocumentID)
 		}
 		if resolved {
 			delete(sess, key)

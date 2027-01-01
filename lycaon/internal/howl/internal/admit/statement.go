@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -97,6 +98,17 @@ func (p *Plan) Calls(name string) bool {
 	return false
 }
 
+// Functions lists the SQL functions the statement calls, sorted.
+func (p *Plan) Functions() []string {
+	seen := map[string]bool{}
+	for action := range p.actions {
+		if name := Fold(action.Y); action.Code == sqlite.AuthFunction && name != "" {
+			seen[name] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
 func (p *Plan) Check(code sqlite.AuthorizerActionCode, x, y, db, origin string) sqlite.AuthorizerReturnCode {
 	if p.actions[Action{code, x, y, db, origin}] {
 		return sqlite.AuthorizerOK
@@ -112,6 +124,7 @@ type Refusal struct {
 	Records        bool
 	Target         string
 	Database       string
+	Function       string
 	NotAvailable   *recordrelations.NotAvailableError
 	HostOwned      *recordrelations.HostOwnedError
 	RequestInvalid *recordrelations.RequestInvalidError
@@ -380,6 +393,9 @@ func (a Policy) judge(p *Plan, v Action) *Refusal {
 	}
 	refusal := &Refusal{Code: v.Code, ReadOnly: a.readOnlyViolation(v)}
 	refusal.Target, refusal.Records = a.recordWrite(v)
+	if v.Code == sqlite.AuthFunction {
+		refusal.Function = Fold(v.Y)
+	}
 	return refusal
 }
 

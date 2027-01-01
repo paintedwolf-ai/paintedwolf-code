@@ -85,6 +85,8 @@ type Filesystem struct {
 	PathRules []pathrule.Rule `json:"path_rules,omitempty"`
 	// PinnedAncestors hold directory entries against unlink and rename.
 	PinnedAncestors []string `json:"pinned_ancestors,omitempty"`
+	// HeldEntries hold directory entries the same way, without a mount.
+	HeldEntries []string `json:"held_entries,omitempty"`
 	// HeldNames refuse any new entry at or below them, without a mount.
 	HeldNames []string `json:"held_names,omitempty"`
 	// HeldFolders may be made as new, empty folders and in no other way.
@@ -256,7 +258,7 @@ func (p Plan) Validate() error {
 			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "invalid write-only control-plane entry"}
 		}
 	}
-	for _, pin := range p.Filesystem.PinnedAncestors {
+	for _, pin := range slices.Concat(p.Filesystem.PinnedAncestors, p.Filesystem.HeldEntries) {
 		if !filepath.IsAbs(pin) || pin != filepath.Clean(pin) || pin == "/" || strings.ContainsRune(pin, 0) {
 			return &Unsupported{Code: UnsupportedFilesystemRule, Detail: "invalid pinned ancestor"}
 		}
@@ -306,7 +308,7 @@ func (p Plan) Validate() error {
 
 // sorted orders every list so plans compare and apply deterministically.
 func (f Filesystem) sorted() Filesystem {
-	for _, list := range []*[]string{&f.WriteRoots, &f.WriteFiles, &f.ControlPlaneWriteFiles, &f.WriteOnlyFiles, &f.ReadOnly, &f.Hidden, &f.Restored, &f.PinnedAncestors, &f.HeldNames, &f.HeldFolders} {
+	for _, list := range []*[]string{&f.WriteRoots, &f.WriteFiles, &f.ControlPlaneWriteFiles, &f.WriteOnlyFiles, &f.ReadOnly, &f.Hidden, &f.Restored, &f.PinnedAncestors, &f.HeldEntries, &f.HeldNames, &f.HeldFolders} {
 		*list = dedupeSorted(*list)
 	}
 	sort.Slice(f.ReadOnlyNames, func(i, j int) bool {

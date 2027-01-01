@@ -88,6 +88,11 @@ func HardDenyWriteSpecs(c Confinement) ([]HardDenyWriteSpec, error) {
 
 	out = append(out, agentPolicySpecs(c.Roots)...)
 
+	// The host alone fills each project's recovery store.
+	for _, store := range recoveryStores(c.Roots) {
+		out = append(out, HardDenyWriteSpec{Layer: FloorRecoveryStore, Subpath: store})
+	}
+
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Layer != out[j].Layer {
 			return out[i].Layer < out[j].Layer

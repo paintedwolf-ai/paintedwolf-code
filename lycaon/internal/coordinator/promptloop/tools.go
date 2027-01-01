@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -220,7 +222,9 @@ func (l *toolInvocations) executeToolCall(
 		ToolCallID:      tc.ID,
 		ProjectDir:      toolCtx.ActiveRootPath(),
 	})
-	toolCtx.Effects.Out = &tools.ToolInvocationOut{}
+	if toolCtx.Effects.Out == nil {
+		toolCtx.Effects.Out = &tools.ToolInvocationOut{}
+	}
 	toolCtx.Effects.ArgsTruncated = tc.ArgsTruncated
 	toolCtx.Effects.ArgsMalformed = tc.ArgsMalformed
 	toolCtx.Identity.ToolCallID = tc.ID
@@ -310,9 +314,9 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 	ownerInvoked := run.toolCtx.Effects.Out != nil && run.toolCtx.Effects.Out.OwnerInvoked
 	captures := toolCapturesFrom(run.toolCtx)
 	deliveryRefused := false
-	if out := run.toolCtx.Effects.Out; run.runErr == nil && out != nil && out.CommandDeliveryReject != nil {
+	if out := run.toolCtx.Effects.Out; run.runErr == nil && out != nil && out.Command.DeliveryReject != nil {
 		deliveryRefused = true
-		reject := out.CommandDeliveryReject
+		reject := out.Command.DeliveryReject
 		run.runErr = l.toolReject(reject.Code, reject.Data).WithCause(reject)
 	}
 	toolContent := run.output
@@ -354,6 +358,12 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 			Duration: time.Since(run.startedAt), Output: result.content, Succeeded: result.facts.Succeeded(),
 		})
 	}()
+	if run.runErr != nil {
+		// A failed call shows an error, not what its program printed.
+		captures.shownEnds = slices.DeleteFunc(captures.shownEnds, func(end api.ShownEnd) bool {
+			return end.Kind == string(owedresults.KindWatchFire)
+		})
+	}
 	if toolrejection.CallInterrupted(ctx, run.runErr) {
 		ran := invocation.InterruptedRun(ctx, l.Deps.Invocations, run.receipt, ownerInvoked)
 		return l.interruptedInvocation(run, captures, ran)

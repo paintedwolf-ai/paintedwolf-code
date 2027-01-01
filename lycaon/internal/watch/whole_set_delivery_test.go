@@ -194,7 +194,7 @@ func TestWholeSetPresentationScopeWakeCommitAndRevocation(t *testing.T) {
 	// Two wake decision watches reserve both rows, commit cleanly through the strict count guard, and present once.
 	reqA := api.WorkerDecisionRequest{Question: "Approve wake deploy?", Options: []string{"yes", "no"}}
 	occA := askDecision(t, wStore, wOwner.SessionID, "worker-w", "job-wake-1", reqA)
-	wBatch, _, ok, err := prepareAmbientWakeBatch(wCtx, wStore, wOwner.SessionID, time.Now().UTC())
+	wBatch, _, ok, err := prepareAmbientWakeBatch(wCtx, wStore, wOwner.SessionID, time.Now().UTC(), false)
 	testutil.FailErr(t, "prepareAmbientWakeBatch decision", err)
 	if !ok || len(wBatch.Matches) != 2 || len(PresentedMatches(wBatch)) != 1 || PresentedMatches(wBatch)[0].OccurrenceID != occA {
 		t.Fatalf("wake decision batch = (ok=%v, reserved=%d, presented=%+v), want (true, 2, 1 for %q)", ok, len(wBatch.Matches), PresentedMatches(wBatch), occA)
@@ -229,7 +229,7 @@ func TestWholeSetPresentationScopeWakeCommitAndRevocation(t *testing.T) {
 		HasParentGeneration: true,
 	})
 	testutil.FailErr(t, "RecordWorkerEvent wake idle", err)
-	idleBatch, _, ok, err := prepareAmbientWakeBatch(wCtx, wStore, wOwner.SessionID, time.Now().UTC())
+	idleBatch, _, ok, err := prepareAmbientWakeBatch(wCtx, wStore, wOwner.SessionID, time.Now().UTC(), false)
 	testutil.FailErr(t, "prepareAmbientWakeBatch idle", err)
 	if !ok || len(idleBatch.Matches) != 2 || len(PresentedMatches(idleBatch)) != 2 {
 		t.Fatalf("wake idle batch = (ok=%v, reserved=%d, presented=%d), want (true, 2, 2)", ok, len(idleBatch.Matches), len(PresentedMatches(idleBatch)))
@@ -474,7 +474,7 @@ func TestWholeSetPresentationScopeSimultaneousTwoHandleSelection(t *testing.T) {
 	if len(repImm.Matches) != 1 || repImm.Matches[0].OccurrenceID != occ1 || repImm.Matches[0].Outcome != "needs_decision" || repImm.Matches[0].ReceiptHandle == "" {
 		t.Fatalf("immediate winner report matches = %+v, want single match with receipt for %q", repImm.Matches, occ1)
 	}
-	immHandles := WinnerMatchReceiptHandles(selImm.Winner.Report)
+	immHandles := selImm.Winner.ReceiptHandles
 	if len(immHandles) != 1 || immHandles[0] != repImm.Matches[0].ReceiptHandle {
 		t.Fatalf("immediate visible receipt handles = %v, want [%q]", immHandles, repImm.Matches[0].ReceiptHandle)
 	}
@@ -499,7 +499,7 @@ func TestWholeSetPresentationScopeSimultaneousTwoHandleSelection(t *testing.T) {
 			t.Fatalf("revoked replay match leaked unredacted data or receipt: %+v", rm)
 		}
 	}
-	if got := WinnerMatchReceiptHandles(selReplay.Winner.Report); len(got) != 0 {
+	if got := selReplay.Winner.ReceiptHandles; len(got) != 0 {
 		t.Fatalf("revoked replay visible receipt handles = %v, want empty", got)
 	}
 	setTestAuthority(mStore, ProjectRootAuthority(mStore.db))
@@ -527,7 +527,7 @@ func TestWholeSetPresentationScopeSimultaneousTwoHandleSelection(t *testing.T) {
 	if len(repIdle.Matches) != 2 {
 		t.Fatalf("simultaneous idle winner report matches = %d, want 2 independent matches", len(repIdle.Matches))
 	}
-	if idleHandles := WinnerMatchReceiptHandles(selIdle.Winner.Report); len(idleHandles) != 2 {
+	if idleHandles := selIdle.Winner.ReceiptHandles; len(idleHandles) != 2 {
 		t.Fatalf("simultaneous idle visible receipt handles = %v, want 2 distinct handles", idleHandles)
 	}
 
@@ -558,7 +558,7 @@ func TestWholeSetPresentationScopeSimultaneousTwoHandleSelection(t *testing.T) {
 	if len(repParked.Matches) != 1 || repParked.Matches[0].OccurrenceID != occ2 || repParked.Matches[0].Outcome != "needs_decision" || repParked.Matches[0].ReceiptHandle == "" {
 		t.Fatalf("parked winner report matches = %+v, want single distinct match with receipt for %q", repParked.Matches, occ2)
 	}
-	if parkedHandles := WinnerMatchReceiptHandles(wokeCond.Report); len(parkedHandles) != 1 || parkedHandles[0] != repParked.Matches[0].ReceiptHandle {
+	if parkedHandles := wokeCond.ReceiptHandles; len(parkedHandles) != 1 || parkedHandles[0] != repParked.Matches[0].ReceiptHandle {
 		t.Fatalf("parked visible receipt handles = %v, want [%q]", parkedHandles, repParked.Matches[0].ReceiptHandle)
 	}
 	selParkedExhausted, err := mStore.SelectOrPark(mCtx, SelectRequest{Owner: mOwner, Handles: []string{d1.Handle, d2.Handle}, AllowPark: false})

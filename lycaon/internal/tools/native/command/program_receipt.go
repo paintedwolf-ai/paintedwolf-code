@@ -463,7 +463,7 @@ func recordOutputScreenLimit(tc tools.ToolContext, out *ProgramOutcome, exit *in
 		return false
 	}
 	out.OutputLimit = limit
-	tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) { out.CommandDeliveryReject = reject })
+	tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) { out.Command.DeliveryReject = reject })
 	return true
 }
 

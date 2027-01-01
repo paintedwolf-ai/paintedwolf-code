@@ -683,6 +683,8 @@ export class DocumentReplica {
         if (error instanceof LycaonApiError) {
           if (error.code === API_ERROR_CODE.EDITOR_REPLICA_EPOCH || error.code === API_ERROR_CODE.EDITOR_REPLICA_IDENTITY) await this.synchronize();
           else if (error instanceof LycaonApiError && isApiErrorCodeDocumentUpdateRefusal(error.code)) {
+            // Without a tab nobody could undo, so the stored edits stay for the relay.
+            if (error.code === API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND && !this.retainHistory) throw error;
             const retiredIds = this.retireUnacknowledged(
               (count) => refusalMessage(error, count),
               record,
@@ -806,6 +808,18 @@ export class DocumentReplica {
       }
     }).catch((error: unknown) => this.fail(error));
     return retiredIds;
+  }
+
+  /** Keeps a refused text one undo away and leaves the document as it is. */
+  async setAside(text: string): Promise<void> {
+    const accepted = this.text.toString();
+    if (text !== accepted) {
+      for (const insert of [text, accepted]) {
+        this.history.apply({ changes: { from: 0, to: this.history.state.doc.length, insert }, userEvent: "input.refused", annotations: isolateHistory.of("full") });
+      }
+      this.notify();
+    }
+    await this.preserve({ checkpoint: true });
   }
 
   /** Rebuilds the local document from the host's accepted state under the same replica identity. */

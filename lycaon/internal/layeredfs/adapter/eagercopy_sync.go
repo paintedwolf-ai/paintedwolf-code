@@ -27,6 +27,8 @@ type CaptureStats struct {
 	ContentBytesRead int64 `json:"content_bytes_read"`
 	// Specials names the sockets and pipes the walk met. No capture or change list holds them.
 	Specials []layeredfs.QualifiedPath `json:"specials,omitempty"`
+	// Repositories names each .git the walk met. No capture or change list holds them.
+	Repositories []layeredfs.QualifiedPath `json:"repositories,omitempty"`
 }
 
 // statCapture holds a materialized view's capture state. manifest is immutable; current follows what
@@ -193,6 +195,7 @@ func (s *statCapture) walkRoot(ctx context.Context, rootID, workDir string) ([]s
 			return err
 		}
 		if d.Name() == ".git" {
+			s.stats.Repositories = append(s.stats.Repositories, layeredfs.QualifiedPath{RootID: rootID, Rel: filepath.ToSlash(rel)})
 			if d.IsDir() {
 				return filepath.SkipDir
 			}

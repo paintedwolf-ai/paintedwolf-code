@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -60,6 +59,9 @@ type ParkedProgram interface {
 	LeaseID() string
 	// KeepResume replaces the lease's record of how to continue the program.
 	KeepResume(ctx context.Context, resume json.RawMessage) error
+	// HoldUntilTold runs release once the session has the message with the
+	// program's result, or never will.
+	HoldUntilTold(release func())
 	// Settle delivers the program's end: its result and the finished work whose
 	// end that shows, or the host error that kept one from being produced.
 	Settle(ctx context.Context, result string, shown []api.ShownEnd, err error)
@@ -75,13 +77,19 @@ type PromotedProgram struct {
 	Delivery func(bool)
 }
 
+// ProgramEffects is what a program did after its call returned.
 type ProgramEffects struct {
 	FilesChanged  bool
 	FileEdits     []api.FileEditSnapshot
-	Omitted       int
-	OmittedEdits  fileedit.Omitted
+	OmittedEdits  OmittedFileEdits
 	Observation   *api.ActionFact
 	SourceContext *api.SourceContext
+}
+
+// Empty reports whether nothing happened.
+func (e ProgramEffects) Empty() bool {
+	return !e.FilesChanged && len(e.FileEdits) == 0 && e.OmittedEdits.Count == 0 && e.OmittedEdits.Files.Len() == 0 &&
+		e.Observation == nil && e.SourceContext == nil
 }
 
 // ProgramEffectSink applies deferred facts to the original call's result.

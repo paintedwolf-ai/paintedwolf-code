@@ -31,6 +31,8 @@ type Owed struct {
 	// Task reads the settled job.
 	Task func(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
 	Scan func(ctx context.Context, scanID string) (*api.CodeScan, error)
+	// Unread counts the results of a subscription that a wait would print now.
+	Unread func(ctx context.Context, sessionID, handle string) (int, error)
 	// CompareScan compares a complete scan with the previous one of its kind. It
 	// is nil when there is none to compare with.
 	CompareScan func(ctx context.Context, scanID string) (*ScanComparison, error)
@@ -45,6 +47,7 @@ func (o *Owed) Bind() {
 	o.Guidance.PresentOwed(owedresults.KindWorkerResult, o.presentWorker)
 	o.Guidance.PresentOwed(owedresults.KindWorkerQuestion, o.presentWorker)
 	o.Guidance.PresentOwed(owedresults.KindScan, o.presentScan)
+	o.Guidance.PresentOwed(owedresults.KindWatchFire, o.presentWatchFires)
 	o.Guidance.PresentOwed(owedresults.KindProcess, o.presentCommands)
 }
 
@@ -85,6 +88,9 @@ func (o *Owed) List(ctx context.Context, sessionID string) ([]loopwake.OwedResul
 			}
 		case owedresults.KindScan:
 			result, err = o.scanStands(ctx, row.Row)
+		case owedresults.KindWatchFire:
+			// The session's watches start its turn, within their wake budget.
+			result, err = loopwake.OwedResult{Wake: anchor.WatchFired, Subject: row.Handle}, nil
 		case owedresults.KindProcess:
 			// Its end wakes only a wait that names it, and starts no turn.
 			continue
@@ -163,6 +169,19 @@ func (o *Owed) scanStands(ctx context.Context, row owedresults.Row) (loopwake.Ow
 		Wake: anchor.ScanFinished, Subject: scan.ID,
 		EndsWait: row.StartsTurn, StartsTurn: row.StartsTurn && asked,
 	}, nil
+}
+
+func (o *Owed) presentWatchFires(ctx context.Context, sessionID string, entry guidancedelivery.OwedEntry) (guidancedelivery.OwedNotice, error) {
+	if o.Unread == nil {
+		return guidancedelivery.OwedNotice{}, fmt.Errorf("owed subscription %s: query subscriptions unavailable", entry.Handle)
+	}
+	unread, err := o.Unread(ctx, sessionID, entry.Handle)
+	if err != nil || unread == 0 {
+		return guidancedelivery.OwedNotice{}, err
+	}
+	return guidancedelivery.OwedNotice{Anchor: anchor.WatchFired, Envelope: anchor.Envelope{
+		Subject: entry.Handle, Vars: map[string]any{"watch_handle": entry.Handle, "watch_unread": unread},
+	}}, nil
 }
 
 func (o *Owed) presentWorker(ctx context.Context, sessionID string, entry guidancedelivery.OwedEntry) (guidancedelivery.OwedNotice, error) {

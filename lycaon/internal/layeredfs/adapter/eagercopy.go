@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -313,6 +314,17 @@ func (a *EagerCopyAdapter) Forget(viewID string) {
 		_ = st.view.Core.ReleaseView()
 		sharedEagerViews.CompareAndDelete(viewID, st)
 	}
+}
+
+// CapturedRepositories names each .git that the view's latest walk met.
+func CapturedRepositories(viewID string) []layeredfs.QualifiedPath {
+	st, ok := lookupEagerViewState(viewID)
+	if !ok {
+		return nil
+	}
+	st.syncMu.Lock()
+	defer st.syncMu.Unlock()
+	return slices.Clone(st.capture.stats.Repositories)
 }
 
 // ChangedPaths lists what differs from the exact base now, reading only files whose stat differs.

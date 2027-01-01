@@ -79,6 +79,7 @@ func (e *Engine) publishedChanges(checkpointID string) ([]layeredfs.ChangeEntry,
 	for _, entry := range manifest.Entries {
 		changes = append(changes, layeredfs.ChangeEntry{
 			Path: entry.Path, Kind: entry.Kind, Deleted: entry.Deleted, LogicalChange: true,
+			ContentChanged: entry.ContentChanged, MetadataChanged: entry.MetadataChanged,
 			DirectoryReplaced: entry.DirectoryReplaced, Base: entry.Base, Final: entry.Final,
 		})
 	}

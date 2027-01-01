@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/owedresults"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
@@ -36,7 +38,12 @@ const (
 	owedWorker   owedKind = "worker"
 	owedQuestion owedKind = "question"
 	owedScan     owedKind = "scan"
+	// owedWatch is a worker whose end the session also watches with a query.
+	owedWatch owedKind = "watch"
 )
+
+// watchedEnd is the watch of a worker's end that an owedWatch session registers.
+const watchedEnd = `subscribe "$db/records.db" "SELECT id FROM tasks WHERE kind = 'worker' AND state = 'done'"`
 
 // owedState is what the session does while the work finishes.
 type owedState string
@@ -114,6 +121,8 @@ func (m *owedModel) Complete(ctx context.Context, req modelcall.CompletionReques
 	switch {
 	case !calledTool(req.Messages, starts):
 		return toolCall("start-1", starts, args), nil
+	case m.kind == owedWatch && !calledTool(req.Messages, "command"):
+		return toolCall("watch-1", "command", map[string]any{"command": watchedEnd}), nil
 	case m.state == owedBusy:
 		if err := m.turn.pass(ctx); err != nil {
 			return nil, err
@@ -182,9 +191,10 @@ func (m *owedModel) worker(ctx context.Context, req modelcall.CompletionRequest)
 	if err := m.work.pass(ctx); err != nil {
 		return nil, err
 	}
-	// A scout's report is accepted only once it has read something.
-	if !calledTool(req.Messages, "command") {
-		return toolCall("read-1", "command", map[string]any{"command": "cat main.go"}), nil
+	// A scout's report is accepted only once it has read something. A process can
+	// end during the read, and the refused report then says to read again.
+	if !calledTool(req.Messages, "command") || lastResultCode(req.Messages) == policycode.WorkerScoutNoSurveyEvidence.String() {
+		return toolCall(uuid.NewString(), "command", map[string]any{"command": "cat main.go"}), nil
 	}
 	// A process can end before it stored the question, so only an answer ends
 	// the asking.
@@ -195,6 +205,15 @@ func (m *owedModel) worker(ctx context.Context, req modelcall.CompletionRequest)
 		return owedReport("partial", "Read half of main.go.", "The other half is unread."), nil
 	}
 	return owedReport("complete", "Read main.go."), nil
+}
+
+func lastResultCode(messages []wire.Message) string {
+	for _, msg := range slices.Backward(messages) {
+		if msg.ToolResult != nil {
+			return msg.ToolResult.PrimaryCode()
+		}
+	}
+	return ""
 }
 
 func answersWorker(msg wire.Message) bool {
@@ -345,8 +364,11 @@ func owedCounts(t *testing.T, h *wiring.Harness, sessionID string) (all, open in
 // last is the result the kind of work ends with: an answered question leads to
 // the worker's result.
 func (k owedKind) last() owedresults.Kind {
-	if k == owedScan {
+	switch k {
+	case owedScan:
 		return owedresults.KindScan
+	case owedWatch:
+		return owedresults.KindWatchFire
 	}
 	return owedresults.KindWorkerResult
 }
@@ -512,6 +534,28 @@ func workerAsked(t *testing.T, dump storeDump) bool {
 	})
 }
 
+// checkFireShownOnce holds a store to the rule that the worker's one end fired
+// the watch once, and that a message told the session so.
+func checkFireShownOnce(t *testing.T, dump storeDump, sessionID string) {
+	t.Helper()
+	closed := map[any]any{}
+	for _, row := range rowsOf(t, dump, "owed_results") {
+		if row["session_id"] == sessionID && row["kind"] == string(owedresults.KindWatchFire) {
+			closed[row["source_id"]] = row["closed_ref"]
+		}
+	}
+	fires := rowsOf(t, dump, "watch_query_deliveries")
+	if len(fires) != 1 || len(closed) != 1 {
+		t.Errorf("one end fired the watch %d times and %d fires were owed", len(fires), len(closed))
+	}
+	for _, fire := range fires {
+		// The message names the watch; the rows stay unread for a later wait.
+		if closed[fire["presentation_id"]] == nil || fire["shown_ref"] != nil {
+			t.Errorf("fire %v was told by %v and read by %v", fire["presentation_id"], closed[fire["presentation_id"]], fire["shown_ref"])
+		}
+	}
+}
+
 // checkOwedShownOnce holds a store to the rule that each finish reached the
 // session in one message, and that the model answered after it. The messages
 // are counted without reading what the rows say about them. The work must have
@@ -540,7 +584,7 @@ func checkOwedShownOnce(t *testing.T, dump storeDump, sessionID string, work owe
 		}
 		kind, source := row["kind"].(string), row["source_id"].(string)
 		finishOwed = finishOwed || kind == string(work.last())
-		if kind != string(owedresults.KindWorkerQuestion) && !ended[source] {
+		if kind != string(owedresults.KindWorkerQuestion) && kind != string(owedresults.KindWatchFire) && !ended[source] {
 			t.Errorf("%s %s did not end with its own result", kind, source)
 		}
 		owed[fmt.Sprintf("%s/%s/%v", row["source_id"], row["kind"], row["attempt"])] = ref
@@ -548,6 +592,10 @@ func checkOwedShownOnce(t *testing.T, dump storeDump, sessionID string, work owe
 	if !finishOwed {
 		t.Fatalf("the session was never owed a %s", work.last())
 	}
+	if work == owedWatch {
+		checkFireShownOnce(t, dump, sessionID)
+	}
+	refs := slices.Collect(maps.Values(owed))
 	var shown int
 	var lastShown, lastAnswer float64
 	for _, msg := range rowsOf(t, dump, "messages") {
@@ -567,12 +615,22 @@ func checkOwedShownOnce(t *testing.T, dump storeDump, sessionID string, work owe
 				reports = reports || strings.Contains(content, id)
 			}
 		}
+		// One message can show the worker's end and the fire of its watch.
+		if work == owedWatch {
+			reports = slices.Contains(refs, msg["id"].(string))
+		}
 		if reports {
 			shown++
 			lastShown = max(lastShown, at)
 		}
 	}
-	if shown != len(owed) {
+	if work == owedWatch {
+		slices.Sort(refs)
+		owedMessages := len(slices.Compact(refs))
+		if shown != owedMessages {
+			t.Errorf("%d of the %d messages that showed a finish are stored: %v", shown, owedMessages, owed)
+		}
+	} else if shown != len(owed) {
 		t.Errorf("%d messages report %d finishes: %v", shown, len(owed), owed)
 	}
 	if lastAnswer <= lastShown {

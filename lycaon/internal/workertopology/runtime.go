@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -18,9 +19,10 @@ import (
 
 // Runtime binds topology units to worker records and the queue.
 type Runtime struct {
-	Records *workerrecords.Store
-	Queue   worker.WorkerQueue
-	Tasks   worker.WorkerTasks
+	Coordination *workeradmission.Coordination
+	Records      *workerrecords.Store
+	Queue        worker.WorkerQueue
+	Tasks        worker.WorkerTasks
 
 	mu            sync.Mutex
 	batches       map[string]*orchestration.TopologyBatch

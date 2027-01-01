@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -39,16 +40,14 @@ type UnkeptSpecialsRecorder interface {
 	RecordUnkeptSpecials(ctx context.Context, jobID, root string) error
 }
 
-// RecoveredWorkReader finds what is already preserved of a job in the recovery folder.
-type RecoveredWorkReader interface {
-	RecoveredWork(root, jobID string) (workspace.RecoveredWork, bool)
-	// MountedRecoveryFolder is where settling the mounted view of root keeps what no checkpoint holds.
-	MountedRecoveryFolder(root, jobID string) (string, bool)
+// WorkerFilesReader says where a round's files are now.
+type WorkerFilesReader interface {
+	WorkerFiles(root, jobID string) workspace.WorkerFiles
 }
 
 var _ CanceledWorkRetainer = (*workspace.Manager)(nil)
 var _ UnkeptSpecialsRecorder = (*workspace.Manager)(nil)
-var _ RecoveredWorkReader = (*workspace.Manager)(nil)
+var _ WorkerFilesReader = (*workspace.Manager)(nil)
 
 // retryOnFullDisk gives a cancellation write one more try with the reserve freed. A worker that
 // filled the volume the database shares must still be cancelable, or nothing can free the space.
@@ -157,7 +156,7 @@ func (b *BranchService) retainUnpublishedEnd(ctx context.Context, task *api.Work
 	}
 	if alreadySettled {
 		// Settling a mounted view moved there what no checkpoint holds.
-		if saved, ok := b.recoveredWork(task); ok {
+		if saved := b.workerFiles(task); saved.Place == workspace.FilesRecovered {
 			kept.recovered(saved.Folder, saved.Paths)
 		}
 		return nil
@@ -191,7 +190,8 @@ func (b *BranchService) settleFailedMountedRuntime(ctx context.Context, task *ap
 		return settlement.Report()
 	}
 	losses := extractWriteLossDetails(settlement.Report())
-	saved, recovered := b.recoveredWork(task)
+	saved := b.workerFiles(task)
+	recovered := saved.Place == workspace.FilesRecovered
 	if !recovered && len(losses) == 0 {
 		return nil
 	}
@@ -205,6 +205,7 @@ func (b *BranchService) settleFailedMountedRuntime(ctx context.Context, task *ap
 				result.ChangeReport = &api.WorkerChangeReport{}
 			}
 			result.ChangeReport.ChangesInRecoveryFolder = true
+			renameUnsaved(b.store.failureCatalog, result, saved)
 			for _, p := range saved.Paths {
 				if p != "" && !slices.Contains(result.ChangeReport.ChangedPaths, p) {
 					result.ChangeReport.ChangedPaths = append(result.ChangeReport.ChangedPaths, p)
@@ -237,24 +238,17 @@ func (k *keptChanges) recovered(folder string, paths []string) {
 	}
 }
 
-func (b *BranchService) recoveredWork(task *api.WorkerTask) (workspace.RecoveredWork, bool) {
-	b.mu.Lock()
-	ws := b.workerWorkspace
-	b.mu.Unlock()
-	reader, ok := ws.(RecoveredWorkReader)
-	if !ok {
-		return workspace.RecoveredWork{}, false
-	}
-	return reader.RecoveredWork(task.WorkspaceRoot, task.ID)
+// workerFiles says where the files of the task's round are now. Whatever names their place asks it.
+func (b *BranchService) workerFiles(task *api.WorkerTask) workspace.WorkerFiles {
+	return workerFilesIn(b.workspaces(), task.WorkspaceRoot, task.ID)
 }
 
-func (b *BranchService) mountedRecoveryFolder(task *api.WorkerTask) (string, bool) {
-	b.mu.Lock()
-	ws := b.workerWorkspace
-	b.mu.Unlock()
-	reader, ok := ws.(RecoveredWorkReader)
-	if !ok {
-		return "", false
+func workerFilesIn(workspaces WorkerWorkspaceManager, root, jobID string) workspace.WorkerFiles {
+	if reader, ok := workspaces.(WorkerFilesReader); ok {
+		return reader.WorkerFiles(root, jobID)
 	}
-	return reader.MountedRecoveryFolder(task.WorkspaceRoot, task.ID)
+	if info, err := os.Stat(root); err != nil || !info.IsDir() {
+		return workspace.WorkerFiles{Place: workspace.FilesGone}
+	}
+	return workspace.WorkerFiles{Place: workspace.FilesInFolder, Folder: root}
 }

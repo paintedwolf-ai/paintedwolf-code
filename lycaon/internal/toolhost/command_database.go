@@ -305,6 +305,21 @@ func recoveryEntryForError(frame *workspace.Frame, opened *workspace.Entry, err 
 	return nil, false
 }
 
+// NewReadOnlyDatabaseBroker gives a watch the databases of a managed command.
+func NewReadOnlyDatabaseBroker(
+	parent context.Context,
+	tc tools.ToolContext,
+	boundary *sandbox.Boundary,
+	catalog *sourcecatalog.Catalog,
+	memory *toolcontract.ProgramMemory,
+	frame *workspace.Frame,
+	parser *sourceparse.Parser,
+	budget relation.Budget,
+	execution string,
+) (shell.Broker, error) {
+	return databaseBroker(parent, tc, boundary, catalog, memory, frame, parser, budget, execution, false)
+}
+
 // incompleteMeaning renders the pack's explanation of the typed status 3
 // fields. Diagnostic text from saved or revoked inputs is never relayed.
 func incompleteMeaning(ctx context.Context, result shell.Result) (string, error) {

@@ -17,7 +17,8 @@ const AgentsMDFileName = "AGENTS.md"
 
 // AgentPolicyLocation is one place a project trust surface reads content that
 // steers or authorizes agents. Writes there go through the agent-policy
-// approval; the host's own state tree is the only write agents never reach.
+// approval. The host's own state and each project's recovery store are closed
+// separately: a review opens one exact file there, never a folder.
 type AgentPolicyLocation struct {
 	// Surface is the project trust surface the loader serves.
 	Surface string

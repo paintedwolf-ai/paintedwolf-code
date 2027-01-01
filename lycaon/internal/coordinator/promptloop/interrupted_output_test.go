@@ -58,7 +58,7 @@ func TestRefusedOutputKeepsWhatTheCallDid(t *testing.T) {
 	unscreened := func(command func(tools.ToolContext)) func(tools.ToolContext) {
 		return func(tc tools.ToolContext) {
 			command(tc)
-			tc.Effects.Out.CommandDeliveryReject = &toolrejection.ToolReject{Code: policycode.CommandOutputScreenLimit, Data: map[string]any{"maximum": 8}}
+			tc.Effects.Out.Command.DeliveryReject = &toolrejection.ToolReject{Code: policycode.CommandOutputScreenLimit, Data: map[string]any{"maximum": 8}}
 		}
 	}
 	contentPolicy := func(deps *promptloop.PromptLoopDeps) {

@@ -314,10 +314,10 @@ func (e *sessionEnd) signal(inc osprocess.Incarnation, sig syscall.Signal) {
 	if err != nil {
 		return
 	}
-	switch sig {
-	case syscall.SIGTERM:
+	if sig == syscall.SIGTERM {
 		e.asked = appendIncarnation(e.asked, inc)
-	case syscall.SIGKILL:
+	}
+	if sig == syscall.SIGKILL {
 		e.killed = appendIncarnation(e.killed, inc)
 	}
 }

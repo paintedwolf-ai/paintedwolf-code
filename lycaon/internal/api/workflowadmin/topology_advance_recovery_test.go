@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -145,6 +146,7 @@ func newTopologyAdvanceFixture(t *testing.T, rawErrText string) *topologyAdvance
 	queue, tasks := services.Queue, services.Tasks
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: wfMgr.Policy, Tasks: wfMgr.Fanout})
 	topoRuntime := workertopology.New(records, queue, tasks)
+	topoRuntime.Coordination = admissiontest.Allow()
 
 	rec := &recordingTopologyWorkers{
 		TopologyWorkers: topoRuntime,
@@ -196,6 +198,7 @@ func reconstructTopologyServicesForRestart(t *testing.T, prev *topologyAdvanceFi
 	queue, tasks := services.Queue, services.Tasks
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: wfMgr.Policy, Tasks: wfMgr.Fanout})
 	topoRuntime := workertopology.New(records, queue, tasks)
+	topoRuntime.Coordination = admissiontest.Allow()
 
 	rec.TopologyWorkers = topoRuntime
 	rec.dispatchAndSettle = func(dCtx context.Context, batchID, unitID string, result wire.WorkerResult) (*orchestration.TopologyUnit, error) {

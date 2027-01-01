@@ -44,7 +44,6 @@ type Cache struct {
 	lru     list.List
 	byKey   map[key]*list.Element
 	pending map[key]*work
-	retired map[string]bool
 	closed  bool
 	memory  budget
 	slots   chan struct{}

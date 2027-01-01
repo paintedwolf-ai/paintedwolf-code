@@ -289,7 +289,7 @@ func (r *programRun) captureBeforeCustody(ctx context.Context, tracker *opProven
 // observeSources lets an operation report what it reads, receives and changes.
 func (r *programRun) observeSources(ctx context.Context, tracker *opProvenanceTracker) context.Context {
 	// File changes consult this snapshot, including any read failure.
-	r.captureBeforeCustody(ctx, tracker)
+	_, _, _ = r.captureBeforeCustody(ctx, tracker)
 	changes := r.fileChangeObserver(ctx, tracker)
 	ctx = withOpTracker(ctx, tracker)
 	ctx = evidence.WithExchangeProvenanceObserver(ctx, tracker.addExchange)

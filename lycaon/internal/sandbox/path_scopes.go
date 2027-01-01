@@ -50,12 +50,7 @@ func LoadPathScopes() (PathScopeRegistry, error) {
 				patterns[i] = strings.TrimSpace(patterns[i])
 			}
 		}
-		out[id] = PathScope{
-			Description: entry.Description,
-			Read:        entry.Read,
-			Write:       entry.Write,
-			Deny:        entry.Deny,
-		}
+		out[id] = PathScope(entry)
 	}
 	return out, nil
 }

@@ -386,6 +386,7 @@ func ParentSessionMergedWriteChangedPaths(
 		switch task.ResultDisposition {
 		case api.WorkerResultUndone, api.WorkerResultRejected, api.WorkerResultShelved:
 			continue
+		case api.WorkerResultUnaccounted, api.WorkerResultAccounted, api.WorkerResultOpen, api.WorkerResultLanded:
 		}
 		if task.WorkspaceKind == api.WorkerWorkspaceKindUnreadable {
 			return nil, fmt.Errorf("%w: what worker job %s landed cannot be read", db.ErrDamaged, task.ID)

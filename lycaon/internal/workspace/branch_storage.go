@@ -156,7 +156,7 @@ func (m *Manager) PrepareFolderRelease(ctx context.Context, binding *Binding) (F
 	root := binding.Root
 	release := FolderRelease{manager: m}
 	if binding.SkipMaterializedSettle && RefuseMountedBranch(root) == nil {
-		m.forgetBranchViews(root)
+		m.views.forget(root)
 		forgetSettledBranchClaim(root)
 	} else if err := m.settleBranchRuntime(ctx, root, binding, nil, &release.losses); err != nil {
 		return release, &SettlementError{Err: err}
@@ -164,7 +164,7 @@ func (m *Manager) PrepareFolderRelease(ctx context.Context, binding *Binding) (F
 	if err := RefuseMountedBranch(root); err != nil {
 		return release, &SettlementError{Err: err}
 	}
-	if m.branchRoot == "" {
+	if m.placement.branchRoot == "" {
 		return release, nil
 	}
 	services, err := m.layered() //nolint:contextcheck // The coordinator is shared across jobs.
@@ -174,7 +174,7 @@ func (m *Manager) PrepareFolderRelease(ctx context.Context, binding *Binding) (F
 	if services == nil || services.recovery == nil {
 		return release, ErrBranchRetained
 	}
-	release.proof, err = storageForBranch(m.branchRoot, root, services.recovery).checkStorage(ctx)
+	release.proof, err = storageForBranch(m.placement.branchRoot, root, services.recovery).checkStorage(ctx)
 	return release, err
 }
 

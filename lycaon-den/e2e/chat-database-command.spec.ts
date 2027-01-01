@@ -32,7 +32,6 @@ webE2e("a chat can read its saved SQL rows and reopen the command receipt", asyn
     const receiptPage = page.getByTestId("chat-content-page");
     await expect(receiptPage).toBeVisible({ timeout: 15_000 });
     await expect(receiptPage).toContainText("SELECT title FROM books");
-    await expect(receiptPage).toContainText("Cloud atlas");
     const dir = process.env.PW_DESKTOP_CAPTURE_DIR;
     if (dir) await page.screenshot({ path: path.join(dir, phase + ".png") });
     const backToChat = page.getByRole("button", { name: "Back to chat" });

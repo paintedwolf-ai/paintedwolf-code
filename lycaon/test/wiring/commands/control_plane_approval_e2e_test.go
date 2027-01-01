@@ -6,10 +6,10 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -55,9 +55,7 @@ func TestCommandReviewsExactProtectedAttachmentFromScratch(t *testing.T) {
 }
 
 func TestCommandReviewsExactControlPlaneFileForOneUse(t *testing.T) {
-	admissiontest.Enable(t)
-	t.Setenv("LYCAON_SANDBOX", "on")
-	testutil.FailErr(t, "require confined command execution", confine.RequireApplied(confine.Enforcing()))
+	admissiontest.Require(t)
 	p := newProgramHost(t, gate.PostureBalanced)
 	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
 	state, err := configdir.Root()
@@ -120,6 +118,38 @@ func TestCommandReviewsExactControlPlaneFileForOneUse(t *testing.T) {
 				t.Fatalf("protected fixture = %q, want %q", body, tc.contents)
 			}
 		})
+	}
+}
+
+// A yes for one exact file in the recovery store opens that file and nothing
+// beside it.
+func TestCommandReviewsOneExactRecoveryFile(t *testing.T) {
+	admissiontest.Require(t)
+	p := newProgramHost(t, gate.PostureBalanced)
+	project := fspath.CanonicalPath(outsideCommandFolder(t))
+	store := settingsoverlay.RecoveryDir(project)
+	testutil.FailErr(t, "create store", os.MkdirAll(store, 0o700))
+	target, other := filepath.Join(store, "named"), filepath.Join(store, "other")
+	for _, path := range []string{target, other} {
+		testutil.FailErr(t, "seed "+path, os.WriteFile(path, []byte("original"), 0o600))
+	}
+	s := p.withClientAt(t, project, programModel(map[string]any{
+		"command":            `external -- /bin/sh -c 'printf reviewed > "$1"; printf reviewed > "$2"' fixture '` + target + "' '" + other + "'",
+		"capability_request": map[string]any{"write_root": target},
+	}), wire.CreateSessionRequest{}, "")
+	cards := runCommandWithApprovals(t, s, "recommended")
+	if len(cards) != 1 {
+		t.Fatalf("expected one exact recovery file review, got %d", len(cards))
+	}
+	if targets := cards[0].ToolApproval.Plan.Subject.Targets; len(targets) != 1 || targets[0].Label != target {
+		t.Fatalf("the card names %+v, want only %s", targets, target)
+	}
+	for path, want := range map[string]string{target: "reviewed", other: "original"} {
+		body, err := os.ReadFile(path)
+		testutil.FailErr(t, "read "+path, err)
+		if string(body) != want {
+			t.Errorf("%s = %q, want %q", path, body, want)
+		}
 	}
 }
 

@@ -7,7 +7,9 @@ import {
 } from "../platform/connection/request-connectivity.ts";
 import { isRecord } from "../utils/type-guards.ts";
 import type { Error as ApiErrorResponse } from "./types.ts";
-import { assertOperationQuery, assertOperationRequest } from "./operation-contract.ts";
+import {
+  assertOperationQuery, assertOperationRequest, operationChangesState, readCanGoStale,
+} from "./operation-contract.ts";
 
 type LycaonApiErrorOptions = {
   retryAfterMs?: number;
@@ -141,9 +143,8 @@ export async function lycaonFetch(
 ): Promise<Response> {
   assertV1Path(path);
   const method = (init.method ?? "GET").toUpperCase();
-  const isWrite = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
-  if (import.meta.env.DEV) assertOperationQuery(path, method);
-  else assertOperationRequest(path, method);
+  const operation = import.meta.env.DEV ? assertOperationQuery(path, method) : assertOperationRequest(path, method);
+  const isWrite = operationChangesState(operation);
   if (isWrite) noteConnectionWrite(connection);
   try {
     const session = sessionRequest(connection, path, method);
@@ -398,7 +399,8 @@ async function runRead<T>(
     fetchInit.signal?.throwIfAborted();
     if (
       retries >= MAX_SHARED_READ_WRITE_RETRIES ||
-      (connectionWriteGenerations.get(connection) ?? 0) === writeGeneration
+      (connectionWriteGenerations.get(connection) ?? 0) === writeGeneration ||
+      !readCanGoStale(assertOperationRequest(path, "GET"))
     ) {
       return result;
     }

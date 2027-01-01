@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
-	"github.com/lycaon/lycaon/internal/settings"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -53,7 +52,10 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		return command.SandboxReadPathResult{}, err
 	}
 	projectDir := strings.TrimSpace(in.ProjectDir)
-	call := hitl.ActionScope{ProjectID: in.ProjectID, ProjectDir: projectDir, Folders: in.Folders, SessionID: invokingSessionID, RootSessionID: rootSessionID}
+	call := hitl.ActionScope{
+		ProjectID: in.ProjectID, ProjectDir: projectDir, Folders: in.Folders, SessionID: invokingSessionID, RootSessionID: rootSessionID,
+		SessionScratchRoot: in.SessionScratchRoot, SessionOutputRoot: in.SessionOutputRoot,
+	}
 	// Deny rules apply before any shortcut; an unevaluated rule set grants nothing.
 	if b.Authority != nil {
 		evalRes, err := b.Authority.Evaluate(ctx, hitl.ProposedAction{
@@ -75,12 +77,7 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		}
 	}
 	// An ask rule needs an answer that was given for the path, not for a wider folder.
-	var userRules []gate.UserRule
-	var approvalMatches []hitl.ApprovalRuleMatch
-	if rule, ok := b.pathRule(ctx, call, proposed); ok {
-		approvalMatches = []hitl.ApprovalRuleMatch{approvalRuleMatch(rule)}
-		userRules = []gate.UserRule{{Category: string(settings.ApprovalCategoryPath), Pattern: rule.Pattern, Subject: proposed}}
-	}
+	userRules, approvalMatches := askedRules(b.pathRules(ctx, call, proposed), proposed)
 	ruled := len(userRules) > 0
 	if !ruled && pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: in.SessionScratchRoot, Access: pathgrant.AccessRead, Tree: true}, proposed, pathgrant.AccessRead) {
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
@@ -89,27 +86,18 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		// No protection covers this read; the declaration needs no grant.
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
-	if provider, ok := b.Authority.(interface {
-		PathGrants(session, project string) []pathgrant.Path
-	}); ok {
-		protectedTarget := confine.ClassifyBlockedWrite(proposed).Kind == confine.WriteSubjectKeyMaterial
-		for _, g := range provider.PathGrants(rootSessionID, in.ProjectID) {
-			if !pathgrant.CoversCanonicalTarget(g, proposed, pathgrant.AccessRead) {
-				continue
-			}
-			if protectedTarget && confine.ClassifyBlockedWrite(pathgrant.Canonical(g.Path)).Kind == confine.WriteSubjectOrdinary {
-				continue
-			}
-			if ruled && !b.answersGuard(ctx, call, pathgrant.Canonical(g.Path), true, nil) {
-				continue
-			}
-			return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
+	protectedTarget := confine.ClassifyBlockedWrite(proposed).Kind == confine.WriteSubjectKeyMaterial
+	for _, g := range b.ReadRuntime.PathGrants(rootSessionID, in.ProjectID) {
+		if !pathgrant.CoversCanonicalTarget(g, proposed, pathgrant.AccessRead) {
+			continue
 		}
-	}
-	for _, root := range b.ReadRuntime.SessionWriteRoots(rootSessionID, in.ProjectID) {
-		if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: root, Access: pathgrant.AccessRead, Tree: false}, proposed, pathgrant.AccessRead) {
-			return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
+		if protectedTarget && confine.ClassifyBlockedWrite(pathgrant.Canonical(g.Path)).Kind == confine.WriteSubjectOrdinary {
+			continue
 		}
+		if ruled && !b.answersGuard(g, approvalMatches, nil) {
+			continue
+		}
+		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
 	target := &gate.FileTarget{
 		Path: proposed, Mode: gate.ModeRead,

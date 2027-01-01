@@ -48,6 +48,7 @@ func joinDots(parts ...string) string {
 // leaves its package or crate has none.
 func (l sourceLayout) place(f File, m moduleRef) (string, bool) {
 	switch m.from {
+	case asWritten:
 	case inPackage:
 		root := strings.ReplaceAll(l.pythonRoot(f), "/", ".")
 		if m.own <= dottedParts(root) {

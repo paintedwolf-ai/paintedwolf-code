@@ -6,12 +6,14 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // runGzip replaces each PATH with PATH.gz; the original is removed through
@@ -39,6 +41,11 @@ func runGzip(inv *invocation) error {
 		return err
 	}
 	toStdout := inv.flag("-c")
+	if !toStdout {
+		if err := inv.reviewReplaced(func(source string) (string, bool) { return source + ".gz", !strings.HasSuffix(source, ".gz") }); err != nil {
+			return err
+		}
+	}
 	return inv.each(inv.operands(), func(operand string) (int, error) {
 		if !toStdout && strings.HasSuffix(operand, ".gz") {
 			inv.fail(operand, "already has .gz suffix -- unchanged")
@@ -144,6 +151,11 @@ func runGunzip(inv *invocation) error {
 	toStdout, testOnly := inv.flag("-c"), inv.flag("-t")
 	if toStdout && !testOnly {
 		return runZcat(inv)
+	}
+	if !testOnly {
+		if err := inv.reviewReplaced(gunzipOutput); err != nil {
+			return err
+		}
 	}
 	return inv.each(inv.operands(), func(operand string) (int, error) {
 		if testOnly {
@@ -267,6 +279,30 @@ func (inv *invocation) gunzipBytes(data []byte) ([]byte, error) {
 	}
 	defer func() { _ = gz.Close() }()
 	return io.ReadAll(&boundedReader{r: gz, maximum: inv.decodeLimit(int64(len(data)))})
+}
+
+// reviewReplaced settles the path rules for each input and what replaces it.
+func (inv *invocation) reviewReplaced(name func(string) (string, bool)) error {
+	output := func(source string) (string, bool) {
+		to, ok := name(source)
+		if ok && !inv.flag("-f") {
+			if bound, err := inv.bind(to, true); err == nil {
+				_, err = os.Lstat(bound.Resolved.Abs)
+				ok = err != nil // Without -f a file that exists is left alone.
+			}
+		}
+		return to, ok
+	}
+	if inv.flag("-k") {
+		var made []string
+		for _, operand := range inv.operands() {
+			if name, ok := output(operand); ok {
+				made = append(made, name)
+			}
+		}
+		return inv.reviewRuledOperands(api.SourceChangeOpWrite, made, false, inPlace)
+	}
+	return inv.reviewRuledSteps(api.SourceChangeOpRename, inv.operands(), false, output)
 }
 
 // replaceCompressed publishes the new file, refusing to replace an existing
