@@ -152,7 +152,7 @@ SELECT scaffold.session_id
 FROM session_workflow_scaffold AS scaffold
 JOIN sessions ON sessions.id = scaffold.session_id
 WHERE sessions.project_id = ?1
-  AND json_extract(NULLIF(scaffold.vars_json, ''), CAST(?2 AS TEXT)) = CAST(?3 AS TEXT)
+  AND CASE WHEN json_valid(scaffold.vars_json) THEN json_extract(scaffold.vars_json, CAST(?2 AS TEXT)) END = CAST(?3 AS TEXT)
 ORDER BY scaffold.session_id
 `
 
