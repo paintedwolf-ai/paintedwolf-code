@@ -75,6 +75,7 @@ func sessionReaderRegistrations() []ReaderBindingRegistration {
 		NewReaderScalarBinding(ReaderFactSessionMode, sessionSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession),
 		NewReaderScalarBinding(ReaderFactSessionScratchDir, sessionSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession),
 		NewReaderScalarBinding(ReaderFactRootCount, sessionSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession),
+		NewReaderScalarBinding(ReaderFactClosedPersonalPlaces, sessionSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession),
 		NewReaderScalarBinding(ReaderFactCommandExternalHidden, sessionSrc, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession),
 		NewReaderScalarBinding(ReaderFactCapsVision, ReaderFactSource{Symbol: readerSourceVision, Kind: ReaderSourceSession}, allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession),
 	}

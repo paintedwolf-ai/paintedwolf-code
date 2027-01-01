@@ -9,6 +9,7 @@
 # Longest path wins. Existing fallback paths match after other paths and names.
 # A read name stands for a file, never for a folder of that name.
 # A name says nothing about a file that credential-files.yaml calls a template.
+# A folder that the person's Linux desktop keeps elsewhere counts there too.
 # `closed_to_programs` keeps what these paths hold from sandboxed programs for
 # as long as reading it would ask.
 # `unless_public` passes a named file that holds only certificates or public keys.

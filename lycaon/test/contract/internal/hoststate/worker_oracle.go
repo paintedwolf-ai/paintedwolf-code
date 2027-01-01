@@ -199,6 +199,7 @@ func WorkerHostFacts(state WorkerState, profiles []sandbox.ToolProfile, schemas 
 		WebSearch:             state.WebSearch,
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
+		ClosedPersonalPlaces:  closedPersonalPlaces(state.ApprovalPosture),
 
 		SessionScratchDir: state.SessionScratchDir,
 		IsRepo:            func(path string) bool { return repos[path] },

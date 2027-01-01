@@ -53,6 +53,9 @@ facts:
   - name: card_may_dispatch
     type: bool
     states: The surface card can dispatch worker tasks.
+  - name: closed_personal_places
+    type: "[]string"
+    states: The person's own folders on this computer that sandboxed programs of the session cannot read, apart from attached folders inside them and what the person approved.
   - name: command_external_hidden
     type: bool
     states: The explicit external selector on command is hidden for this session.

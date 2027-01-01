@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -690,6 +691,7 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 		WebSearch:             state.WebSearch,
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
+		ClosedPersonalPlaces:  closedPersonalPlaces(state.ApprovalPosture),
 
 		SessionScratchDir: state.SessionScratchDir,
 		AllowedAgents:     state.RunContext.AllowedAgents,
@@ -703,6 +705,15 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 			state.ID, host.RootCount, host.HasGit, host.HasAnyGitRoot, state.RootCount, state.HasGit, state.HasAnyGitRoot)
 	}
 	return host, nil
+}
+
+// closedPersonalPlaces are the closed folders of a computer that has two of
+// them, under the postures that ask before they are read.
+func closedPersonalPlaces(posture gate.Posture) []string {
+	if !posture.Enables(api.GateSensitiveLocation) {
+		return nil
+	}
+	return []string{"~/Desktop", "~/Documents"}
 }
 
 // synthesizedRoots describes a state that names only its root count and Git

@@ -150,10 +150,14 @@ func Load(layers ...Layer) (*Catalog, error) {
 	}
 
 	cat := &Catalog{}
+	personal := fspath.PersonalFolders(home)
 	for _, loc := range merged {
 		for _, raw := range loc.Paths {
 			if expanded := expand(raw, home); expanded != "" {
 				cat.prefixes = append(cat.prefixes, prefixEntry{loc: loc, prefix: expanded})
+			}
+			if name, inHome := strings.CutPrefix(strings.TrimSpace(raw), "~/"); inHome && personal[name] != "" {
+				cat.prefixes = append(cat.prefixes, prefixEntry{loc: loc, prefix: fspath.CanonicalPath(personal[name])})
 			}
 		}
 		for _, glob := range loc.Names {
