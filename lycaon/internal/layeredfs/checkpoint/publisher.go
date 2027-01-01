@@ -54,7 +54,8 @@ type PublishRequest struct {
 	SourceObservations []SourceObservation
 	PrivateGit         PrivateGitSnapshot
 	// HoldGit, when set, gives PrivateGit. It reads the repositories while the view is held, so that they
-	// match the files. left are the view's changes that are no files of the result, such as those below .git. What it returns runs after the hold: with keep it retains what was read and returns
+	// match the files. left are the view's changes that are no files of the result, such as those below
+	// .git. What it returns runs after the hold: with keep it retains what was read and returns
 	// it, otherwise it only gives the reading up.
 	HoldGit        func(ctx context.Context, left []layeredfs.ChangeEntry) (finish func(ctx context.Context, keep bool) (PrivateGitSnapshot, error), err error)
 	CandidateBases map[layeredfs.QualifiedPath][]layeredfs.BaseCapture
