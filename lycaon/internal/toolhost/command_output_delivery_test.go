@@ -653,7 +653,7 @@ func (d *openingDocs) OpenDocument(ctx context.Context, project string, branch s
 // opens the file's document as often as for one line.
 func TestPrintingAFileOpensItsDocumentPerFileNotPerLine(t *testing.T) {
 	for _, source := range []string{
-		"cat FILES", "cat -n FILES", "cat -n FILES | sed -n '1,$p'", "nl -ba FILES", "sed -n '1,$p' FILES", "sed -n '1~2p' FILES",
+		"cat FILES", "cat -n FILES", "cat -n FILES | sed -n '1,$p'", "cat FILES | nl -ba", "sed -n '1,$p' FILES", "sed -n '/odd/p' FILES",
 		"head -n 500 FILES", "tail -n 500 FILES", "grep -n needle FILES", "grep -n odd FILES", "rg -n odd FILES", "awk '{print NR\": \"$0}' FILES", "sort FILES",
 	} {
 		t.Run(source, func(t *testing.T) {
