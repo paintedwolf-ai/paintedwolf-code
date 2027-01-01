@@ -196,7 +196,7 @@ func newWatchedApp(t *testing.T, reads *tableReads) (*ServeApp, *project.Project
 	testutil.FailErr(t, "tool context", err)
 	testutil.FailErr(t, "bind records", tc.Host.BindRecords(ctx, &tc))
 	reach := recordrelations.Reach{Topology: recordaccess.Topology(tc)}
-	tc.Host.BindRecordReadersForReach(&reach, tc.Host.RecordReaders)
+	tc.Host.BindRecordReadersForReach(tc, &reach, tc.Host.RecordReaders)
 	seedSourceChange(t, app, tc)
 	return app, proj, tc
 }
