@@ -440,11 +440,6 @@ func (m *Service) executePromptRun(
 		return execution, err
 	}
 	execution.FinalOutputID = result.LastOutputID
-	if hostTurn {
-		if err := m.Transcript.StampHostWaitCloseout(ctx, sessionID, result.Closeout, result.TurnTools); err != nil {
-			return execution, err
-		}
-	}
 	if err := m.PostTurn.After(toolreach.WithRequest(ctx, result.Reach), postturn.Ended{
 		SessionID: sessionID, ProfileID: assembly.ProfileID, AnswerID: result.LastAssistantID, Tools: result.TurnTools,
 	}); err != nil {
