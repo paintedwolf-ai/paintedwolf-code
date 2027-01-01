@@ -212,7 +212,7 @@ func AboutWorkers(name string, kinds []string) bool {
 		return false
 	}
 	return relation.Subject == "workers" || relation.Watch != nil && slices.ContainsFunc(relation.Watch.Kinds, func(part WatchKindEntry) bool {
-		return part.Kind == "worker" && (len(kinds) == 0 || slices.Contains(kinds, part.Kind))
+		return (part.Kind == "worker" || part.Kind == "workers_idle") && (len(kinds) == 0 || slices.Contains(kinds, part.Kind))
 	})
 }
 

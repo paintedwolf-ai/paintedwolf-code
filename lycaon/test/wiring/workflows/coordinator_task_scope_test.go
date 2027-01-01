@@ -104,7 +104,7 @@ func TestCoordinatorTaskScopeDispatchReadFanOutParallelWriteAllowed(t *testing.T
 			"paths": []any{"internal/auth/x.go"},
 		},
 	}
-	gc = oartest.ToolCallContext("task", nil)
+	gc = oartest.ToolCallContext("workers.insert", nil)
 	testutil.FailErr(t, "Observe overlapping write", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, overlapArgs), gc))
 	if len(gc.Invocation.ArgValidationErrors) > 0 || gc.Workers.WorkerSpawnBlocked || len(gc.RejectData) > 0 {
 		t.Fatalf("expected overlapping write scope allowed: argErrors=%v blocked=%v rejectData=%v",
@@ -124,7 +124,7 @@ func TestCoordinatorTaskScopeDispatchReadFanOutParallelWriteAllowed(t *testing.T
 	testutil.FailErr(t, "enqueue second overlapping write worker", err)
 
 	// Control: once active write workers reach the cap, a third overlapping dispatch is blocked.
-	gc = oartest.ToolCallContext("task", nil)
+	gc = oartest.ToolCallContext("workers.insert", nil)
 	testutil.FailErr(t, "Observe third write at cap", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, overlapArgs), gc))
 	if !gc.Workers.WorkerSpawnBlocked || gc.Workers.ActiveWorkerCount != 2 || gc.Workers.MaxWorkers != 2 {
 		t.Fatalf("expected block at worker cap; blocked=%v active=%d max=%d",
@@ -204,13 +204,9 @@ func TestTaskAdmissionUsesTheExecutedIdentity(t *testing.T) {
 			args := map[string]any{"agent_type": tc.agent, "scope": map[string]any{"mode": tc.mode, "paths": []any{"src/**"}}, "brief": map[string]any{"goal": "Continue assigned work", "done_when": []any{"Return grounded results"}}}
 			before, err := json.Marshal(args)
 			testutil.FailErr(t, "capture original arguments", err)
-			_, blocked, err := h.Sessions.Manager.Coordinator.Guards.BeforeTool(ctx, sess, nil, "task", args)
-			testutil.FailErr(t, "admit effective identity", err)
-			if blocked {
-				t.Fatal("task admission blocked")
-			}
+			testutil.FailErr(t, "admit effective identity", h.Sessions.Manager.Coordinator.Guards.BeforeWorkerRow(ctx, sess.ID, args, nil))
 			call.Identity.ToolCallID = uuid.NewString()
-			_, err = h.ToolRegistry.Run(ctx, "task", args, call)
+			_, err = h.StartWorker(t, call, args)
 			testutil.FailErr(t, "execute admitted task", err)
 			task, err := h.Workers.Tasks.TaskReceipt(ctx, sess.ID, call.Identity.ToolCallID)
 			testutil.FailErr(t, "read task receipt", err)
@@ -239,7 +235,7 @@ func TestTaskAdmissionPreservesTypedResolutionFailure(t *testing.T) {
 		{"missing identity", map[string]any{}, "TOOL_ARGS_INVALID"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := h.Sessions.Manager.Coordinator.Guards.BeforeTool(t.Context(), sess, nil, "task", tc.args)
+			err := h.Sessions.Manager.Coordinator.Guards.BeforeWorkerRow(t.Context(), sess.ID, tc.args, nil)
 			reject := toolrejection.AsToolReject(err)
 			if reject == nil || reject.Code.String() != tc.code {
 				t.Fatalf("rejection = %v, want typed %s", err, tc.code)

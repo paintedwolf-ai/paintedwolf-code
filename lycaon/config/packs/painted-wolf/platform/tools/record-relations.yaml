@@ -18,7 +18,7 @@
 # read_columns  columns whose complete delivery is their recipient's read of the
 #               row's message, and the identity columns a statement projects
 #               beside them; separate from evidence
-# shows_end     work: scan. A delivered row shows how that piece of work ended, so the
+# shows_end     work: scan or worker_result. A delivered row shows how that piece of work ended, so the
 #               session is no longer owed it. id names the work. by: what else a
 #               read can choose the rows of whole pieces of work by
 # untrusted     columns that may carry text the host did not write
@@ -680,6 +680,7 @@ relations:
     kind: coordination
     owner: workers
     evidence: { kind: none }
+    shows_end: { work: worker_result, id: task_id }
     untrusted: [brief, suggested_next_task, objectives_met, remaining_risk, findings, finding_dispositions, coverage_gaps, coverage_review, cited_urls, cited_results, evidence_obligations, verification, failure, error]
     persistable: false
     completeness: delivery_only
@@ -849,7 +850,7 @@ relations:
           permanent_rows: true
           immutable_rows: true
           opens_new_round: true
-          facts: [continues_worker, delegates]
+          facts: [continues_worker]
           approval:
             tier: recoverable
             title: Direct a worker

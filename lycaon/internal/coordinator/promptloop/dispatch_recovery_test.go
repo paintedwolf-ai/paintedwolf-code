@@ -102,10 +102,10 @@ func TestLoopParallelCappedInOneTurn(t *testing.T) {
 		}
 		peakConcurrent := atomic.LoadInt32(&peak)
 		if peakConcurrent < 2 {
-			t.Fatalf("peak concurrent web_searchs = %d want >=2", peakConcurrent)
+			t.Fatalf("peak concurrent web_search calls = %d want >=2", peakConcurrent)
 		}
 		if peakConcurrent > 4 {
-			t.Fatalf("peak concurrent web_searchs = %d exceeds cap 4", peakConcurrent)
+			t.Fatalf("peak concurrent web_search calls = %d exceeds cap 4", peakConcurrent)
 		}
 	})
 }

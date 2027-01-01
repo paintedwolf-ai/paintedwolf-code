@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/gate"
@@ -109,21 +110,22 @@ func AllPythonHostClasses() []PythonHostClass {
 	}
 }
 
-// writableRelations are the record relations whose service the host binds. The
-// request Reader tests compare this with the assembled host.
-var writableRelations = []recordrelations.Name{
-	recordrelations.Workers, recordrelations.PathReservations, recordrelations.Plan, recordrelations.ResultAcknowledgements, recordrelations.SharedFindings,
-	recordrelations.StandingWatches,
-}
-
+// boundRecordServices names the service of every relation that takes writes. The
+// host binds them all: each one that it left out would be a declared write that
+// nothing applies.
 func boundRecordServices() []string {
-	services := make([]string, 0, len(writableRelations))
-	for _, name := range writableRelations {
-		service, err := recordrelations.WriteService(name)
+	var services []string
+	for _, rel := range recordrelations.All() {
+		if rel.Write == nil {
+			continue
+		}
+		service, err := recordrelations.WriteService(rel.Name)
 		if err != nil {
 			panic(err)
 		}
-		services = append(services, service)
+		if !slices.Contains(services, service) {
+			services = append(services, service)
+		}
 	}
 	return services
 }
@@ -572,15 +574,6 @@ func resolveCoordinatorSeed(
 	if seed.binding != nil && len(seed.binding.AllowedAgents) > 0 {
 		allowlist = slices.Clone(seed.binding.AllowedAgents)
 	}
-	if !seed.web {
-		webAgents := map[string]bool{}
-		for _, w := range overlay.WorkerAgents {
-			if w.ToolProfile == "web_research" {
-				webAgents[w.ID] = true
-			}
-		}
-		allowlist = slices.DeleteFunc(allowlist, func(id string) bool { return webAgents[id] })
-	}
 	if seed.mode == api.SessionModeAsk {
 		allowlist = prompts.ReadOnlyAgents(allowlist)
 	}
@@ -592,6 +585,8 @@ func resolveCoordinatorSeed(
 	runCtx, implState := coordinatorRunInputs(seed, allowlist)
 	history := []api.Message{{Role: api.MessageRoleUser, Content: "Inspect current state"}}
 	tp := surface.ResolveTurnProfile(runCtx, sess, history, implState)
+	// An empty roster stays non-nil: a nil one means the ambient agents.
+	allowlist = append([]string{}, inject.ResolveAgentRoster(tp.SurfaceID, allowlist, len(roots), false, seed.web).Effective...)
 
 	excludedReason := coordinatorExclusionReason(seed, overlay, tp, surfMap, folderless)
 	planKey := fmt.Sprintf("%s|%s|%t|%s|%s|%d", tp.SurfaceID, tp.SessionMode, tp.WorkflowActive, tp.PhaseCoordinatorSurface, tp.AdvanceWhenGateMet, len(roots))

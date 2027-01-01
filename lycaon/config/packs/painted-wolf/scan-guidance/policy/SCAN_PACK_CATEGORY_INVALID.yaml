@@ -13,7 +13,7 @@ what: 'The scan request names an invalid category: {{ paintedwolf.detail }}.'
 cause: 'Valid host categories: {{ paintedwolf.valid_categories }} (or "all"). Categories are defined by registered scanners.'
 why: A requested category must belong to the current host scanner vocabulary; an invalid category cannot be treated as an empty clean scan.
 fix: Insert the request again with valid categories, or without `categories` to run every scanner.
-instead: Use only the listed categories; lint, types and container are none of them
+instead: Use only the listed categories
 x-paintedwolf-scenarios:
   - id: default
     vars:

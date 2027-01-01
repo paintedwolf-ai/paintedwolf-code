@@ -1,8 +1,9 @@
 package project
 
 import (
-	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func ToAPI(p *Project) api.Project {
@@ -19,6 +20,7 @@ func ToAPI(p *Project) api.Project {
 		IsDraft:         p.IsDraft,
 		LastOpenedAt:    p.LastOpenedAt,
 		CreatedAt:       p.CreatedAt,
+		Fault:           p.Fault,
 	}
 	if p.Promotion != nil {
 		out.Promotion = &api.ProjectPromotion{

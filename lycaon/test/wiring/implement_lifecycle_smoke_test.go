@@ -28,10 +28,7 @@ type implementLifecycleState struct {
 func newImplementLifecycleMock(state *implementLifecycleState) *llmtest.KickDrivenMock {
 	coordinator := func(_ context.Context, snap llmtest.Snapshot) modelcall.Completion {
 		if state.stage.CompareAndSwap(0, 1) {
-			return modelcall.Completion{ToolCalls: []wire.ToolCall{{
-				ID: "t1", Name: "task",
-				Args: TaskToolArgs("implementer", "Build a stub main.go with a TODO marker."),
-			}}}
+			return modelcall.Completion{ToolCalls: []wire.ToolCall{WorkerStart("t1", TaskToolArgs("implementer", "Build a stub main.go with a TODO marker."))}}
 		}
 		// An explicit wait can resume with a tool result instead of a rendered
 		// kick. Consume the durable worker outcome once regardless of wake type.
@@ -41,7 +38,7 @@ func newImplementLifecycleMock(state *implementLifecycleState) *llmtest.KickDriv
 				if state.stage.CompareAndSwap(1, 2) {
 					return modelcall.Completion{ToolCalls: []wire.ToolCall{
 						{ID: "p1", Name: "command", Args: RowsCommand("DELETE FROM plan; INSERT INTO plan(label, state) VALUES ('build stub', 'done'), ('resolve TODO', 'pending')")},
-						{ID: "t2", Name: "task", Args: TaskToolArgs("implementer", "Resolve the TODO marker.")},
+						WorkerStart("t2", TaskToolArgs("implementer", "Resolve the TODO marker.")),
 					}}
 				}
 				if state.stage.CompareAndSwap(2, 3) {

@@ -11,17 +11,18 @@ import (
 )
 
 const failScanRequest = `-- name: FailScanRequest :exec
-UPDATE scan_requests SET state = 'failed', error = ?1
-WHERE id = ?2 AND state = 'requested'
+UPDATE scan_requests SET state = 'failed', error = ?1, scan_ids_json = ?2
+WHERE id = ?3 AND state = 'requested'
 `
 
 type FailScanRequestParams struct {
-	Error string `json:"error"`
-	ID    string `json:"id"`
+	Error       string `json:"error"`
+	ScanIdsJson string `json:"scan_ids_json"`
+	ID          string `json:"id"`
 }
 
 func (q *Queries) FailScanRequest(ctx context.Context, arg FailScanRequestParams) error {
-	_, err := q.db.ExecContext(ctx, failScanRequest, arg.Error, arg.ID)
+	_, err := q.db.ExecContext(ctx, failScanRequest, arg.Error, arg.ScanIdsJson, arg.ID)
 	return err
 }
 

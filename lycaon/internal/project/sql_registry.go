@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/timelayout"
+
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -298,7 +300,7 @@ func (r *SQLRegistry) List(ctx context.Context) ([]Project, error) {
 		}
 		p.Outside = outsideRoot(p.ID, outside[p.ID], p.CreatedAt)
 		if err := ValidateLifecycle(p); err != nil {
-			return nil, err
+			p.Fault = err.Error()
 		}
 		out = append(out, *p)
 	}

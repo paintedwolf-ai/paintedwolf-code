@@ -15,12 +15,8 @@ import (
 
 func TestImplementModeTaskEnqueue(t *testing.T) {
 	mock := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
-		Pattern: "add handler",
-		ToolCalls: []llm.MockToolCall{{
-			ID:   "tc1",
-			Name: "task",
-			Args: TaskToolArgs("implementer", "Add a // TODO: review here comment at the top of main.go"),
-		}},
+		Pattern:      "add handler",
+		ToolCalls:    []llm.MockToolCall{MockWorkerStart("tc1", TaskToolArgs("implementer", "Add a // TODO: review here comment at the top of main.go"))},
 		FollowUpText: "Queued implementer.",
 	}}})
 	h := BuildForTest(t, WithLLMClient(mock))

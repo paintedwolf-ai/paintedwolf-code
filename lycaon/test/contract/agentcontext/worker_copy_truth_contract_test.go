@@ -31,11 +31,11 @@ func TestWorkerCopyInterpolationSensitivity(t *testing.T) {
 		t.Fatalf("turn-state interpolation failed:\nb1=%s\nb2=%s", b1, b2)
 	}
 
-	m1, err := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s1", "coordinator", []inject.WorkerMessageLine{
+	m1, err := inject.RenderWorkerMessagesBlock(context.Background(), renderer, coordReader, "s1", "coordinator", []inject.WorkerMessageLine{
 		{Worker: "scout-alpha", Seq: 11, NeedsReply: true, Body: "payload-alpha"},
 	}, false, 0)
 	contractcheck.FailErr(t, "render the first messages", err)
-	m2, err := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s2", "coordinator", []inject.WorkerMessageLine{
+	m2, err := inject.RenderWorkerMessagesBlock(context.Background(), renderer, coordReader, "s2", "coordinator", []inject.WorkerMessageLine{
 		{Worker: "scout-beta", Seq: 22, NeedsReply: true, Body: "payload-beta"},
 		{Worker: "scout-beta", Seq: 23, Body: "second-beta"},
 	}, true, 0)

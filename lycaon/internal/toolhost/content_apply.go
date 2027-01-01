@@ -125,8 +125,9 @@ func (s *ContentApplyService) need(ctx context.Context, in reviewScope, files []
 					if target.Path == "" {
 						target.Path = place.Abs
 					}
-					// Leaving a file out holds for it under each of its names.
-					if skips.contains(target, place.FoldsCase) {
+					// Leaving a file out holds for it under each of its names, but
+					// not for what a link there leads to.
+					if place.Link == "" && skips.contains(target, place.FoldsCase) {
 						return false
 					}
 					root := place.Root.Path

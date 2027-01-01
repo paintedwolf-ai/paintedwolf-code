@@ -327,7 +327,7 @@ def _run_v03_two_phase(
     """Run a deterministic two-prompt supersession flow on a single session.
 
     Phase 1 reads the initial file (`read#1` -> `return 100`) and settles cleanly
-    without leaving any pending `update_progress` checklist item. Between prompts,
+    without leaving any pending plan item. Between prompts,
     the harness updates the workspace file on disk to `return 200`. Phase 2 runs
     on the same `session_id`, re-reads the file (`read#2` -> `return 200`,
     genuinely superseding `read#1`), and tests the target citation.

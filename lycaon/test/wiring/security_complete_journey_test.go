@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/report"
 	"github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
@@ -27,7 +26,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/testutil/workflowrowstest"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -115,16 +113,15 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 	}
 	testutil.FailErr(t, "settle scanner obligation", h.Workflows.Manager.Obligations.RecordObligationTerminal(ctx, run.ID, scan.WorkflowObligationKind))
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "plan")
-	call := h.CoordinatorToolContext(t, ctx, sess, dir)
-	startWorker := func(columns map[string]any) {
+	call := WiringToolContext(sess.ID, dir)
+	call.Identity.ProjectID, call.Identity.Agent = sess.ProjectID, "coordinator"
+	testutil.FailErr(t, "resolve source root", h.DB.QueryRowContext(ctx, "SELECT id FROM project_roots WHERE project_id = ? AND is_primary = 1", sess.ProjectID).Scan(&call.Source.ActiveRootID))
+	call.Source.Roots[0].ID = call.Source.ActiveRootID
+	start := func(columns map[string]any) {
 		t.Helper()
 		call.Identity.ToolCallID = uuid.NewString()
-		start := RecordInsert(call.Identity.ToolCallID, recordrelations.Workers, columns)
-		_, err := h.ToolRegistry.Run(ctx, start.Name, start.Args, call)
-		if reject := toolrejection.AsToolReject(err); reject != nil {
-			t.Fatalf("start a worker: %s %+v", reject.Code, reject.Data)
-		}
-		testutil.FailErr(t, "start a worker", err)
+		_, err := h.StartWorker(t, call, columns)
+		testutil.FailErr(t, "start worker", err)
 	}
 	var legs []map[string]any
 	for i := 1; i <= 5; i++ {
@@ -153,7 +150,7 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 	_, err = h.Workflows.Manager.Phases.Advance(ctx, run.ID)
 	testutil.FailErr(t, "enter planned execution", err)
 	for i := 1; i <= 5; i++ {
-		startWorker(map[string]any{"workflow_work_id": fmt.Sprintf("leg-%d", i)})
+		start(map[string]any{"workflow_work_id": fmt.Sprintf("leg-%d", i)})
 	}
 	testutil.FailErr(t, "execute survey workers", DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "claims")
@@ -197,7 +194,7 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 	submit(map[string]any{"verdict": "CLAIMED", "threat_model": "Local application reading untrusted project content.", "claims": []any{}, "set_asides": []any{}, "coverage": coverage()}, nil, nil)
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "challenge")
 	for _, agent := range []string{"skeptic", "web-researcher"} {
-		startWorker(map[string]any{"workflow_work_id": "review/" + agent, "agent_type": agent, "brief": map[string]any{"goal": "Independently review coverage", "done_when": []any{"Account for the assigned boundary"}}, "scope": map[string]any{"mode": "read"}})
+		start(map[string]any{"workflow_work_id": "review/" + agent, "agent_type": agent, "brief": map[string]any{"goal": "Independently review coverage", "done_when": []any{"Account for the assigned boundary"}}, "scope": map[string]any{"mode": "read"}})
 	}
 	testutil.FailErr(t, "execute independent review", DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 	tasks, err := h.Workers.Tasks.ListByWorkflowRunID(ctx, run.ID)

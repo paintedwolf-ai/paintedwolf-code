@@ -33,8 +33,7 @@ func TestImplementDefaultParitySmoke(t *testing.T) {
 	// This smoke exercises workflow behavior, not confinement.
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	mock := newScriptedLLM().on("default_parity",
-		loadSchemasStep("load-task", "task"),
-		toolStep("", call("c1", "task", wiring.TaskToolArgs("implementer", "[[scn:default_parity_worker]] Add a // TODO: review here comment at the top of main.go"))),
+		toolStep("", wiring.WorkerStart("c1", wiring.TaskToolArgs("implementer", "[[scn:default_parity_worker]] Add a // TODO: review here comment at the top of main.go"))),
 		textStep("Delegated to implementer to update main.go."),
 	).on("default_parity_worker",
 		toolStep("", call("w1", "command", map[string]any{"command": "printf '// TODO: review here\\npackage main\\n\\nfunc main() {}\\n' > main.go"})),
@@ -124,12 +123,8 @@ func TestImplementDefaultParitySmoke(t *testing.T) {
 func TestImplementDefaultDisallowsPlanWriterSpawn(t *testing.T) {
 	mock := llm.NewMockProvider(&llm.MockConfig{
 		Responses: []llm.MockResponseEntry{{
-			Pattern: "spawn plan writer",
-			ToolCalls: []llm.MockToolCall{{
-				ID:   "call_task",
-				Name: "task",
-				Args: wiring.TaskToolArgs("plan-writer", "Draft a plan for auth refactor", "PLAN.md"),
-			}},
+			Pattern:      "spawn plan writer",
+			ToolCalls:    []llm.MockToolCall{wiring.MockWorkerStart("call_task", wiring.TaskToolArgs("plan-writer", "Draft a plan for auth refactor", "PLAN.md"))},
 			FollowUpText: "task handled",
 		}},
 	})
