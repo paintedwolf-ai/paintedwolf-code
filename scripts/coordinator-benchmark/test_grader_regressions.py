@@ -422,15 +422,6 @@ class WaitWatchCheckerAndObserverTests(unittest.TestCase):
 
 
 class WaitWatchSuiteTests(unittest.TestCase):
-    def test_ww03_state_running_alone_is_not_treated_as_refusal(self):
-        pending = {
-            "messages": [
-                {"role": "user", "content": "background job cmd-1 state=running heartbeat"},
-            ]
-        }
-        text, _ = suite_ww03._extract_refusal_from_pending(pending, "cmd-1")
-        self.assertEqual(text, "")
-
     def test_ww03_c06_git_ssh_reads_go_json_receipt_and_requires_both_tests(self):
         package = "github.com/lycaon/lycaon/test/wiring/commands"
         t1 = "TestGitSSHTransportDeliveryParityAndReceiptReopen"

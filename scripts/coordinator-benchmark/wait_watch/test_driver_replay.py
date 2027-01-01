@@ -140,7 +140,7 @@ class _FakeApp:
                 f'recorded_at={rec_ts} failed=false\n'
             )
         if self._parked:
-            report = f"handle={self._handle} termination=exited exit_code={proc.returncode}\n{out}"
+            report = "Wait ended: program_done (completed)\n\n" + self._ended(proc.returncode)
             self._pending = {
                 "pending": True,
                 "id": "req-resumed",
@@ -148,6 +148,10 @@ class _FakeApp:
                 "tools": ["command"],
                 "messages": [{"role": "user", "content": report}],
             }
+
+    @staticmethod
+    def _ended(status: int) -> str:
+        return json.dumps({"program_id": "wait-1", "state": "completed", "status": status})
 
     def request(self, path: str, body=None, missing: bool = False, method=None):
         if path == "/v1/projects":
@@ -212,15 +216,12 @@ class _FakeApp:
                         ("rcpt-wait-1", cid),
                     )
                 if self._exit_code is not None:
-                    report = f"handle={self._handle} termination=exited exit_code={self._exit_code}\n{self._stdout}"
+                    report = self._ended(self._exit_code)
                     self._record_tool_result(
                         cid,
                         {
                             "outcome": "completed",
-                            "content": json.dumps({
-                                "status": "process_done",
-                                "conditions": [{"kind": "process_done", "handles": [self._handle], "outcome": "satisfied", "report": report}],
-                            }),
+                            "content": report,
                         },
                     )
                     self._pending = {
@@ -236,7 +237,7 @@ class _FakeApp:
                         db.execute("INSERT INTO wait_leases(id, session_id, tool_call_id, status) VALUES ('lease-1', 'sess-fake', ?, 'armed')", (cid,))
                     self._record_tool_result(
                         cid,
-                        {"outcome": "completed", "content": json.dumps({"state": "parked"})},
+                        {"outcome": "completed", "content": json.dumps({"state": "parked", "program_id": "wait-1"})},
                     )
                     self._pending = None
             return {"ok": True}

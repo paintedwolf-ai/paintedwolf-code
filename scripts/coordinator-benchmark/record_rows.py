@@ -161,6 +161,12 @@ def wait_job(handle, seconds):
     return wait(f'wait {handle}', seconds)
 
 
+def sandbox_refusals(handle):
+    """Show what the sandbox refused a command, and whether that list may lack some."""
+    return {'command': f'sqlite3 -json -readonly {RECORDS} "SELECT refusal_witness FROM confinement WHERE task_id = '
+                       f"{literal(handle)}; SELECT target FROM sandbox_refusals WHERE task_id = {literal(handle)}\""}
+
+
 def job_output(handle):
     """Show how a command that ran on ended and what it printed, as JSON rows."""
     return {'command': f'sqlite3 -json -readonly {RECORDS} "SELECT ended_at, exit_code FROM process_details WHERE id = '

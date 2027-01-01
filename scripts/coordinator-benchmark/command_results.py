@@ -54,6 +54,28 @@ def read_job(result) -> dict[str, Any]:
             'stdout': ''.join(row['text'] for row in rows if 'text' in row)}
 
 
+def ended_wait(messages, program_id):
+    """The message that gave the model the end of this wait, and the exit status in it; ('', None) without one."""
+    for message in reversed(messages or []):
+        text = message.get('content')
+        if not isinstance(text, str) or '{' not in text:
+            continue
+        try:
+            result = json.JSONDecoder().raw_decode(text, text.index('{'))[0]
+        except ValueError:
+            continue
+        if program_id and result.get('program_id') == program_id and result.get('state') == 'completed':
+            return text, result.get('status')
+    return '', None
+
+
+def told_refusals(result) -> dict[str, Any]:
+    """The refused targets that the command's refusal rows name, and how complete they say they are."""
+    rows = _rows(parse_content_json(result).get('stdout') or '')
+    return {'targets': [row['target'] for row in rows if 'target' in row],
+            'witness': next((row['refusal_witness'] for row in rows if 'refusal_witness' in row), None)}
+
+
 def await_job(call, handle, *, polls=2, seconds=120) -> dict[str, Any]:
     """Wait for the command and read its output; `call` runs one command and returns its id and its result."""
     wait_ids, output_ids, gaps, job = [], [], [], {}
