@@ -30,6 +30,8 @@ type Invocation struct {
 	// Records makes record relations writable for the tool call. Nil leaves
 	// every record relation read-only.
 	Records *RecordRequests
+	// Secrets knows the secrets that the script's text stands for. Nil means none.
+	Secrets SecretText
 }
 
 // Broker resolves operands by identity and supplies private, non-agent paths.

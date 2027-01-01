@@ -41,6 +41,15 @@ func secretRefusals() []secretRefusal {
 		{"sed writes a variable to a file", outside, map[string]any{"secret_place": "replacement", "command": "sed", "native_command": "sed", "field": "w", "secret_variable": "TOKEN"}},
 		{"length", opaque, map[string]any{"opaque_operation": "length", "secret_variable": "TOKEN"}},
 	}
+	for _, tables := range [][]string{nil, {"notes"}, {"notes", "shared_findings"}} {
+		for _, variable := range []string{"", "TOKEN"} {
+			data := map[string]any{"secret_in_sql": true, "secret_row_tables": tables, "command": "sqlite3", "database_query": true}
+			if variable != "" {
+				data["secret_variable"] = variable
+			}
+			out = append(out, secretRefusal{fmt.Sprintf("in SQL beside %d tables %s", len(tables), variable), opaque, data})
+		}
+	}
 	compared := map[string]any{"surface": string(secretmatch.SurfaceComparison), "rule_id": secretmatch.ManagedRuleID, "shape": "Protected value", "host": "this command"}
 	guided := maps.Clone(compared)
 	guided["user_guidance"] = "Use the staging password."

@@ -197,6 +197,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.Facts = o.Facts.WithSystemRefusal(child.Facts.SystemRefusal)
 		o.Facts = o.Facts.WithLeftOut(child.Facts.LeftOut...)
 		o.Facts.LeftOutMore = o.Facts.LeftOutMore || child.Facts.LeftOutMore
+		o.Facts = o.Facts.WithRowSecrets(child.Facts.RowSecrets)
 		o.Facts = o.Facts.WithRecordOutcomeNotices(child.Facts.RecordOutcomeNotices...)
 		if child.Facts.RecordOutcomesUnknown {
 			o.Facts = o.Facts.WithRecordOutcomesUnknown(child.Facts.RecordOutcomeUnknownRelations...)
@@ -619,10 +620,9 @@ func (o *ToolInvocationOut) NoteFilesChanged() {
 }
 
 // FilesChanged reports whether the call changed a file beyond the chat's scratch
-// folder. A promotion lands only in the project. FileEdits alone do not tell:
-// they can lie in the scratch folder.
+// folder. FileEdits alone do not tell: they can lie in the scratch folder.
 func (o *ToolInvocationOut) FilesChanged() (changed bool) {
-	o.WithLock(func(o *ToolInvocationOut) { changed = o.filesChanged || o.OverlayPromotion != nil })
+	o.WithLock(func(o *ToolInvocationOut) { changed = o.filesChanged })
 	return changed
 }
 
