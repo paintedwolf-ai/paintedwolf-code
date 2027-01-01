@@ -121,6 +121,20 @@ func TestSavingAWorkflowAsksWithItsContent(t *testing.T) {
 	}
 }
 
+// A save beside another change is refused before anybody is asked, and no file
+// is written.
+func TestASaveBesideAnotherChangeWritesNothing(t *testing.T) {
+	p := newProgramHost(t)
+	s := p.coordinatorRuns(t, recordsScript("BEGIN;\n"+composesHotfix+"\n"+savesHotfix+"\nCOMMIT;"), wire.CreateSessionRequest{})
+	testutil.FailErr(t, "prompt", s.prompt(t.Context()))
+	if got := s.toolText(t); !strings.Contains(got, policycode.RecordChangeNotAlone.String()) {
+		t.Errorf("the refusal: %s", got)
+	}
+	if got := savedWorkflows(t, s.dir); len(got) != 0 {
+		t.Errorf("wrote %v", got)
+	}
+}
+
 // One program plans the legs, leaves the planning phase and reads where the run
 // is. An exit that is not open changes nothing and names the open one.
 func TestAProgramPlansLegsAndLeavesThePhase(t *testing.T) {
