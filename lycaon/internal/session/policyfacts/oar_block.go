@@ -240,7 +240,6 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveEditorConfigMismatch(gc, raised)
 	ObserveGitNoRepositoryOnWriteLeg(gc, raised)
 	ObserveGrepStoppedFiles(gc, raised)
-	ObserveSnapshotProgramRunning(gc, raised)
 	ObserveRelatedCheck(gc, raised)
 	ObserveDatabaseLimitedFiles(gc, raised)
 	ObserveGitStashUnfinished(gc, raised)
@@ -288,13 +287,16 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	return delivered, facts.Then(contribution)
 }
 
-// deliverOwnAdvisories evaluates a review answer and a pending snapshot apart
+// deliverOwnAdvisories evaluates a review answer and a running snapshot program apart
 // from the call's other observations. One evaluation delivers one advisory, so
 // a refusal in the same call could otherwise hide them.
 func (m *Service) deliverOwnAdvisories(ctx context.Context, sess *api.Session, tool string, args map[string]any, raised guidance.ToolResultFacts, delivered string, facts guidance.ToolResultFacts) (string, guidance.ToolResultFacts) {
 	var observations []func(*oar.GuardContext)
 	if reviews := raised.Confine.Reviews; len(reviews) > 0 {
 		observations = append(observations, func(gc *oar.GuardContext) { observeAccessReviews(gc, reviews) })
+	}
+	if raised.HasCode(policycode.SnapshotProgramRunning) {
+		observations = append(observations, func(gc *oar.GuardContext) { ObserveSnapshotProgramRunning(gc, raised) })
 	}
 	for _, observe := range observations {
 		if facts.ContentReplaced {
