@@ -634,3 +634,32 @@ func TestAnInterruptedStartWithoutItsContentIsSettledOnce(t *testing.T) {
 		}
 	}
 }
+
+// A command waits for what an interrupted one left in its own folder, not for the
+// comparison of another folder.
+func TestACommandDoesNotWaitForAnotherInterruptedFolder(t *testing.T) {
+	ledger := openDiskLedger(t)
+	store, ctx, root := ledger.store, t.Context(), ledger.root
+	insertChat(t, store, ctx, "s1", "")
+	slow, other := outsideDir(t), outsideDir(t)
+	stopped := openOutsideWindow(t, store, ctx, root, slow)
+
+	restarted := New(ledger.sqlDB, ledger.contentDir, Timing{})
+	reached, release := make(chan struct{}), make(chan struct{})
+	installSnapshots(restarted, &faultySnapshots{fail: func(_ int, folder string) (sourcesnapshot.Snapshot, error, bool) {
+		if folder == slow {
+			close(reached)
+			<-release
+		}
+		return sourcesnapshot.Snapshot{}, nil, false
+	}})
+	compared := make(chan error, 1)
+	go func() { compared <- restarted.Commands.RecordInterruptedFolders(ctx) }()
+	testutil.Receive(t, "the slow folder is being compared", reached)
+	closeAndSettle(t, ctx, openOutsideWindow(t, restarted, ctx, root, other))
+	close(release)
+	testutil.FailErr(t, "compare the slow folder", testutil.Receive(t, "the slow folder is compared", compared))
+	if left := heldStarts(t, restarted, ctx, stopped.ID); left != 0 {
+		t.Fatalf("starts left = %d", left)
+	}
+}

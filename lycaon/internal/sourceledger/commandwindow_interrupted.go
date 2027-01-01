@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
@@ -13,15 +14,19 @@ import (
 )
 
 // interruptedFolders orders the comparison of folders beyond the project whose
-// command ended with the app. Each start is compared once per process.
+// command ended with the app. Each start is compared once per process, and a
+// command waits only for the starts it concerns.
 type interruptedFolders struct {
-	// turn admits one comparison at a time and guards tried.
-	turn  chan struct{}
-	tried map[[2]string]bool
+	// turns holds a channel per start: its one token admits a comparison, and it
+	// is closed once the start has been tried.
+	turns sync.Map
 }
 
-func newInterruptedFolders() interruptedFolders {
-	return interruptedFolders{turn: make(chan struct{}, 1), tried: make(map[[2]string]bool)}
+func (f *interruptedFolders) turn(start db.ListInterruptedSourceCommandWindowStartsRow) chan struct{} {
+	fresh := make(chan struct{}, 1)
+	fresh <- struct{}{}
+	turn, _ := f.turns.LoadOrStore([2]string{start.WindowID, start.Path}, fresh)
+	return turn.(chan struct{})
 }
 
 // cause names the window a change belongs to. Others may have written after an
@@ -69,20 +74,21 @@ func (s *Commands) recordInterrupted(ctx context.Context, concerns func(path str
 }
 
 func (s *Commands) recordInterruptedStart(ctx context.Context, start db.ListInterruptedSourceCommandWindowStartsRow) error {
+	turn := s.interrupted.turn(start)
 	select {
-	case s.interrupted.turn <- struct{}{}:
-		defer func() { <-s.interrupted.turn }()
+	case _, untried := <-turn:
+		if !untried {
+			return nil
+		}
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	key := [2]string{start.WindowID, start.Path}
-	if s.interrupted.tried[key] {
-		return nil
-	}
 	err := s.compareInterrupted(ctx, start)
-	if ctx.Err() == nil {
-		s.interrupted.tried[key] = true
+	if ctx.Err() != nil {
+		turn <- struct{}{}
+		return err
 	}
+	close(turn)
 	return err
 }
 
