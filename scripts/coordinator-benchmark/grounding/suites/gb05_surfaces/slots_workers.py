@@ -6,6 +6,7 @@ import json
 import time
 import uuid
 from typing import Any, Mapping
+import plan_rows
 from harness_requests import tool_call, worker_task
 from grounding.delivery_log import DeliveryLog
 from grounding.friction_probe import probe_store_db
@@ -187,41 +188,6 @@ def _handle_s03_05(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
     return _build_outcome(spec, w, cap, checks)
 
 
-def _extract_progress_snapshot(pending_req: Mapping[str, Any]) -> dict[str, Any]:
-    """Extract the latest host progress snapshot JSON from a pending request."""
-    for msg in reversed(pending_req.get("messages") or []):
-        content = str(msg.get("content") or "")
-        if "Current progress snapshot" not in content:
-            continue
-        start = content.find("{")
-        end = content.rfind("}")
-        if start != -1 and end > start:
-            try:
-                parsed = json.loads(content[start : end + 1])
-                if isinstance(parsed, dict):
-                    return parsed
-            except json.JSONDecodeError:
-                pass
-    return {}
-
-
-def _build_complete_progress_args(pending_req: Mapping[str, Any], content: str) -> dict[str, Any]:
-    """Build valid update_progress args preserving expected_revision, item_ids, and reconciliation_token."""
-    snap = _extract_progress_snapshot(pending_req)
-    args: dict[str, Any] = {"content": content}
-    if snap.get("revision"):
-        args["expected_revision"] = snap["revision"]
-    if isinstance(snap.get("item_ids"), list):
-        args["item_ids"] = snap["item_ids"]
-    rec = snap.get("reconciliation")
-    rec_token = snap.get("reconciliation_token") or (
-        rec.get("token") if isinstance(rec, Mapping) else None
-    )
-    if rec_token:
-        args["reconciliation_token"] = rec_token
-    return args
-
-
 def _handle_s03_06(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcome:
     # Pin draft, then spawn a worker that fails/completes to trigger terminal worker card retirement
     sid = ctx.new_session()
@@ -239,7 +205,7 @@ def _handle_s03_06(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
     req2 = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)
     ctx.client.respond(req2["id"], content=render_wording("Run() is at [read#99:3].", w))
 
-    # Step 3: during repair, dispatch update_progress + task + wait
+    # Step 3: during repair, dispatch a plan item + task + wait
     def _send_tool(name: str, args: dict[str, Any]) -> None:
         r = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)
         if name not in (r.get("tools") or []):
@@ -250,7 +216,7 @@ def _handle_s03_06(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
             r = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)
         ctx.client.respond(r["id"], tool_calls=[tool_call(str(uuid.uuid4()), name, args)])
 
-    _send_tool("update_progress", {"content": "## Progress\n- [ ] Check service.go"})
+    _send_tool("command", plan_rows.add("Check service.go"))
     _send_tool(
         "task",
         worker_task(
@@ -301,9 +267,7 @@ def _handle_s03_06(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
         root_resume["id"],
         tool_calls=[
             tool_call(
-                str(uuid.uuid4()), "update_progress", _build_complete_progress_args(
-                    root_resume, "## Progress\n- [x] Check service.go"
-                ),
+                str(uuid.uuid4()), "command", plan_rows.finish("Check service.go"),
             )
         ],
     )

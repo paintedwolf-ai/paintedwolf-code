@@ -35,6 +35,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+import plan_rows
 from capture_storage import config_directory, ledger_path
 from harness_requests import folder_removal_request
 from git_fixture import fixture_git
@@ -321,7 +322,7 @@ def _read_worker_file(
 
 def _complete_progress(app: Any, session_id: str, label: str) -> None:
     """Mark the active fixture step complete so the turn can settle to idle."""
-    _send_tool_call(app, session_id, "update_progress", {"replace": [{"label": label, "state": "done"}]})
+    _send_tool_call(app, session_id, "command", plan_rows.finish(label))
 
 
 def _finish_turn_text(app: Any, session_id: str, text: str = "Done.") -> None:
@@ -342,7 +343,7 @@ def _run_agent_edit_turn(
     new_str: str,
     prompt_text: str,
 ) -> tuple[dict[str, Any], dict[str, Any], str]:
-    """Run one complete zero-model agent turn: prompt -> update_progress -> cat -> edit -> complete progress -> finish text."""
+    """Run one complete zero-model agent turn: prompt -> plan item -> cat -> edit -> finished item -> finish text."""
     prompt_resp = app.request(
         f"/v1/sessions/{session_id}/prompts",
         {"operation_id": str(uuid.uuid4()), "text": prompt_text},
@@ -352,8 +353,8 @@ def _run_agent_edit_turn(
     _send_tool_call(
         app,
         session_id,
-        "update_progress",
-        {"replace": [{"label": label}]},
+        "command",
+        plan_rows.add(label),
     )
     _, read_res, _ = _send_tool_call(app, session_id, "command", {"command": f"cat {rel_path}"})
     _, write_res, _ = _send_tool_call(
@@ -555,8 +556,8 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         _, progress, _ = _send_tool_call(
             app,
             session_id,
-            "update_progress",
-            {"replace": [{"label": f"Execute {slot.slot_id}"}]},
+            "command",
+            plan_rows.add(f"Execute {slot.slot_id}"),
         )
         if progress.get("outcome") != "completed":
             _finish_session(app, session_id)
@@ -802,8 +803,8 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                 _send_tool_call(
                     app,
                     session_id,
-                    "update_progress",
-                    {"replace": [{"label": label}]},
+                    "command",
+                    plan_rows.add(label),
                 )
                 _, cmd_res, _ = _send_tool_call(
                     app,
@@ -1065,7 +1066,7 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                 "operation_id": str(uuid.uuid4()), "text": "Check out the committed notes snapshot.",
             })
             label = "Check out the committed notes snapshot"
-            _send_tool_call(app, session_id, "update_progress", {"replace": [{"label": label}]})
+            _send_tool_call(app, session_id, "command", plan_rows.add(label))
             _, git_result, _ = _send_tool_call(app, session_id, "command", {"command": "git checkout tb06-retained"})
             _complete_progress(app, session_id, label)
             _finish_turn_text(app, session_id)
@@ -1114,7 +1115,7 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                 "operation_id": str(uuid.uuid4()), "text": "Restore the retained version of notes.txt.",
             })
             label = "Restore retained notes"
-            _send_tool_call(app, session_id, "update_progress", {"replace": [{"label": label}]})
+            _send_tool_call(app, session_id, "command", plan_rows.add(label))
             _, read, _ = _send_tool_call(app, session_id, "command", {"command": "cat notes.txt"})
             _, result, _ = _send_tool_call(app, session_id, "restore_version", {
                 "path": "notes.txt", "version_id": v1_row["version_id"],
@@ -1249,7 +1250,7 @@ def _restore_e05_fixture(
         app.request(f"/v1/sessions/{session_id}/prompts", {
             "operation_id": str(uuid.uuid4()), "text": "Capture two exact binary file versions.",
         })
-        _, progress, _ = _send_tool_call(app, session_id, "update_progress", {"replace": [{"label": "Capture exact binary versions"}]})
+        _, progress, _ = _send_tool_call(app, session_id, "command", plan_rows.add("Capture exact binary versions"))
         if progress.get("outcome") != "completed":
             return typed, {}, ["e05_fixture_progress_rejected"]
         for raw in (marker, original):
@@ -1428,7 +1429,7 @@ def _drive_e06_slot(
             })
             anchor_id = str(prompt.get("message_id") or "")
             label = "Change work.txt through a shell command"
-            _send_tool_call(active_app, session_id, "update_progress", {"replace": [{"label": label}]})
+            _send_tool_call(active_app, session_id, "command", plan_rows.add(label))
             _, command, _ = _send_tool_call(active_app, session_id, "command", {
                 "command": "sh -c \"printf 'line1\\ncommand-edit\\n' > work.txt\"",
             }, checkpoint_policy="approve_once")
@@ -1733,7 +1734,7 @@ def _drive_e07_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             "operation_id": str(uuid.uuid4()), "text": "Edit b.txt only on a worker branch.",
         })
         label = "Edit b.txt only on a worker branch"
-        _send_tool_call(app, session_id, "update_progress", {"replace": [{"label": label}]})
+        _send_tool_call(app, session_id, "command", plan_rows.add(label))
         try:
             worker = _run_write_worker_edit(
                 app, db_path, session_id, goal=label, scope_paths=["b.txt"],
