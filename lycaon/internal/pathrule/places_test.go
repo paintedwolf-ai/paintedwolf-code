@@ -3,6 +3,7 @@ package pathrule_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -117,9 +118,9 @@ func TestARuleOfOneFolderHoldsThere(t *testing.T) {
 		rules                 []pathrule.Rule
 		first, second, beside bool
 	}{
-		{pathrule.In("keys/**", own), false, true, false},
-		{pathrule.In("keys", own), false, true, false},
-		{pathrule.In("private", own), false, false, false},
+		{pathrule.In("keys/**", folders, 1), false, true, false},
+		{pathrule.In("keys", folders, 1), false, true, false},
+		{pathrule.In("private", folders, 1), false, false, false},
 		{pathrule.For("keys/**", folders), true, true, false},
 		{pathrule.For("keys", folders), true, true, true},
 		{pathrule.For("private", folders), false, false, true},
@@ -133,6 +134,62 @@ func TestARuleOfOneFolderHoldsThere(t *testing.T) {
 		} {
 			if got := bound.Covers(place); got != want {
 				t.Errorf("%+v covers %s = %v, want %v", tc.rules, place, got, want)
+			}
+		}
+	}
+}
+
+// One file has one answer in the chat and in a worker's copy, whichever attached
+// folder's rule names it, and a name inside an attached folder counts also where
+// it is an attached folder itself.
+func TestARuleReachesTheOtherFoldersOfACall(t *testing.T) {
+	base := fspath.CanonicalPath(t.TempDir())
+	app, lib := filepath.Join(base, "app"), filepath.Join(base, "lib")
+	inner := filepath.Join(app, "secrets")
+	for name, tc := range map[string]struct {
+		pattern  string
+		attached []string
+		of       int // The folder whose rule it is, or -1 for a device rule.
+		file     string
+		want     bool
+	}{
+		"absolute":                     {filepath.Join(app, "keys"), []string{app, lib}, 1, filepath.Join(app, "keys", "a"), true},
+		"absolute, another file":       {filepath.Join(app, "keys"), []string{app, lib}, 1, filepath.Join(app, "other"), false},
+		"beside the folder":            {"../app/keys", []string{app, lib}, 1, filepath.Join(app, "keys", "a"), true},
+		"out of the folder and back":   {"../lib/keys", []string{app, lib}, 1, filepath.Join(lib, "keys", "a"), true},
+		"own files only":               {"keys/**", []string{app, lib}, 1, filepath.Join(app, "keys", "a"), false},
+		"outer rule, inner folder":     {"secrets/**", []string{app, inner}, 0, filepath.Join(inner, "a"), true},
+		"bare name, both attached":     {"secrets", []string{app, inner}, -1, filepath.Join(inner, "a"), true},
+		"bare name, inner first":       {"secrets", []string{inner, app}, -1, filepath.Join(inner, "a"), true},
+		"bare name, deeper folder":     {"secrets", []string{app, filepath.Join(inner, "deep")}, -1, filepath.Join(inner, "deep", "a"), true},
+		"bare name, inner folder only": {"secrets", []string{inner}, -1, filepath.Join(inner, "a"), false},
+		"bare name of the outer":       {"app", []string{app, inner}, -1, filepath.Join(inner, "a"), false},
+	} {
+		for _, copied := range []bool{false, true} {
+			var folders []pathrule.Folder
+			file := tc.file
+			for i, project := range tc.attached {
+				folder := pathrule.Folder{ID: project, Project: project, Here: project, Primary: i == 0}
+				if copied {
+					folder.Here = filepath.Join(base, "copies", string(rune('a'+i)))
+				}
+				folders = append(folders, folder)
+			}
+			if copied { // The file's own copy is in the innermost folder.
+				own := 0
+				for i, folder := range folders {
+					if _, in := strings.CutPrefix(tc.file, folder.Project+"/"); in && (len(folder.Project) > len(folders[own].Project) || !strings.HasPrefix(tc.file, folders[own].Project+"/")) {
+						own = i
+					}
+				}
+				file = folders[own].Here + strings.TrimPrefix(tc.file, folders[own].Project)
+			}
+			rules := pathrule.For(tc.pattern, folders)
+			if tc.of >= 0 {
+				rules = pathrule.In(tc.pattern, folders, tc.of)
+			}
+			if got := pathrule.Bind(rules).Covers(file); got != tc.want {
+				t.Errorf("%s: %s covers %s (copy %v) = %v, want %v", name, tc.pattern, file, copied, got, tc.want)
 			}
 		}
 	}

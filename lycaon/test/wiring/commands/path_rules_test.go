@@ -140,12 +140,12 @@ func TestPathRulesHoldForFilesThatAWalkComesTo(t *testing.T) {
 						leftOut(t, got)
 						return
 					}
-					wanted := 1
-					if approve && tc.name == "copy of the file" && pattern == "key.txt" {
-						wanted = 2 // The rule covers the file it reads and the one it makes.
+					if len(cards) != 1 || !strings.Contains(cards[0], "private") {
+						t.Fatalf("%d cards, want one that names the closed place: %v\nresult: %s", len(cards), cards, got)
 					}
-					if len(cards) != wanted || !strings.Contains(cards[0], "private") {
-						t.Fatalf("%d cards, want %d that name the closed place: %v\nresult: %s", len(cards), wanted, cards, got)
+					// The name rule covers the file a command reads and the one it makes.
+					if made := filepath.Join(c.dir, "key.txt"); pattern == "key.txt" && tc.made == "key.txt" && !strings.Contains(cards[0], made) {
+						t.Errorf("the card does not name %s: %s", made, cards[0])
 					}
 					if !approve {
 						unchanged(t, c)
@@ -343,7 +343,9 @@ func TestANameRuleCountsFromTheProjectFolder(t *testing.T) {
 // A command that takes several files, or a folder with a link in it, is settled
 // as a whole before it changes anything.
 func TestPathRulesSettleAWholeCommandBeforeItsFirstChange(t *testing.T) {
+	testutil.RequireConfinement(t, confine.Available())
 	p := newProgramHost(t)
+	admissiontest.Require(t)
 	files := map[string]string{
 		"one/open.txt": plainText + "\n", "two/open.txt": plainText + "\n", "two/key.txt": closedText + "\n",
 		"first.txt": plainText + "\n", "second.txt": closedText + "\n", "into/kept.txt": plainText + "\n",
@@ -461,6 +463,139 @@ func TestPathRulesSettleAWholeCommandBeforeItsFirstChange(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Without the sandbox a detection can ask about the command as well. Whatever is
+// asked, the files stay as they are until the last answer, and after a refusal.
+func TestPathRulesKeepFilesUntilTheLastAnswerWithoutTheSandbox(t *testing.T) {
+	t.Setenv("LYCAON_SANDBOX", "off")
+	p := newProgramHost(t)
+	for name, command := range map[string]string{
+		"find":     "find one second.txt -name '*.txt' -delete",
+		"remove":   "rm -rf one second.txt",
+		"compress": "gzip one/a.txt one/b.txt second.txt",
+		"git move": "git mv one second.txt into",
+	} {
+		for _, tc := range []struct {
+			name, effect string
+			// declines is the card that gets a no, counted from one.
+			declines int
+		}{{"denied", "deny", 0}, {"declined", "ask", 1}, {"declined later", "ask", 2}, {"approved", "ask", 0}} {
+			t.Run(name+"/"+tc.name, func(t *testing.T) {
+				s := p.program(t, command, pathRule("second.txt", tc.effect))
+				s.add(t, map[string]string{"one/a.txt": plainText, "one/b.txt": plainText, "second.txt": closedText, "into/kept.txt": plainText})
+				if strings.HasPrefix(command, "git ") {
+					gittest.InitCommit(t, s.dir, "start")
+				}
+				c, before, cards := ruledCall{s, func() error { return s.prompt(t.Context()) }}, s.entries(t), 0
+				testutil.FailErr(t, "run", <-c.cards(t, func(card wire.CheckpointEvent) bool {
+					if now := s.entries(t); !slices.Equal(now, before) {
+						t.Errorf("before answer %d the project has %v, want %v", cards+1, now, before)
+					}
+					cards++
+					c.answer(t, card, cards != tc.declines)
+					return true
+				}))
+				refused := tc.effect == "deny" || tc.declines > 0 && cards >= tc.declines
+				if now := s.entries(t); slices.Equal(now, before) != refused {
+					t.Errorf("after %d cards the project has %v, had %v: %s", cards, now, before, c.result(t))
+				}
+			})
+		}
+	}
+}
+
+// A detection that concerns the command and none of its files is answered with
+// the command, whatever files the command then comes to.
+func TestADetectedCommandIsAskedOnce(t *testing.T) {
+	p := newProgramHost(t)
+	for _, approve := range []bool{true, false} {
+		t.Run(fmt.Sprint(approve), func(t *testing.T) {
+			s := p.program(t, "find one two -name '*.txt' -delete", "")
+			s.add(t, map[string]string{"one/a.txt": plainText, "two/b.txt": plainText, "two/c.txt": plainText})
+			c, before, cards := ruledCall{s, func() error { return s.prompt(t.Context()) }}, s.entries(t), 0
+			testutil.FailErr(t, "run", <-c.cards(t, func(card wire.CheckpointEvent) bool {
+				if cards++; !slices.Equal(s.entries(t), before) {
+					t.Errorf("before the answer the project has %v", s.entries(t))
+				}
+				c.answer(t, card, approve)
+				return true
+			}))
+			if now := s.entries(t); cards != 1 || slices.Equal(now, before) == approve {
+				t.Errorf("%d cards, and the project has %v: %s", cards, now, c.result(t))
+			}
+		})
+	}
+}
+
+// The sandbox proves that a built-in deletion stays in the project, so it asks
+// nothing.
+func TestADeletionInTheProjectIsQuietInTheSandbox(t *testing.T) {
+	testutil.RequireConfinement(t, confine.Available())
+	p := newProgramHost(t)
+	admissiontest.Require(t)
+	for name, command := range map[string]string{"find": "find one -name '*.txt' -delete", "remove": "rm -rf one"} {
+		t.Run(name, func(t *testing.T) {
+			s := p.program(t, command, "")
+			s.add(t, map[string]string{"one/a.txt": plainText, "one/b.txt": plainText})
+			c, before, cards := ruledCall{s, func() error { return s.prompt(t.Context()) }}, s.entries(t), 0
+			testutil.FailErr(t, "run", <-c.cards(t, func(card wire.CheckpointEvent) bool { cards++; c.decline(t, card); return true }))
+			if now := s.entries(t); cards != 0 || slices.Equal(now, before) {
+				t.Errorf("%d cards, and the project has %v: %s", cards, now, c.result(t))
+			}
+		})
+	}
+}
+
+// An answered detection holds for the command its card showed. The next command
+// of the script that matches the same detection is asked about as well, unless
+// that card showed it too.
+func TestADetectionIsAnsweredForTheCommandsItsCardShows(t *testing.T) {
+	p := newProgramHost(t)
+	for _, tc := range []struct {
+		name, command string
+		// together is whether one card shows both commands.
+		together bool
+	}{
+		{"shown together", "find earlier -name '*.txt' -delete; find later -name '*.txt' -delete", true},
+		{"each when it is reached", `find "$(cat 1.name)" -name '*.txt' -delete; find "$(cat 2.name)" -name '*.txt' -delete`, false},
+		{"another program", `find "$(cat 1.name)" -name '*.txt' -delete; rm -rf "$(cat 2.name)"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := p.program(t, tc.command, "")
+			s.add(t, map[string]string{"1.name": "earlier", "2.name": "later", "earlier/a.txt": plainText, "earlier/b.txt": plainText, "later/a.txt": plainText, "later/b.txt": plainText})
+			has := func(rel string) bool {
+				_, err := os.Lstat(filepath.Join(s.dir, rel))
+				return err == nil
+			}
+			c, together, later := ruledCall{s, func() error { return s.prompt(t.Context()) }}, 0, 0
+			testutil.FailErr(t, "run", <-c.cards(t, func(card wire.CheckpointEvent) bool {
+				raw, err := json.Marshal(card.ToolApproval)
+				testutil.FailErr(t, "encode the card", err)
+				if !has("later/a.txt") || !has("later/b.txt") {
+					t.Errorf("the later folder changed before this card: %s", raw)
+				}
+				namesEarlier, namesLater := strings.Contains(string(raw), "earlier"), strings.Contains(string(raw), "later")
+				if namesEarlier && namesLater {
+					together++
+				} else if namesLater {
+					later++
+				}
+				c.answer(t, card, namesEarlier || !namesLater)
+				return true
+			}))
+			if has("earlier/a.txt") || has("earlier/b.txt") {
+				t.Errorf("the approved command left its files: %s", c.result(t))
+			}
+			if tc.together {
+				if together != 1 || later != 0 || has("later/a.txt") || has("later/b.txt") {
+					t.Errorf("%d cards for both and %d for the later command: %s", together, later, c.result(t))
+				}
+			} else if together != 0 || later != 1 || !has("later/a.txt") || !has("later/b.txt") {
+				t.Errorf("%d cards for both and %d for the later command, which was declined: %s", together, later, c.result(t))
+			}
+		})
 	}
 }
 

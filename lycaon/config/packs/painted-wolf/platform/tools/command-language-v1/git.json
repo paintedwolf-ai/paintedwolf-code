@@ -6416,7 +6416,8 @@
           "alternative": {
             "next_action": "dry_run_preview",
             "add_option": "--dry-run"
-          }
+          },
+          "reviews_each_file": true
         },
         {
           "requires": [

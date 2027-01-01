@@ -19,12 +19,33 @@ import (
 )
 
 func (g *RuleApprovalGate) GrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
-	return g.offersForCard(action, result, true)
+	return g.offersNamingRules(action, result, true)
 }
 
 // AbsorbedGrantOffers omits the time rung supplied by the capability card.
 func (g *RuleApprovalGate) AbsorbedGrantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
-	return g.offersForCard(action, result, false)
+	return g.offersNamingRules(action, result, false)
+}
+
+// offersNamingRules names the path rules of the card in each offered approval of
+// a path, which answers those rules later and no others.
+func (g *RuleApprovalGate) offersNamingRules(action hitl.ProposedAction, result *hitl.ApprovalResult, ownsCard bool) ([]hitl.ApprovalGrantOffer, error) {
+	offers, err := g.offersForCard(action, result, ownsCard)
+	if err != nil || len(offers) == 0 {
+		return offers, err
+	}
+	rules := hitl.PathRuleKeys(result.MatchedRules)
+	for i := range offers {
+		if len(rules) == 0 || offers[i].Grant.Predicate.Category != hitl.ApprovalGrantCategoryPath {
+			continue
+		}
+		grant := canonicalizePathGrant(offers[i].Grant)
+		if grant.Predicate.Path != nil {
+			grant.Predicate.Path.Rules = rules
+			offers[i].Grant = grant
+		}
+	}
+	return offers, nil
 }
 
 func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hitl.ApprovalResult, ownsCard bool) ([]hitl.ApprovalGrantOffer, error) {

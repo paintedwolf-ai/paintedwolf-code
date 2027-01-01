@@ -23,7 +23,7 @@ func (r ApprovalRule) pathRules(folders []pathrule.Folder) []pathrule.Rule {
 	if at < 0 {
 		return nil
 	}
-	return pathrule.In(r.Pattern, folders[at])
+	return pathrule.In(r.Pattern, folders, at)
 }
 
 // EvaluatePathRules returns the path rules that decide about path in the call's

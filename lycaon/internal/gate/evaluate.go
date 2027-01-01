@@ -147,12 +147,10 @@ type definition struct {
 	when      func(Facts) bool
 	requires  Producer
 	predicate func(Facts) (bool, []Fact, string)
-	// reasons names each subject of a gate that several can fire at once.
+	// reasons names each subject of a gate that several can fire at once, so that
+	// each is answered and quieted on its own.
 	reasons          func(Facts) []string
 	posturePredicate func(Facts, Posture) (bool, []Fact, string)
-	// subjects lists the reasons of a gate that can fire for several at once, so
-	// each is answered and quieted on its own.
-	subjects func(Facts) []string
 }
 
 func definitions() []definition {
@@ -205,7 +203,7 @@ func definitions() []definition {
 			when:      ordinaryAction,
 			requires:  ProducerDetection | ProducerContainment,
 			predicate: authorityMisuse,
-			subjects:  rulesInForce,
+			reasons:   rulesInForce,
 		},
 		{
 			gate:      api.GateSensitiveLocation,
@@ -213,7 +211,7 @@ func definitions() []definition {
 			when:      ordinaryAction,
 			requires:  ProducerFilePath | ProducerLease,
 			predicate: sensitiveLocation,
-			subjects:  sensitiveSubjects,
+			reasons:   sensitiveSubjects,
 		},
 		{
 			gate:      api.GateOutsideRootsWrite,
@@ -221,7 +219,7 @@ func definitions() []definition {
 			when:      ordinaryAction,
 			requires:  ProducerFilePath | ProducerLease,
 			predicate: outsideRootsWrite,
-			subjects:  outsideFolders(api.GateOutsideRootsWrite),
+			reasons:   outsideFolders(api.GateOutsideRootsWrite),
 		},
 		{
 			gate:      api.GateOutsideRootsRead,
@@ -229,7 +227,7 @@ func definitions() []definition {
 			when:      ordinaryAction,
 			requires:  ProducerFilePath | ProducerLease,
 			predicate: outsideRootsRead,
-			subjects:  outsideFolders(api.GateOutsideRootsRead),
+			reasons:   outsideFolders(api.GateOutsideRootsRead),
 		},
 		{
 			gate:   api.GateSecretExposedOutbound,

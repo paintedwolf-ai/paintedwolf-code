@@ -297,12 +297,16 @@ func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[str
 		closed := false
 		for _, path := range reads.Paths {
 			file := openedFile(path)
-			if pathgrant.NamedLink(path, file.Path) == "" && slices.ContainsFunc(approved, func(grant pathgrant.Path) bool {
+			judged := file
+			if !gitrepo.IsStoredObject(path) && slices.ContainsFunc(approved, func(grant pathgrant.Path) bool {
 				return grant.Access == pathgrant.AccessRead && grant.Path == file.Path
-			}) && !gitrepo.IsStoredObject(path) {
-				continue
+			}) {
+				if pathgrant.NamedLink(path, file.Path) == "" {
+					continue
+				}
+				judged.Path = file.Entry
 			}
-			if held, holding := holds.Of(file); (held.Rule != "" || program && holding) && !slices.Contains(found, file) {
+			if held, holding := holds.Of(judged); (held.Rule != "" || program && holding) && !slices.Contains(found, file) {
 				found = append(found, file)
 				closed = closed || held.Closed
 			}
