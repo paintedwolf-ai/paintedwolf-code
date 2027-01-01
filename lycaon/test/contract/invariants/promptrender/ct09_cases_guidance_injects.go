@@ -719,6 +719,7 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
 		indexKnob("mode", []string{"scope_mode", "scope_has_git", "linked_checkout", "view_kind"}, []string{"read", "write", "write-mounted"}),
 		indexKnob("coverage", []string{"coverage_assignment", "coverage_required"}, []string{"none", "required", "optional"}),
+		indexKnob("inventory", []string{"scan_inventory"}, []string{"none", "bound"}),
 		indexKnob("paths", []string{"file_orientations", "file.symbols_elided"}, []string{"none", "file"}),
 		indexKnob("elisions", []string{"elisions", "note.list"}, []string{"none", "all"}),
 	}
@@ -744,6 +745,9 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 			}
 			if knobValue[int](knobs, set, "paths") == 1 {
 				in.Scope.Paths = []string{"overlay_skills.go"}
+			}
+			if knobValue[int](knobs, set, "inventory") == 1 {
+				in.ScanInventory = `{"scan_ids":["scan-1"],"next_offset":20}`
 			}
 			if knobValue[int](knobs, set, "elisions") == 1 {
 				over := func(n int, prefix string) []string {
