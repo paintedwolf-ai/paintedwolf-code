@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -87,7 +86,7 @@ func unansweredCall(t *testing.T, database db.ReadHandle, chat string) {
 	}))
 	insert(`INSERT INTO invocation_receipts (id, project_id, session_id, assistant_message_id, tool_call_id, tool_name,
 		contract_digest, args_digest, owner, lifecycle, reversibility, evidence_policy, recovery_policy, status, invoked, started_at, settled_at)
-		VALUES (?1 || '-receipt', ?2, ?1, ?1 || '-calls', ?1 || '-call', 'command', 'd', 'd', 'native', 'call', 'irreversible', 'none', 'interrupt', 'interrupted', 1, ?3, ?3)`)(t, database, chat)
+		VALUES (?1 || '-receipt', ?2, ?1, ?1 || '-calls', ?1 || '-call', 'command', 'd', 'd', 'native', 'ephemeral_control', 'irreversible', 'control', 'none', 'interrupted', 1, ?3, ?3)`)(t, database, chat)
 }
 
 func interruptedSave(t *testing.T, database db.ReadHandle, chat string) {
@@ -179,7 +178,7 @@ var openWorkOfStep = map[string]openWork{
 	},
 	"source-file-requests": {
 		leave: insert(`INSERT INTO source_file_requests (id, project_id, person_id, operation, method, uri, session_id, body, input_digest, root_scope, state, phase, created_at, updated_at)
-			VALUES (?1 || '-request', ?2, (SELECT id FROM people WHERE role = 'owner'), 'undoProjectSourceHistory', 'POST', '/', ?1, '', '', '', 'running', 'applying', ?3, ?3)`),
+			VALUES (?1 || '-request', ?2, (SELECT id FROM people WHERE role = 'owner'), 'undoProjectSourceHistory', 'POST', '/', ?1, x'', '', '', 'running', 'applying', ?3, ?3)`),
 		refuse: "UPDATE ON source_file_requests", when: "OLD.session_id = ?chat",
 		settled: `SELECT state = 'interrupted' FROM source_file_requests WHERE session_id = ?1`,
 	},
@@ -305,6 +304,6 @@ func TestEveryStartStepSettlesTheChatsBesideADamagedOne(t *testing.T) {
 func chatSettled(t *testing.T, database db.ReadHandle, query, chat string) bool {
 	t.Helper()
 	var settled bool
-	testutil.FailErr(t, "read the work of "+chat, database.QueryRowContext(context.WithoutCancel(t.Context()), query, chat).Scan(&settled))
+	testutil.FailErr(t, "read the work of "+chat, database.QueryRowContext(t.Context(), "SELECT COALESCE(("+query+"), 0)", chat).Scan(&settled))
 	return settled
 }
