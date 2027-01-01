@@ -2,6 +2,7 @@ package checkpoint
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -53,9 +54,10 @@ type PublishRequest struct {
 	SourceObservations []SourceObservation
 	PrivateGit         PrivateGitSnapshot
 	// HoldGit, when set, gives PrivateGit. It reads the repositories while the view is held, so that they
-	// match the files. What it returns runs after the hold: with keep it retains what was read and returns
+	// match the files. left are the view's changes that are no files of the result, such as those below
+	// .git. What it returns runs after the hold: with keep it retains what was read and returns
 	// it, otherwise it only gives the reading up.
-	HoldGit        func(ctx context.Context) (finish func(ctx context.Context, keep bool) (PrivateGitSnapshot, error), err error)
+	HoldGit        func(ctx context.Context, left []layeredfs.ChangeEntry) (finish func(ctx context.Context, keep bool) (PrivateGitSnapshot, error), err error)
 	CandidateBases map[layeredfs.QualifiedPath][]layeredfs.BaseCapture
 	// ParentCheckpoints, when non-empty, overrides the publisher's prepared
 	// parent chain (for example, chaining a later round on the same lane onto
@@ -179,6 +181,13 @@ func (p *Publisher) executeBatch(ctx context.Context, batch []*pendingPublish) (
 		return nil
 	}
 
+	// A checkpoint that is not published leaves nothing behind.
+	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, p.cfg.Store.discardUnpublished(merged.CheckpointID))
+		}
+	}()
+
 	// Step 1: Read the view while its writes are held.
 	view, err := p.captureHeldView(ctx, merged, inject)
 	if err != nil {
@@ -231,13 +240,17 @@ func (p *Publisher) captureHeldView(ctx context.Context, req PublishRequest, inj
 	if err := inject(FaultAfterBarrier); err != nil {
 		return capturedView{}, err
 	}
+	changes, left, err := p.heldChanges()
+	if err != nil {
+		return capturedView{}, err
+	}
 	var finishGit func(ctx context.Context, keep bool) (PrivateGitSnapshot, error)
 	if req.HoldGit != nil {
-		if finishGit, err = req.HoldGit(ctx); err != nil {
+		if finishGit, err = req.HoldGit(ctx, left); err != nil {
 			return capturedView{}, err
 		}
 	}
-	view, err := p.captureView(req)
+	view, err := p.captureView(req, changes)
 	if err == nil {
 		if err = p.cfg.Core.CheckpointBarrierValid(token); err != nil {
 			view.blobs.discard()

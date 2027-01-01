@@ -3,10 +3,10 @@ package worker
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -55,32 +55,21 @@ type captureFailureRenderer struct {
 
 func (c *captureFailureRenderer) RenderExecuteFailure(err error) api.WorkerFailure {
 	c.seen = err
-	return api.WorkerFailure{Code: "worker_workspace_unavailable"}
+	out := api.WorkerFailure{Code: "worker_workspace_unavailable"}
+	if unsaved, ok := errors.AsType[*UnsavedChangesError](err); ok {
+		out.Message = string(unsaved.Files.Place) + " " + unsaved.Files.Folder
+	}
+	return out
 }
 
-func TestKeptChangesDescribeSetsFolderFoundOnlyWhenFolderExists(t *testing.T) {
-	existing := t.TempDir()
-	missing := filepath.Join(existing, "gone")
-
-	kFound := keptChanges{
-		changes: RoundChanges{Err: errors.New("inspect failed")},
-		unsaved: errors.New("inspect failed"),
-	}
-	rFound := &captureFailureRenderer{}
-	kFound.describe(rFound, existing, false)
-	uFound, ok := errors.AsType[*UnsavedChangesError](rFound.seen)
-	if !ok || !uFound.Inspection || !uFound.FolderFound || uFound.Folder != existing {
-		t.Fatalf("existing folder describe = %+v, want Inspection=true FolderFound=true", uFound)
-	}
-
-	kMissing := keptChanges{
-		changes: RoundChanges{Err: errors.New("inspect failed")},
-		unsaved: errors.New("inspect failed"),
-	}
-	rMissing := &captureFailureRenderer{}
-	kMissing.describe(rMissing, missing, false)
-	uMissing, ok := errors.AsType[*UnsavedChangesError](rMissing.seen)
-	if !ok || !uMissing.Inspection || uMissing.FolderFound || uMissing.Folder != missing {
-		t.Fatalf("missing folder describe = %+v, want Inspection=true FolderFound=false", uMissing)
+func TestAStoredResultNamesWhereItsFilesWentLast(t *testing.T) {
+	renderer := &captureFailureRenderer{}
+	kept := keptChanges{unsaved: errors.New("save failed")}
+	kept.describe(renderer, workspace.WorkerFiles{Place: workspace.FilesInFolder, Folder: "/workers/one"})
+	result := api.WorkerResult{Summary: "Done so far."}
+	kept.addRecoveryNotice(&result)
+	renameUnsaved(renderer, &result, workspace.WorkerFiles{Place: workspace.FilesRecovered, Folder: "/recovery/one"})
+	if want := "recovered /recovery/one"; result.UnsavedChanges != want || result.Summary != "Done so far.\n\n"+want {
+		t.Fatalf("result after the folder moved: %+v", result)
 	}
 }

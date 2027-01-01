@@ -34,13 +34,13 @@ func requireAbsentTree(project *os.Root, name string) error {
 // Only a published binding permits reuse. An empty reservation may resume.
 func (m *Manager) checkVacancy(logical *os.Root, jobID string) error {
 	key := filepath.Base(filepath.Clean(logical.Name()))
-	path, placed, err := workerplacement.PhysicalBranchRoot(m.stateRoot, key, jobID)
+	path, placed, err := workerplacement.PhysicalBranchRoot(m.placement.stateRoot, key, jobID)
 	if err != nil {
 		return err
 	}
 	if placed {
 		// The logical record alone cannot say whether the disk is available.
-		project, err := openBranchProject(m.stateRoot, path, false)
+		project, err := openBranchProject(m.placement.stateRoot, path, false)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -94,7 +94,7 @@ func (m *Manager) rollbackPreparation(ctx context.Context, decision workerplacem
 		}
 	}
 	// A new lock at this name would let a retry borrow our registration.
-	err := decision.Rollback(ctx, m.stateRoot)
+	err := decision.Rollback(ctx, m.placement.stateRoot)
 	return errors.Join(err, logical.removeCreated())
 }
 
@@ -117,7 +117,7 @@ func (m *Manager) DiscardUnboundBranch(ctx context.Context, roots []projectroot.
 	defer release()
 	logical := m.jobRoot(keyPath, jobID)
 	key, _ := branchIdentity(logical)
-	root, placed, err := workerplacement.PhysicalBranchRoot(m.stateRoot, key, jobID)
+	root, placed, err := workerplacement.PhysicalBranchRoot(m.placement.stateRoot, key, jobID)
 	if err != nil {
 		return err
 	}
@@ -127,7 +127,7 @@ func (m *Manager) DiscardUnboundBranch(ctx context.Context, roots []projectroot.
 	if err := workerplacement.AssertOutsideRoots(root, placementRoots(layout.Roots, sources.Roots)); err != nil {
 		return err
 	}
-	project, err := openBranchProject(m.stateRoot, root, false)
+	project, err := openBranchProject(m.placement.stateRoot, root, false)
 	if errors.Is(err, os.ErrNotExist) {
 		if !placed {
 			return nil
@@ -135,7 +135,7 @@ func (m *Manager) DiscardUnboundBranch(ctx context.Context, roots []projectroot.
 		if err := m.confirmDiscard(ctx, logical, root, jobID, confirm); err != nil {
 			return err
 		}
-		return forgetPlacedBranch(ctx, m.stateRoot, root)
+		return forgetPlacedBranch(ctx, m.placement.stateRoot, root)
 	}
 	if err != nil {
 		return err
@@ -180,12 +180,12 @@ func (m *Manager) DiscardUnboundBranch(ctx context.Context, roots []projectroot.
 	if err := locks.removeHeldLocks(); err != nil {
 		return err
 	}
-	return forgetPlacedBranch(ctx, m.stateRoot, root)
+	return forgetPlacedBranch(ctx, m.placement.stateRoot, root)
 }
 
 func (m *Manager) confirmDiscard(ctx context.Context, logical, root, jobID string, confirm func(context.Context) error) error {
 	if logical != root {
-		mirror, err := ReadBranchMeta(m.stateRoot, logical)
+		mirror, err := ReadBranchMeta(m.placement.stateRoot, logical)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

@@ -96,7 +96,7 @@ var repositoryFiles = []invariants.Invariant{{
 		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_folder.go:visitBranchBases", Reason: "the state folder above all projects, to inventory workers"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_folder.go:openBranchProject", Reason: "the project folder above the workers on the state disk"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/reconcile.go:RefuseMountedBranch", Reason: "the parent of a branch, to check for mounted folders"},
-		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/disconnected.go:(*Manager).DisconnectedRepositories", Reason: "a whole tree to locate disconnected repositories"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/disconnected.go:(*Manager).disconnectedRepositories", Reason: "a whole tree to locate disconnected repositories"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/exact_tree.go:PlanTreeExact", Reason: "a whole tree to plan the copy"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/exact_tree.go:FlushTree", Reason: "a whole tree to sync its contents"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/metadata_release.go:removeBranchMetadata", Reason: "the host metadata folder of a released branch"},

@@ -24,7 +24,7 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string, save
 	jobID := BranchName(branchRoot)
 	coord, _, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, errNoWorkerJournal) {
-		evictErr := EvictJobTree(ctx, m.stateRoot, branchRoot, saved)
+		evictErr := EvictJobTree(ctx, m.placement.stateRoot, branchRoot, saved)
 		if evictErr != nil {
 			return fmt.Errorf("%w: %w", ErrBranchRetained, evictErr)
 		}
@@ -34,8 +34,8 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string, save
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
-	if err := evictTree(ctx, m.stateRoot, branchRoot, func(clear func(BranchEvidence) error) error {
-		if err := storageForBranch(m.branchRoot, branchRoot, coord).evictCheckpointStorage(ctx, clear); err != nil {
+	if err := evictTree(ctx, m.placement.stateRoot, branchRoot, func(clear func(BranchEvidence) error) error {
+		if err := storageForBranch(m.placement.branchRoot, branchRoot, coord).evictCheckpointStorage(ctx, clear); err != nil {
 			return err
 		}
 		releaseBranchClaimState(branchRoot)
@@ -89,12 +89,12 @@ func (m *Manager) RebuildWorkerWorkspaceFromCheckpoint(ctx context.Context, bran
 		if err != nil {
 			return err
 		}
-		dir, err := openBranchMeta(m.stateRoot, branchRoot)
+		dir, err := openBranchMeta(m.placement.stateRoot, branchRoot)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = dir.Close() }()
-		return recordBranchCheckpoint(dir, m.stateRoot, coord.CheckpointStore(), manifest, func(meta *JobMeta) {
+		return recordBranchCheckpoint(dir, m.placement.stateRoot, coord.CheckpointStore(), manifest, func(meta *JobMeta) {
 			meta.markSnapshotCompleteWithClaim(choice, recRes.PreparedView, "", recRes.ParentCheckpointIDs, nil)
 		})
 	})

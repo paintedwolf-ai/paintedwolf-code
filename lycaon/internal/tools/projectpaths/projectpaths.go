@@ -82,7 +82,8 @@ func ResolveWrite(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolConte
 // ResolveWriteRootRelative resolves relPath relative to the call's HostWriteRoot
 // by resolving its parent folder with all write-scope checks, appending the
 // final path name without following it, naming the entry in that same root, and
-// running the optional profile-scope check on that exact path. When
+// running the optional profile-scope check on that exact path. A link on the way
+// is replaced by the write, so what it leads to is not judged. When
 // allowBlockedParent is true and direct resolution fails, it locates the
 // blocking regular-file (non-symlink, non-directory) ancestor first, checks and
 // records only that one, and derives the child under it.
@@ -126,7 +127,7 @@ func ResolveWriteRootRelative(
 		if parentRel != "." {
 			parentAbs = filepath.Join(writeRoot, filepath.FromSlash(parentRel))
 		}
-		if _, err := resolveMutationScope(ctx, b, tctx, parentAbs); err != nil {
+		if _, err := resolveWriteScope(ctx, b, tctx, parentAbs); err != nil {
 			return Resolved{}, err
 		}
 		child := unfollowedEntry(tctx, writeRoot, root, entryRel)
@@ -209,7 +210,19 @@ func ResolveReview(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolCont
 	return resolved, nil
 }
 
+// resolveMutationScope resolves a write that follows the links above the entry.
 func resolveMutationScope(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
+	resolved, err := resolveWriteScope(ctx, b, tctx, modelPath)
+	if err != nil {
+		return Resolved{}, err
+	}
+	if err := ReachedEntryReject(resolved, modelPath); err != nil {
+		return Resolved{}, err
+	}
+	return resolved, nil
+}
+
+func resolveWriteScope(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
 	if class, denied := repositoryMetadataClass(modelPath); denied {
 		return Resolved{}, gitInternalsWriteReject(modelPath, class)
 	}
@@ -225,6 +238,29 @@ func resolveMutationScope(ctx context.Context, b *sandbox.Boundary, tctx tools.T
 		return Resolved{}, gitInternalsWriteReject(resolved.DisplayPath, class)
 	}
 	return resolved, nil
+}
+
+// ReachedEntryReject refuses a write to an entry that a linked folder puts into
+// repository metadata or the recovery store. The entry itself may be a link,
+// which a write can replace or remove.
+func ReachedEntryReject(resolved Resolved, modelPath string) error {
+	folder := fspath.CanonicalPath(filepath.Dir(resolved.Abs))
+	if folder == "" {
+		return nil
+	}
+	place := filepath.Join(filepath.FromSlash(folder), filepath.Base(resolved.Abs))
+	if root := fspath.CanonicalPath(resolved.Root.Path); root != "" {
+		if rel, err := filepath.Rel(filepath.FromSlash(root), place); err == nil && filepath.IsLocal(rel) {
+			place = rel
+		}
+	}
+	if class, denied := repositoryMetadataClass(place); denied {
+		return gitInternalsWriteReject(resolved.DisplayPath, class)
+	}
+	if settingsoverlay.HasRecoverySegment(place) {
+		return appStorageReject(modelPath)
+	}
+	return nil
 }
 
 // ChildResolved derives a child path under an already-resolved directory.
@@ -468,6 +504,14 @@ func surveyPathEscapeReject(modelPath string) error {
 	return &toolrejection.ToolReject{
 		Code: policycode.SurveyPathEscape,
 		Data: map[string]any{"path": modelPath, "reason": "path escapes the attached folders"},
+	}
+}
+
+// appStorageReject refuses a write to what the app keeps for its own recovery.
+func appStorageReject(modelPath string) error {
+	return &toolrejection.ToolReject{
+		Code: policycode.SurveyPathEscape,
+		Data: map[string]any{"path": modelPath, "app_storage": true, "reason": "path holds the app's recovery data"},
 	}
 }
 

@@ -295,6 +295,9 @@ func formatOverlayPromoteHostContent(ctx context.Context, overlayID string, out 
 	if err != nil {
 		return "", err
 	}
+	if out.Repositories != "" {
+		banners += "\n" + out.Repositories
+	}
 	projected, projErr := ProjectOverlayToolResult(out)
 	if projErr != nil {
 		if runErr != nil {

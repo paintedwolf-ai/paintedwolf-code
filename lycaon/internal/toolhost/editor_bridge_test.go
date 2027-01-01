@@ -66,12 +66,10 @@ func (s *pythonEditorDocsStub) ApplyAgentEdit(_ context.Context, _ string, edit 
 	return tools.EditorDocumentApplied{}, tools.ErrEditorDocumentMoved
 }
 
-func (*pythonEditorDocsStub) FreezeAgentReads(string, string) map[string]documentcore.ReadBasis {
+func (*pythonEditorDocsStub) FreezeAgentReads(string, string) map[string]int64 {
 	return nil
 }
 func (*pythonEditorDocsStub) RememberAgentRead(string, string, tools.EditorDocumentText) {}
-func (*pythonEditorDocsStub) RememberAgentReadSpans(string, string, tools.EditorDocumentText, []documentcore.LineSpan) {
-}
 func (*pythonEditorDocsStub) RememberAgentReadBytes(string, string, tools.EditorDocumentText, documentcore.ReadSource, int64, int64) {
 }
 func (*pythonEditorDocsStub) AdvanceAgentRead(string, string, *tools.AgentReadBases, tools.EditorDocumentEdit, tools.EditorDocumentText) {
