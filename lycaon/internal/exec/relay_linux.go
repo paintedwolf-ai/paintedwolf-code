@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"syscall"
 
@@ -43,8 +44,8 @@ func parseRelayTarget(program string, args []string) (string, []string, bool) {
 
 // runBrokerRelay starts, through the protected launch's broker, the command
 // or command supervisor its arguments describe, with its own standard streams
-// and extra descriptors, and mirrors that process's exit. The broker is its
-// last descriptor.
+// and extra descriptors, and mirrors that process's exit. The broker follows
+// those descriptors, and a service's exit report follows the broker.
 func runBrokerRelay(args []string) int {
 	program, err := os.Readlink("/proc/self/exe")
 	if err != nil {
@@ -87,13 +88,16 @@ func runBrokerRelay(args []string) int {
 		files...,
 	)
 	// Only the relay can confirm that the broker delivered the final status.
-	// Its report follows the supervisor's own end report on the same pipe.
+	// Its report follows the supervisor's own end report on the same pipe. A
+	// service has no supervisor, so its relay has a pipe of its own.
 	var delivery *os.File
 	if args[0] == supervisorCommand {
 		delivery = files[len(files)-1]
-		defer func() { _ = delivery.Close() }()
 		files = files[:len(files)-1]
+	} else {
+		delivery = os.NewFile(uintptr(brokerFD+1), "service-exit")
 	}
+	defer func() { _ = delivery.Close() }()
 	for _, file := range files {
 		_ = file.Close()
 	}
@@ -151,6 +155,26 @@ func (r brokerExitReceipt) matches(state *os.ProcessState) bool {
 		return ws.Signaled() && ws.Signal() == syscall.Signal(r.Signal)
 	}
 	return ws.Exited() && ws.ExitStatus() == r.Code
+}
+
+// attachExitReport gives cmd, the relay of a service, the pipe on which it
+// confirms the service's exit. Neither the broker nor the service inherits it.
+func attachExitReport(cmd *exec.Cmd) (read, write *os.File, err error) {
+	if len(cmd.Args) < 3 || len(cmd.ExtraFiles) != len(cmd.Args[2])+1 {
+		return nil, nil, fmt.Errorf("relayed service has %d descriptors for %q", len(cmd.ExtraFiles), cmd.Args)
+	}
+	read, write, err = os.Pipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	cmd.ExtraFiles = append(cmd.ExtraFiles, write)
+	return read, write, nil
+}
+
+// exitConfirmed reads the report of a reaped relay and compares it with state.
+func exitConfirmed(report *os.File, state *os.ProcessState) bool {
+	var last supervisorLastReport
+	return json.NewDecoder(report).Decode(&last) == nil && last.Delivery != nil && last.Delivery.matches(state)
 }
 
 // relayEvents forwards signals to the brokered supervisor and returns, or

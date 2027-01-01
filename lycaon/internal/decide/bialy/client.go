@@ -379,11 +379,14 @@ func (c *Client) handshake(ctx context.Context, bin string) (*process, decide.En
 	hello, err := proc.roundTrip(helloCtx, request{ID: c.seq.Add(1), Method: methodHello})
 	if err != nil {
 		proc.stop()
-		switch proc.exitCode {
-		case exitNoCapableDevice:
-			return nil, decide.Engine{}, ErrNoCapableDevice
-		case exitNoGPU:
-			return nil, decide.Engine{}, ErrNoGPU
+		var exit *EngineExitError
+		if errors.As(proc.exitErr, &exit) {
+			switch exit.Status {
+			case exitNoCapableDevice:
+				return nil, decide.Engine{}, ErrNoCapableDevice
+			case exitNoGPU:
+				return nil, decide.Engine{}, ErrNoGPU
+			}
 		}
 		return nil, decide.Engine{}, fmt.Errorf("decide: engine handshake: %w", err)
 	}

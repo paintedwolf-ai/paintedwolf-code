@@ -11,6 +11,28 @@ import (
 )
 
 var processLifetime = []invariants.Invariant{{
+	Name:    "prepared-services-end-at-the-typed-door",
+	Claim:   "A package that starts a service with StartPrepared reaps it with WaitPrepared. The process may be a relay, whose own exit status is not the service's.",
+	Anchors: []invariants.Anchor{invariants.Func("internal/exec", "StartPrepared"), invariants.Func("internal/exec", "WaitPrepared")},
+	Check: func(r *invariants.Run) {
+		starters := map[string]bool{}
+		files := r.GoFiles(invariants.Production, "internal")
+		for _, f := range files {
+			r.RefsTo(f, f.Syntax(), func(invariants.Reference) { starters[f.Dir] = true },
+				invariants.Identity{Pkg: internalExecPkg, Name: "StartPrepared"}, invariants.Identity{Pkg: internalExecPkg, Name: "StartPreparedWith"})
+		}
+		delete(starters, "internal/exec")
+		r.Expect(len(starters), "packages that start a prepared service")
+		for _, f := range files {
+			if !starters[f.Dir] {
+				continue
+			}
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos)}, "the exit of a prepared service is read from its process; use exec.WaitPrepared")
+			}, invariants.Identity{Pkg: "os/exec", Recv: "Cmd", Name: "Wait"})
+		}
+	},
+}, {
 	Name:    "stream-producer-sends-stay-cancelable",
 	Claim:   "A collector may abandon a stream on its error path, so every hand-off send in the streaming path selects on ctx.Done(); a bare send strands the producer and holds the response body with it.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/llm/modelcall", "StreamChunk")},
