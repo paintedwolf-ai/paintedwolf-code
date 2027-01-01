@@ -18,6 +18,9 @@ const (
 	StopInterrupted   HostStopKind = "interrupted"
 	StopRequiredInput HostStopKind = "required_input_incomplete"
 	StopOwner         HostStopKind = "owner_stop"
+	// StopTurnDecided ends the program without a failure: an operation wrote
+	// the record row that ends or parks the turn.
+	StopTurnDecided HostStopKind = "turn_decided"
 )
 
 // InterruptionCause distinguishes why a stream or command was interrupted.
@@ -82,6 +85,8 @@ func (l *OutcomeLatch) RecordWithCause(executionID string, result toolcontract.P
 		kind = StopOwner
 	case !requiredInputComplete:
 		kind = StopRequiredInput
+	case result.DecidesTurn:
+		kind = StopTurnDecided
 	}
 	if kind != "" {
 		stopCause := InterruptProgramStopped

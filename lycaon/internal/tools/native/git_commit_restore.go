@@ -5,11 +5,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -50,11 +53,17 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 	}
 	opts.Paths = gitPaths
 	review := gitReview{tc: tctx, boundary: m.Boundary, tool: "git_restore"}
-	opts.Review = review.review
-	if m.BeforeWorktree != nil {
-		if err := m.BeforeWorktree(ctx); err != nil {
-			return git.OperationResult{}, err
+	reviewed := false
+	opts.Approved = review.approved
+	opts.Review = func(ctx context.Context, files []git.RestoreFile) error {
+		reviewed = true
+		if err := review.review(ctx, files); err != nil {
+			return err
 		}
+		if m.BeforeWorktree != nil {
+			return m.BeforeWorktree(ctx)
+		}
+		return nil
 	}
 	result, err := m.Git.Restore(ctx, gitRoot, opts)
 	review.keepReservations(result)
@@ -67,6 +76,11 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 			}
 		}
 		return result, err
+	}
+	if !reviewed && m.BeforeWorktree != nil {
+		if err := m.BeforeWorktree(ctx); err != nil {
+			return git.OperationResult{}, err
+		}
 	}
 	for _, path := range restored {
 		tctx.RecordSourcePath(path, api.NavigationEntryKindFile)
@@ -152,9 +166,44 @@ func (m GitMutations) Commit(ctx context.Context, tc tools.ToolContext, request 
 			return "", git.CommitStaging{}, err
 		}
 	}
-	hash, err = m.Git.Commit(ctx, cwd, git.GitCommitOpts{Message: request.Message, Paths: staged, Amend: request.Amend,
+	ctx, fromIndex, err := readForCommit(ctx, tc, cwd, staged)
+	if err != nil {
+		return "", git.CommitStaging{}, err
+	}
+	hash, err = m.Git.Commit(ctx, cwd, git.GitCommitOpts{Message: request.Message, Paths: staged, FromIndex: fromIndex, Amend: request.Amend,
 		IdentityName: request.IdentityName, IdentityEmail: request.IdentityEmail})
 	return hash, staging, err
+}
+
+// readForCommit asks about the files under a rule whose content the commit takes
+// from disk, and returns the context in which Git may read them. Where the index
+// holds the same content already, the commit takes that and nobody is asked. Git
+// records only the target of a link.
+func readForCommit(ctx context.Context, tc tools.ToolContext, root string, paths []string) (reading context.Context, fromIndex []string, err error) {
+	closed := pathrule.Close(tc.Files.PathRules)
+	if tc.Files.FileReadReview == nil || closed == nil {
+		return ctx, nil, nil
+	}
+	ruled := slices.DeleteFunc(slices.Clone(paths), func(rel string) bool {
+		place := filepath.Join(root, filepath.FromSlash(rel))
+		info, err := os.Lstat(place)
+		_, held := closed.At(place, pathrule.Read)
+		return err != nil || !info.Mode().IsRegular() || !held
+	})
+	if fromIndex, err = git.StagedAsOnDisk(ctx, root, ruled); err != nil {
+		return ctx, nil, err
+	}
+	var reads []string
+	for _, rel := range ruled {
+		if !slices.Contains(fromIndex, rel) {
+			reads = append(reads, filepath.Join(root, filepath.FromSlash(rel)))
+		}
+	}
+	if err := tc.ReviewFileReads(ctx, reads...); err != nil {
+		return ctx, nil, err
+	}
+	reading, err = gitexec.Approved(ctx, reads, nil)
+	return reading, fromIndex, err
 }
 
 func assertGitCommitPath(

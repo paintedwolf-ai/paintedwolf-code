@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -112,4 +113,28 @@ func TestApplicationRecordsHoldCommandOutputByLine(t *testing.T) {
 			t.Errorf("%s = %q, want %q", key, got[key], want)
 		}
 	}
+}
+
+// The lines of an earlier read bring its source location to the request that
+// reads them, so the file can still be linked when the first result is gone.
+func TestRecordedLinesBringTheLocationOfTheirFile(t *testing.T) {
+	run, _ := newSecretSinkRun(t)
+	run.seed(t, "notes.txt", "alpha\nbeta\n")
+	recordsTurn(t, run, wiring.CitableStep{Command: "cat notes.txt"})
+	out := recordsTurn(t, run, wiring.CitableStep{Command: `sqlite3 -readonly "$db/records.db" "SELECT l.handle_id, l.line_no, l.text FROM observation_lines l JOIN observations o USING (handle_id) WHERE o.path = 'notes.txt'"`})
+	if got := completedProbeStdout(t, out[0], "command"); !strings.Contains(got, "|1|alpha") {
+		t.Fatalf("the read came back as %q", got)
+	}
+	messages, err := run.h.Store.Transcript.GetMessages(t.Context(), run.session)
+	testutil.FailErr(t, "read transcript", err)
+	for _, msg := range messages {
+		if msg.ToolResult == nil || msg.ToolResult.ToolCallID != out[0].ToolCallID {
+			continue
+		}
+		if msg.SourceContext == nil || !slices.ContainsFunc(msg.SourceContext.Locations, func(at wire.NavigationTarget) bool { return at.Path == "notes.txt" }) {
+			t.Fatalf("the answer carries the locations %+v", msg.SourceContext)
+		}
+		return
+	}
+	t.Fatal("the answer is not in the transcript")
 }

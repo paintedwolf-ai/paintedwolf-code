@@ -2,6 +2,7 @@ package execution_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/session"
@@ -86,9 +87,9 @@ func TestLiveSessionRecoveryRepairsOnlyTargetSessionOutputs(t *testing.T) {
 
 	testutil.FailErr(t, "recover target session only", recovery.RecoverSession(ctx, "target"))
 
-	pendingAfterLive, err := st.Turns.ListPendingModelOutputProjections(ctx)
+	pendingAfterLive, err := st.Turns.ListSessionsWithPendingModelOutputs(ctx, "", 10)
 	testutil.FailErr(t, "list pending outputs after live recovery", err)
-	if len(pendingAfterLive) != 1 || pendingAfterLive[0].Output.ID != otherOutputID {
+	if !slices.Equal(pendingAfterLive, []string{"other"}) {
 		t.Fatalf("pending outputs after live recovery of target = %+v, want only other (%s)", pendingAfterLive, otherOutputID)
 	}
 	targetMsg, err := st.Transcript.GetMessage(ctx, "target", "msg-target")
@@ -101,7 +102,7 @@ func TestLiveSessionRecoveryRepairsOnlyTargetSessionOutputs(t *testing.T) {
 	}
 
 	testutil.FailErr(t, "recover remaining sessions on startup", recovery.RecoverOrphanedTurns(ctx))
-	pendingAfterGlobal, err := st.Turns.ListPendingModelOutputProjections(ctx)
+	pendingAfterGlobal, err := st.Turns.ListSessionsWithPendingModelOutputs(ctx, "", 10)
 	testutil.FailErr(t, "list pending outputs after global recovery", err)
 	if len(pendingAfterGlobal) != 0 {
 		t.Fatalf("pending outputs after global startup recovery = %+v, want empty", pendingAfterGlobal)

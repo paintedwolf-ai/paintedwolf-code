@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	skilltools "github.com/lycaon/lycaon/internal/tools/native/skills"
-	surveytools "github.com/lycaon/lycaon/internal/tools/native/survey"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -62,7 +61,6 @@ func buildNativeRegistry(deps buildDeps) (*tools.DefaultRegistry, *nativeToolSer
 	chownTool := &native.ChownTool{Boundary: boundary}
 	var commandTool *command.CommandTool
 	var checkObserver *native.CheckObserver
-	var commandOutputTool *command.CommandOutputTool
 	var pythonRunner *portablePythonRunner
 
 	if err := registerCommandOperations(reg, deps.nativeConfig); err != nil {
@@ -73,7 +71,7 @@ func buildNativeRegistry(deps buildDeps) (*tools.DefaultRegistry, *nativeToolSer
 	}
 
 	if deps.command != nil {
-		if err := registerCommandToolsWithPython(reg, deps.command, boundary, deps.portablePython, &commandTool, &checkObserver, &commandOutputTool, &pythonRunner); err != nil {
+		if err := registerCommandToolsWithPython(reg, deps.command, boundary, deps.portablePython, &commandTool, &checkObserver, &pythonRunner); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -82,16 +80,12 @@ func buildNativeRegistry(deps buildDeps) (*tools.DefaultRegistry, *nativeToolSer
 	if err := register("skills_read", skillsRead.Run); err != nil {
 		return nil, nil, err
 	}
-	sourceHistory := &surveytools.SourceHistoryTool{Boundary: boundary}
-	if err := register("source_history", sourceHistory.Run); err != nil {
-		return nil, nil, err
-	}
 	if len(reg.List()) == 0 {
 		return nil, nil, fmt.Errorf("no native tools registered")
 	}
 	return reg, &nativeToolServices{
 		Mutations: &MutationServices{writeTool: write, restoreVersionTool: restoreVersion},
-		Commands: &CommandServices{commandTool: commandTool, checkObserver: checkObserver, commandOutputTool: commandOutputTool, pythonRunner: pythonRunner,
+		Commands: &CommandServices{commandTool: commandTool, checkObserver: checkObserver, pythonRunner: pythonRunner,
 			owners: programOwnerTools{boundary: boundary, catalog: catalog, git: deps.git, privateGit: deps.privateGit, registry: reg,
 				operations: mutation.Operations{Write: write, Delete: deleteTool, Move: moveTool, Copy: copyTool, Mkdir: mkdirTool, Chmod: chmod,
 					Chown: chownTool, Times: &native.TimesTool{Boundary: boundary}, Extract: extractArchiveTool}}},

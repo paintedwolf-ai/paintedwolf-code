@@ -24,9 +24,9 @@ func workerCoordinatorTranscript(typed bool) []api.Message {
 	at := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
 	rows := []api.Message{
 		{ID: "brief", Role: api.MessageRoleUser, Content: "Host guidance for the round.\n\nGoal: tidy the parser\n\nDone when:\n- tests pass"},
-		{ID: "ask", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "call-ask", Name: "request_decision", Args: map[string]any{"question": "Strict or lenient?", "options": []any{"strict", "lenient"}}}}},
-		{ID: "ask-result", Role: api.MessageRoleTool, Content: `{"status":"decision_requested"}`,
-			ToolResult: &api.ToolResult{Tool: "request_decision", ToolCallID: "call-ask", AssistantMessageID: "ask", Content: `{"status":"decision_requested"}`, Outcome: api.ToolResultOutcomeCompleted}},
+		{ID: "ask", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "call-ask", Name: "command", Args: map[string]any{"command": `sqlite3 "$db/records.db" "INSERT INTO decision_requests(question, options) VALUES ('Strict or lenient?', json_array('strict', 'lenient'))"`}}}},
+		{ID: "ask-result", Role: api.MessageRoleTool, Content: "1 row inserted into decision_requests",
+			ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call-ask", AssistantMessageID: "ask", Content: "1 row inserted into decision_requests", Outcome: api.ToolResultOutcomeCompleted}},
 		{ID: "answer", Role: api.MessageRoleUser, Content: "Coordinator decision: strict\nContinue the task with this choice."},
 		{ID: "work", Role: api.MessageRoleAssistant, Content: "Parser tightened."},
 		{ID: "instruction", Role: api.MessageRoleUser, Content: "Host guidance for the round.\n\nAlso cover the lexer"},

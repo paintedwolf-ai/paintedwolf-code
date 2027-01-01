@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/argv"
-	"github.com/lycaon/lycaon/internal/exec"
 )
 
 // RejectSessionMode is the reported action mode used by rejection guidance.
@@ -37,7 +36,6 @@ func CommandRejectVars(profileID, displayCommand, rawCommand string, err error) 
 		"profile_id":           profileID,
 		"reason":               err.Error(),
 		"shell_metacharacters": metachar,
-		"scratch_var":          syntax != nil && syntax.Var == exec.ScratchDirEnv,
 		"env_assignment":       errors.Is(err, argv.ErrEnvAssignmentCommand),
 		"directory_change":     errors.Is(err, ErrDirectoryChangeCommand),
 		"sequence_unsupported": errors.Is(err, ErrSequenceUnsupported),

@@ -7,13 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/agentdef"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/spawn"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerplan"
 )
 
@@ -175,17 +171,6 @@ func TestRevisedBlueprintRestagesUnstartedWorkersAndLeavesStartedOnes(t *testing
 	if leg := revised.Legs[1]; leg.State != "planned" || !slices.Equal(leg.Files, []string{"internal/svc/b2.go"}) {
 		t.Fatalf("an unstarted worker kept its old task: %+v", leg)
 	}
-
-	names, err := env.svc.PlanWorkers(t.Context(), env.coord.SessionID, featurePlan)
-	testutil.FailErr(t, "plan workers", err)
-	if len(names) != 2 || !names["leg-1"] || !names["leg-2"] {
-		t.Fatalf("plan workers = %v, want the two open legs", names)
-	}
-	other, err := env.svc.PlanWorkers(t.Context(), env.coord.SessionID, "feature.md")
-	testutil.FailErr(t, "plan workers by another path", err)
-	if len(other) != 0 {
-		t.Fatalf("a different path matched this plan's workers: %v", other)
-	}
 }
 
 func TestPlanningUnderAWorkflowRunBindsWorkersToIt(t *testing.T) {
@@ -216,45 +201,6 @@ func TestMalformedBlueprintIsRefusedWithItsGraphReason(t *testing.T) {
 	data := wantReject(t, err, "dependency_unknown")
 	if data["task"] != "a" || data["other_task"] != "missing" || data["blueprint_path"] != featurePlan {
 		t.Fatalf("rejection data = %v", data)
-	}
-}
-
-func TestOnlyTheCoordinatorPlansFromABlueprint(t *testing.T) {
-	env := newPlanEnv(t)
-	env.blueprintWith(featurePlan, featureTasks)
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register", workerplan.RegisterPlanFromBlueprintTool(reg, env.svc))
-	args := map[string]any{"blueprint_path": featurePlan}
-
-	profiles, err := sandbox.LoadToolProfiles()
-	testutil.FailErr(t, "tool profiles", err)
-	coordinatorProfile := ""
-	for _, profile := range append([]sandbox.ToolProfile{{ID: ""}}, profiles...) {
-		if agentdef.ToolProfileServesRole(profile.ID, agentdef.TopologyRoleCoordinator) {
-			coordinatorProfile = profile.ID
-			_, err := reg.Run(t.Context(), "plan_from_blueprint", args, tools.ToolContext{
-				Identity: tools.InvocationIdentity{SessionID: "child-1", ParentSessionID: env.coord.SessionID, Agent: profile.ID},
-			})
-			wantReject(t, err, "coordinator_only")
-			continue
-		}
-		_, err := reg.Run(t.Context(), "plan_from_blueprint", args, tools.ToolContext{
-			Identity: tools.InvocationIdentity{SessionID: env.coord.SessionID, ProjectID: testdbseed.DefaultProjectID, Agent: profile.ID},
-		})
-		wantReject(t, err, "coordinator_only")
-	}
-	if coordinatorProfile == "" {
-		t.Fatal("no tool profile serves the coordinator role")
-	}
-
-	raw, err := reg.Run(t.Context(), "plan_from_blueprint", args, tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: env.coord.SessionID, ProjectID: testdbseed.DefaultProjectID, Agent: coordinatorProfile, ToolCallID: "call-1"},
-	})
-	testutil.FailErr(t, "coordinator call", err)
-	var seeded workerplan.SeedResult
-	testutil.FailErr(t, "decode", json.Unmarshal([]byte(raw), &seeded))
-	if len(seeded.Legs) != 3 {
-		t.Fatalf("seeded = %+v", seeded)
 	}
 }
 

@@ -50,7 +50,7 @@ func TestManagedPytestAndMarkdownItFromSiblingAfterCD(t *testing.T) {
 
 	testPy := fmt.Sprintf(`import os
 def test_sibling_subdir_env_and_relative_input():
-    assert "sib" not in os.environ, f"unexported folder variable leaked: {os.environ.get('sib')}"
+    assert os.environ["sib"] == os.path.dirname(os.getcwd()), os.environ["sib"]
     assert os.environ.get("EXPORTED_TAG") == "from_cmd"
     assert os.getcwd() == %s, f"cwd={os.getcwd()!r}"
     assert open("local.txt").read().strip() == "SIB_SUB_INPUT"

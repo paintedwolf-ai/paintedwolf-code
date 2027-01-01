@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -313,7 +314,7 @@ func TestReceiptRevisionTracksScopedActivityDisplayChange(t *testing.T) {
 		CatalogDigest: toolcontract.LanguageCatalogDigest(),
 	}
 	args := map[string]any{"path": "/workspace/app/src/a.go"}
-	expanded, releaseExpanded, err := toolcontract.NewReviewedOperationInputs(t.Context(), progressMemory(t), args)
+	expanded, releaseExpanded, err := toolcontract.NewReviewedOperationInputs(t.Context(), programMemory(t), args)
 	testutil.FailErr(t, "freeze expanded read inputs", err)
 	defer releaseExpanded()
 	testutil.FailErr(t, "prepare read child", f.recorder.PrepareChild(t.Context(), toolcontract.ProgramChildStart{
@@ -332,7 +333,7 @@ func TestReceiptRevisionTracksScopedActivityDisplayChange(t *testing.T) {
 	}
 	bound, err := toolcontract.BindOperation(definition, in, command.Name, command.Effects[0].Mode, nil)
 	testutil.FailErr(t, "bind read operation", err)
-	review, releaseReview, err := toolcontract.NewReviewedOperationInputs(t.Context(), progressMemory(t), args)
+	review, releaseReview, err := toolcontract.NewReviewedOperationInputs(t.Context(), programMemory(t), args)
 	testutil.FailErr(t, "freeze reviewed read inputs", err)
 	defer releaseReview()
 	observer := invocation.ProgramAdmissionRecorder{Recorder: f.recorder, Inputs: f.capture(t)}

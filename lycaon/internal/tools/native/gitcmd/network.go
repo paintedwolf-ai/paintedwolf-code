@@ -101,6 +101,10 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 		writeLine(stderr, fmt.Sprintf("fatal: %s: managed SSH transport setup failed", p.command.spec.Name))
 		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
+	// The fetch changes the repository before the files of the pull are known.
+	if err := tc.AskAboutFolder(ctx); err != nil {
+		return settleMutationError(err, toolcontract.EffectNone)
+	}
 	mut := p.mutations()
 	mode := git.PullMerge
 	if has(p.Argv, "--rebase") {

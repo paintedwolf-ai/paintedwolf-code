@@ -50,30 +50,44 @@ func sayRepositories(ctx context.Context, out *api.WorkerMergeResult, tx *promot
 	out.Repositories = text
 }
 
-// resultRepositories is what a round's checkpoint says of repositories that the project does not have.
-func resultRepositories(ctx context.Context, task *api.WorkerTask, checkpointID string) (string, error) {
+// resultRepositories is what a round's checkpoint says of repositories that the project does not have. No
+// failure here keeps the round from completing.
+func resultRepositories(ctx context.Context, task *api.WorkerTask, checkpointID string) string {
 	if checkpointID == "" {
-		return "", nil
+		return ""
 	}
+	said, err := readResultRepositories(task, checkpointID)
+	if err != nil {
+		workerWorkspaceLog.Warn("the repositories of a result could not be read", "job_id", task.ID, "error", err)
+		said = guidance.WorkerRepositories{Unread: true}
+	}
+	text, err := guidance.RenderWorkerRepositories(ctx, said)
+	if err != nil {
+		workerWorkspaceLog.Warn("a result could not say where commits are", "job_id", task.ID, "error", err)
+	}
+	return text
+}
+
+func readResultRepositories(task *api.WorkerTask, checkpointID string) (guidance.WorkerRepositories, error) {
 	// The task names this checkpoint only after the round is recorded as complete.
 	meta, err := workspace.ReadBranchMeta(task.WorkspaceStateRoot, task.WorkspaceRoot)
 	if err != nil {
-		return "", err
+		return guidance.WorkerRepositories{}, err
 	}
 	_, manifest, err := meta.OpenPublication(task.WorkspaceStateRoot, checkpointID)
 	if err != nil {
-		return "", err
+		return guidance.WorkerRepositories{}, err
 	}
 	name := repositoryNames(manifest)
 	said := guidance.WorkerRepositories{Folder: workspace.LastingFolder(task.WorkspaceRoot), Unsaved: unsavedRepositories(manifest, name)}
 	for _, key := range manifest.PrivateGit.MadeRepositories() {
 		rootID, rel, err := checkpoint.SplitRepositoryKey(key)
 		if err != nil {
-			return "", err
+			return guidance.WorkerRepositories{}, err
 		}
 		said.Kept = append(said.Kept, guidance.KeptRepository{Path: name(layeredfs.QualifiedPath{RootID: rootID, Rel: rel})})
 	}
-	return guidance.RenderWorkerRepositories(ctx, said)
+	return said, nil
 }
 
 func unsavedRepositories(manifest checkpoint.Manifest, name func(layeredfs.QualifiedPath) string) []guidance.UnsavedRepository {

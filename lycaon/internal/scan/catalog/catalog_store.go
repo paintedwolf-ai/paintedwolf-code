@@ -10,10 +10,11 @@ import (
 	"path/filepath"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/catalogruntime"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
-	"gopkg.in/yaml.v3"
 )
 
 const scannersFileMode = 0o600
@@ -44,7 +45,7 @@ func (s *CatalogStore) update(ctx context.Context, target string, publish bool, 
 	}
 	return catalogruntime.UpdateFile(ctx, catalogruntime.FileUpdate{
 		LockRoot: s.homeDir,
-		Target:   target,
+		Target:   fseffect.PathLocation(target),
 		Mode:     scannersFileMode,
 		DirMode:  0o700,
 		Apply:    apply,

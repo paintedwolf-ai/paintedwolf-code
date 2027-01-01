@@ -3,8 +3,11 @@ package projectpaths
 import (
 	"context"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -30,10 +33,24 @@ func appStorage(tc tools.ToolContext, path string, write bool) bool {
 		settingsoverlay.HasRecoverySegment(path) || settingsoverlay.IsRecoveryOnlyDir(path)
 }
 
+// PreparedForChange gives the frame in which a change outside the attached
+// folders can be prepared. The review of that change then asks about the place
+// together with what changes there, so a call that can ask nobody keeps the
+// refusal.
+func (p *ProgramPaths) PreparedForChange(ctx context.Context, operand string, refusal error) (*ProgramPaths, error) {
+	path := p.Absolute(operand)
+	if p.context.Files.FileChangeAsks == nil || !Reviewable(p.context, refusal, path, true) {
+		return nil, refusal
+	}
+	tc := p.context
+	tc.Files.PreparedFileAccess = append(slices.Clone(tc.Files.PreparedFileAccess), pathgrant.Path{Path: pathgrant.Canonical(path), Access: pathgrant.AccessWrite})
+	return p.Rebind(ctx, tc)
+}
+
 // Reviewed gives the frame that a yes about the refused operand opens. It
 // returns the refusal when no answer could open the place.
 func (p *ProgramPaths) Reviewed(ctx context.Context, operand string, refusal error, review ReadReview) (*ProgramPaths, error) {
-	path := p.absolute(operand)
+	path := p.Place(operand, false)
 	if review == nil || !Reviewable(p.context, refusal, path, false) {
 		return nil, refusal
 	}
@@ -44,7 +61,28 @@ func (p *ProgramPaths) Reviewed(ctx context.Context, operand string, refusal err
 	return p.Rebind(ctx, tc)
 }
 
-func (p *ProgramPaths) absolute(operand string) string {
+// Place is where an operand leads for a question about it: the file outside that
+// a link in the project reaches, else the operand's own absolute path.
+func (p *ProgramPaths) Place(operand string, write bool) string {
+	if strings.HasPrefix(operand, "@") {
+		return operand
+	}
+	return Place(p.context, p.Absolute(operand), write)
+}
+
+// Place names an absolute path by the file outside the attached folders that a
+// link in them reaches. Every other path, and a worker's, keeps its name.
+func Place(tc tools.ToolContext, abs string, write bool) string {
+	if tc.Source.WorkerBranchRoot == "" {
+		if reached := pathgrant.LeadsOutside(abs, workspaceRoots(tc), write); reached != "" {
+			return reached
+		}
+	}
+	return abs
+}
+
+// Absolute places an operand in the working directory without following links.
+func (p *ProgramPaths) Absolute(operand string) string {
 	if filepath.IsAbs(operand) {
 		return operand
 	}

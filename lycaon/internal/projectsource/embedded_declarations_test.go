@@ -52,7 +52,8 @@ func TestScriptsDeclareWhatTheirOwnFileWould(t *testing.T) {
 			for size, rest := range map[string]string{"small": "", "large": padding} {
 				t.Run(host+attribute+"/"+size, func(t *testing.T) {
 					page := fmt.Sprintf(form.format, attribute, code[file])
-					above := strings.Count(page[:strings.Index(page, code[file])], "\n")
+					before, _, _ := strings.Cut(page, code[file])
+					above := strings.Count(before, "\n")
 					_, want := declaredIn(t, file, code[file])
 					if len(want) == 0 {
 						t.Fatal("the script declares nothing")

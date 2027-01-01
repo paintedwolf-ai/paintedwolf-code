@@ -60,7 +60,7 @@ func TestBuildEvalContextWiresActiveRunStatus(t *testing.T) {
 	view := &recordingWorkflowView{activeRun: run}
 	deps := EngineDeps{Workflows: view.snapshot}
 	sess := &api.Session{ID: "s1", Posture: api.SessionPostureSpec}
-	eval, err := BuildEvalContext(context.Background(), deps, sess, "workflow_advance", nil)
+	eval, err := BuildEvalContext(context.Background(), deps, sess, "phase_exits.insert", nil)
 	if err != nil {
 		t.Fatalf("build evaluation context: %v", err)
 	}

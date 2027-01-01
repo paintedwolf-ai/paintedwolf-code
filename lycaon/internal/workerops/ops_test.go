@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,14 +44,17 @@ func (d decisions) Get(_ context.Context, child string) (api.WorkerDecisionReque
 }
 
 type fixture struct {
-	db             *db.Store
-	records        *workerrecords.Store
-	jobs           jobs
-	dec            decisions
-	svc            *workerops.Service
-	coord          workerrecords.Actor
-	workerID       string
-	enqueued       []workerops.RoundJob
+	db       *db.Store
+	records  *workerrecords.Store
+	jobs     jobs
+	dec      decisions
+	svc      *workerops.Service
+	coord    workerrecords.Actor
+	workerID string
+	// plans are the recorded instructions by operation, and enqueued the ones
+	// that started a round.
+	plans          map[string]workerops.InstructionPlan
+	enqueued       []workerops.InstructionPlan
 	passes         int
 	observedRounds map[string]int64
 }
@@ -67,7 +69,7 @@ func newFixture(t *testing.T) *fixture {
 		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'repo-researcher', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now(), now(), now())
 	testutil.FailErr(t, "insert child", err)
 	records := workerrecords.New(sqlDB)
-	f := &fixture{db: sqlDB, records: records, jobs: jobs{}, dec: decisions{},
+	f := &fixture{db: sqlDB, records: records, jobs: jobs{}, dec: decisions{}, plans: map[string]workerops.InstructionPlan{},
 		coord: workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}}
 	f.svc = &workerops.Service{Coordination: admissiontest.Allow(),
 		Reader: workerops.Reader{Records: records, Jobs: f.jobs, Decisions: f.dec},
@@ -144,22 +146,48 @@ func (f *fixture) settle(t *testing.T, jobID, legStatus, checkpoint string) {
 	}
 }
 
-func (f *fixture) enqueue(next string) workerops.Enqueuer {
-	return func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks workerops.JobTxHooks) error) (api.WorkerTask, error) {
-		f.enqueued = append(f.enqueued, job)
-		err := write(ctx, next, "local", workerops.JobTxHooks{
-			Insert: func(ctx context.Context, tx *sql.Tx) error {
-				_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-					VALUES (?, ?, 'coord', 'child', ?, 'pending', 'p', 'b', ?)`, next, testdbseed.DefaultProjectID, job.Worker.AgentType, now())
-				return err
-			},
-		})
-		if err != nil {
-			return api.WorkerTask{}, err
-		}
-		task := api.WorkerTask{ID: next, Status: api.WorkerStatusPending, ChildSessionID: "child", AgentType: job.Worker.AgentType}
-		f.jobs[next] = &task
-		return task, nil
+// roundJob gives the job of the round that a planned instruction starts.
+type roundJob func(workerops.InstructionPlan) *workerops.RoundJob
+
+// record carries out a planned instruction as the commit of its row does. A
+// commit whose outcome was lost carries out the same plan again.
+func record(ctx context.Context, database *db.Store, svc *workerops.Service, actor workerrecords.Actor, operation workerrecords.Op, plan workerops.InstructionPlan, job roundJob) (workerops.Receipt, error) {
+	defer svc.HoldWorkers(plan.WorkerID)()
+	var round *workerops.RoundJob
+	if plan.Starts && job != nil {
+		round = job(plan)
+	}
+	var receipt workerops.Receipt
+	err := db.InTx(ctx, database, db.New(database), nil, func(_ *db.Queries, tx *sql.Tx) error {
+		var err error
+		receipt, err = svc.InstructTx(ctx, tx, actor, operation, "message-"+operation.ID, plan, round, false)
+		return err
+	})
+	if err != nil {
+		return workerops.Receipt{}, err
+	}
+	svc.Instructed(ctx, actor.SessionID, receipt)
+	return receipt, nil
+}
+
+// seen is the same observation of every worker.
+func seen(check workerops.RoundCheck, round int64) func(string) (workerops.RoundCheck, int64) {
+	return func(string) (workerops.RoundCheck, int64) { return check, round }
+}
+
+func onRound(round int64) func(string) (workerops.RoundCheck, int64) {
+	return seen(workerops.RoundCheckExact, round)
+}
+
+// enqueue gives the round the job next, in the chat and with the agent of its worker.
+func (f *fixture) enqueue(next string) roundJob {
+	return func(plan workerops.InstructionPlan) *workerops.RoundJob {
+		return &workerops.RoundJob{ID: next, ExecutionTarget: "local", Insert: func(ctx context.Context, tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+				SELECT ?, ?, session_id, child_session_id, coalesce(nullif(?, ''), agent_type), 'pending', 'p', 'b', ? FROM workers WHERE id = ?`,
+				next, testdbseed.DefaultProjectID, plan.AgentType, now(), plan.WorkerID)
+			return err
+		}}
 	}
 }
 
@@ -172,23 +200,72 @@ func (f *fixture) state(t *testing.T) workerstate.View {
 	return snap.View
 }
 
-func (f *fixture) instruct(t *testing.T, opID string, in workerops.Instruction, enqueue workerops.Enqueuer) (workerops.Receipt, error) {
+// observed is the roster that a turn starting now is compiled with.
+func (f *fixture) observed(t *testing.T) func(string) (workerops.RoundCheck, int64) {
 	t.Helper()
-	if in.RoundCheck == workerops.RoundCheckUnreadable {
-		rounds := f.observedRounds
-		if rounds == nil {
-			aff, err := f.svc.Reader.SessionAffordances(t.Context(), f.coord, time.Time{})
-			testutil.FailErr(t, "observe worker roster", err)
-			rounds = aff.ObservedRounds
-		}
-		if expected, ok := rounds[in.Worker]; ok {
-			in.RoundCheck = workerops.RoundCheckExact
-			in.ExpectedRound = expected
-		} else {
-			in.RoundCheck = workerops.RoundCheckAbsent
-		}
+	rounds := f.observedRounds
+	if rounds == nil {
+		aff, err := f.svc.Reader.SessionAffordances(t.Context(), f.coord)
+		testutil.FailErr(t, "observe worker roster", err)
+		rounds = aff.ObservedRounds
 	}
-	return f.svc.Instruct(t.Context(), f.coord, op(opID), in, enqueue)
+	return func(worker string) (workerops.RoundCheck, int64) {
+		if round, ok := rounds[worker]; ok {
+			return workerops.RoundCheckExact, round
+		}
+		return workerops.RoundCheckAbsent, 0
+	}
+}
+
+// instruct plans an instruction and records it. An instruction that names no
+// observation is given by a turn that sees the workers as they are.
+func (f *fixture) instruct(t *testing.T, opID string, in workerops.Instruction, job roundJob) (workerops.Receipt, error) {
+	t.Helper()
+	if in.Observed == nil {
+		in.Observed = f.observed(t)
+	}
+	plan, _, err := f.svc.PlanInstruction(t.Context(), f.coord, in)
+	if err != nil {
+		return workerops.Receipt{}, err
+	}
+	return f.record(t, opID, plan, job)
+}
+
+func (f *fixture) record(t *testing.T, opID string, plan workerops.InstructionPlan, job roundJob) (workerops.Receipt, error) {
+	t.Helper()
+	receipt, err := record(t.Context(), f.db, f.svc, f.coord, op(opID), plan, job)
+	if err != nil {
+		return receipt, err
+	}
+	if f.plans[opID].WorkerID == "" {
+		f.plans[opID] = plan
+	}
+	if receipt.Outcome == api.WorkerInstructOutcomeStarted && f.jobs[receipt.JobID] == nil {
+		f.enqueued = append(f.enqueued, plan)
+		f.jobs[receipt.JobID] = &api.WorkerTask{ID: receipt.JobID, Status: api.WorkerStatusPending, ChildSessionID: receipt.ChildSessionID, AgentType: receipt.AgentType}
+	}
+	return receipt, nil
+}
+
+// again carries out the plan of a recorded instruction once more.
+func (f *fixture) again(t *testing.T, opID string, job roundJob) (workerops.Receipt, error) {
+	t.Helper()
+	return f.record(t, opID, f.plans[opID], job)
+}
+
+// stop records a stop and ends the stopped round as its commit does.
+func (f *fixture) stop(t *testing.T, opID, workerID, reason string, end func(jobID string)) (workerops.Stop, error) {
+	t.Helper()
+	var stop workerops.Stop
+	err := db.InTx(t.Context(), f.db, db.New(f.db), nil, func(_ *db.Queries, tx *sql.Tx) error {
+		var err error
+		stop, err = f.svc.StopTx(t.Context(), tx, f.coord, op(opID), workerID, reason)
+		return err
+	})
+	if err == nil && stop.JobID != "" {
+		end(stop.JobID)
+	}
+	return stop, err
 }
 
 func op(id string) workerrecords.Op { return workerrecords.Op{ID: id} }
@@ -369,22 +446,21 @@ func TestHistoryPagesWithoutResolving(t *testing.T) {
 	}
 }
 
-// A replayed instruction returns what it did the first time, though the
-// worker is now working on the round it started.
+// An instruction carried out again returns what it did the first time, though
+// the worker is now working on the round it started.
 func TestInstructReplaysItsFirstReceipt(t *testing.T) {
 	f := newFixture(t)
 	f.round(t, "job-1", "complete", "")
-	in := workerops.Instruction{Worker: "surveyor", Instructions: "look again", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1}
-	first, err := f.svc.Instruct(t.Context(), f.coord, op("instruct"), in, f.enqueue("job-2"))
+	first, err := f.instruct(t, "instruct", workerops.Instruction{Worker: "surveyor", Instructions: "look again", Observed: onRound(1)}, f.enqueue("job-2"))
 	testutil.FailErr(t, "instruct", err)
-	again, err := f.svc.Instruct(t.Context(), f.coord, op("instruct"), in, f.enqueue("job-3"))
+	again, err := f.again(t, "instruct", f.enqueue("job-3"))
 	testutil.FailErr(t, "replay", err)
 	if again != first || len(f.enqueued) != 1 {
 		t.Fatalf("replay = %+v, first = %+v, enqueued %d", again, first, len(f.enqueued))
 	}
-	queued, err := f.instruct(t, "queue", workerops.Instruction{Worker: "surveyor", Instructions: "and the caller"}, f.enqueue("unused"))
+	queued, err := f.instruct(t, "queue", workerops.Instruction{Worker: "surveyor", Instructions: "and the caller"}, nil)
 	testutil.FailErr(t, "queue", err)
-	replayed, err := f.instruct(t, "queue", workerops.Instruction{Worker: "surveyor", Instructions: "and the caller"}, f.enqueue("unused"))
+	replayed, err := f.again(t, "queue", nil)
 	testutil.FailErr(t, "replay queued", err)
 	if replayed != queued || queued.JobID != "job-2" {
 		t.Fatalf("queued = %+v, replayed = %+v", queued, replayed)
@@ -393,9 +469,8 @@ func TestInstructReplaysItsFirstReceipt(t *testing.T) {
 		for _, changed := range []workerops.Instruction{
 			{Worker: "surveyor", Instructions: "different"},
 			{Worker: "surveyor", Instructions: body, Goal: "another goal"},
-			{Worker: "surveyor", Instructions: body, AgentType: "implementer"},
 		} {
-			if _, err := f.instruct(t, id, changed, f.enqueue("unused")); !errors.Is(err, workerrecords.ErrOperationConflict) {
+			if _, err := f.instruct(t, id, changed, nil); !errors.Is(err, workerrecords.ErrOperationConflict) {
 				t.Fatalf("changed %s replay %+v: %v", id, changed, err)
 			}
 		}
@@ -516,10 +591,9 @@ func TestWaitingOnAPrerequisiteAndWithdrawal(t *testing.T) {
 	}
 	f.jobs["job-1"].Dependencies[0].State = api.WorkerDependencyStateUnreadable
 	var cancelled []string
-	stop, err := f.svc.Stop(t.Context(), f.coord, op("withdraw"), "surveyor", "", func(_ context.Context, jobID string) error {
+	stop, err := f.stop(t, "withdraw", f.workerID, "", func(jobID string) {
 		cancelled = append(cancelled, jobID)
 		f.settleStop(t, jobID)
-		return nil
 	})
 	testutil.FailErr(t, "withdraw", err)
 	if !stop.Withdrawn || len(cancelled) != 1 || cancelled[0] != "job-1" {
@@ -585,29 +659,20 @@ func TestRoundUsesOnlyTheDependentObservation(t *testing.T) {
 func TestConcurrentInstructionsStartOneRound(t *testing.T) {
 	f := newFixture(t)
 	f.round(t, "job-1", "complete", "")
-	var next atomic.Int32
-	enqueue := func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks workerops.JobTxHooks) error) (api.WorkerTask, error) {
-		id := []string{"job-a", "job-b"}[next.Add(1)-1]
-		err := write(ctx, id, "local", workerops.JobTxHooks{
-			Insert: func(ctx context.Context, tx *sql.Tx) error {
-				_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-					VALUES (?, ?, 'coord', 'child', ?, 'pending', 'p', 'b', ?)`, id, testdbseed.DefaultProjectID, job.Worker.AgentType, now())
-				return err
-			},
-		})
-		return api.WorkerTask{ID: id, Status: api.WorkerStatusPending}, err
-	}
 	var wg sync.WaitGroup
 	receipts := make([]workerops.Receipt, 2)
 	errs := make([]error, 2)
 	for i := range 2 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			receipts[i], errs[i] = f.svc.Instruct(t.Context(), f.coord, op("concurrent-"+strconv.Itoa(i)), workerops.Instruction{
-				Worker: "surveyor", Instructions: "look again " + strconv.Itoa(i), RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
-			}, enqueue)
-		}()
+		wg.Go(func() {
+			plan, _, err := f.svc.PlanInstruction(t.Context(), f.coord, workerops.Instruction{
+				Worker: "surveyor", Instructions: "look again " + strconv.Itoa(i), Observed: onRound(1),
+			})
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			receipts[i], errs[i] = record(t.Context(), f.db, f.svc, f.coord, op("concurrent-"+strconv.Itoa(i)), plan, f.enqueue("next-"+strconv.Itoa(i)))
+		})
 	}
 	wg.Wait()
 	started, stale := 0, 0
@@ -625,8 +690,10 @@ func TestConcurrentInstructionsStartOneRound(t *testing.T) {
 		}
 		t.Fatalf("instruct %d unexpected err: %v", i, errs[i])
 	}
-	if started != 1 || stale != 1 || next.Load() != 1 {
-		t.Fatalf("started=%d stale=%d enqueued=%d, want 1/1/1", started, stale, next.Load())
+	var jobs int
+	testutil.FailErr(t, "count jobs", f.db.QueryRowContext(t.Context(), `SELECT count(*) FROM worker_jobs WHERE id LIKE 'next-%'`).Scan(&jobs))
+	if started != 1 || stale != 1 || jobs != 1 {
+		t.Fatalf("started=%d stale=%d jobs=%d, want 1/1/1", started, stale, jobs)
 	}
 }
 
@@ -738,18 +805,21 @@ func TestInstructCancelsTheJobOfARefusedRound(t *testing.T) {
 	f := newFixture(t)
 	f.round(t, "job-1", "complete", "")
 	testdbseed.InsertWorkflowRun(t, f.db, "run-1", "coord", testdbseed.DefaultProjectID)
-	_, err := f.instruct(t, "instruct-1", workerops.Instruction{Worker: "surveyor", Instructions: "go on"}, func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks workerops.JobTxHooks) error) (api.WorkerTask, error) {
-		err := write(ctx, "job-2", "local", workerops.JobTxHooks{
-			Insert: func(ctx context.Context, tx *sql.Tx) error {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, workflow_run_id, agent_type, status, prompt, brief, created_at)
-					VALUES ('job-2', ?, 'coord', 'child', 'run-1', ?, 'pending', 'p', 'b', ?)`, testdbseed.DefaultProjectID, job.Worker.AgentType, now()); err != nil {
-					return err
-				}
-				_, err := tx.ExecContext(ctx, `UPDATE workflow_runs SET status = 'canceled', completed_at = updated_at WHERE id = 'run-1'`)
+	_, err := f.instruct(t, "instruct-1", workerops.Instruction{Worker: "surveyor", Instructions: "go on"}, func(plan workerops.InstructionPlan) *workerops.RoundJob {
+		job := f.enqueue("job-2")(plan)
+		insert := job.Insert
+		job.Insert = func(ctx context.Context, tx *sql.Tx) error {
+			if err := insert(ctx, tx); err != nil {
 				return err
-			},
-		})
-		return api.WorkerTask{ID: "job-2"}, err
+			}
+			_, err := tx.ExecContext(ctx, `UPDATE worker_jobs SET workflow_run_id = 'run-1' WHERE id = 'job-2'`)
+			if err != nil {
+				return err
+			}
+			_, err = tx.ExecContext(ctx, `UPDATE workflow_runs SET status = 'canceled', completed_at = updated_at WHERE id = 'run-1'`)
+			return err
+		}
+		return job
 	})
 	if stopped, ok := runstate.IsNotRunnable(err); !ok || stopped.RunID != "run-1" {
 		t.Fatalf("instruction for an ended run = %v, want it refused as ended", err)
@@ -761,18 +831,13 @@ func TestInstructCancelsTheJobOfARefusedRound(t *testing.T) {
 	}
 }
 
-// If enqueue skips write without a committed start_round operation, Instruct
-// refuses the call rather than inventing a synthetic receipt.
-func TestInstructRefusesSkippedWriteWithoutCommittedOperation(t *testing.T) {
+// A plan that starts a round is not carried out without the round's job.
+func TestInstructRefusesARoundWithoutAJob(t *testing.T) {
 	f := newFixture(t)
 	f.round(t, "job-1", "complete", "")
-	_, err := f.instruct(t, "skipped-write", workerops.Instruction{
-		Worker: "surveyor", Instructions: "continue work",
-	}, func(context.Context, workerops.RoundJob, func(context.Context, string, string, workerops.JobTxHooks) error) (api.WorkerTask, error) {
-		return api.WorkerTask{ID: "job-2"}, nil
-	})
-	if !errors.Is(err, workerrecords.ErrOperationConflict) {
-		t.Fatalf("instruct with skipped write and no operation = %v, want ErrOperationConflict", err)
+	_, err := f.instruct(t, "no-job", workerops.Instruction{Worker: "surveyor", Instructions: "continue work"}, nil)
+	if !errors.Is(err, workerrecords.ErrJobBinding) {
+		t.Fatalf("instruction without a job = %v, want ErrJobBinding", err)
 	}
 }
 
@@ -842,7 +907,7 @@ func TestInstructionRechecksBothProfilesButReplaysCommittedWork(t *testing.T) {
 			f.svc.Coordination.Allows = func(_ context.Context, session, profile string, _ bool) (bool, bool) {
 				return profile != blocked, session == f.coord.SessionID
 			}
-			replay, err := f.instruct(t, "first", in, f.enqueue("unused"))
+			replay, err := f.again(t, "first", nil)
 			testutil.FailErr(t, "replay", err)
 			if replay.Outcome != first.Outcome || replay.Round != first.Round {
 				t.Fatalf("replay %+v, first %+v", replay, first)

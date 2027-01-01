@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
+
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
@@ -45,8 +46,9 @@ type CaptureRequest struct {
 	AdmitFile AdmitFile
 	// DownloadDir is the user-chosen attachment destination; empty denies downloads.
 	DownloadDir string
-	// RecordDownload sees each saved attachment's path before the file appears there.
-	RecordDownload func(path string)
+	// AdmitDownloads reviews the attachments at their final paths before any
+	// file appears there.
+	AdmitDownloads AdmitDownloads
 }
 
 // CapturePreview binds a one-shot capture drive to the live preview stream.
@@ -255,7 +257,7 @@ func navigateInject(ctx context.Context, page *rod.Page, targetURL, origin strin
 	if err := page.Navigate(targetURL); err != nil {
 		return browserengine.Reject(policycode.CaptureUrlUnreachable, map[string]any{"url": targetURL, "reason": err.Error(), "navigation_url": targetURL, "navigation_error": err.Error()})
 	}
-	if err := page.WaitLoad(); err != nil {
+	if err := awaitDocument(page); err != nil {
 		return fmt.Errorf("wait for page load: %w", err)
 	}
 	if err := injectDriver(page); err != nil {
@@ -272,7 +274,7 @@ func waitIdleQuiet(page *rod.Page, evidence *pageEvidence, yes bool) {
 	if !yes {
 		return
 	}
-	if _, err := driverCall(page, "waitIdle", map[string]any{}); err != nil {
+	if _, err := driverCall(page, "waitIdle", withTimeout(map[string]any{}, int(driveSettleTime.Milliseconds()))); err != nil {
 		evidence.noteHostLine("idle_wait: " + err.Error())
 	}
 }
@@ -473,9 +475,9 @@ func driverCall(page *rod.Page, method string, args map[string]any) ([]byte, err
 		if err != nil {
 			return nil, err
 		}
-		// A new document brings a new driver, which answers once the document has loaded.
+		// A new document brings a new driver, which answers once the document can be read.
 		var value any
-		if err = page.WaitLoad(); err == nil {
+		if err = awaitDocument(page); err == nil {
 			value, err = evalDriver(page, method, args)
 		}
 		if err == nil {
@@ -512,7 +514,7 @@ func driverAct(page *rod.Page, document proto.NetworkLoaderID, method string, ar
 	ctx, cancel := pageOperationContext(page.GetContext(), page, ActionTimeout)
 	defer cancel()
 	page = page.Context(ctx)
-	if err := page.WaitLoad(); err != nil {
+	if err := awaitDocument(page); err != nil {
 		return nil, err
 	}
 	if err := requireDocument(page, document); err != nil {

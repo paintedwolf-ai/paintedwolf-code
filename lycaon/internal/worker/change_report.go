@@ -2,18 +2,15 @@ package worker
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
-	"github.com/lycaon/lycaon/internal/session/workerresults"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // ChangeReportDeps loads host observations for worker reports.
@@ -72,7 +69,7 @@ func hostCancellationResult(ctx context.Context, task api.WorkerTask, reason str
 	// happens only the receipts are known.
 	var report api.WorkerChangeReport
 	if inspect, err := needsRoundInspection(&task); err != nil || inspect {
-		proof := workercompletion.BuildWorkerCompletionProof(ctx, deps.messages(ctx, task.ChildSessionID), workercompletion.SourceRevision{})
+		proof := workercompletion.BuildWorkerCompletionProof(ctx, deps.messages(ctx, task.ChildSessionID), nil, workercompletion.SourceRevision{})
 		report = api.WorkerChangeReport{
 			SurveyTools:  proof.SurveyTools,
 			ReceiptCount: proof.ReceiptCount, WorkspaceDirty: true,
@@ -101,6 +98,7 @@ func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeRepo
 	entries, inspectErr := session.InspectOverlayChangedEntries(ctx, &task, nil, "")
 	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(ctx,
 		childMessages,
+		nil,
 		entries,
 		workercompletion.SuggestedPaths(&task),
 		workercompletion.SourceRevision{},
@@ -129,6 +127,16 @@ type SourceEvidenceContext struct {
 	DeclaredCommand func(context.Context, *api.WorkerTask) string
 	JobMessages     func(context.Context, string, string) ([]api.Message, error)
 	SourceRuns      func(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error)
+	// Deliveries finds the report a job delivered. Without it no report counts
+	// as evidence.
+	Deliveries workerdeliveries.Reader
+}
+
+func (g SourceEvidenceContext) delivery(ctx context.Context, task *api.WorkerTask) (*workerdeliveries.Delivery, error) {
+	if g.Deliveries == nil {
+		return nil, nil
+	}
+	return workerdeliveries.Find(ctx, g.Deliveries, task.ID)
 }
 
 func (g SourceEvidenceContext) command(ctx context.Context, task *api.WorkerTask) string {
@@ -138,112 +146,9 @@ func (g SourceEvidenceContext) command(ctx context.Context, task *api.WorkerTask
 	return g.DeclaredCommand(ctx, task)
 }
 
-// CancelToolDeps wires the coordinator worker_cancel tool.
-type CancelToolDeps struct {
+// StopDeps is what stopping a worker runs on.
+type StopDeps struct {
 	Cancel *CancelService
-	// Workers resolves the worker a call names and what stopping it means.
-	Workers *workerops.Service
-}
-
-// RegisterWorkerCancelTool registers worker_cancel(worker, reason?) for coordinator sessions.
-func RegisterWorkerCancelTool(reg *tools.DefaultRegistry, deps CancelToolDeps) error {
-	if reg == nil || deps.Cancel == nil {
-		return fmt.Errorf("registry and cancel service required")
-	}
-	return reg.Register("worker_cancel", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		name := strings.TrimSpace(stringArg(args["worker"]))
-		if name == "" {
-			return "", fmt.Errorf("worker is required")
-		}
-		reason, _ := args["reason"].(string)
-		if deps.Workers == nil {
-			return "", fmt.Errorf("worker operations not configured")
-		}
-		op, err := toolOp("worker_cancel", tctx)
-		if err != nil {
-			return "", err
-		}
-		result := map[string]any{}
-		outcome := api.ActionResultOutcomeCanceled
-		cancel := func(ctx context.Context, jobID string) error {
-			captureWorkerSubject(tctx, deps.Cancel.Tasks, jobID)
-			out, err := deps.Cancel.CancelForSession(ctx, tctx.Identity.SessionID, jobID, reason)
-			if err != nil {
-				return err
-			}
-			if !out.Status.IsTerminal() {
-				outcome = api.ActionResultOutcomeCancellationRequested
-			}
-			result["status"] = out.Status
-			result["change_report"] = workerresults.PublicReport(out.Report)
-			result["result"] = workerresults.PublicResult(&out.Result)
-			return nil
-		}
-		stop, err := deps.Workers.Stop(ctx, coordinatorActor(tctx), op, name, reason, cancel)
-		if err != nil {
-			return "", ToolRejectFromError("worker_cancel", name, "", err)
-		}
-		if tctx.Effects.Out != nil {
-			tctx.Effects.Out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: outcome})
-		}
-		result["worker"] = stop.Worker
-		if stop.Withdrawn {
-			result["withdrawn"] = true
-		}
-		raw, err := literaljson.Marshal(result)
-		if err != nil {
-			return "", err
-		}
-		return string(raw), nil
-	})
-}
-
-// RegisterAnswerDecisionTool registers worker decision answers.
-func RegisterAnswerDecisionTool(reg *tools.DefaultRegistry, deps AnswerDecisionToolDeps) error {
-	if reg == nil || deps.Answer == nil {
-		return fmt.Errorf("registry and answer decision service required")
-	}
-	svc := deps.Answer
-	return reg.Register("answer_decision", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		name := strings.TrimSpace(stringArg(args["worker"]))
-		answer := strings.TrimSpace(stringArg(args["answer"]))
-		resolvedBy := strings.TrimSpace(stringArg(args["resolved_by"]))
-		if name == "" || answer == "" {
-			return "", fmt.Errorf("worker and answer are required")
-		}
-		if deps.Workers == nil {
-			return "", fmt.Errorf("worker operations not configured")
-		}
-		jobID, unlock, err := deps.Workers.Asking(ctx, coordinatorActor(tctx), name)
-		if err != nil {
-			return "", ToolRejectFromError("answer_decision", name, "", err)
-		}
-		defer unlock()
-		captureWorkerSubject(tctx, svc.Tasks, jobID)
-		out, err := svc.AnswerJob(ctx, strings.TrimSpace(tctx.Identity.SessionID), name, jobID, answer, resolvedBy)
-		if err != nil {
-			return "", err
-		}
-		if tctx.Effects.Out != nil {
-			subject := tctx.Effects.Out.DisplaySubject
-			if subject != "" {
-				subject += " · "
-			}
-			tctx.SetDisplaySubject(subject + out.Option)
-		}
-		raw, _ := literaljson.Marshal(map[string]any{
-			"status":      "resumed",
-			"worker":      name,
-			"answer":      out.Option,
-			"resolved_by": out.ResolvedBy,
-		})
-		return string(raw), nil
-	})
-}
-
-// AnswerDecisionToolDeps wires the coordinator answer_decision tool.
-type AnswerDecisionToolDeps struct {
-	Answer *AnswerDecisionService
-	// Workers resolves the worker a call names to its asking round.
+	// Workers decides what stopping a worker means.
 	Workers *workerops.Service
 }

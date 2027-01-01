@@ -282,7 +282,7 @@ func TestStoredFactsAnswerAsTheAnalysisDoes(t *testing.T) {
 // An answer that names no gap is the one that the whole project gives, whatever
 // is wrong with one of its files.
 func TestAnswersWithoutGapsMissNothing(t *testing.T) {
-	t.Parallel()
+	// Every case opens a database, and the engine takes only some at a time.
 	calls := schemaCols(t, "calls")
 	defs := schemaCols(t, "definitions")
 	// The files hold the same positions in both projects, but not the same ids.

@@ -9,46 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-// BoundedInt is the effective value of an integer tool argument after defaults
-// and min/max caps have been applied.
-type BoundedInt struct {
-	Effective int
-	Requested *int // set when the caller supplied the key
-	Clamped   bool // true when Requested was outside [min, max]
-}
-
-// BoundedIntArg reads an integer tool argument with bounds. JSON numbers arrive as
-// float64; tests may pass int literals directly.
-func BoundedIntArg(args map[string]any, key string, defaultVal, min, max int) BoundedInt {
-	var requested *int
-	effective := defaultVal
-	switch raw := args[key].(type) {
-	case float64:
-		v := int(raw)
-		requested = &v
-		effective = v
-	case int:
-		requested = &raw
-		effective = raw
-	case int64:
-		v := int(raw)
-		requested = &v
-		effective = v
-	}
-	clamped := false
-	if requested != nil {
-		if effective < min {
-			effective = min
-			clamped = true
-		}
-		if effective > max {
-			effective = max
-			clamped = true
-		}
-	}
-	return BoundedInt{Effective: effective, Requested: requested, Clamped: clamped}
-}
-
 // MissingArg is the fail-closed last line when a catalog schema should have
 // rejected the call before the subsystem owner ran.
 func MissingArg(key string) error {

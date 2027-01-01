@@ -19,6 +19,7 @@ REPO_ROOT = BENCHMARK_DIR.parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+import plan_rows  # noqa: E402
 import smoke  # noqa: E402
 from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
 from portable_command.harness import SSECollector, create_isolated_session  # noqa: E402
@@ -209,7 +210,7 @@ def run_watch_boundary_case(
             # Mark the progress step complete so implement posture settles the turn to idle,
             # then release barrier to trigger ambient wake turn (commitAmbientWakeAdmission).
             _, results = driver.send_calls(
-                [{"name": "update_progress", "args": {"replace": [{"label": progress_label, "state": "done"}]}}],
+                [{"name": "command", "args": plan_rows.finish(progress_label)}],
                 phase="ww09.wake.complete_progress",
             )
             completion = results[0][1] if results else None

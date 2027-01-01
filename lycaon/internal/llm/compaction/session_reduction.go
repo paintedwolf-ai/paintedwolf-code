@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -19,7 +20,7 @@ type sessionReduction struct {
 
 // compactSession replaces a bounded oldest prefix and retains its unprocessed suffix.
 func (c *SimpleCompactor) compactSession(ctx context.Context, info SessionInfo, messages []ContextMessage, target int) (sessionReduction, error) {
-	retained := retainedCompactionMessages(messages, recentCompactionCount(c.cfg, messages, target))
+	retained := retainedCompactionMessages(messages, recentCompactionCount(c.cfg, messages, target-ContinuationRenderBudget(c.cfg.ModelContextWindow)))
 	removed := beforeWorkingSet(removedCompactionMessages(messages, retained), info.WorkingSetStartOrd)
 	if len(removed) == 0 {
 		return sessionReduction{reason: "protected_history"}, nil
@@ -52,7 +53,7 @@ func (c *SimpleCompactor) compactSession(ctx context.Context, info SessionInfo, 
 	if ctx.Err() != nil {
 		return sessionReduction{reason: "failed"}, ctx.Err()
 	}
-	record := continuationFor(info, page.source, summary, sources, summaryErr, gap, c.cfg.MaxContinuationSources)
+	record := continuationFor(info, page.source, summary, sources, gap, c.cfg.MaxContinuationSources)
 	record.Window = c.cfg.ModelContextWindow
 	c.rankContinuation(ctx, info, record)
 	text, err := RenderContinuation(ctx, record, 0)
@@ -82,7 +83,20 @@ func (c *SimpleCompactor) compactSession(ctx context.Context, info SessionInfo, 
 	if EstimateMessagesTokens(candidate) <= target {
 		reason = "target_reached"
 	}
+	record.RenderTokens = c.RecordRoom(text, EstimateMessagesTokens(messages), EstimateMessagesTokens(candidate))
 	return sessionReduction{messages: candidate, continuation: record, reason: reason}, nil
+}
+
+// RecordRoom is the size a record shown as text may reach as summaries arrive,
+// after a cut from before to after tokens. A later summary then neither undoes
+// the cut's savings nor passes the hard ceiling.
+func (c *SimpleCompactor) RecordRoom(text string, before, after int) int {
+	growth := before - after - c.cfg.SessionMinSavingsTokens
+	if c.cfg.HardCeilingTokens > 0 {
+		growth = min(growth, c.cfg.HardCeilingTokens-after)
+	}
+	current := max(1, tokenest.FromUnitCount(len(text), tokenest.DefaultDivisor))
+	return max(current, min(ContinuationRenderBudget(c.cfg.ModelContextWindow), current+max(0, growth)))
 }
 
 // beforeWorkingSet limits summary eligibility; published coverage never reaches the recent suffix.
@@ -140,7 +154,7 @@ func remainingCompactionRows(rows []ContextMessage, removed map[string]struct{})
 	return out
 }
 
-func continuationFor(info SessionInfo, removed []ContextMessage, summary compactionSummary, sources []messageview.ContinuationSource, summaryErr error, gap prefixGapState, maxSources int) *messageview.Continuation {
+func continuationFor(info SessionInfo, removed []ContextMessage, summary compactionSummary, sources []messageview.ContinuationSource, gap prefixGapState, maxSources int) *messageview.Continuation {
 	record := &messageview.Continuation{Format: messageview.ContinuationFormat, Receiver: info.Model}
 	if prior := info.PriorContinuation; prior != nil {
 		record.ThroughOrd = prior.ThroughOrd
@@ -155,6 +169,6 @@ func continuationFor(info SessionInfo, removed []ContextMessage, summary compact
 			record.RemovedRows++
 		}
 	}
-	applyCoverage(record, mergeAllContinuationSources(info.PriorContinuation, sources), summary, gap, maxSources, summaryErr)
+	applyCoverage(record, mergeAllContinuationSources(info.PriorContinuation, sources), summary, gap, maxSources)
 	return record
 }

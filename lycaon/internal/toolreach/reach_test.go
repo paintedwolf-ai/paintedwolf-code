@@ -42,14 +42,14 @@ func TestSequenceLoadsADeferredTargetFirst(t *testing.T) {
 }
 
 func TestDeferredReachFollowsTheProjectedLoader(t *testing.T) {
-	plan := toolsurface.Compile([]string{LoaderTool}, []string{"ask_user", "command", "python"})
+	plan := toolsurface.Compile([]string{LoaderTool}, []string{"web_search", "command", "python"})
 	projected := map[string]map[string]any{
 		LoaderTool: {"properties": map[string]any{
 			"need": map[string]any{"type": "string", "enum": []string{"python"}},
 		}},
 	}
 	request := Freeze([]string{LoaderTool}, plan).WithSchemas(projected)
-	for _, tool := range []string{"ask_user", "command", "python"} {
+	for _, tool := range []string{"web_search", "command", "python"} {
 		want := Absent
 		if tool == "python" {
 			want = Loadable
@@ -75,12 +75,12 @@ func TestCallTextShowsNestedArgumentsAndPartialCalls(t *testing.T) {
 }
 
 func TestAcceptsFieldAndSequenceRequireAuthoritativeSchemasAndValidateEmptyMaps(t *testing.T) {
-	plan := toolsurface.Compile([]string{LoaderTool}, []string{"command", "ask_user"})
-	missingSchemaCallable := Offered([]string{"command", "ask_user"})
+	plan := toolsurface.Compile([]string{LoaderTool}, []string{"command", "web_search"})
+	missingSchemaCallable := Offered([]string{"command", "web_search"})
 	if missingSchemaCallable.AcceptsField("command", "capability_request.process_control") {
 		t.Fatal("missing schema map on callable tool must fail closed")
 	}
-	if missingSchemaCallable.AcceptsEnumValue("ask_user", "response_type", "secret") {
+	if missingSchemaCallable.AcceptsEnumValue("web_search", "response_type", "secret") {
 		t.Fatal("missing schema map on callable enum check must fail closed")
 	}
 
@@ -89,9 +89,9 @@ func TestAcceptsFieldAndSequenceRequireAuthoritativeSchemasAndValidateEmptyMaps(
 		t.Fatal("loadable tool without projected schema must fail closed")
 	}
 	seq, ok := missingSchemaLoadable.Sequence(t.Context(), Call{
-		Tool: "ask_user", Partial: true, Args: map[string]any{"response_type": "secret"},
+		Tool: "web_search", Partial: true, Args: map[string]any{"response_type": "secret"},
 	})
-	if !ok || !reflect.DeepEqual(seq, []Call{Load("ask_user")}) {
+	if !ok || !reflect.DeepEqual(seq, []Call{Load("web_search")}) {
 		t.Fatalf("loadable tool without schema must retain loader only: %#v, %v", seq, ok)
 	}
 
@@ -101,7 +101,7 @@ func TestAcceptsFieldAndSequenceRequireAuthoritativeSchemasAndValidateEmptyMaps(
 				"command": map[string]any{"type": "string"},
 			},
 		},
-		"ask_user": {
+		"web_search": {
 			"properties": map[string]any{
 				"response_type": map[string]any{"type": "string", "enum": []string{"text", "choice"}},
 			},
@@ -118,7 +118,7 @@ func TestAcceptsFieldAndSequenceRequireAuthoritativeSchemasAndValidateEmptyMaps(
 		t.Fatal("loadable tool with pruned capability_request admitted empty nested object")
 	}
 	if _, ok := Freeze([]string{LoaderTool}, plan).WithSchemas(narrowSchemas).Sequence(t.Context(), Call{
-		Tool: "ask_user", Partial: true, Args: map[string]any{"response_type": "secret"},
+		Tool: "web_search", Partial: true, Args: map[string]any{"response_type": "secret"},
 	}); ok {
 		t.Fatal("loadable tool with narrowed enum admitted secret response_type")
 	}

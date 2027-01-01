@@ -26,7 +26,8 @@ type rootCapture struct {
 	confirmRequired bool
 }
 
-func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (Snapshot, uint64, bool, error) {
+// converge calls onReadStart before it looks at any file.
+func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (Snapshot, error) {
 	if !req.Unwatched {
 		for _, root := range req.Roots {
 			s.watcher.ensure(ctx, root.Path)
@@ -34,7 +35,7 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 	}
 	rootRelease, err := s.acquireRootStorage(ctx, req.Roots, true)
 	if err != nil {
-		return Snapshot{}, 0, false, err
+		return Snapshot{}, err
 	}
 	defer rootRelease()
 	if onReadStart != nil {
@@ -46,6 +47,11 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 		req = req.forComparison(func(path string) repochange.SettleStatus {
 			return s.watcher.settle(ctx, path, deltaQuietWait)
 		})
+	}
+	// Every root is proven at the same moment.
+	req.proofs = make(map[string]*treeProof, len(req.Roots))
+	for _, root := range req.Roots {
+		req.proofs[root.Path] = s.takeProof(root.Path)
 	}
 	unsettledWait := false
 	captures := make([]rootCapture, 0, len(req.Roots))
@@ -59,10 +65,13 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 		unsettledWait = unsettledWait || unsettled
 		candidate, err := s.candidate(ctx, rootReq, root, plan)
 		if err != nil {
-			return Snapshot{}, 0, false, err
+			return Snapshot{}, err
 		}
 		captures = append(captures, rootCapture{candidate: candidate, plan: plan, confirmRequired: confirmRequired})
 	}
+
+	req.proofs = nil
+	confirmTogether(captures)
 
 	stalled := 0
 	for pass := 1; pass <= maxConvergePasses; pass++ {
@@ -75,7 +84,7 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 			case c.unstableFiles():
 				moved = true
 			case req.Unwatched || capture.confirmRequired || !s.watcher.complete(root.Path):
-				// Incomplete watcher coverage or an unproven barrier requires a confirming survey.
+				// Without the watcher's word the survey proves itself or a second one does.
 				if c.surveyed && !c.confirmed {
 					confirmReq := req
 					if capture.confirmRequired && !req.Verify.checksContent() {
@@ -83,7 +92,7 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 					}
 					reads, err := s.confirm(ctx, confirmReq, c)
 					if err != nil {
-						return Snapshot{}, 0, false, err
+						return Snapshot{}, err
 					}
 					if reads > 0 {
 						moved = true
@@ -98,10 +107,10 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 				}
 				if next.overflow {
 					if err := s.resurvey(ctx, req, c, SurveyPhaseResurvey, SurveyOverflow); err != nil {
-						return Snapshot{}, 0, false, err
+						return Snapshot{}, err
 					}
 				} else if err := s.applyDelta(ctx, req, c, next.paths); err != nil {
-					return Snapshot{}, 0, false, err
+					return Snapshot{}, err
 				}
 				capture.plan = next
 			}
@@ -189,8 +198,41 @@ func (s *Store) candidate(ctx context.Context, req Request, root Root, plan delt
 	return c, nil
 }
 
-// survey reuses verified content identities for unchanged files.
+// confirmTogether keeps the surveys that proved themselves only when all did:
+// the snapshot of several roots is their state at one moment.
+func confirmTogether(captures []rootCapture) {
+	for _, capture := range captures {
+		if capture.candidate.surveyed && !capture.candidate.confirmed {
+			for _, other := range captures {
+				other.candidate.confirmed = false
+			}
+			return
+		}
+	}
+}
+
+// survey writes what differs from the last publication of the same roots.
 func (s *Store) survey(ctx context.Context, req Request, root Root, phase SurveyPhase, reason SurveyReason) (*rootCandidate, error) {
+	base, err := s.latestManifest(ctx, req.Roots, root)
+	if err != nil {
+		return nil, err
+	}
+	return s.surveyFrom(ctx, req, root, phase, reason, base)
+}
+
+// surveyFrom reuses verified content identities for unchanged files and the
+// entries of base.
+func (s *Store) surveyFrom(ctx context.Context, req Request, root Root, phase SurveyPhase, reason SurveyReason, base string) (*rootCandidate, error) {
+	proof := req.proofs[root.Path]
+	if proof == nil {
+		proof = s.takeProof(root.Path)
+		if len(req.Roots) > 1 {
+			proof.fail(proofGapNotAsked)
+		}
+	}
+	if req.Verify == VerifyReread {
+		proof.fail(proofGapNotAsked)
+	}
 	s.deltas.diag.recordSurvey(ctx, req, root, phase, reason)
 	if s.onSurvey != nil {
 		s.onSurvey(root.Path)
@@ -199,15 +241,29 @@ func (s *Store) survey(ctx context.Context, req Request, root Root, phase Survey
 	if err != nil {
 		return nil, err
 	}
+	baseline.proof = proof
+	held := s.pins.holdManifests(base)
+	kept, err := s.heldBase(ctx, base)
+	if err != nil {
+		held.release()
+		baseline.close()
+		return nil, err
+	}
 	c := &rootCandidate{
 		root: root, scope: s.scopeFor(ctx, req, root), baseline: baseline,
 		ids:        &identifier{root: root.Path, eager: true},
 		boundaries: make(map[string]Boundary), surveyed: true,
-		build: newBuildID(), pin: s.pins.holdManifests(),
+		build: newBuildID(), pin: held, kept: kept,
 	}
 	c.pin.addBuild(c.build)
 	files := 0
-	boundaries, err := admittedFiles(ctx, root, c.scope, func(ref fileRef) error {
+	folderDone := func(rel, abs string) {
+		proof.folderDone(rel, abs)
+		if s.onFolder != nil {
+			s.onFolder(rel)
+		}
+	}
+	boundaries, err := admittedBelow(ctx, root, c.scope, ".", folderDone, func(ref fileRef) error {
 		files++
 		return s.captureInto(ctx, req, c, ref)
 	})
@@ -221,19 +277,36 @@ func (s *Store) survey(ctx context.Context, req Request, root Root, phase Survey
 	}
 	for _, b := range boundaries {
 		c.boundaries[b.Path] = b
+		if b.Reason == sandbox.BoundaryUnreadable {
+			proof.fail(proofGapUnread)
+		}
 	}
+	c.confirmed = proof.complete()
+	// Later delta reads are outside the survey.
+	c.baseline.proof = nil
 	if err := s.forgetVanished(ctx, c); err != nil {
 		c.close(ctx, s)
 		return nil, err
 	}
 	slog.DebugContext(ctx, "source snapshot root surveyed",
 		"root", root.Path, "files", files, "boundaries", len(boundaries),
-		"verify", string(req.Verify), "reused", c.baseline.hits, "hashed", c.baseline.reads)
+		"verify", string(req.Verify), "reused", c.baseline.hits, "hashed", c.baseline.reads,
+		"written", c.written, "proof_gap", string(proof.missing))
 	return c, nil
 }
 
 func (s *Store) resurvey(ctx context.Context, req Request, c *rootCandidate, phase SurveyPhase, reason SurveyReason) error {
-	fresh, err := s.survey(ctx, req, c.root, phase, reason)
+	base := c.base
+	if c.built != nil {
+		base = c.built.id
+	}
+	var fresh *rootCandidate
+	var err error
+	if base == "" {
+		fresh, err = s.survey(ctx, req, c.root, phase, reason)
+	} else {
+		fresh, err = s.surveyFrom(ctx, req, c.root, phase, reason, base)
+	}
 	if err != nil {
 		return err
 	}
@@ -243,7 +316,9 @@ func (s *Store) resurvey(ctx context.Context, req Request, c *rootCandidate, pha
 	return nil
 }
 
-// confirm reports new reads or a changed manifest after resurveying.
+// confirm surveys again. Equal surveys prove the tree as it was between them; a
+// survey that proves itself needs no equal. It reports new reads or a changed
+// manifest otherwise.
 func (s *Store) confirm(ctx context.Context, req Request, c *rootCandidate) (int, error) {
 	before, err := c.manifest(ctx, s)
 	if err != nil {
@@ -252,8 +327,11 @@ func (s *Store) confirm(ctx context.Context, req Request, c *rootCandidate) (int
 	// The earlier build's chunks stay pinned until this candidate closes.
 	earlier := s.pins.holdManifests(before.id)
 	defer earlier.release()
-	if err := s.resurvey(ctx, req, c, SurveyPhaseConfirm, SurveyIncompleteWatcher); err != nil {
+	if err := s.resurvey(ctx, req, c, SurveyPhaseConfirm, SurveyMomentUnproven); err != nil {
 		return 0, err
+	}
+	if c.confirmed {
+		return 0, nil
 	}
 	after, err := c.manifest(ctx, s)
 	if err != nil {
@@ -361,19 +439,15 @@ func (s *Store) captureInto(ctx context.Context, req Request, c *rootCandidate, 
 	return nil
 }
 
-func (s *Store) publishCandidates(ctx context.Context, req Request, captures []rootCapture, quality CaptureQuality, started time.Time) (Snapshot, uint64, bool, error) {
+func (s *Store) publishCandidates(ctx context.Context, req Request, captures []rootCapture, quality CaptureQuality, started time.Time) (Snapshot, error) {
 	roots := make([]publishedRoot, 0, len(captures))
 	// Retained budget boundaries keep the snapshot admission bounded.
 	admission := AdmissionScope
-	var minUpTo uint64
-	for i, capture := range captures {
-		if i == 0 || capture.plan.upTo < minUpTo {
-			minUpTo = capture.plan.upTo
-		}
+	for _, capture := range captures {
 		c := capture.candidate
 		manifest, err := c.manifest(ctx, s)
 		if err != nil {
-			return Snapshot{}, 0, false, err
+			return Snapshot{}, err
 		}
 		root := publishedRoot{root: c.root, manifest: manifest}
 		for _, b := range c.boundaries {
@@ -389,21 +463,17 @@ func (s *Store) publishCandidates(ctx context.Context, req Request, captures []r
 	}
 	snapshot, err := s.publish(ctx, req, roots, quality, admission)
 	if err != nil {
-		return Snapshot{}, 0, false, err
+		return Snapshot{}, err
 	}
 	snapshot.ComparisonOnly = req.Unwatched && req.Verify == VerifyContentOnLag
-	allExact := !req.Unwatched && quality == CaptureExact
 	if !req.Unwatched {
 		_, storedManifests, err := s.load(ctx, snapshot.ID)
 		if err != nil {
-			return Snapshot{}, 0, false, err
+			return Snapshot{}, err
 		}
 		for i, capture := range captures {
 			c := capture.candidate
 			exact := quality == CaptureExact && !capture.confirmRequired && s.watcher.complete(c.root.Path)
-			if !exact {
-				allExact = false
-			}
 			s.deltas.coveredBy(c.root.Path, storedManifests[i], roots[i].boundaries, c.scope.Identity(), capture.plan.upTo, exact)
 		}
 	}
@@ -411,7 +481,7 @@ func (s *Store) publishCandidates(ctx context.Context, req Request, captures []r
 		"roots_key", snapshot.RootsKey, "snapshot_id", snapshot.ID, "files", snapshot.FileCount,
 		"boundaries", len(snapshot.Boundaries), "unobserved", len(snapshot.Unobserved()),
 		"quality", string(quality), "admission", string(admission), "duration_ms", time.Since(started).Milliseconds())
-	return snapshot, minUpTo, allExact, nil
+	return snapshot, nil
 }
 
 func (s *Store) scopeFor(ctx context.Context, req Request, root Root) *sourcescope.Scope {

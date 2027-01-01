@@ -31,6 +31,10 @@ function clipOneLine(text: string | undefined, max = 120): string | undefined {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
+function oneLine(text: string | undefined): string | undefined {
+  return text?.replace(/\s+/g, " ").trim() || undefined;
+}
+
 const RESULT_DISPOSITION_STATE = {
   unaccounted: "delivered",
   open: "delivered",
@@ -227,7 +231,7 @@ export function workerFactActivityLine(
       : null;
   }
   if (state === WORKER_STATE.ASKING) {
-    const question = clipOneLine(boardWorker?.question);
+    const question = oneLine(boardWorker?.question);
     return question ? `Asking: ${question}` : "Waiting for an answer";
   }
   if (workerParked(worker, boardWorker)) {
@@ -237,7 +241,8 @@ export function workerFactActivityLine(
   }
   if (state === WORKER_STATE.FAILED || worker?.status === WORKER_STATUS.FAILED) {
     const failure = workerFailureDisplay(worker);
-    if (failure?.message) return clipOneLine(failure.message, 120) ?? failure.message;
+    const message = oneLine(failure?.message);
+    if (message) return message;
     return boardWorker?.state_label?.trim() || "Worker failed";
   }
   if (state === WORKER_STATE.WAITING) {

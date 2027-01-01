@@ -28,7 +28,7 @@ func TestCorpusExportsCallableVocabularyWithoutChangingRelease(t *testing.T) {
 			t.Errorf("tool %s has inconsistent training text", tool.Name)
 		}
 	}
-	if !tools["command"] || !tools["complete_leg"] {
+	if !tools["command"] || !tools["web_search"] {
 		t.Fatalf("coordinator and worker vocabulary missing: %v", tools)
 	}
 	if len(tools) != len(out.Questions.Tools.Options) {

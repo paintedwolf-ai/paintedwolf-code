@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
-func configuredPythonSecretClause(t *testing.T) string {
+func configuredPythonClause(t *testing.T, key string) string {
 	t.Helper()
 	schemas, _, err := extpacks.LoadEffectiveToolSchemas(extpacks.Active())
 	testutil.FailErr(t, "load active tool schema manifest", err)
@@ -25,9 +25,9 @@ func configuredPythonSecretClause(t *testing.T) string {
 	if !ok {
 		t.Fatal("active tool schema manifest lacks python tool metadata")
 	}
-	clause := strings.TrimSpace(python.DescriptionEffects[toolschema.PythonSecretClause])
+	clause := strings.TrimSpace(python.DescriptionEffects[key])
 	if clause == "" {
-		t.Fatal("active tool schema manifest lacks python_resolves_secrets clause")
+		t.Fatalf("active tool schema manifest lacks %s clause", key)
 	}
 	return clause
 }
@@ -35,7 +35,7 @@ func configuredPythonSecretClause(t *testing.T) string {
 func TestPythonSecretCoordinatorManagedRequestGuidance(t *testing.T) {
 	run, sess := newSecretSinkRun(t)
 	requirePythonHTTPRuntime(t, run)
-	secretClause := configuredPythonSecretClause(t)
+	secretClause := configuredPythonClause(t, toolschema.PythonSecretClause)
 	_, err := putPythonVariable(t, run, sess, "dashboard credential", "DASHBOARD_TOKEN", secretcap.ScopeChat)
 	testutil.FailErr(t, "bind coordinator credential", err)
 	target, received := startSecretUseRecorder(t, run)
@@ -78,7 +78,7 @@ func TestCoordinatorPythonOfferTracksInstalledRuntime(t *testing.T) {
 			testutil.FailErr(t, "bind coordinator credential", err)
 			target, received := startSecretUseRecorder(t, run)
 			run.seed(t, "test_available.py", "def test_available(): assert True\n")
-			secretClause := configuredPythonSecretClause(t)
+			secretClause := configuredPythonClause(t, toolschema.PythonSecretClause)
 			var observed, pythonOffered, descriptionShowsClause bool
 			results := runRecordSteps(t, run, wiring.CitableStep{
 				Command: "pytest -q test_available.py",

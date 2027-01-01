@@ -27,6 +27,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+import plan_rows
 from capture_storage import ledger_path
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.checker import record_family_verdict
@@ -152,8 +153,7 @@ def _send_batch_tool_calls(
 
 def _start_slot_progress(app: Any, session_id: str, label: str) -> None:
     _, result, _ = _send_tool_call(
-        app, session_id, "command",
-        {"command": "true", "progress_update": {"replace": [{"label": label}]}},
+        app, session_id, "command", plan_rows.add(label),
     )
     if result.get("outcome") != "completed":
         raise RuntimeError(f"TB05 could not initialize slot progress: {_extract_refusal_code(result) or result.get('outcome')}")

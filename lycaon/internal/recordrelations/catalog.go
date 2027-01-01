@@ -72,6 +72,9 @@ var completenessRules = []Completeness{DeliveryOnly, RetainedBody, LedgerWindow,
 // NoSubject marks a records relation that only qualifies what others hold.
 const NoSubject = "none"
 
+// TimeSubject is the subject of the relations that hold the clock.
+const TimeSubject = "time"
+
 // NoEvidence marks a relation whose rows ground no citation.
 const NoEvidence = "none"
 
@@ -124,6 +127,35 @@ type ReadColumns struct {
 // Declared reports whether the relation records reads.
 func (r ReadColumns) Declared() bool { return len(r.Content) > 0 }
 
+// Work is a kind of work whose end a session is owed, as the owed results name it.
+type Work string
+
+const (
+	// ScanWork is one security scan.
+	ScanWork Work = "scan"
+	// WorkerWork is one round of a worker.
+	WorkerWork Work = "worker_result"
+)
+
+// ShowsEnd declares that a delivered row shows how a piece of work ended.
+type ShowsEnd struct {
+	Work Work `yaml:"work"`
+	// ID is the column or argument that names the work.
+	ID string `yaml:"id"`
+	// By are further columns and arguments that choose the rows of whole pieces
+	// of work.
+	By []string `yaml:"by,omitempty"`
+}
+
+// Declared reports whether the relation shows how work ended.
+func (s ShowsEnd) Declared() bool { return s.Work != "" }
+
+// End names one piece of work whose end was shown.
+type End struct {
+	Work Work
+	ID   string
+}
+
 // Source names where a host-built example takes a required value from.
 type Source struct {
 	Relation Name   `yaml:"relation"`
@@ -131,10 +163,12 @@ type Source struct {
 	Order    string `yaml:"order"`
 }
 
-// Require is a column a read must pin by equality.
+// Require is a column a read must pin by equality. Its value in an example comes
+// from a record, or is Example when no record holds one.
 type Require struct {
-	Column string `yaml:"column"`
-	From   Source `yaml:"from"`
+	Column  string `yaml:"column"`
+	From    Source `yaml:"from,omitempty"`
+	Example string `yaml:"example,omitempty"`
 }
 
 // Field accounts for one field of a reader's typed result that is not a
@@ -202,11 +236,15 @@ type Entry struct {
 	Owner               string              `yaml:"owner"`
 	ExecutionCapability ExecutionCapability `yaml:"execution_capability,omitempty"`
 	// RequiresTool is a native tool the reader's profile must allow besides the kind.
-	RequiresTool string       `yaml:"requires_tool,omitempty"`
-	WorkerRows   WorkerRows   `yaml:"worker_rows,omitempty"`
-	Evidence     Evidence     `yaml:"evidence"`
-	ReadColumns  ReadColumns  `yaml:"read_columns,omitempty"`
-	Untrusted    []string     `yaml:"untrusted"`
+	RequiresTool string      `yaml:"requires_tool,omitempty"`
+	WorkerRows   WorkerRows  `yaml:"worker_rows,omitempty"`
+	Evidence     Evidence    `yaml:"evidence"`
+	ReadColumns  ReadColumns `yaml:"read_columns,omitempty"`
+	Untrusted    []string    `yaml:"untrusted"`
+	// FileText names the columns that carry text of files. Its delivery is
+	// recorded before the rows are returned.
+	FileText     []string     `yaml:"file_text,omitempty"`
+	ShowsEnd     ShowsEnd     `yaml:"shows_end,omitempty"`
 	Persistable  *bool        `yaml:"persistable"`
 	Completeness Completeness `yaml:"completeness"`
 	Subject      string       `yaml:"subject,omitempty"`
@@ -225,6 +263,9 @@ type Entry struct {
 	// Reader is none for a relation that no current tool reads. Every entry
 	// states either fields or reader none.
 	Reader Reader `yaml:"reader,omitempty"`
+	// ReleasedReads says, for each released tool that read these rows, which of
+	// them a call asked for.
+	ReleasedReads map[string][]ReleasedRead `yaml:"released_reads,omitempty"`
 	// Watch declares subscription watchability metadata for this relation.
 	Watch *Watch `yaml:"watch,omitempty"`
 	// Write declares how a relation may be written. Nil means read-only.
@@ -233,9 +274,13 @@ type Entry struct {
 
 // Catalog is the authored relation catalog.
 type Catalog struct {
+	// Owners are the subsystems that own relations and no tool.
+	Owners []string `yaml:"owners"`
 	// OutcomeNoticesUnknown is told when the outcomes of written records cannot
 	// be read.
 	OutcomeNoticesUnknown string         `yaml:"outcome_notices_unknown"`
+	RowCounts             RowCountText   `yaml:"row_counts"`
+	Unmatched             UnmatchedText  `yaml:"unmatched"`
 	Relations             map[Name]Entry `yaml:"relations"`
 }
 
@@ -248,6 +293,11 @@ func Load() (Catalog, error) {
 	c, err := Parse(data)
 	if err == nil && strings.TrimSpace(c.OutcomeNoticesUnknown) == "" {
 		err = errors.New("record relations: outcome_notices_unknown has no words")
+	}
+	for _, text := range []string{c.RowCounts.Changed, c.RowCounts.Same, c.Unmatched.Change, c.Unmatched.Add} {
+		if err == nil && strings.TrimSpace(text) == "" {
+			err = errors.New("record relations: row_counts or unmatched has no words")
+		}
 	}
 	return c, err
 }
@@ -268,6 +318,9 @@ func Parse(data []byte) (Catalog, error) {
 	}
 	for _, name := range c.Names() {
 		for _, r := range c.Relations[name].pins() {
+			if r.Example != "" {
+				continue
+			}
 			if _, ok := c.Relations[r.From.Relation]; !ok {
 				return Catalog{}, fmt.Errorf("record relation %s: %s takes values from unknown relation %s", name, r.Column, r.From.Relation)
 			}
@@ -322,6 +375,9 @@ func (e Entry) validate() error {
 	if e.Owner == "" {
 		return errors.New("owner is required")
 	}
+	if err := e.validateReleasedReads(); err != nil {
+		return err
+	}
 	if (e.Subject != "") != (e.Database == RecordsDatabase) {
 		return errors.New("a records relation states its subject or none, and a root relation states no subject")
 	}
@@ -345,9 +401,13 @@ func (e Entry) validate() error {
 	if e.ReadColumns.Declared() && e.Evidence.Kind != NoEvidence {
 		return errors.New("a relation declares evidence or read_columns, not both")
 	}
+	if end := e.ShowsEnd; !slices.Contains([]Work{"", ScanWork, WorkerWork}, end.Work) || end.Declared() != (end.ID != "") || !end.Declared() && len(end.By) > 0 {
+		return errors.New("shows_end needs a known work and the column that names it")
+	}
 	for _, r := range e.pins() {
-		if r.Column == "" || r.From.Relation == "" || r.From.Column == "" || r.From.Order == "" {
-			return errors.New("a pinned column needs a value source with an order")
+		sourced := r.From.Relation != "" && r.From.Column != "" && r.From.Order != ""
+		if r.Column == "" || sourced == (r.Example != "") {
+			return errors.New("a pinned column needs either a value source with an order or an example")
 		}
 	}
 	if e.Reader != "" && e.Reader != ReaderNone {

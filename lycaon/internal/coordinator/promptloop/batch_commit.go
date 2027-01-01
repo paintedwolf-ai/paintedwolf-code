@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
-	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -29,7 +28,6 @@ func (l *toolBatch) persistClassifiedToolOutcome(
 ) ([]api.Message, error) {
 	ctx = context.WithoutCancel(ctx)
 	stampCommitOrderTS(&out.toolMsg, lastToolTS)
-	bindReviewResult(&out.toolMsg, st)
 	stored, transient := l.Projection.storageSafeMessage(ctx, out.toolMsg)
 	st.noteDeliveryCoverage(out.deliveries)
 	if err := l.enrichToolRow(ctx, sessionID, sess, out.toolName, out.toolArgs, &stored, &transient, out.handleEligible, out.presentation, st); err != nil {
@@ -60,7 +58,7 @@ func (l *toolBatch) enrichToolRow(
 	if transient != nil && *transient != nil {
 		view.mcp = nil
 	}
-	limit := deliveryLimit(turnResultLimits(st), toolName)
+	limit := turnResultLimits(st).MaxToolResultBytes
 	check := view.deliveryCheck(limit, stored, transient, st)
 	err := l.tagToolHandleOnCommit(ctx, sessionID, sess, toolName, toolArgsForEnrich(*stored, args), stored, handleEligible, view, check)
 	if errors.Is(err, errDeliveryOverflow) {
@@ -169,7 +167,6 @@ func (l *toolBatch) appendParallelOutcomeLocked(
 	} else {
 		stampCommitOrderTS(&out.toolMsg, commit.lastToolTS)
 	}
-	bindReviewResult(&out.toolMsg, commit.st)
 	stored, transient := l.Projection.storageSafeMessage(ctx, out.toolMsg)
 	// Handles mint as calls finish, so a parallel batch numbers them in
 	// completion order; the result is never stored untagged.
@@ -186,7 +183,7 @@ func (l *toolBatch) appendParallelOutcomeLocked(
 	commit.stored = append(commit.stored, out)
 	out.persistedStored = rows
 	out.persistedTransient = transients
-	commit.turnTools = l.settleToolRow(ctx, commit.sess, commit.sessionID, out.toolName, commit.turnTools, commit.st)
+	commit.turnTools = l.settleToolRow(ctx, commit.sess, commit.sessionID, out.toolName, out.operations, out.toolMsg.ToolResult, commit.turnTools, commit.st)
 	if out.taskCommitted {
 		commit.taskEnqueuedThisTurn++
 	}
@@ -297,33 +294,11 @@ func (view toolPresentation) stamp(msg *api.Message, handle, content string) {
 	msg.EvidenceHandles = append(append([]string(nil), msg.EvidenceHandles...), handle)
 }
 
-// stampDietFieldsOnCommit sets durable Message diet stamps from machine producers.
-func stampDietFieldsOnCommit(toolName string, msg *api.Message) {
-	if msg == nil {
-		return
-	}
-	content := msg.Content
-	if msg.ToolResult != nil && strings.TrimSpace(msg.ToolResult.Content) != "" {
-		content = msg.ToolResult.Content
-	}
-	if !tooloutput.IsOverlayPromoteTool(toolName) {
-		return
-	}
-	var codes []string
-	if msg.ToolResult != nil {
-		codes = msg.ToolResult.Codes
-	}
-	if compaction.IsOverlayPromoteConflictProtected(content, codes) {
-		msg.Diet = &api.MessageDiet{Stamp: compaction.DietStampPreserveStructure, Source: api.MessageDietSourceOverlayMerge}
-	}
-}
-
 // compactToolWireOnCommit compacts payloads after evidence handles are minted.
 func (l *toolBatch) compactToolWireOnCommit(ctx context.Context, sess *api.Session, toolName string, msg *api.Message, limit int, note string) {
 	if l == nil || msg == nil || l.Tools.Deps.CompactToolWire == nil {
 		return
 	}
-	stampDietFieldsOnCommit(toolName, msg)
 	content := msg.Content
 	if msg.ToolResult != nil && strings.TrimSpace(msg.ToolResult.Content) != "" {
 		content = msg.ToolResult.Content

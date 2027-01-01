@@ -20,7 +20,10 @@ type WatchContract string
 const (
 	WatchContractTransactional WatchContract = "transactional"
 	WatchContractObserved      WatchContract = "observed"
-	WatchContractClock         WatchContract = "clock"
+	// WatchContractSnapshot is a store in memory that a statement reads as of the
+	// same moment as the host store, so a write meanwhile cannot spoil the look.
+	WatchContractSnapshot WatchContract = "snapshot"
+	WatchContractClock    WatchContract = "clock"
 )
 
 // WatchScope is the ordering scope for a watchable relation.
@@ -62,7 +65,7 @@ const (
 
 var (
 	watchKinds          = []WatchKind{WatchKindState, WatchKindOccurrence}
-	watchContracts      = []WatchContract{WatchContractTransactional, WatchContractObserved, WatchContractClock}
+	watchContracts      = []WatchContract{WatchContractTransactional, WatchContractObserved, WatchContractSnapshot, WatchContractClock}
 	watchScopes         = []WatchScope{WatchScopeSession, WatchScopeParentSession, WatchScopeProject}
 	watchKeyStabilities = []WatchKeyStability{WatchKeyStable, WatchKeyPositional}
 	watchKeyDisclosures = []WatchKeyDisclosure{WatchKeyRetained, WatchKeyHashed}

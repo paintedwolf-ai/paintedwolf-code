@@ -183,7 +183,7 @@ func newWarmStandingHarness(t *testing.T) *warmStandingHarness {
 	metas := []tools.ToolMeta{
 		{Name: "command", Description: "Run command"},
 		{Name: "request_tools", Description: "Request deferred tools"},
-		{Name: "source_history", Deferred: true, Description: "Read source history"},
+		{Name: "scan_query", Deferred: true, Description: "Read source history"},
 		{Name: "scan_pack", Deferred: true, Description: "Scan files"},
 		{Name: "restore_version", Deferred: true, Description: "Restore a version"},
 		{Name: "web_search", Deferred: true, Description: "Web search"},
@@ -222,13 +222,13 @@ func newWarmStandingHarness(t *testing.T) *warmStandingHarness {
 		},
 	})
 	sess := &api.Session{ID: "sess-e2e-warm", WorkspacePath: t.TempDir(), Mode: api.SessionModeAgent}
-	loadable := []string{"source_history", "scan_pack", "restore_version", "web_search", "mcp_alpha", "mcp_beta"}
+	loadable := []string{"scan_query", "scan_pack", "restore_version", "web_search", "mcp_alpha", "mcp_beta"}
 	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u1",
 		Identities:       map[string]string{"mcp_alpha": "mcp:alpha", "mcp_beta": "mcp:beta"},
 		Loadable:         loadable,
 		Boundary:         turnload.Boundary{Cache: turnload.CacheCold, Reason: turnload.ColdFirstTurn},
-	}, turnload.Decision{Tools: map[string]float64{"source_history": 0.9, "scan_pack": 0.9, "mcp_alpha": 0.8, "mcp_beta": 0.8}})
+	}, turnload.Decision{Tools: map[string]float64{"scan_query": 0.9, "scan_pack": 0.9, "mcp_alpha": 0.8, "mcp_beta": 0.8}})
 	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u2",
 		Identities:       map[string]string{"mcp_alpha": "mcp:alpha", "mcp_beta": "mcp:beta"},
@@ -360,7 +360,7 @@ func TestProviderRebindDeniesOldGrantAcrossTurnsUntilReauthorized(t *testing.T) 
 			h.ledger.BeginTurn(h.sess.ID, turnload.TurnOpening{
 				OpeningMessageID: "u3",
 				Identities:       map[string]string{toolName: "mcp:replacement", "mcp_beta": "mcp:beta"},
-				Loadable:         []string{"source_history", "scan_pack", "restore_version", "web_search", toolName, "mcp_beta"},
+				Loadable:         []string{"scan_query", "scan_pack", "restore_version", "web_search", toolName, "mcp_beta"},
 				Boundary:         turnload.Boundary{Cache: turnload.CacheWarm},
 			}, turnload.Decision{})
 			beforeReauth := buildForProfile(0, "next turn before reauthorization")
@@ -426,7 +426,7 @@ func TestCoordinatorWarmStandingWithdrawalAndExecutionDenial(t *testing.T) {
 	turn1 := h.buildTurn(t, 0, "buildTurnRequest 1")
 	raw1, err := json.Marshal(turn1.Req.Tools)
 	testutil.FailErr(t, "marshal tools 1", err)
-	for _, want := range []string{"command", "source_history", "scan_pack", "restore_version", "mcp_alpha", "mcp_beta"} {
+	for _, want := range []string{"command", "scan_query", "scan_pack", "restore_version", "mcp_alpha", "mcp_beta"} {
 		if !slices.Contains(offeredNames(turn1.Req.Tools), want) {
 			t.Fatalf("turn1 missing standing tool %q: %v", want, offeredNames(turn1.Req.Tools))
 		}
@@ -477,11 +477,11 @@ func TestCoordinatorWarmStandingWithdrawalAndExecutionDenial(t *testing.T) {
 
 	// Revoking the LAST loadable tool keeps loadable set authoritatively empty, omits from offer,
 	// blocks Activate resurrection, and denies execution.
-	h.policy.revoke("source_history", "restore_version", "web_search")
+	h.policy.revoke("scan_query", "restore_version", "web_search")
 	turn7 := h.buildTurn(t, 6, "buildTurnRequest after revoking last loadable tool")
 	h.ledger.Activate(h.sess.ID, []string{"web_search"}, "try resurrect last tool")
 	turn8 := h.buildTurn(t, 7, "buildTurnRequest after resurrect attempt")
-	for _, gone := range []string{"source_history", "restore_version", "web_search"} {
+	for _, gone := range []string{"scan_query", "restore_version", "web_search"} {
 		if slices.Contains(offeredNames(turn7.Req.Tools), gone) || slices.Contains(offeredNames(turn8.Req.Tools), gone) {
 			t.Fatalf("revoked last loadable tool %q must stay absent from offered tools", gone)
 		}
@@ -652,7 +652,7 @@ func TestClosedSurfacePolicyRevocationWithdrawsStillRegisteredNonCatalogTool(t *
 	baseMetas := []tools.ToolMeta{
 		{Name: "read", Description: "Read file", ArgsSchema: map[string]any{"type": "object"}},
 		{Name: "request_tools", Description: "Request tools", ArgsSchema: map[string]any{"type": "object"}},
-		{Name: "wait", Description: "Wait", ArgsSchema: map[string]any{"type": "object"}},
+		{Name: "command", Description: "Run", ArgsSchema: map[string]any{"type": "object"}},
 		mcpPermitted,
 		mcpRevoked,
 		mcpAlwaysRevoked,

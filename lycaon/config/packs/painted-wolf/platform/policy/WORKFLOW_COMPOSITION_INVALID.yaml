@@ -1,0 +1,51 @@
+spec_version: "1.0"
+id: WORKFLOW_COMPOSITION_INVALID
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.composition_problems, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+when: paintedwolf.rejection_code == "WORKFLOW_COMPOSITION_INVALID"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:workflow
+message: 'The workflow was refused.'
+what: 'The workflow was refused.'
+cause: '{{ paintedwolf.reason_cause }}'
+why: 'Only a workflow that the host has checked can be kept, saved or proposed.'
+fix: '{{ paintedwolf.reason_fix }}'
+instead: 'Nothing of this transaction was applied.'
+x-paintedwolf-reasons:
+  fact: paintedwolf.rejection_reason
+  values: [file_changed, invalid, no_folder, not_composed, one_source, unknown_workflow]
+  words:
+    file_changed:
+      cause: 'The workflow file in the project changed after the host had read it for this save.'
+      fix: 'Write the row again. The host then reads the file as it is now.'
+    invalid:
+      cause: '{{ paintedwolf.composition_problems }}'
+      fix: 'Correct these places and write the row again. What is not named here was right.'
+    no_folder:
+      cause: 'This chat has no folder to save a workflow in.'
+      fix: 'Use the workflow in this chat, or ask the user to add a folder.'
+    not_composed:
+      cause: 'This chat has no workflow of its own with this id and version.'
+      fix: 'Read `SELECT id, version, source FROM workflows`, or compose the workflow first with a row in `workflow_compositions`.'
+    one_source:
+      cause: 'The row needs exactly one source.'
+      fix: 'Give `template_id` and its `params`, or give `manifest` alone.'
+    unknown_workflow:
+      cause: 'The user has no workflow with this id and version to start.'
+      fix: 'Read `SELECT id, version, source FROM workflows` and name one of them, or compose one first.'
+x-paintedwolf-scenarios:
+  - id: file_changed
+    vars: {reason: file_changed}
+  - id: invalid
+    vars: {reason: invalid, composition_problems: ['phases: a session workflow allows at most 4 phases; got 6']}
+  - id: no_folder
+    vars: {reason: no_folder}
+  - id: not_composed
+    vars: {reason: not_composed}
+  - id: one_source
+    vars: {reason: one_source}
+  - id: unknown_workflow
+    vars: {reason: unknown_workflow}

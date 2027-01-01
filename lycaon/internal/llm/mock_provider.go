@@ -129,6 +129,20 @@ func (p *MockProvider) matchEntryFromMessages(messages []api.Message, available 
 			return entry, content
 		}
 	}
+	// A worker's brief stands in its round block, not in a user message.
+	for i := len(messages) - 1; i >= 0; i-- {
+		if isMockUserPrompt(messages[i]) {
+			continue
+		}
+		for _, part := range messages[i].ContentParts {
+			if part.Authority.Effective() != api.ContentAuthorityUser {
+				continue
+			}
+			if entry := p.matchEntry(part.Content, available); entry != nil {
+				return entry, part.Content
+			}
+		}
+	}
 	return nil, ""
 }
 

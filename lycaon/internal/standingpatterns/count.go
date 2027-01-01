@@ -14,7 +14,7 @@ const (
 	maxWalkFilesPerRule = 2000
 )
 
-// FlagCount is one standing rule's match total for pack_board orientation.
+// FlagCount is one standing rule's match total for the board.
 type FlagCount struct {
 	Label     string `json:"label"`
 	Count     int    `json:"count"`

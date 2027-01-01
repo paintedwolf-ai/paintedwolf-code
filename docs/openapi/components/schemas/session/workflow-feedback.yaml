@@ -129,7 +129,7 @@ components:
         prompt:
           type: string
           description: >-
-            Card question shown to the user. ask_user: one decision (prefer choice options);
+            Card question shown to the user: one decision (prefer choice options);
             markdown OK for brief context; host-capped at 800 Unicode code points so the
             prompt fits the 12rem composer-dock prompt area without scrolling.
         response_type:

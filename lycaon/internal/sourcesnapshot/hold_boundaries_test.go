@@ -83,7 +83,7 @@ func TestResurveyDoesNotFollowSymlinks(t *testing.T) {
 	defer cand.close(ctx, store)
 
 	testutil.FailErr(t, "update inside file", os.WriteFile(filepath.Join(rootDir, "inside.txt"), []byte("v2"), 0o644))
-	testutil.FailErr(t, "resurvey", store.resurvey(ctx, req, cand, SurveyPhaseConfirm, SurveyIncompleteWatcher))
+	testutil.FailErr(t, "resurvey", store.resurvey(ctx, req, cand, SurveyPhaseConfirm, SurveyMomentUnproven))
 
 	manifest, err := cand.manifest(ctx, store)
 	testutil.FailErr(t, "manifest after resurvey", err)

@@ -276,7 +276,7 @@ func TestClassifyToolResponseDetectsAndRecoversXMLAndDeferredToolCalls(t *testin
 	investigateReq := modelcall.CompletionRequest{
 		ToolProtocol: modelcall.ToolProtocolNative,
 		Tools: []tools.ToolMeta{
-			{Name: "ask_user"},
+			{Name: "fetch_url"},
 			{Name: "find"},
 			{Name: "grep"},
 			{Name: "list_dir"},

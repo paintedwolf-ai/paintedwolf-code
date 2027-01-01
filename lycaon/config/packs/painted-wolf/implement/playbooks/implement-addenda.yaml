@@ -7,4 +7,4 @@ triggers:
 checklist:
   - "Run tests and the worker's external-state commands via command"
   - "Stay within sandbox paths when requires_isolation is true"
-  - "With sibling workers: record_finding before shared-path edits and registry/dispatch contracts"
+  - "With sibling workers: share a finding before you edit a shared path or settle a shared contract"

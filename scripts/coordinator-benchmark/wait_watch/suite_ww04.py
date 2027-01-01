@@ -390,7 +390,7 @@ def run_slot_c08(
             sse_path=sse_path,
         )
 
-        # Launch two independent barrier jobs (progress_update only on initial command call).
+        # Launch two independent barrier jobs (plan item only in the initial command call).
         _, sel_cmd_res, h_sel = driver.call_command(
             b_sel.command_string(relative_to=project_dir, background=True),
             progress_label="C08 selected vs unselected jobs",

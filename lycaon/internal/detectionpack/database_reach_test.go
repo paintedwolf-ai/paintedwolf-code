@@ -13,8 +13,7 @@ import (
 func TestDatabaseEffectReach(t *testing.T) {
 	source := bundledGateSource(t)
 	for _, sql := range []string{"DROP TABLE invoices", "DELETE FROM invoices", "UPDATE invoices SET amount = 0"} {
-		stage := toolcontract.ExecutionStage{ExecutionID: "child", OperationID: "sqlite3", Argv: []string{"sqlite3", "/@db/root.db", sql}, CommandLine: "sqlite3 /@db/root.db '" + sql + "'"}
-		stage.PipelineCommandLine = stage.CommandLine
+		stage := toolcontract.ExecutionStage{ExecutionID: "child", OperationID: "sqlite3", Argv: []string{"sqlite3", "/@db/root.db", sql}}
 		managed := stage
 		managed.DatabaseBatch = toolcontract.BoundDatabaseBatch(stage.ExecutionID, stage.Argv)
 		device := managed
@@ -25,7 +24,6 @@ func TestDatabaseEffectReach(t *testing.T) {
 		changed.Argv = []string{"sqlite3", "./project.db", sql}
 		stdin := managed
 		stdin.Argv = stage.Argv[:2]
-		stdin.CommandLine = "sqlite3 /@db/root.db"
 		redirect := toolcontract.ExecutionStage{ExecutionID: "output", OperationID: "write", Argv: []string{">", "result"}}
 		action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command", Args: map[string]any{"command": "sqlite3 /@db/root.db"}}}
 		for _, tc := range []struct {

@@ -32,10 +32,8 @@ func TestLaunchersBringTheControlsOfWhatTheyStart(t *testing.T) {
 		t.Fatalf("every resource needs its own controls: %v", controls)
 	}
 	presence := map[string]toolcontract.ResourcePresence{
-		nativemanifest.ResourceFactCommandJobs: {CommandJobs: true},
-		nativemanifest.ResourceFactTerminals:   {Terminals: true},
-		nativemanifest.ResourceFactPages:       {Pages: true},
-		nativemanifest.ResourceFactWatches:     {Watches: true},
+		nativemanifest.ResourceFactTerminals: {Terminals: true},
+		nativemanifest.ResourceFactPages:     {Pages: true},
 	}
 	for fact, want := range controls {
 		live := toolcontract.Implied(presence[fact])
@@ -63,14 +61,11 @@ func TestLaunchersBringTheControlsOfWhatTheyStart(t *testing.T) {
 			}
 		}
 	}
-	if got := toolcontract.ExpandFamilies([]string{"wait"}); !slices.Equal(got, []string{"wait"}) {
-		t.Fatalf("wait starts nothing and expands to %v", got)
-	}
 }
 
 func TestIsCatalogDistinguishesStockFromOpenWorld(t *testing.T) {
-	if !toolcontract.IsCatalog("command_output") {
-		t.Fatal("command_output must be catalog")
+	if !toolcontract.IsCatalog("command") {
+		t.Fatal("command must be catalog")
 	}
 	if toolcontract.IsCatalog("mcp_github_create_pr") {
 		t.Fatal("MCP names must not be catalog")

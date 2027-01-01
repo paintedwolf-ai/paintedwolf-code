@@ -9,12 +9,25 @@ import (
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// The manifest supplies an expectation independent of the runtime classifier.
+// The manifest and the declared record writes supply an expectation independent
+// of the runtime classifier.
 func independentToolPropertyExpectation(cfg *nativemanifest.Config, name string) map[string]bool {
+	if op, ok := recordrelations.OperationNamed(name); ok {
+		return map[string]bool{
+			"paintedwolf.tool_is_task":           op.Is(recordrelations.FactStartsWorker),
+			"paintedwolf.tool_is_delegation":     op.Is(recordrelations.FactDelegates),
+			"paintedwolf.tool_is_python":         false,
+			"paintedwolf.tool_is_program":        false,
+			"paintedwolf.tool_is_state":          op.Is(recordrelations.FactProposesWorkflow),
+			"paintedwolf.tool_payload_chunkable": false,
+			"paintedwolf.tool_changes_files":     op.Is(recordrelations.FactChangesFiles),
+		}
+	}
 	declared := cfg.ToolClassesOf(name)
 	var row nativemanifest.ToolContractRow
 	inCatalog := false
@@ -77,6 +90,14 @@ func TestToolClassFactsFollowCatalogDeclarations(t *testing.T) {
 	var names []string
 	for _, row := range cfg.ToolContractRows() {
 		names = append(names, row.Tool)
+	}
+	for _, relation := range recordrelations.All() {
+		if relation.Write == nil {
+			continue
+		}
+		for _, op := range relation.Write.Operations {
+			names = append(names, op.ID)
+		}
 	}
 	names = append(names, "state_x", "handoff_x", "mcp__srv__state_x", "ext_handoff_x")
 
@@ -379,7 +400,7 @@ func TestToolPropertyBindingsIgnoreConflictingAndAbsentObservationMetadata(t *te
 	gcAbsent := NewGuardContext()
 	gcAbsent.Anchor = AnchorToolPreInvoke
 	gcAbsent.ObservationData = map[string]any{
-		"tool":                           toolcontract.ToolTask,
+		"tool":                           toolcontract.ToolWrite,
 		"tool_is_task":                   true,
 		"paintedwolf.tool_changes_files": true,
 	}

@@ -96,7 +96,7 @@ func (r *ProgramRuntime) screenChangedFiles(ctx context.Context, run *programRun
 		_ = writer.CloseWithError(err)
 		written <- err
 	}()
-	spill, redacted, err := r.retainScreenedOutput(ctx, run, list, "effects", programSpillLimit(run), scope, nil)
+	spill, redacted, err := r.retainScreenedOutput(ctx, run, list, false, "effects", programSpillLimit(run), scope, nil)
 	// A screen that stopped early leaves the writer blocked on the pipe.
 	_ = list.CloseWithError(io.ErrClosedPipe)
 	if writeErr := <-written; writeErr != nil && !errors.Is(writeErr, io.ErrClosedPipe) {
@@ -130,7 +130,7 @@ func writeChangedFiles(ctx context.Context, tc tools.ToolContext, prefix []strin
 	if !spilled {
 		return nil
 	}
-	_, err := dedupSpilledChangedFiles(ctx, tc.Effects.Out.WalkSpilledChangedFiles, func(absPath string) string { return commandDirDisplay(tc, absPath) }, seen, line)
+	_, err := dedupSpilledChangedFiles(ctx, tc.Effects.Out.WalkSpilledChangedFiles, tc.PathDisplay, seen, line)
 	return err
 }
 
@@ -176,7 +176,7 @@ func snapshotChangedFiles(tc tools.ToolContext) (effects []string, preOmitted in
 	seen := make(map[string]struct{}, len(raw))
 	out := make([]string, 0, len(raw))
 	for _, absPath := range raw {
-		display := commandDirDisplay(tc, absPath)
+		display := tc.PathDisplay(absPath)
 		if display == "" {
 			continue
 		}

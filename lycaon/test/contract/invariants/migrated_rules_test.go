@@ -379,6 +379,7 @@ func TestPrivateGitUsesTheRecordedBranch(t *testing.T) {
 		{"second entrance", "tc.WorkerBranchID", "var other = git.PrepareViewGitOperation", 5, 17, "<package>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			files := map[string]string{
 				"lycaon/internal/layeredfs/privategit/git.go": "package privategit\nfunc PrepareManagerViewOperation(string) {}\nfunc PrepareViewGitOperation(string) {}",
 				"lycaon/" + file: "package tools\nimport git \"github.com/lycaon/lycaon/internal/layeredfs/privategit\"\ntype Context struct { WorkerBranchID, WorkerJobID string }\nfunc PrepareGitView(tc Context) { git.PrepareManagerViewOperation(" + tc.input + ") }\n" + tc.extra,
@@ -409,6 +410,7 @@ func TestPrivateGitEffects(t *testing.T) {
 		{"launch alias", "_ = git.WithHostPurpose", 36},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			files := map[string]string{
 				"lycaon/internal/gitexec/git.go":    "package gitexec; func WithHostPurpose() {}",
 				"lycaon/internal/layeredfs/core.go": "package layeredfs; type Core struct{}; func (*Core) RegisterSeedBase() {}; func (*Core) WriteFile() {}; func (*Core) Apply() {}",

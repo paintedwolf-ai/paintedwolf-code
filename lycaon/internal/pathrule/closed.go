@@ -55,6 +55,20 @@ func (c *Closed) Below(folder string) bool {
 	})
 }
 
+// AsksWhole reports that a rule asks about the folder as a whole, because it
+// covers the folder or whatever is put in it, and that nobody has opened it.
+func (c *Closed) AsksWhole(folder string) bool {
+	if c == nil || folder == "" {
+		return false
+	}
+	places := PlacesOf(folder)
+	return slices.ContainsFunc(c.rules, func(rule closedRule) bool {
+		return rule.Asks && slices.ContainsFunc(places, func(place string) bool {
+			return rule.compiled.coversFolder(place) && !rule.compiled.OpenedBelow(place, Write)
+		})
+	})
+}
+
 // Open returns c after the person's approval of access to path.
 func (c *Closed) Open(path string, access Access) *Closed {
 	if c == nil {

@@ -68,12 +68,13 @@ func (h *HeldPage) Record(ctx context.Context, actions []CaptureAction, opts Rec
 	}
 	stopRegions := session.sampleRegions(ctx, page)
 	var timed []timelinearchive.Action
+	settling := newSettleBudget()
 	results, runErr := runActionBatch(actions, func(act CaptureAction) (json.RawMessage, error) {
 		if act.Wait == "" {
 			act.Wait = DefaultWaitIdle
 		}
 		began := nowWallMS()
-		res, err := h.runAction(page, act)
+		res, err := h.runAction(page, act, settling)
 		timed = append(timed, timelinearchive.Action{
 			Index: len(timed), Type: act.kind(), Label: actionCaption(act),
 			StartMS: roundTenth(began - start), EndMS: roundTenth(nowWallMS() - start), OK: err == nil && driverOK(res),

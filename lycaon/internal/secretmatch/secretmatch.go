@@ -86,6 +86,8 @@ type Matcher struct {
 	placeholders placeholderCatalog
 	// ocr holds the OCR confusion catalog and lazily compiled OCR detector.
 	ocr *ocrState
+	// begun finds unfinished matches of the detector's rules.
+	begun *begunCatalog
 }
 
 // CatalogVersion is empty when no vendor catalog is loaded.

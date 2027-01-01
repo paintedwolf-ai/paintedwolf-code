@@ -1,0 +1,19 @@
+spec_version: "1.0"
+id: WORKFLOW_RUN_CHANGED
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "WORKFLOW_RUN_CHANGED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:workflow
+message: 'The workflow changed while this row was being written, and the row was not applied.'
+what: 'The workflow changed while this row was being written, and the row was not applied.'
+cause: 'Another step of the run was recorded first.'
+why: 'A step is decided about the run as it stands.'
+fix: 'Read `workflow_phases` for the phase that is current, then write the row again if it still fits.'
+instead: 'Do not assume that the row took effect.'
+x-paintedwolf-scenarios:
+  - id: default
+    vars: {}

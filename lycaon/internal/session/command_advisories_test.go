@@ -20,21 +20,11 @@ func TestACOP01WriteLegGitWarningAnnotatesTheCommand(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
 	sess := &api.Session{ID: "sess-write-leg-git"}
 	const output = `{"status":128}`
-	for _, offered := range []bool{true, false} {
-		names := []string{"command"}
-		if offered {
-			names = append(names, "source_history")
-		}
-		ctx := toolreach.WithRequest(context.Background(), toolreach.Offered(names))
-		raised := guidance.ToolResultFacts{}.WithFeedback(policycode.GitNoRepositoryOnWriteLeg, nil, nil)
-		out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{"command": "git status"}, output, 1, raised)
-		out += facts.HostNote
-		if !facts.HasCode(policycode.GitNoRepositoryOnWriteLeg) || !facts.Succeeded() {
-			t.Fatalf("facts = %+v, want the warning on a result that still succeeded", facts)
-		}
-		if strings.Contains(out, "`source_history(") != offered {
-			t.Fatalf("offered=%v, warning:\n%s", offered, out)
-		}
+	ctx := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command"}))
+	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.GitNoRepositoryOnWriteLeg, nil, nil)
+	_, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{"command": "git status"}, output, 1, raised)
+	if !facts.HasCode(policycode.GitNoRepositoryOnWriteLeg) || !facts.Succeeded() {
+		t.Fatalf("facts = %+v, want the warning on a result that still succeeded", facts)
 	}
 	if plain := mgr.ToolPolicy.AfterToolMessage(context.Background(), sess, "command", map[string]any{"command": "git status"}, output, 1, guidance.ToolResultFacts{}); plain != output {
 		t.Fatalf("a call with no miss was annotated: %q", plain)

@@ -1,4 +1,6 @@
 steps:
-  - tool: "pack_board"
-    say: "Check the worker's state and current results on the roster with {% if load %}{{ load }}, then {% endif %}{{ call }}."
+  - record: "workers"
+    columns: [name, state, reason, about, round]
+    complete: true
+    say: "Check the worker's state with {% if load %}{{ load }}, then {% endif %}{{ call }}."
     otherwise: "Check the worker's state and current results before retrying a review."

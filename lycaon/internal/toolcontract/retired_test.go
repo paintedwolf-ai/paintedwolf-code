@@ -28,7 +28,7 @@ func TestRetiredToPublishedTextFollowsTheContentContract(t *testing.T) {
 // A retired name is refused with its successor; live tools and command
 // operations that kept a retired tool's name are not.
 func TestRetiredUseRefusesOnlyRetiredNames(t *testing.T) {
-	for _, live := range []string{"state_start", "read", "git_commit", "", "unknown_tool"} {
+	for _, live := range []string{"read", "git_commit", "", "unknown_tool"} {
 		if err := RetiredUse("site", live); err != nil {
 			t.Errorf("RetiredUse(%q) = %v", live, err)
 		}

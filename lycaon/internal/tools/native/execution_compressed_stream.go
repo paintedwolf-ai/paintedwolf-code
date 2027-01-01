@@ -20,7 +20,7 @@ func (e ExecutionRevisions) openCompressedStream(ctx context.Context, tc tools.T
 	if err != nil {
 		return ExecutionStream{}, err
 	}
-	file, err := projectpaths.OpenSessionFile(ctx, tc, resolved, nil)
+	file, err := resolved.OpenRead(ctx, tc, nil)
 	if err != nil {
 		release()
 		return ExecutionStream{}, err

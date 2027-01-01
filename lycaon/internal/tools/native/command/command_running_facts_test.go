@@ -7,10 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
-	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -60,12 +58,6 @@ func TestPromotedCommandStatesWhatItReachedAndUnderWhatBoundary(t *testing.T) {
 // are merged into it; a finished one names none.
 func TestRunningObservationNamesItsJob(t *testing.T) {
 	boundary := confine.Boundary{Applied: true}
-	poll := func(running bool) func(tools.ToolContext) {
-		return func(tctx tools.ToolContext) {
-			observeBackgroundOutput(tctx, commandOutput{Handle: "h-1", Running: running},
-				bgprocess.SpawnConfinement(boundary, confine.SpawnFacts{}), "", osprocess.Ended{})
-		}
-	}
 	for _, tc := range []struct {
 		name    string
 		observe func(tools.ToolContext)
@@ -75,8 +67,6 @@ func TestRunningObservationNamesItsJob(t *testing.T) {
 			_, err := EncodeCommandRunning(tctx, RunOutcome{Handle: "h-1", Boundary: boundary}, time.Second)
 			testutil.FailErr(t, "encode running result", err)
 		}, "h-1"},
-		{"polled while running", poll(true), "h-1"},
-		{"polled after its end", poll(false), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := &tools.ToolInvocationOut{}

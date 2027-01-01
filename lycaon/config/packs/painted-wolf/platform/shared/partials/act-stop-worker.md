@@ -1,0 +1,1 @@
+`sqlite3 {{ coordination_records }} "UPDATE workers SET stop = 'requested' WHERE name = '{% if stop_worker %}{{ stop_worker }}{% else %}<worker>{% endif %}'"`

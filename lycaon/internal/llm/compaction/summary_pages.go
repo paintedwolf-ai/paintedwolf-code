@@ -54,6 +54,13 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 	if sourceErr != nil {
 		return summary, combinedSources(), scan.gap, sourceErr
 	}
+	if gap := scan.gap.unreadGapOrd; gap > 0 {
+		// Rows beyond an unread gap wait for it, so accepted coverage stays one
+		// unbroken range and no later read offers them twice.
+		if beyond := slices.IndexFunc(rows, func(row summarySourceRow) bool { return row.msg.Ord >= gap }); beyond >= 0 {
+			rows = rows[:beyond]
+		}
+	}
 	if len(rows) == 0 {
 		return summary, combinedSources(), scan.gap, nil
 	}
@@ -116,7 +123,7 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 			ordRange := pageOrdRange(page.Parts)
 			next = stampSummaryPage(next, ordRange, pageID)
 			next.SourceContext = sourceref.ForResponseWithAreas(page.Messages, raw, info.SessionAreas, info.AreasForSession)
-			summary = appendSummaryPage(summary, next)
+			summary = appendSummaryPage(summary, next, continuationSummaryTokens(c.cfg.ModelContextWindow))
 			recordAcceptedPageParts(sources, page.Parts, pageID, evictedRow)
 			for i, lost := range reconcileSourceDispositions(sources, summary) {
 				if lost {

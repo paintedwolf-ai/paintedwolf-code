@@ -82,22 +82,21 @@ type CommandResult struct {
 }
 
 type commandResultMetadata struct {
-	State                    api.CommandProgramState        `json:"state"`
-	Status                   *int                           `json:"status"`
-	Outputs                  []commandStreamMetadata        `json:"outputs,omitempty"`
-	OutputLimit              *api.CommandProgramOutputLimit `json:"output_limit,omitempty"`
-	NonzeroExecutions        []commandExitMetadata          `json:"nonzero_executions,omitempty"`
-	OmittedNonzeroExecutions int                            `json:"omitted_nonzero_executions,omitempty"`
-	CompletedEffects         int                            `json:"completed_effects,omitempty"`
-	UncertainEffects         int                            `json:"uncertain_effects,omitempty"`
-	ChangedFiles             []string                       `json:"changed_files,omitempty"`
-	OmittedChangedFiles      int                            `json:"omitted_changed_files,omitempty"`
-	ChangedFilesPath         string                         `json:"changed_files_path,omitempty"`
-	ChangedFilesTruncated    bool                           `json:"changed_files_truncated,omitempty"`
-	UnlistedEffects          []string                       `json:"unlisted_effects,omitempty"`
-	CPUTimeUnmeasured        bool                           `json:"cpu_time_unmeasured,omitempty"`
-	Resume                   *commandResume                 `json:"resume,omitempty"`
-	Refusal                  *commandRefusalMetadata        `json:"refusal,omitempty"`
+	State                    api.CommandProgramState `json:"state"`
+	Status                   *int                    `json:"status"`
+	Outputs                  []commandStreamMetadata `json:"outputs,omitempty"`
+	NonzeroExecutions        []commandExitMetadata   `json:"nonzero_executions,omitempty"`
+	OmittedNonzeroExecutions int                     `json:"omitted_nonzero_executions,omitempty"`
+	CompletedEffects         int                     `json:"completed_effects,omitempty"`
+	UncertainEffects         int                     `json:"uncertain_effects,omitempty"`
+	ChangedFiles             []string                `json:"changed_files,omitempty"`
+	OmittedChangedFiles      int                     `json:"omitted_changed_files,omitempty"`
+	ChangedFilesPath         string                  `json:"changed_files_path,omitempty"`
+	ChangedFilesTruncated    bool                    `json:"changed_files_truncated,omitempty"`
+	UnlistedEffects          []string                `json:"unlisted_effects,omitempty"`
+	CPUTimeUnmeasured        bool                    `json:"cpu_time_unmeasured,omitempty"`
+	Resume                   *commandResume          `json:"resume,omitempty"`
+	Refusal                  *commandRefusalMetadata `json:"refusal,omitempty"`
 }
 
 // commandResume is how to continue an interrupted command, or why it cannot be.

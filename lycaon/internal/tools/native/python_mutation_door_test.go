@@ -345,7 +345,7 @@ func TestPythonMutationDoorFileEditCapture(t *testing.T) {
 		writeOverlayFile(t, ctx, overlay, "a.txt", []byte("discarded\n"))
 
 		report := overlay.Discard()
-		if len(report.Discarded) != 1 || len(out.FileEdits) != 0 {
+		if len(report.Discarded) != 1 || len(out.FileEdits) != 0 || out.FilesChanged() {
 			t.Fatalf("discarded=%+v fileEdits=%+v, want 1 discarded and 0 edits", report.Discarded, out.FileEdits)
 		}
 	})
@@ -359,10 +359,63 @@ func TestPythonMutationDoorFileEditCapture(t *testing.T) {
 		if _, err := documentstest.Publish(ctx, overlay); err == nil {
 			t.Fatal("expected conflict error")
 		}
-		if len(out.FileEdits) != 0 {
-			t.Fatalf("recorded edits on conflict: %+v", out.FileEdits)
+		if len(out.FileEdits) != 0 || out.FilesChanged() {
+			t.Fatalf("recorded edits %+v, changed %t on conflict", out.FileEdits, out.FilesChanged())
 		}
 	})
+}
+
+// A change without a text edit to show is still a change the call made.
+func TestPythonMutationDoorStatesEveryChange(t *testing.T) {
+	ctx := t.Context()
+	seed := func(t *testing.T, dir, name string, data []byte) {
+		testutil.FailErr(t, "seed "+name, os.WriteFile(filepath.Join(dir, name), data, 0o644))
+	}
+	succeed := func(t *testing.T, step string, errno pythonruntime.Errno) {
+		t.Helper()
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("%s: %v", step, errno)
+		}
+	}
+	for name, tc := range map[string]struct {
+		before func(t *testing.T, dir string)
+		change func(t *testing.T, overlay *pythondocuments.OverlayAdapter)
+	}{
+		"new binary file": {change: func(t *testing.T, overlay *pythondocuments.OverlayAdapter) {
+			writeOverlayFile(t, ctx, overlay, "data.bin", []byte{0, 1, 2})
+		}},
+		"binary file removed": {
+			before: func(t *testing.T, dir string) { seed(t, dir, "data.bin", []byte{0, 1, 2}) },
+			change: func(t *testing.T, overlay *pythondocuments.OverlayAdapter) {
+				succeed(t, "unlink", overlay.Unlink(ctx, "data.bin"))
+			},
+		},
+		"new folder": {change: func(t *testing.T, overlay *pythondocuments.OverlayAdapter) {
+			succeed(t, "mkdir", overlay.Mkdir(ctx, "fresh", 0o755))
+		}},
+		"move": {
+			before: func(t *testing.T, dir string) { seed(t, dir, "notes.txt", []byte("alpha\n")) },
+			change: func(t *testing.T, overlay *pythondocuments.OverlayAdapter) {
+				succeed(t, "rename", overlay.Rename(ctx, "notes.txt", "moved.txt"))
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, _, out, _, overlay := newPythonEditCaptureHarness(t)
+			if tc.before != nil {
+				tc.before(t, dir)
+			}
+			tc.change(t, overlay)
+			if out.FilesChanged() {
+				t.Fatal("a change counts before it reached the disk")
+			}
+			_, err := documentstest.Publish(ctx, overlay)
+			testutil.FailErr(t, "settle", err)
+			if len(out.FileEdits) != 0 || !out.FilesChanged() {
+				t.Fatalf("recorded edits %+v, changed %t; want a change without an edit", out.FileEdits, out.FilesChanged())
+			}
+		})
+	}
 }
 
 func TestPythonMutationDoorMovesAndSecretBounds(t *testing.T) {

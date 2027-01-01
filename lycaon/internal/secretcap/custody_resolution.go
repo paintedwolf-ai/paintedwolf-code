@@ -40,14 +40,22 @@ func (r *Resolution) Custody(fingerprints []secretmatch.SecretFingerprint) Custo
 	}
 	summary := CustodySummary{ChatGenerated: true}
 	for _, fingerprint := range fingerprints {
-		value, ok := byFingerprint[fingerprint]
-		if !ok || !value.chatGenerated {
-			summary.ChatGenerated = false
+		var values []resolvedValue
+		if value, ok := byFingerprint[fingerprint]; ok {
+			values = append(values, value)
 		}
-		if ok && value.custody.Held() {
-			summary.Held = append(summary.Held, HeldValue{
-				SecretID: value.id, Version: value.version, Name: value.name, Fingerprint: value.fingerprint,
-			})
+		// A text made from secrets is in the custody of each of them.
+		for _, id := range r.madeFrom[fingerprint] {
+			values = append(values, r.values[id])
+		}
+		summary.ChatGenerated = summary.ChatGenerated && len(values) > 0
+		for _, value := range values {
+			summary.ChatGenerated = summary.ChatGenerated && value.chatGenerated
+			if value.custody.Held() {
+				summary.Held = append(summary.Held, HeldValue{
+					SecretID: value.id, Version: value.version, Name: value.name, Fingerprint: value.fingerprint,
+				})
+			}
 		}
 	}
 	sort.Slice(summary.Held, func(i, j int) bool { return summary.Held[i].SecretID < summary.Held[j].SecretID })

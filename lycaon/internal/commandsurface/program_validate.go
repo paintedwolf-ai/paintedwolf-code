@@ -209,6 +209,10 @@ func (c *programCompiler) validateCall(call *syntax.CallExpr) {
 		c.validateTrap(call)
 	case "shopt", "declare", "typeset", "local", "readonly", "let", "exec", ".":
 		c.unsupported(call.Args[0], "version 1 built-ins; source -- PATH for explicit scripts")
+	case "umask":
+		// The commands of a program create their files in many ways, and none
+		// of them reads a mask that the program set.
+		c.unsupportedAs(call.Args[0], "creation_mask", "chmod MODE FILE")
 	}
 }
 
@@ -256,9 +260,9 @@ func (c *programCompiler) validateTrap(call *syntax.CallExpr) {
 		return
 	}
 	if c.traps == nil {
-		c.traps = make(map[*syntax.CallExpr]*syntax.File)
+		c.traps = make(map[*syntax.CallExpr]trapUnit)
 	}
-	c.traps[call] = file
+	c.traps[call] = trapUnit{file: file, source: []byte(handler)}
 }
 
 // validateSet admits literal -e, -u, -o errexit, -o nounset, -o pipefail and

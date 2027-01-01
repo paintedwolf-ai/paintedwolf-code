@@ -225,7 +225,7 @@
           "minLength": 1
         },
         "invoked": {
-          "type": "boolean"
+          "type": ["boolean", "null"]
         },
         "settlement": {
           "enum": [

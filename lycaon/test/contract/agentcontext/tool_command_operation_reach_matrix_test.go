@@ -79,7 +79,7 @@ func TestToolCommandOperationRecoveryFollowsCommandReach(t *testing.T) {
 	})
 
 	t.Run("command_out_of_reach", func(t *testing.T) {
-		explicitDeferred := toolreach.Freeze([]string{"ask_user"}, toolsurface.Compile(nil, []string{"command"})).
+		explicitDeferred := toolreach.Freeze([]string{"web_search"}, toolsurface.Compile(nil, []string{"command"})).
 			WithPrograms(func(string) bool { return true })
 		workerStates, wErr := hoststate.WorkerStates(t.Context())
 		contractcheck.FailErr(t, "WorkerStates", wErr)

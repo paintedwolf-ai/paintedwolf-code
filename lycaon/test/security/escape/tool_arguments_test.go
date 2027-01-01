@@ -82,7 +82,7 @@ func newPathFixture(t *testing.T) *pathFixture {
 	}, []sandbox.ToolProfile{{
 		ID: toolprofiles.DefaultToolProfileID,
 		Tools: map[string]bool{
-			"read": true, "write": true, "edit": true, "delete": true,
+			"read": true, "write": true, "delete": true,
 			"move": true, "copy": true, "mkdir": true, "chmod": true,
 		},
 	}})

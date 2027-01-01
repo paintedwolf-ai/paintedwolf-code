@@ -60,7 +60,7 @@ func (p *Queries) Committed(commit workspace.Commit) {
 	p.Wake()
 }
 
-// Noticed notes a change to followed files. It never waits, because every
+// Noticed notes a change to a store in memory or to followed files. It never waits, because every
 // notice passes through its caller.
 func (p *Queries) Noticed(parts []observedStore) {
 	p.mu.Lock()
@@ -79,6 +79,13 @@ func (p *Queries) signalNoted() {
 	p.commits, p.noticed = nil, nil
 	p.mu.Unlock()
 	for _, part := range noticed {
+		if part.rearms {
+			p.engine.SignalAdvance(queryengine.AdvanceEvent{
+				Kind: queryengine.AdvanceObserved, Store: queryengine.StoreKey{Root: part.root, Store: part.store},
+				ProjectID: part.project, SessionID: part.session, Rearms: true,
+			})
+			continue
+		}
 		p.observe([]string{part.store}, []observedStore{part})
 	}
 	for _, commit := range commits {
@@ -104,6 +111,9 @@ func (q *Queries) Run(ctx context.Context) error {
 	q.followed, q.drafts = map[string]func(){}, map[string]draftState{}
 	defer q.releaseProjects()
 	defer q.evaluator.followed.release(func(string) bool { return false })
+	if q.evaluator.probes != nil {
+		defer q.evaluator.probes.Release(func(string) bool { return false })
+	}
 	defer q.running.Wait()
 	defer stop()
 	var observed <-chan wire.EventEnvelope
@@ -127,6 +137,9 @@ func (q *Queries) Run(ctx context.Context) error {
 	for {
 		q.followProjects(ctx)
 		q.evaluator.followed.release(q.engine.Live)
+		if q.evaluator.probes != nil {
+			q.evaluator.probes.Release(q.engine.Live)
+		}
 		var due <-chan time.Time
 		if at, ok := q.engine.NextStep(); ok {
 			timer.Reset(min(time.Until(at), watchQueryLongestWait))

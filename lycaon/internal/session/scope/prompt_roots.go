@@ -26,6 +26,11 @@ func (m *Service) PromptRootRows(ctx context.Context, sess *api.Session) ([]map[
 	if err != nil {
 		return nil, 0, "", 0, err
 	}
+	if m.folders != nil {
+		if refs, err = m.folders(ctx, sess, refs); err != nil {
+			return nil, 0, "", 0, err
+		}
+	}
 	rows, omitted := prompts.WorkspaceRootRows(refs, sess.WorkspaceRootID)
 	activePath := ""
 	if r, err := projectroot.ActiveRoot(refs, sess.WorkspaceRootID); err == nil {
@@ -37,4 +42,23 @@ func (m *Service) PromptRootRows(ctx context.Context, sess *api.Session) ([]map[
 		activePath = ""
 	}
 	return rows, len(refs), activePath, omitted, nil
+}
+
+// HasFolder reports whether a session's turns have a folder to work in. It
+// counts as PromptRootRows does, without looking at a worktree.
+func (m *Service) HasFolder(ctx context.Context, sess *api.Session) (bool, error) {
+	if m == nil || sess == nil {
+		return false, nil
+	}
+	p, err := m.project(ctx, sess.ProjectID)
+	if err != nil {
+		return false, err
+	}
+	refs := p.SourceRoots()
+	if m.folders != nil && len(refs) > 0 {
+		if refs, err = m.folders(ctx, sess, refs); err != nil {
+			return false, err
+		}
+	}
+	return len(refs) > 0, nil
 }

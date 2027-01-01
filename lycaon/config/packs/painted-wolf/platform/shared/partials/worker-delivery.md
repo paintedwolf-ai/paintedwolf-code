@@ -1,0 +1,16 @@
+{% include "partials/act-deliver.md" %}
+
+It delivers and ends your round, so finish edits and checks first. Nothing else is saved or run after it in the same command, and a response without it does not deliver.
+
+- `leg_status`: `complete` | `blocked` | `partial`
+- Source citations require an observed path, line, and verbatim excerpt. Cite the canonical path from the tool result (bare in the session folder, `@label/path` in other folders). `evidence` takes the handle of a tool result, never its text. For source claims, it must be the matching source observation{% if mints.read %} (for example `read#N`){% endif %}{% if mints.scan %}, never the scanner that led you there. Scanner-only findings use `evidence: "scan#N"` with no `path`, `line`, or `excerpt`; explain the result in `note`{% endif %}. Read the source before making a source claim.
+- Record unexamined or inconclusive scope in `coverage_gaps`, even without findings. Leave it `json_array()` when none remain.
+- Status: `complete` = delivery proved; `partial` = work remains; `blocked` = a required project or machine change exceeds your isolated copy. Name that change{% if can_write.decision_requests_insert %} and ask the coordinator, with `blocker_class` `sandbox`{% endif %}.
+- `findings`: strongest excerpts; counts and report-file requests belong in narrative fields. Optional: `adversary`, `precondition`, and `claim`: `vulnerability` (exploitable within scope), `hardening` (improvement without an in-scope exploit), `accepted_residual` (documented, accepted risk), or `model` (assets, entry points, trust boundaries). Only `vulnerability` retains `severity`: `high` | `medium` | `low`.
+- `excerpt` is verbatim file/diff/command text at `path`, never a count or “no result”.
+- URLs use `cited_urls`, never the `path` of a finding.{% if mints.web %} For web findings, use the observed `web#N` in `evidence` and explain the conclusion in `note`; omit source coordinates.{% endif %} Changed files come from the host.
+- Evidence is scoped to this job. After a child resume, reacquire the source or URL before citing an earlier job’s observation; transcript continuity does not carry its evidence into this job. To build on a result you delivered in an earlier round, cite its handle in `cited_results`; that is historical evidence, not an observation of current source.
+{% if mints.scan %}- Board `Scan:` tails are not proof; cite the `scan#N` result itself.
+{% endif %}- `summary` and `objectives_met` (a JSON list): narrative only, ≤**{{ worker_summary_max_chars }}** chars — path facts in `findings`; prose path names are advisory, not proof.
+- If the row is refused, the round stays open: go by the `Code:` and send the whole row again. A `WORKER_*` citation code lists what to fix or drop; keep everything else, and set `leg_status` from the evidence that remains. `WORKER_SUMMARY_TOO_LONG`: shorten the narrative fields, never `findings`.
+- Further columns when they are needed: `verification`, `cited_urls`, `cited_results`, `remaining_risk` (JSON) and `suggested_next_task` (text).

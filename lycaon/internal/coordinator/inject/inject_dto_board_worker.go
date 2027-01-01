@@ -29,7 +29,7 @@ type BoardLineView struct {
 	Text string
 }
 
-// SiblingNoteView is one peer record_finding for worker-leg inject.
+// SiblingNoteView is one finding of another worker for worker-leg inject.
 type SiblingNoteView struct {
 	ID      int64
 	HasBody bool
@@ -61,6 +61,7 @@ type WorkerLegInjectData struct {
 	HasPeerFindings     bool
 	SiblingNotesMore    bool
 	SiblingNotesAfter   int64
+	OtherWorkers        OtherWorkers
 	SiblingNotes        []SiblingNoteView
 	ReservedPaths       []ReservedPathView
 	ReservedPathsUnread bool
@@ -228,6 +229,15 @@ func BoardInjectToMap(data BoardInjectData) (map[string]any, error) {
 	for i, line := range data.Lines {
 		lines[i] = map[string]any{"text": line.Text}
 	}
+	shown := []string{data.NowLine}
+	for _, line := range data.Lines {
+		shown = append(shown, line.Text)
+	}
+	for _, root := range data.OrientationRoots {
+		for _, line := range root.Lines {
+			shown = append(shown, line.Text)
+		}
+	}
 	orientationRoots := make([]map[string]any, len(data.OrientationRoots))
 	for i, root := range data.OrientationRoots {
 		rootLines := make([]map[string]any, len(root.Lines))
@@ -246,6 +256,7 @@ func BoardInjectToMap(data BoardInjectData) (map[string]any, error) {
 		"now_line":              data.NowLine,
 		"omit_delegation":       data.OmitDelegation,
 		"include_scan_legend":   data.IncludeScanLegend,
+		"board_rows":            packboard.RowNames(shown),
 		"orientation_roots":     orientationRoots,
 		"root_omitted_count":    data.RootOmittedCount,
 		"workers_omitted":       data.WorkersOmitted,
@@ -310,6 +321,7 @@ func BuildWorkerLegInjectData(ctx WorkerLegContext) WorkerLegInjectData {
 		SiblingNotesAfter:   ctx.SiblingNotesAfter,
 		ReservedPaths:       reservedPaths,
 		ReservedPathsUnread: ctx.ReservedPathsUnread,
+		OtherWorkers:        ctx.OtherWorkers,
 		LayoutTopLevel:      append([]string(nil), ctx.LayoutTopLevel...),
 		ReviewHandle:        strings.TrimSpace(ctx.ReviewHandle),
 		ReviewWorker:        strings.TrimSpace(ctx.ReviewWorker),
@@ -392,6 +404,7 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 		"sibling_notes_after":   data.SiblingNotesAfter,
 		"sibling_notes":         siblingNotes,
 		"reserved_paths":        reservedPaths,
+		"other_workers":         string(data.OtherWorkers),
 		"reserved_paths_unread": data.ReservedPathsUnread,
 		"layout_top_level":      layoutTopLevel,
 		"partial_collections":   cutListRows(partial),

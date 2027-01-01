@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -19,7 +20,7 @@ func TestAppendCommitsFindingWithItsEvent(t *testing.T) {
 	const session = "append-event"
 	database := testdbfixture.Open(t, "append-event.db")
 	testdbseed.InsertSession(t, database, session, testdbseed.DefaultProjectID)
-	store := findings.NewSQLStore(database)
+	store := findingstest.Over(database, findings.NewSQLStore(database))
 	store.SetEventOutbox(eventoutbox.New(database, events.NewMemoryHub()))
 
 	_, err := database.ExecContext(ctx, `CREATE TRIGGER refuse_events BEFORE INSERT ON event_outbox BEGIN SELECT RAISE(ABORT, 'refused'); END`)

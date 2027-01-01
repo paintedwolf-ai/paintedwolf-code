@@ -453,8 +453,14 @@ ORDER BY e.ordinal DESC LIMIT sqlc.arg(page_limit);
 
 -- One class of what a session's turn brief reads, so one class cannot fill the
 -- other's page: the viewer's own command windows, or every other actor. Worker
--- branches and the viewer's own writes are in neither.
+-- branches, the viewer's own writes and files in the engine's own folders, such
+-- as a chat's scratch, are in neither.
 -- name: ListSourceEffectsForBriefClass :many
+WITH engine_input AS (SELECT CAST(sqlc.arg(engine_folders) AS TEXT) AS folders, CAST(sqlc.arg(engine_workspaces) AS TEXT) AS workspaces), engine_folders AS (
+ SELECT CAST(f.value AS TEXT) AS folder FROM engine_input, json_each(folders) f
+), engine_workspaces AS (
+ SELECT CAST(w.value AS TEXT) AS folder FROM engine_input, json_each(workspaces) w
+)
 SELECT e.id AS effect_id, e.project_id, e.operation_id, e.file_id,
        COALESCE(e.before_version_id, '') AS before_version_id,
        e.after_version_id, e.root_id, e.path, e.from_root_id, e.from_path,
@@ -470,6 +476,9 @@ WHERE e.project_id = sqlc.arg(project_id) AND e.ordinal > sqlc.arg(ordinal)
   AND (o.branch_id = '' OR substr(o.branch_id, 1, 9) = 'worktree:')
   AND (o.origin != 'agent' OR o.session_id != sqlc.arg(viewer_session_id))
   AND (COALESCE(o.command_window_id, '') != '' AND o.session_id = sqlc.arg(viewer_session_id)) = CAST(sqlc.arg(during_command) AS INTEGER)
+  AND NOT (e.root_id IN (SELECT r.id FROM project_roots r WHERE r.project_id = e.project_id AND r.kind = 'outside')
+    AND EXISTS (SELECT 1 FROM engine_folders f WHERE e.path = f.folder OR substr(e.path, 1, length(f.folder) + 1) = f.folder || '/')
+    AND NOT EXISTS (SELECT 1 FROM engine_workspaces w WHERE e.path = w.folder OR substr(e.path, 1, length(w.folder) + 1) = w.folder || '/'))
 ORDER BY e.ordinal DESC LIMIT sqlc.arg(page_limit);
 
 -- name: ListSourceEffectsForPresentation :many

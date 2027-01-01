@@ -70,6 +70,7 @@ type CommandWindow struct {
 
 type CommandWindowOpener interface {
 	OpenCommandWindow(context.Context, CommandWindowInput) (*OpenCommandWindow, error)
+	PlaceScratch(ctx context.Context, projectID, sessionID, dir string) error
 }
 
 type OpenCommandWindow struct {
@@ -313,7 +314,6 @@ func (s *Commands) boundaryRequest(ctx context.Context, projectID string, roots 
 	if err != nil {
 		return req, err
 	}
-	req.Wait = true
 	for _, root := range roots {
 		if repochange.SettleRootStatus(ctx, root.Path, s.startQuietWait) != repochange.SettleQuiet {
 			req.Force, req.Verify = true, sourcesnapshot.VerifyContent

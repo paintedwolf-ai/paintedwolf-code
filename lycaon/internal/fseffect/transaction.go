@@ -56,6 +56,10 @@ type ReplaceRequest struct {
 	CopyBuffer []byte
 	// Mode never publishes setuid or setgid: those bits belong to the content they were granted to.
 	Mode os.FileMode
+	// CreateOnly publishes only at a free name; a taken one returns os.ErrExist.
+	// A volume that cannot rename exclusively gets the content written at the
+	// name itself, where a stop or a failure can leave a partial file.
+	CreateOnly bool
 	// PreserveMode resolves the destination mode under the target lock.
 	PreserveMode bool
 	// DirMode applies to created parents; zero uses defaultDirMode.
@@ -283,6 +287,7 @@ const (
 	stageFileSynced stage = "file-synced"
 	stageFileClosed stage = "file-closed"
 	stageValidated  stage = "validated"
+	stageCopied     stage = "copied"
 	stageRenamed    stage = "renamed"
 	stageDirSynced  stage = "directory-synced"
 	stageVerified   stage = "verified"

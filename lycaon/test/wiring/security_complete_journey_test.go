@@ -15,19 +15,18 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
-	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/report"
 	"github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
-	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/workflow"
-	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
+	"github.com/lycaon/lycaon/internal/testutil/workflowrowstest"
+	"github.com/lycaon/lycaon/internal/workflow/runrows"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -36,7 +35,6 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 	var mu sync.Mutex
 	calls := map[string]int{}
 	reportBody := ""
-	parentID := ""
 	mock := llmtest.NewKickDrivenMock(llmtest.KickDrivenConfig{Fallback: func(ctx context.Context, _ llmtest.Snapshot) modelcall.Completion {
 		jobID := workercontext.Job(ctx)
 		mu.Lock()
@@ -46,18 +44,7 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 		mu.Unlock()
 		if jobID == "" {
 			if turn == 1 {
-				snap, snapErr := progress.NewSQLStore(h.DB, sessionstore.NewSQL(h.DB)).Snapshot(ctx, parentID)
-				if snapErr != nil {
-					t.Errorf("snapshot: %v", snapErr)
-					return modelcall.Completion{}
-				}
-				updates := make([]any, 0, len(snap.Rows))
-				for _, r := range snap.Rows {
-					if r.State == progress.ProgressStatePending {
-						updates = append(updates, map[string]any{"id": r.ID, "state": "done"})
-					}
-				}
-				return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "update_progress", Args: map[string]any{"update": updates}}}}
+				return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "command", Args: RowsCommand("UPDATE plan SET state = 'done' WHERE state = 'pending'")}}}
 			}
 			return modelcall.Completion{Content: body}
 		}
@@ -86,7 +73,7 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 		if assignment != nil && assignment.CoverageRequired {
 			args["coverage_review"] = CompleteCoverageReview(assignment.Subject.Facts, api.CitationGroundingCitedEvidence{Path: "audit.go", Line: 1, Excerpt: "package audit"})
 		}
-		return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "complete_leg", Args: args}}}
+		return modelcall.Completion{ToolCalls: []api.ToolCall{Delivery(uuid.NewString(), args)}}
 	}})
 	h = BuildForTest(t, WithLLMClient(mock), WithoutCoordinatorLoop(), WithWebResearchExchange(surveyAdvisoryExchange))
 	ctx := h.OwnerCtx(t, t.Context())
@@ -107,7 +94,6 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 	testutil.FailErr(t, "write survey input", os.WriteFile(filepath.Join(dir, "audit.go"), []byte("package audit\n"), 0600))
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureVet}, dir)
 	testutil.FailErr(t, "create survey", err)
-	parentID = sess.ID
 	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{WorkflowID: "security-survey", WorkflowVersion: "2.0.1", Request: "Review each trust boundary."})
 	testutil.FailErr(t, "start survey", err)
 	scans := scan.NewSQLStore(h.DB)
@@ -131,17 +117,13 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 	call.Identity.ProjectID, call.Identity.Agent = sess.ProjectID, "coordinator"
 	testutil.FailErr(t, "resolve source root", h.DB.QueryRowContext(ctx, "SELECT id FROM project_roots WHERE project_id = ? AND is_primary = 1", sess.ProjectID).Scan(&call.Source.ActiveRootID))
 	call.Source.Roots[0].ID = call.Source.ActiveRootID
-	invoke := func(name string, args map[string]any) string {
+	start := func(columns map[string]any) {
 		t.Helper()
 		call.Identity.ToolCallID = uuid.NewString()
-		out, err := h.ToolRegistry.Run(ctx, name, args, call)
-		if reject := toolrejection.AsToolReject(err); reject != nil {
-			t.Fatalf("invoke %s: %s %+v", name, reject.Code, reject.Data)
-		}
-		testutil.FailErr(t, "invoke "+name, err)
-		return out
+		_, err := h.StartWorker(t, call, columns)
+		testutil.FailErr(t, "start worker", err)
 	}
-	var legs []any
+	var legs []map[string]any
 	for i := 1; i <= 5; i++ {
 		legs = append(legs, map[string]any{"agent_type": "security-reviewer", "subject": fmt.Sprintf("Boundary %d", i), "prompt": "Review the assigned boundary.", "done_when": []any{"Account for the assigned boundary"}})
 	}
@@ -152,20 +134,23 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 		gates, _ := vars["gates"].(map[string]any)
 		return gates["fanout_planned"] == true
 	}
+	rows := workflowrowstest.New(t, h.DB, h.Workflows.Manager)
 	// The plan phase refuses a plan without a threat model and leaves its gate shut.
-	var refused workflow.FanoutPlanToolResult
-	testutil.FailErr(t, "decode refused plan", json.Unmarshal([]byte(invoke("fanout_plan", map[string]any{"legs": legs})), &refused))
-	if refused.OK || refused.Error != "invalid_plan" || fanoutPlanned() {
-		t.Fatalf("plan without a threat model = %+v, gate planned %v", refused, fanoutPlanned())
+	_, err = rows.Insert(ctx, sess.ID, runrows.PlanLeg, legs...)
+	workflowrowstest.RequireRefusal(t, err, policycode.WorkflowFanoutInvalid)
+	if fanoutPlanned() {
+		t.Fatal("a plan without a threat model opened the fanout gate")
 	}
-	invoke("fanout_plan", map[string]any{"legs": legs, "threat_model": "Local application reading untrusted project content."})
+	legs[0]["threat_model"] = "Local application reading untrusted project content."
+	_, err = rows.Insert(ctx, sess.ID, runrows.PlanLeg, legs...)
+	testutil.FailErr(t, "plan the survey", err)
 	if !fanoutPlanned() {
 		t.Fatal("plan with a threat model left the fanout gate shut")
 	}
 	_, err = h.Workflows.Manager.Phases.Advance(ctx, run.ID)
 	testutil.FailErr(t, "enter planned execution", err)
 	for i := 1; i <= 5; i++ {
-		invoke("task", map[string]any{"workflow_work_id": fmt.Sprintf("leg-%d", i), "prompt": "Review the assigned boundary."})
+		start(map[string]any{"workflow_work_id": fmt.Sprintf("leg-%d", i)})
 	}
 	testutil.FailErr(t, "execute survey workers", DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "claims")
@@ -193,21 +178,23 @@ func TestSecuritySurveyCompletesWithFullCoverageWithoutRepeatingWork(t *testing.
 	}
 	submit := func(verdict map[string]any, cited, urls []any) {
 		t.Helper()
-		args := map[string]any{"verdict": verdict, "cited_evidence": cited}
-		if len(urls) > 0 {
-			args["cited_urls"] = urls
+		row := map[string]any{"verdict": verdict}
+		if len(cited) > 0 {
+			row["cited_evidence"] = cited
 		}
-		out := invoke("submit_verdict", args)
-		var result workflowreview.SubmitVerdictToolResult
-		testutil.FailErr(t, "decode accepted verdict", json.Unmarshal([]byte(out), &result))
-		if !result.OK || !result.Terminal {
-			t.Fatalf("verdict result=%+v", result)
+		if len(urls) > 0 {
+			row["cited_urls"] = urls
+		}
+		results, err := rows.Insert(ctx, sess.ID, runrows.GiveVerdict, row)
+		if err != nil || results[0].Outcome != "accepted" {
+			reject := workflowrowstest.Refusal(err)
+			t.Fatalf("verdict results = %+v, error %v, refusal %+v", results, err, reject)
 		}
 	}
 	submit(map[string]any{"verdict": "CLAIMED", "threat_model": "Local application reading untrusted project content.", "claims": []any{}, "set_asides": []any{}, "coverage": coverage()}, nil, nil)
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "challenge")
 	for _, agent := range []string{"skeptic", "web-researcher"} {
-		invoke("task", map[string]any{"workflow_work_id": "review/" + agent, "agent_type": agent, "brief": map[string]any{"goal": "Independently review coverage", "done_when": []any{"Account for the assigned boundary"}}, "prompt": "Independently review the assigned coverage and source evidence.", "scope": map[string]any{"mode": "read"}})
+		start(map[string]any{"workflow_work_id": "review/" + agent, "agent_type": agent, "brief": map[string]any{"goal": "Independently review coverage", "done_when": []any{"Account for the assigned boundary"}}, "scope": map[string]any{"mode": "read"}})
 	}
 	testutil.FailErr(t, "execute independent review", DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 	tasks, err := h.Workers.Tasks.ListByWorkflowRunID(ctx, run.ID)

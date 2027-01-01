@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
@@ -40,12 +41,12 @@ func ResolveAllManifests(raw map[string]Manifest) (map[string]Manifest, error) {
 	return resolved, nil
 }
 
-func LoadManifestsRaw(dir string) (map[string]Manifest, error) {
-	entries, _, err := loadManifestsRawWithSources(dir, OriginDisk)
+func LoadManifestsRaw(dir string, skipDirs ...string) (map[string]Manifest, error) {
+	entries, _, err := loadManifestsRawWithSources(dir, OriginDisk, skipDirs...)
 	return entries, err
 }
 
-func loadManifestsRawWithSources(dir string, origin ManifestSourceOrigin) (map[string]Manifest, map[string]ManifestSource, error) {
+func loadManifestsRawWithSources(dir string, origin ManifestSourceOrigin, skipDirs ...string) (map[string]Manifest, map[string]ManifestSource, error) {
 	entries := map[string]Manifest{}
 	sources := map[string]ManifestSource{}
 	if dir == "" {
@@ -57,7 +58,7 @@ func loadManifestsRawWithSources(dir string, origin ManifestSourceOrigin) (map[s
 		return nil, nil, err
 	}
 	for _, ent := range featureDirs {
-		if !ent.IsDir() || strings.HasPrefix(ent.Name(), "_") {
+		if !ent.IsDir() || strings.HasPrefix(ent.Name(), "_") || slices.Contains(skipDirs, ent.Name()) {
 			continue
 		}
 		p := filepath.Join(dir, ent.Name(), "workflow.yaml")

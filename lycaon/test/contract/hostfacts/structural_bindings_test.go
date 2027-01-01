@@ -579,6 +579,8 @@ func familyDomainSize(vocab prompts.ReaderFactVocabulary, over string) int {
 		return len(toolcontract.DeclaredCommandPrograms())
 	case "database_tables":
 		return len(recordrelations.QueryTables())
+	case "record_operations":
+		return len(prompts.RecordOperationFacts())
 	default:
 		return 0
 	}

@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -173,7 +172,7 @@ func stateMatrixCells() []stateCell {
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
 				f.round(t, "job-1", "complete", "cp-1")
-				aff, err := f.svc.Reader.SessionAffordances(t.Context(), f.coord, time.Time{})
+				aff, err := f.svc.Reader.SessionAffordances(t.Context(), f.coord)
 				testutil.FailErr(t, "observe roster before close", err)
 				f.observedRounds = aff.ObservedRounds
 				f.deleteChat(t)
@@ -279,10 +278,7 @@ func verifyStopCell(t *testing.T, cell stateCell, view workerstate.View) {
 	f, _ := cell.setup(t)
 	w, err := f.records.Worker(t.Context(), f.coord, f.workerID)
 	testutil.FailErr(t, "worker", err)
-	stop, err := f.svc.Stop(t.Context(), f.coord, op("stop-matrix"), w.Name, "stop test", func(_ context.Context, jobID string) error {
-		f.settleStop(t, jobID)
-		return nil
-	})
+	stop, err := f.stop(t, "stop-matrix", w.ID, "stop test", func(jobID string) { f.settleStop(t, jobID) })
 	if view.Admits(workerstate.OpCancel) || view.Admits(workerstate.OpWithdraw) {
 		testutil.FailErr(t, "stop admitted", err)
 		if view.Admits(workerstate.OpWithdraw) != stop.Withdrawn {
@@ -373,17 +369,11 @@ func TestOperationConflictAndLostReceiptReplayAcrossTransitions(t *testing.T) {
 	roundsBefore, err := f.records.Rounds(t.Context(), f.coord, f.workerID)
 	testutil.FailErr(t, "rounds before replay", err)
 
-	startedReplay, err := f.instruct(t, "op-start-2", workerops.Instruction{
-		Worker: "surveyor", Instructions: "round two",
-	}, f.enqueue("job-3"))
+	startedReplay, err := f.again(t, "op-start-2", f.enqueue("job-3"))
 	testutil.FailErr(t, "replay start after settle", err)
-	queuedReplay, err := f.instruct(t, "op-queue-2", workerops.Instruction{
-		Worker: "surveyor", Instructions: "queued follow-up",
-	}, f.enqueue("job-4"))
+	queuedReplay, err := f.again(t, "op-queue-2", nil)
 	testutil.FailErr(t, "replay queue after settle", err)
 
-	started.State = api.WorkerStateDelivered
-	queued.State = api.WorkerStateDelivered
 	if startedReplay != started || queuedReplay != queued {
 		t.Fatalf("replays = (%+v, %+v), want (%+v, %+v)", startedReplay, queuedReplay, started, queued)
 	}

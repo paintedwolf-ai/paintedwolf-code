@@ -7,6 +7,7 @@ import sqlite3
 import tempfile
 import unittest
 
+import plan_rows
 from grounding.checker import check_slot
 from grounding.reference_resolver import resolve_citation
 from grounding.slot_selectors import WORDING_VARIANTS
@@ -195,7 +196,7 @@ class TestGB06CatalogAndFixtures(unittest.TestCase):
 
                 def wait_pending(self, sid: str, timeout: float = 120.0) -> dict:
                     self._step += 1
-                    tools = ["update_progress", "request_tools"] if self._step == 1 else ["update_progress", "task", "wait"]
+                    tools = ["command", "request_tools"] if self._step == 1 else ["command", "task", "wait"]
                     return {"id": f"req-{self._step}", "session_id": sid, "tools": tools}
 
                 def respond(self, req_id: str, *, content: str = "", tool_calls=()) -> dict:
@@ -236,8 +237,7 @@ class TestGB06CatalogAndFixtures(unittest.TestCase):
             )
             self.assertEqual(child_sid, "child-1")
             self.assertEqual(child_req["id"], "req-child-1")
-            self.assertEqual(calls[0][0], "update_progress")
-            self.assertEqual(calls[0][1], {"replace": [{"label": "Execute W03-03"}]})
+            self.assertEqual(calls[0], ("command", plan_rows.add("Execute W03-03")))
             self.assertEqual(calls[1][0], "task")
             self.assertEqual(calls[1][1]["agent_type"], "implementer")
             self.assertEqual(calls[1][1]["scope"]["mode"], "write")

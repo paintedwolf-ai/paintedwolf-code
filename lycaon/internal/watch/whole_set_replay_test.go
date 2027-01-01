@@ -76,7 +76,7 @@ func TestWholeSetReplayMixedAlternativesOneShotInterrupt(t *testing.T) {
 				ExpiresAt:  expires,
 			})
 			testutil.FailErr(t, "Register one-shot mixed watch", err)
-			sel, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+			sel, err := SelectOrPark(ctx, t, store, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
 			testutil.FailErr(t, "SelectOrPark one-shot mixed watch", err)
 			if len(sel.Matches) != 1 || sel.Matches[0].SourceKind != string(reason) || sel.Matches[0].Outcome != string(reason) {
 				t.Fatalf("one-shot replay matches = %+v, want single %q", sel.Matches, reason)
@@ -117,7 +117,7 @@ func TestWholeSetReplayMixedAlternativesStaleGeneration(t *testing.T) {
 		ExpiresAt:  expires,
 	})
 	testutil.FailErr(t, "Register stale-replay watch", err)
-	sel, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+	sel, err := SelectOrPark(ctx, t, store, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark stale-replay watch", err)
 	if len(sel.Matches) != 0 {
 		t.Fatalf("stale replay presented matches = %+v, want 0", sel.Matches)
@@ -162,7 +162,7 @@ func TestWholeSetReplayMixedAlternativesRepeatRearm(t *testing.T) {
 		ExpiresAt:  expires,
 	})
 	testutil.FailErr(t, "Register repeat mixed watch", err)
-	sel1, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+	sel1, err := SelectOrPark(ctx, t, store, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark repeat mixed watch", err)
 	seen := map[string]int{}
 	for _, m := range sel1.Matches {
@@ -198,7 +198,7 @@ func TestWholeSetReplayMixedAlternativesRepeatRearm(t *testing.T) {
 	if !claimed {
 		t.Fatal("expected rearmed repeat mixed watch to emit all_workers_idle ep2")
 	}
-	sel2, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+	sel2, err := SelectOrPark(ctx, t, store, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark repeat ep2", err)
 	if len(sel2.Matches) != 1 || sel2.Matches[0].SourceKind != "all_workers_idle" {
 		t.Fatalf("repeat ep2 matches = %+v, want single all_workers_idle", sel2.Matches)
@@ -282,7 +282,7 @@ func TestWholeSetInterruptIdentityDedupeAndRearm(t *testing.T) {
 		t.Fatal("unchanged pending decision across unrelated generation bump must not duplicate")
 	}
 
-	sel1, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+	sel1, err := SelectOrPark(ctx, t, store, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark first decision episode", err)
 	if len(sel1.Matches) != 1 || sel1.Matches[0].SourceKind != "worker_decision_needed" || sel1.Matches[0].Outcome != string(workeroutcomes.WaitInterruptDecision) {
 		t.Fatalf("first decision matches = %+v, want single %q", sel1.Matches, workeroutcomes.WaitInterruptDecision)
@@ -299,7 +299,7 @@ func TestWholeSetInterruptIdentityDedupeAndRearm(t *testing.T) {
 	if !claimed {
 		t.Fatal("expected idle ep1 after decision resolution")
 	}
-	selIdle1, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+	selIdle1, err := SelectOrPark(ctx, t, store, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark idle ep1", err)
 	if len(selIdle1.Matches) != 1 || selIdle1.Matches[0].SourceKind != "all_workers_idle" {
 		t.Fatalf("idle ep1 matches = %+v, want single all_workers_idle", selIdle1.Matches)
@@ -333,7 +333,7 @@ func TestWholeSetInterruptIdentityDedupeAndRearm(t *testing.T) {
 	if !claimed {
 		t.Fatal("fresh same-handle decision after resolution must emit new episode and rearm")
 	}
-	sel2, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+	sel2, err := SelectOrPark(ctx, t, store, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark second decision episode", err)
 	if len(sel2.Matches) != 1 || sel2.Matches[0].OccurrenceID == sel1.Matches[0].OccurrenceID {
 		t.Fatalf("second decision matches = %+v, want distinct occurrence from %q", sel2.Matches, sel1.Matches[0].OccurrenceID)
@@ -350,7 +350,7 @@ func TestWholeSetInterruptIdentityDedupeAndRearm(t *testing.T) {
 	if !claimed {
 		t.Fatal("expected idle ep2 after fresh decision rearmed all_workers_idle")
 	}
-	selIdle2, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+	selIdle2, err := SelectOrPark(ctx, t, store, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark idle ep2", err)
 	if len(selIdle2.Matches) != 1 || selIdle2.Matches[0].SourceKind != "all_workers_idle" {
 		t.Fatalf("idle ep2 matches = %+v, want single all_workers_idle", selIdle2.Matches)
@@ -396,7 +396,7 @@ func TestWholeSetInterruptIdentityIndependentAlternatives(t *testing.T) {
 	if !claimed {
 		t.Fatal("expected prerequisite interrupt to match independent alternatives")
 	}
-	sel, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+	sel, err := SelectOrPark(ctx, t, store, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark multi-alt watch", err)
 	if len(sel.Matches) != 2 || sel.Matches[0].OccurrenceID == sel.Matches[1].OccurrenceID {
 		t.Fatalf("multi-alt matches = %+v, want 2 independent occurrence IDs", sel.Matches)

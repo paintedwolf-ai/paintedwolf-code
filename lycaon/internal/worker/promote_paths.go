@@ -193,7 +193,7 @@ func validatePromoteResolutionPaths(task *api.WorkerTask, roots []projectroot.Ro
 
 const maxOverlayIntentSummaryRunes = 400
 
-// EnrichOverlayIntent attaches a compact worker-intent block for preview_overlay.
+// EnrichOverlayIntent attaches a compact worker-intent block for a look at its changes.
 func EnrichOverlayIntent(out *api.WorkerMergeResult, task *api.WorkerTask) {
 	if out == nil || task == nil {
 		return

@@ -80,15 +80,17 @@ func TestEveryPostTurnExitCommitsFeedbackWithTheEndedTurn(t *testing.T) {
 		calls     *postTurnCalls
 		grounded  bool
 		phaseExit bool
+		parked    bool
 		wantErr   error
 	}{
-		"audit passes":        {calls: &postTurnCalls{}, grounded: true},
-		"audit escalates":     {calls: &postTurnCalls{audit: escalated}, grounded: true, wantErr: escalated},
-		"audit nudges":        {calls: &postTurnCalls{audit: &guidance.ErrGroundingNudge{}}, grounded: true},
-		"audit errors":        {calls: &postTurnCalls{audit: errors.New("audit failed")}, grounded: true},
-		"no audit":            {calls: &postTurnCalls{}},
-		"commit fails":        {calls: &postTurnCalls{takeErr: errors.New("store unavailable")}, grounded: true},
-		"workflow phase exit": {calls: &postTurnCalls{}, grounded: true, phaseExit: true},
+		"audit passes":          {calls: &postTurnCalls{}, grounded: true},
+		"audit escalates":       {calls: &postTurnCalls{audit: escalated}, grounded: true, wantErr: escalated},
+		"audit nudges":          {calls: &postTurnCalls{audit: &guidance.ErrGroundingNudge{}}, grounded: true},
+		"audit errors":          {calls: &postTurnCalls{audit: errors.New("audit failed")}, grounded: true},
+		"no audit":              {calls: &postTurnCalls{}},
+		"commit fails":          {calls: &postTurnCalls{takeErr: errors.New("store unavailable")}, grounded: true},
+		"a wait holds the turn": {calls: &postTurnCalls{audit: escalated}, grounded: true, parked: true},
+		"workflow phase exit":   {calls: &postTurnCalls{}, grounded: true, phaseExit: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := New(tc.calls, tc.calls, tc.calls)
@@ -98,7 +100,7 @@ func TestEveryPostTurnExitCommitsFeedbackWithTheEndedTurn(t *testing.T) {
 			if tc.phaseExit {
 				m.SetFrame(phaseExitFrameSource{})
 			}
-			err := m.After(t.Context(), Ended{SessionID: "coordinator", ProfileID: "coordinator"})
+			err := m.After(t.Context(), Ended{SessionID: "coordinator", ProfileID: "coordinator", Parked: tc.parked})
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tc.wantErr)
 			}
@@ -111,6 +113,12 @@ func TestEveryPostTurnExitCommitsFeedbackWithTheEndedTurn(t *testing.T) {
 				}
 				if tc.calls.audited {
 					t.Fatal("workflow phase exit did not short-circuit grounding audit")
+				}
+				return
+			}
+			if tc.parked {
+				if tc.calls.audited {
+					t.Fatal("a turn that goes on later was checked as ended")
 				}
 				return
 			}

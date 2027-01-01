@@ -13,30 +13,31 @@ func ProjectProviderToolMeta(meta ToolMeta) ToolMeta {
 	out := meta
 	out.Description = strings.TrimSpace(meta.Description)
 	out.ArgsSchema = toolschema.ProjectArgsSchema(meta.ArgsSchema)
-	if meta.Name == toolcontract.ToolUpdateProgress {
-		props, _ := out.ArgsSchema["properties"].(map[string]any)
-		if _, has := props["objective"]; has {
-			// The full declaration shape is enforced at admission. Keep the common
-			// progress tool small even when verification is not part of this turn.
-			props["objective"] = map[string]any{"type": "object", "description": "{artifact:{kind,identity,version},predicate:{kind,selector,expected,minimum,maximum,action_selector,checker}} for one row."}
-		}
-	}
 	return out
 }
 
-// ProjectPythonDescription records the description parts granted for this request.
-func ProjectPythonDescription(meta ToolMeta, resolvesSecrets bool) ToolMeta {
+// ProjectPythonDescription adds the description clauses that authority grants
+// and records them.
+func ProjectPythonDescription(meta ToolMeta, authority toolcontract.PythonAuthority) ToolMeta {
 	meta.DescriptionParts = []string{"base"}
-	if clause := strings.TrimSpace(meta.DescriptionEffects[toolschema.PythonSecretClause]); resolvesSecrets && clause != "" {
-		meta.Description += " " + clause
-		meta.DescriptionParts = append(meta.DescriptionParts, toolschema.PythonSecretClause)
+	for _, part := range []struct {
+		key     string
+		granted bool
+	}{{toolschema.MutationClause, !authority.ReadOnly}, {toolschema.PythonSecretClause, authority.ResolvesSecrets}} {
+		if clause := strings.TrimSpace(meta.DescriptionEffects[part.key]); part.granted && clause != "" {
+			meta.Description += " " + clause
+			meta.DescriptionParts = append(meta.DescriptionParts, part.key)
+		}
 	}
 	return meta
 }
 
-// Only the declared clause can explain a change to the Python description.
-func PythonDescriptionOption(raw, offered ToolMeta) (bool, bool) {
-	granted := slices.Contains(offered.DescriptionParts, toolschema.PythonSecretClause)
-	want := ProjectPythonDescription(raw, granted)
-	return granted, offered.Description == want.Description && slices.Equal(offered.DescriptionParts, want.DescriptionParts)
+// PythonDescriptionProjected reports whether only the declared clauses explain
+// the difference between the raw and the offered Python description.
+func PythonDescriptionProjected(raw, offered ToolMeta) bool {
+	want := ProjectPythonDescription(raw, toolcontract.PythonAuthority{
+		ReadOnly:        !slices.Contains(offered.DescriptionParts, toolschema.MutationClause),
+		ResolvesSecrets: slices.Contains(offered.DescriptionParts, toolschema.PythonSecretClause),
+	})
+	return offered.Description == want.Description && slices.Equal(offered.DescriptionParts, want.DescriptionParts)
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/llm"
@@ -51,11 +52,8 @@ func checkWorkflowFilteredTools(t *testing.T, withLedger bool) {
 	specSession, err := specFix.Store.Sessions.Get(t.Context(), specFix.Sess.ID)
 	testutil.FailErr(t, "read spec workflow posture", err)
 	// Planning begins with research, before there is a plan: its workers can start.
-	if specSession.Posture != api.SessionPostureSpec || !hasTool(rec.LastRequest().Tools, "command") || !hasTool(rec.LastRequest().Tools, "task") {
+	if specSession.Posture != api.SessionPostureSpec || !startsWorkers(t, specFix.Mgr, specFix.Sess, specFix.ProfileID, "observe_plan") {
 		t.Fatalf("research phase cannot read and start workers: posture=%s tools=%v", specSession.Posture, toolNames(rec.LastRequest().Tools))
-	}
-	if hasTool(rec.LastRequest().Tools, "instruct_worker") {
-		t.Fatalf("plan session offers a tool that waits for the handoff: %v", toolNames(rec.LastRequest().Tools))
 	}
 
 	buildRec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}))
@@ -78,8 +76,8 @@ func checkWorkflowFilteredTools(t *testing.T, withLedger bool) {
 		t.Fatalf("prompt did not attach its default workflow: %+v", run)
 	}
 	buildReq := buildRec.LastRequest()
-	if !hasTool(buildReq.Tools, "task") || !hasTool(buildReq.Tools, "request_tools") {
-		t.Fatalf("build prompt must reach task (ambient implement dispatch primitive): tools=%v", toolNames(buildReq.Tools))
+	if !startsWorkers(t, buildFix.Mgr, buildFix.Sess, buildFix.ProfileID, "implement_investigate") || !hasTool(buildReq.Tools, "request_tools") {
+		t.Fatalf("a build prompt must start workers and load tools: tools=%v", toolNames(buildReq.Tools))
 	}
 }
 
@@ -186,10 +184,8 @@ func TestWorkerChildPromptUsesToolPolicy(t *testing.T) {
 	testutil.FailErr(t, "fix.Mgr.Profiles.PromptToolProfile failed", err)
 	listed, err := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, child, profile)
 	testutil.FailErr(t, "list tools", err)
-	for _, meta := range listed {
-		if meta.Name == "task" {
-			t.Fatal("worker child must not list task")
-		}
+	if startsWorkers(t, fix.Mgr, child, profile, "") {
+		t.Fatal("a worker started workers of its own")
 	}
 	names := make([]string, 0, len(listed))
 	for _, meta := range listed {
@@ -227,7 +223,7 @@ func TestMockLLMRecoversPersistedToolSchemas(t *testing.T) {
 		api.Message{ID: uuid.NewString(), Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
 			Tool: "request_tools", ToolCallID: callID, AssistantMessageID: assistantID,
 			Outcome: api.ToolResultOutcomeCompleted, Content: `{"need":"run the local service","loaded":["command"]}`,
-			Invocation: &api.InvocationReceipt{Tool: "request_tools", ToolCallID: callID, Owner: "tool_surface", Status: api.InvocationStatusCompleted, Invoked: true},
+			Invocation: &api.InvocationReceipt{Tool: "request_tools", ToolCallID: callID, Owner: "tool_surface", Status: api.InvocationStatusCompleted, Invoked: new(true)},
 		}},
 	))
 	// request_tools records the standing set it produced.

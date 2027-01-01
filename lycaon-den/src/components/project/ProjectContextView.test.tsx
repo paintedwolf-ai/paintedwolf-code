@@ -60,6 +60,7 @@ const mockClient = stubClient({
     review_paths: [],
     owned_review_paths: [],
     inherited_review_paths: [],
+    skips: [],
     revision: "rev-0",
     merged_from: ["bundled", "project"],
   })),
@@ -68,6 +69,7 @@ const mockClient = stubClient({
     review_paths: req.review_paths,
     owned_review_paths: req.review_paths,
     inherited_review_paths: [],
+    skips: [],
     revision: "rev-next",
     merged_from: ["bundled", "project"],
   })),
@@ -288,6 +290,7 @@ describe("ProjectContextView", () => {
       review_paths: req.review_paths,
       owned_review_paths: req.review_paths,
       inherited_review_paths: [],
+      skips: [],
       revision: "rev-2",
       merged_from: ["bundled", "project"],
     }));
@@ -300,6 +303,7 @@ describe("ProjectContextView", () => {
       review_paths: [{ tool: "write", path: "src/a.ts" }],
       owned_review_paths: [{ tool: "write", path: "src/a.ts" }],
       inherited_review_paths: [],
+      skips: [],
       revision: "rev-1",
       merged_from: ["bundled", "project"],
     });

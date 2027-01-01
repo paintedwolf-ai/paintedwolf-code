@@ -7,6 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -40,7 +42,7 @@ func deliveringWorkerReading(context.Context, *api.Session) (workeroutcomes.Pare
 
 func workersLoaded(string) map[string]bool {
 	out := map[string]bool{}
-	for _, name := range []string{"task", "pack_board", "worker_cancel", "answer_decision", "command", "restore_version", "read"} {
+	for _, name := range []string{"task", "pack_board", "worker_cancel", "command", "restore_version", "read"} {
 		out[name] = true
 	}
 	return out
@@ -100,10 +102,10 @@ func TestLoopParallelCappedInOneTurn(t *testing.T) {
 		}
 		peakConcurrent := atomic.LoadInt32(&peak)
 		if peakConcurrent < 2 {
-			t.Fatalf("peak concurrent web_searchs = %d want >=2", peakConcurrent)
+			t.Fatalf("peak concurrent web_search calls = %d want >=2", peakConcurrent)
 		}
 		if peakConcurrent > 4 {
-			t.Fatalf("peak concurrent web_searchs = %d exceeds cap 4", peakConcurrent)
+			t.Fatalf("peak concurrent web_search calls = %d exceeds cap 4", peakConcurrent)
 		}
 	})
 }
@@ -123,14 +125,14 @@ func TestPartialDispatchRepairsFailedPeerWhileAcceptedWorkerRuns(t *testing.T) {
 	wakes := loopwake.NewLoopEngine()
 	wakes.SetDeps(loopwake.LoopDeps{GetSession: storage.Sessions.Get, ParentWorkerReading: deliveringWorkerReading})
 	t.Cleanup(func() { wakes.ForgetSession(context.Background(), sess.ID) })
-	testutil.FailErr(t, "register wait", loopwake.RegisterWaitTool(reg, wakes.Subscriptions, loopwake.WaitToolDeps{WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil }}))
+	registerParkingCommand(t, reg, wakes, sess.ID)
 	backend, ui, repaired := taskCallArgs("implementer", "backend"), taskCallArgs("implementer", "ui"), taskCallArgs("implementer", "ui")
 	backend["goal"], ui["goal"], repaired["goal"] = "backend", "ui", "ui"
 	ui["invalid"] = true
 	client := &sequentialLLMClient{completions: []*modelcall.Completion{
 		{ToolCalls: []api.ToolCall{{ID: "backend", Name: "task", Args: backend}, {ID: "ui-invalid", Name: "task", Args: ui}}},
 		{ToolCalls: []api.ToolCall{{ID: "ui-fixed", Name: "task", Args: repaired}}},
-		{ToolCalls: []api.ToolCall{{ID: "wait", Name: "wait", Args: map[string]any{"conditions": []any{map[string]any{"kind": "next_worker_done"}}}}}},
+		{ToolCalls: []api.ToolCall{{ID: "wait", Name: "command", Args: map[string]any{"command": "wait"}}}},
 	}}
 	deps := promptloop.StoreDeps(storage)
 	deps.Context.LoadedTools = workersLoaded
@@ -195,7 +197,7 @@ func TestDispatchContinuesUntilExplicitWait(t *testing.T) {
 			wakes.SetDeps(loopwake.LoopDeps{GetSession: storage.Sessions.Get, ParentWorkerReading: deliveringWorkerReading})
 			t.Cleanup(func() { wakes.ForgetSession(context.Background(), sess.ID) })
 			reg := tools.NewDefaultRegistry()
-			for _, name := range []string{"command", "write"} {
+			for _, name := range []string{"write"} {
 				testutil.FailErr(t, "register execution tool", reg.Register(name, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 					t.Fatal("coordinator executed inline work while workers were running")
 					return "", nil
@@ -211,7 +213,7 @@ func TestDispatchContinuesUntilExplicitWait(t *testing.T) {
 				tctx.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: role}
 				return "accepted", nil
 			}))
-			testutil.FailErr(t, "register wait", loopwake.RegisterWaitTool(reg, wakes.Subscriptions, loopwake.WaitToolDeps{WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil }}))
+			registerParkingCommand(t, reg, wakes, sess.ID)
 			calls := []api.ToolCall{
 				{ID: "comparison", Name: "task", Args: taskCallArgs("web-researcher", "Compare codebase sizes using current external sources")},
 				{ID: "composition", Name: "task", Args: taskCallArgs("repo-researcher", "Explain the local codebase composition and growth")},
@@ -224,7 +226,7 @@ func TestDispatchContinuesUntilExplicitWait(t *testing.T) {
 					responses = append(responses, &modelcall.Completion{ToolCalls: calls[1:]})
 				}
 			}
-			responses = append(responses, &modelcall.Completion{ToolCalls: []api.ToolCall{{ID: "wait", Name: "wait", Args: map[string]any{"conditions": []any{map[string]any{"kind": "next_worker_done"}}}}}})
+			responses = append(responses, &modelcall.Completion{ToolCalls: []api.ToolCall{{ID: "wait", Name: "command", Args: map[string]any{"command": "wait"}}}})
 			client := &sequentialLLMClient{completions: responses}
 			deps := promptloop.StoreDeps(storage)
 			deps.Context.LoadedTools = workersLoaded
@@ -252,13 +254,29 @@ func TestDispatchContinuesUntilExplicitWait(t *testing.T) {
 	}
 }
 
+// registerParkingCommand registers a command that parks its program until a worker reports.
+func registerParkingCommand(t *testing.T, reg *tools.DefaultRegistry, wakes *loopwake.LoopEngine, sessionID string) {
+	t.Helper()
+	database := testdbfixture.Open(t, "waits.db")
+	testdbseed.InsertSession(t, database, sessionID, testdbseed.DefaultProjectID)
+	wakes.Subscriptions.Connect(loopwake.WaitDeps{Store: &awaitstore.Store{DB: database}})
+	testutil.FailErr(t, "register command", reg.Register("command", func(ctx context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+		tctx.Identity.ProjectID = testdbseed.DefaultProjectID
+		_, err := loopwake.ProgramParking{Subscriptions: wakes.Subscriptions}.ParkProgram(ctx, tctx, tools.ProgramPark{
+			ProgramID: "program", Reason: "wait", Claim: func() bool { return true }, OnWorkers: func() bool { return true },
+			Interrupt: func(context.Context) tools.ProgramReceipt { return tools.ProgramReceipt{} },
+		})
+		return "parked", err
+	}))
+}
+
 func assertRunningWorkerTools(t *testing.T, request modelcall.CompletionRequest) {
 	t.Helper()
 	available := map[string]bool{}
 	for _, tool := range request.Tools {
 		available[tool.Name] = true
 	}
-	if !available["task"] || !available["wait"] || !available["command"] || available["write"] {
+	if !available["task"] || !available["command"] || available["write"] {
 		t.Fatalf("running-worker surface has incorrect tools: %v", available)
 	}
 	for _, message := range request.Messages {

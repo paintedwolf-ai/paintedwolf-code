@@ -5,7 +5,6 @@ on: tool.post_invoke
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-    - {family: command_job, class: polls_work}
 requires_facts: [paintedwolf.confine_applied, paintedwolf.live_command_handles, paintedwolf.next_steps, paintedwolf.process_running, paintedwolf.refused_failed_commands, paintedwolf.refused_failed_operations]
 when: paintedwolf.confine_applied && paintedwolf.process_running && size(paintedwolf.refused_failed_commands) > 0
 effect: warn

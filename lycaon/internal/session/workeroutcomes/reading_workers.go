@@ -304,8 +304,5 @@ func outcomeStatusFromJob(task api.WorkerTask) string {
 	if !task.Status.IsTerminal() {
 		return ""
 	}
-	if leg := strings.TrimSpace(api.WorkerTaskLegStatus(task)); leg != "" {
-		return leg
-	}
-	return string(task.Status)
+	return api.WorkerTaskLegStatus(task)
 }

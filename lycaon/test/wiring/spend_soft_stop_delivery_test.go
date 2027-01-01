@@ -158,7 +158,7 @@ func newSpendSoftStopLoopFixture(
 	testutil.FailErr(t, "create session", err)
 
 	ledger := turnload.NewLedger()
-	toolNames := []string{"read", "command", "task", "instruct_worker", "answer_decision"}
+	toolNames := []string{"read", "command"}
 	ledger.Activate(sess.ID, toolNames, "active coordinator surface tools")
 
 	nudgeSvc := turnnudges.New(ledger, nil)
@@ -171,9 +171,13 @@ func newSpendSoftStopLoopFixture(
 	for _, toolName := range toolNames {
 		name := toolName
 		metas = append(metas, tools.ToolMeta{Name: name})
-		regErr := registry.Register(name, func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
+		regErr := registry.Register(name, func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 			path, _ := args["path"].(string)
-			executed = append(executed, fmt.Sprintf("%s(%s)", name, path))
+			ran := fmt.Sprintf("%s(%s)", name, path)
+			if tctx.Turn.SpendWindDown {
+				ran += " winding down"
+			}
+			executed = append(executed, ran)
 			return fmt.Sprintf("ok:%s:%s", name, path), nil
 		})
 		testutil.FailErr(t, "register "+name, regErr)
@@ -258,7 +262,6 @@ func TestSpendSoftStopDelivery(t *testing.T) {
 				{
 					ToolCalls: []api.ToolCall{
 						{Name: "read", ID: "call-wind-down-read", Args: map[string]any{"path": "final.go"}},
-						{Name: "task", ID: "call-wind-down-task", Args: map[string]any{"path": "should-drop"}},
 					},
 				},
 				{
@@ -286,8 +289,8 @@ func TestSpendSoftStopDelivery(t *testing.T) {
 		}
 
 		initialTools := requestToolNames(client.requests[0])
-		if !slices.Contains(initialTools, "task") || !slices.Contains(initialTools, "read") {
-			t.Fatalf("initial tools = %v, want both read and task", initialTools)
+		if !slices.Contains(initialTools, "command") || !slices.Contains(initialTools, "read") {
+			t.Fatalf("initial tools = %v, want both read and command", initialTools)
 		}
 
 		windDownReq := client.requests[1]
@@ -300,20 +303,15 @@ func TestSpendSoftStopDelivery(t *testing.T) {
 		if !slices.Contains(windDownTools, "read") || !slices.Contains(windDownTools, "command") {
 			t.Fatalf("wind-down Tools = %v, want read and command retained", windDownTools)
 		}
-		for _, withheld := range []string{"task", "instruct_worker", "answer_decision"} {
-			if slices.Contains(windDownTools, withheld) {
-				t.Fatalf("wind-down Tools retained withheld delegation tool %q: %v", withheld, windDownTools)
-			}
-		}
 		if !slices.ContainsFunc(windDownInstructions, func(s string) bool {
 			return strings.Contains(s, "[host:coordinator-spend-soft-stop]")
 		}) {
 			t.Fatalf("wind-down request missing rendered coordinator-spend-soft-stop instruction: %v", windDownInstructions)
 		}
 
-		wantExecuted := []string{"read(initial.go)", "read(final.go)"}
+		wantExecuted := []string{"read(initial.go)", "read(final.go) winding down"}
 		if !slices.Equal(*executed, wantExecuted) {
-			t.Fatalf("executed tools = %v, want %v (task must be dropped before execution)", *executed, wantExecuted)
+			t.Fatalf("executed tools = %v, want %v", *executed, wantExecuted)
 		}
 
 		closeoutReq := client.requests[2]
@@ -345,7 +343,6 @@ func TestSpendSoftStopDelivery(t *testing.T) {
 					Content: "Closed out directly after reaching the session spend ceiling.",
 					ToolCalls: []api.ToolCall{
 						{Name: "read", ID: "stray-closeout-read", Args: map[string]any{"path": "stray.go"}},
-						{Name: "task", ID: "stray-closeout-task", Args: map[string]any{"path": "stray-task"}},
 					},
 				},
 			},

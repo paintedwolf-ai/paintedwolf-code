@@ -120,15 +120,15 @@ func TestSkillVarsCallerShapeSurvivesMerges(t *testing.T) {
 }
 
 func TestSkillVarsWorkerOfferedMarksDeferredLoaded(t *testing.T) {
-	offered := []string{"command", "scan_pack"}
+	offered := []string{"command", "page_open"}
 	reader := skillTestReader(t, HostFacts{HasGit: true, RootCount: 1}, TurnProjection{ProfileID: "implement", Offered: offered})
 	vars, err := SkillVars(reader)
 	testutil.FailErr(t, "skill vars", err)
-	if vars["profile_has_scan_pack"] != true {
-		t.Fatalf("offered deferred tool must render as held: %v", vars["profile_has_scan_pack"])
+	if vars["profile_has_page_open"] != true {
+		t.Fatalf("offered deferred tool must render as held: %v", vars["profile_has_page_open"])
 	}
-	if vars["profile_has_scan_list"] != false {
-		t.Fatalf("deferred tool outside Offered must stay requestable: %v", vars["profile_has_scan_list"])
+	if vars["profile_has_page_act"] != false {
+		t.Fatalf("deferred tool outside Offered must stay requestable: %v", vars["profile_has_page_act"])
 	}
 	if vars["profile_has_command"] != true {
 		t.Fatalf("sticky tool must render as held: %v", vars["profile_has_command"])
@@ -139,8 +139,8 @@ func TestSkillVarsCoordinatorAddressableTools(t *testing.T) {
 	reader := skillTestReader(t, HostFacts{RootCount: 1}, TurnProjection{ProfileID: CoordinatorProfileID, SurfaceID: "implement_routing"})
 	vars, err := SkillVars(reader)
 	testutil.FailErr(t, "skill vars", err)
-	if vars["profile_has_scan_query"] != true {
-		t.Fatalf("floor tool outside Offered must render as addressable: %v", vars["profile_has_scan_query"])
+	if vars["profile_has_command"] != true {
+		t.Fatalf("floor tool outside Offered must render as addressable: %v", vars["profile_has_command"])
 	}
 	if vars["profile_has_command_output"] != true {
 		t.Fatalf("loadable tool must render as addressable before request_tools: %v", vars["profile_has_command_output"])

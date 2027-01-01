@@ -34,20 +34,6 @@ func NewApprovalPolicyEngine(profile *toolprofiles.ProfilePolicyEngine, gate hit
 	return &ApprovalPolicyEngine{profile: profile, gate: gate}
 }
 
-func (p *ApprovalPolicyEngine) WaitConditions(profileID string) []string {
-	if p == nil || p.profile == nil {
-		return nil
-	}
-	return p.profile.WaitConditions(profileID)
-}
-
-func (p *ApprovalPolicyEngine) WatchConditions(profileID string) []string {
-	if p == nil || p.profile == nil {
-		return nil
-	}
-	return p.profile.WatchConditions(profileID)
-}
-
 // CommandEffects delegates to the underlying profile policy engine.
 func (p *ApprovalPolicyEngine) CommandEffects(ctx context.Context, profileID string) (toolcontract.CommandEffects, error) {
 	if p == nil || p.profile == nil {
@@ -112,7 +98,7 @@ func (p *ApprovalPolicyEngine) Evaluate(ctx context.Context, eval platform.Polic
 	if approval.Denied {
 		return ruleDenyDecision(eval, approval)
 	}
-	if approval.Required() && !hitl.CurrentActionReviewCovers(action, approval.Decision, approval.DetectionCitation, approval.MatchedRules) {
+	if approval.Required() && !hitl.CurrentActionReviewCovers(action, approval) {
 		return &platform.PolicyDecision{
 			Allowed:            false,
 			RequiresApproval:   true,
@@ -188,11 +174,7 @@ func filesFromArgs(tool string, args map[string]any, declared []string, native *
 		return nil
 	}
 	if targets := nativePathTargetsFromArgs(tool, args, native); targets != nil {
-		files := make([]string, 0, len(targets))
-		for _, target := range targets {
-			files = append(files, target.Path)
-		}
-		return files
+		return targetPaths(targets)
 	}
 	if toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) {
 		return commandStreamFiles(args)
@@ -201,6 +183,30 @@ func filesFromArgs(tool string, args map[string]any, declared []string, native *
 		return staticPageFiles(args)
 	}
 	return toolschema.PathArgumentValues(declared, args)
+}
+
+func targetPaths(targets []hitl.NativePathTarget) []string {
+	files := make([]string, 0, len(targets))
+	for _, target := range targets {
+		files = append(files, target.Path)
+	}
+	return files
+}
+
+// invocationFiles and invocationTargets name the files of a row change as its
+// service states them, and those of any other call as its arguments do.
+func invocationFiles(tool string, args map[string]any, inv tools.Invocation) []string {
+	if inv.Row != nil {
+		return targetPaths(inv.Row.Files)
+	}
+	return filesFromArgs(tool, args, inv.PathArguments, inv.NativeOperation)
+}
+
+func invocationTargets(tool string, args map[string]any, inv tools.Invocation) []hitl.NativePathTarget {
+	if inv.Row != nil {
+		return slices.Clone(inv.Row.Files)
+	}
+	return nativePathTargetsFromArgs(tool, args, inv.NativeOperation)
 }
 
 // nativePathTargetsFromArgs consumes the owner-bound projection. It never
@@ -218,6 +224,11 @@ func nativePathTargetsFromArgs(tool string, args map[string]any, native *toolcon
 	}
 	targets := []hitl.NativePathTarget{}
 	for _, path := range paths.Reads {
+		if path != "" {
+			targets = append(targets, hitl.NativePathTarget{Path: path, NamesOnly: native != nil && native.NamesOnly()})
+		}
+	}
+	for _, path := range paths.Inputs {
 		if path != "" {
 			targets = append(targets, hitl.NativePathTarget{Path: path})
 		}
@@ -240,42 +251,66 @@ func ownerBoundPaths(tool string, native *toolcontract.BoundOperation) bool {
 	return native != nil && native.Definition().ReadOnlyFacts().Identity == tool
 }
 
-// commandStreamFiles reads redirection paths from the plan. A plan that does
-// not parse cannot run.
+// onlyReads is the operation's own declaration; an undeclared action may do more.
+func onlyReads(native *toolcontract.BoundOperation) bool {
+	return native != nil && native.OnlyReads()
+}
+
+// commandStreamFiles reads redirection paths from the plan and the files that
+// input redirects of compound commands read. A plan that does not parse cannot run.
 func commandStreamFiles(args map[string]any) []string {
-	plan, err := commandsurface.ParsePlan(args)
-	if err != nil {
-		return nil
+	var files []string
+	add := func(path string) {
+		if path != "" && !slices.Contains(files, path) {
+			files = append(files, path)
+		}
 	}
-	return append(plan.WritePaths(), plan.ReadPaths()...)
+	if plan, err := commandsurface.ParsePlan(args); err == nil {
+		for _, path := range plan.WritePaths() {
+			add(path)
+		}
+		for _, path := range plan.ReadPaths() {
+			add(path)
+		}
+	}
+	if raw, ok := args["command"].(string); ok && strings.TrimSpace(raw) != "" {
+		for _, path := range commandsurface.StaticInputFiles(context.Background(), raw) {
+			add(path)
+		}
+	}
+	return files
 }
 
 // proposedActionFromPolicy builds the gate input, stamping Contained from the
 // same confine request the executor's spawn path will apply.
 func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
-	confReq := normalizedPolicyConfineRequestFromParts(eval.ConfineRequest, eval.ProjectDir, eval.DirectIPRequested, eval.AuthorizedDirectIP)
+	confReq := normalizedPolicyConfineRequestFromParts(eval.ConfineRequest, eval.ProjectDir, eval.DirectIP.Requested, eval.DirectIP.Authorized)
+	files := filesFromArgs(eval.ToolName, eval.ToolArgs, eval.PathArguments, eval.NativeOperation)
+	if eval.Row != nil {
+		files = targetPaths(eval.Row.Files)
+	}
 	var command string
 	if eval.NativeOperation != nil {
 		command = eval.NativeOperation.Command()
 	}
 	return hitl.ProposedAction{
-		Mutations: hitl.ActionMutations{
-			AgentPolicy: policyWriteTargets(confReq, eval.ProjectDir),
-		},
+		Mutations: callMutations(confReq, eval.Row, eval.ProjectDir),
 		Invocation: hitl.ActionInvocation{
+			Row:                 eval.Row,
 			NativeInputs:        eval.NativeInputs,
 			Tool:                eval.ToolName,
 			ActionEntry:         eval.ActionEntry,
 			NativeCommand:       command,
 			BoundStages:         toolcontract.CloneExecutionStages(eval.BoundStages),
 			Args:                eval.ToolArgs,
-			Files:               append(filesFromArgs(eval.ToolName, eval.ToolArgs, eval.PathArguments, eval.NativeOperation), policyWritePaths(confReq)...),
+			Files:               append(files, policyWritePaths(confReq)...),
 			EntryFiles:          append(append([]string(nil), eval.EntryFiles...), policyWritePaths(confReq)...),
 			ResolvedFiles:       append(append([]string(nil), eval.ResolvedFiles...), policyWritePaths(confReq)...),
 			NativePathTargets:   slices.Clone(eval.NativePathTargets),
 			ApprovedFileAccess:  append([]pathgrant.Path(nil), eval.ApprovedFileAccess...),
 			CurrentActionReview: eval.CurrentActionReview,
 			ActionID:            eval.ActionID,
+			OnlyReads:           onlyReads(eval.NativeOperation),
 		},
 		Resources: hitl.ActionResources{
 			ApprovalCategory:     eval.ApprovalCategory,
@@ -305,10 +340,10 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			AuthorizedSocketDigests: append([]string(nil), eval.AuthorizedSocketDigests...),
 		},
 		Egress: hitl.ActionEgress{
-			AuthorizedDirectIP:   eval.AuthorizedDirectIP,
-			DirectIPRequested:    eval.DirectIPRequested,
-			Visibility:           eval.DirectIPVisibility,
-			DeclaredDestinations: append([]string(nil), eval.DeclaredDestinations...),
+			AuthorizedDirectIP:   eval.DirectIP.Authorized,
+			DirectIPRequested:    eval.DirectIP.Requested,
+			Visibility:           eval.DirectIP.Visibility,
+			DeclaredDestinations: append([]string(nil), eval.DirectIP.DeclaredDestinations...),
 		},
 	}
 }
@@ -359,15 +394,17 @@ func staticPageFiles(args map[string]any) []string {
 	return files
 }
 
-// capturePathTargets reads the mounted page and writes only into download_dir,
-// so a capture without a download destination stays a read.
+// capturePathTargets reads the mounted page and writes only into the destination
+// the contract declares, so a capture without one stays a read. Each saved file
+// is reviewed again at its own path before it appears.
 func capturePathTargets(args map[string]any) []hitl.NativePathTarget {
 	targets := []hitl.NativePathTarget{}
 	for _, file := range staticPageFiles(args) {
 		targets = append(targets, hitl.NativePathTarget{Path: file})
 	}
-	if dir, _ := args["download_dir"].(string); strings.TrimSpace(dir) != "" {
-		targets = append(targets, hitl.NativePathTarget{Path: strings.TrimSpace(dir), Write: true})
+	contract, _ := toolcontract.Lookup("capture_page")
+	if dir, writes := contract.FileDestination(args); writes {
+		targets = append(targets, hitl.NativePathTarget{Path: dir, Write: true})
 	}
 	return targets
 }
@@ -375,7 +412,7 @@ func capturePathTargets(args map[string]any) []hitl.NativePathTarget {
 // EntryApprovalFiles gives the absolute place of each file the call names, as it
 // names it. An entry without a place remains empty.
 func EntryApprovalFiles(tool string, args map[string]any, tc tools.ToolContext) []string {
-	files := filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation)
+	files := invocationFiles(tool, args, tc.Invocation)
 	if len(files) == 0 {
 		return nil
 	}
@@ -421,6 +458,30 @@ func policyWriteTargets(req confine.Request, projectDir string) []hitl.AgentPoli
 			out = append(out, target)
 		}
 	}
+	return out
+}
+
+// agentPolicyTargets adds the agent-policy files that a row change writes.
+func agentPolicyTargets(req confine.Request, row *hitl.RowOperation, projectDir string) []hitl.AgentPolicyTarget {
+	out := policyWriteTargets(req, projectDir)
+	if row == nil {
+		return out
+	}
+	for _, file := range row.Files {
+		if target, ok := hitl.AgentPolicyTargetFor(file.Path, projectDir, req.Roots...); ok && file.Write && !slices.Contains(out, target) {
+			out = append(out, target)
+		}
+	}
+	return out
+}
+
+// callMutations is what a call changes as far as it is known before the call runs.
+func callMutations(req confine.Request, row *hitl.RowOperation, projectDir string) hitl.ActionMutations {
+	var out hitl.ActionMutations
+	if row != nil {
+		out = row.Content
+	}
+	out.AgentPolicy = agentPolicyTargets(req, row, projectDir)
 	return out
 }
 

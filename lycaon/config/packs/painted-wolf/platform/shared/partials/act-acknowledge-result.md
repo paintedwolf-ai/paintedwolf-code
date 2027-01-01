@@ -1,0 +1,1 @@
+`sqlite3 {{ coordination_records }} "INSERT INTO result_acknowledgements(result_ref) VALUES {% if acknowledge_handles %}{% for h in acknowledge_handles %}('{{ h }}'){% if not forloop.Last %}, {% endif %}{% endfor %}{% elif acknowledge_handle %}('{{ acknowledge_handle }}'){% else %}('<result handle>'){% endif %}"`

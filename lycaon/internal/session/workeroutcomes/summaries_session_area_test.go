@@ -124,6 +124,7 @@ func TestSummariesAppendRetainsChildSessionAreasAndDropsUnrelatedPaths(t *testin
 	cards := &captureParentCards{}
 	summaries := NewSummaries(SummaryPorts{
 		SessionStore:    data.Sessions,
+		Deliveries:      data.Deliveries,
 		TranscriptStore: stubWorkerTranscript{Transcript: data.Transcript, byJob: map[string][]api.Message{"job-1": childMsgs}},
 		EvidenceStore:   data.Evidence,
 		Limits:          stubSummaryLimits{},

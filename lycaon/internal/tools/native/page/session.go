@@ -296,7 +296,7 @@ func notePendingNavigation(tctx tools.ToolContext, evidence browser.PageEvidence
 // recordedFailure carries a drive's rejection with any recording or completed
 // downloads it still produced: the archive becomes the call's visual and the
 // rejection names the timeline and downloads so saved files stay visible.
-func recordedFailure(tctx tools.ToolContext, out browser.CaptureResult, err error) error {
+func recordedFailure(ctx context.Context, tctx tools.ToolContext, out browser.CaptureResult, err error) error {
 	hasRecording := len(out.Bytes) > 0 && out.Timeline != nil
 	hasDownloads := len(out.Downloads) > 0
 	if !hasRecording && !hasDownloads {
@@ -327,11 +327,10 @@ func recordedFailure(tctx tools.ToolContext, out browser.CaptureResult, err erro
 		data[k] = v
 	}
 	if hasRecording {
-		data["timeline"] = out.Timeline
-		data["recorded"] = true
+		data["timeline"], data["recorded"] = out.Timeline, true
 	}
 	if hasDownloads {
-		data["downloads"] = append([]browser.DownloadRecord(nil), out.Downloads...)
+		data["downloads"] = capturedDownloads(ctx, out.Downloads)
 	}
 	return &toolrejection.ToolReject{Code: rej.Code, Data: data}
 }

@@ -40,12 +40,17 @@ type ScopeProvider interface {
 // admitted file reaches visit as the walk meets it, so a survey of any size
 // holds no listing; the directories the walk did not enter are returned.
 func admittedFiles(ctx context.Context, root Root, scope *sourcescope.Scope, visit func(fileRef) error) ([]Boundary, error) {
-	return admittedUnder(ctx, root, scope, ".", visit)
+	return admittedBelow(ctx, root, scope, ".", nil, visit)
 }
 
 // admittedUnder surveys the subtree at relDir with the same scope a root
 // survey uses, so a delta observation admits exactly what a full one would.
 func admittedUnder(ctx context.Context, root Root, scope *sourcescope.Scope, relDir string, visit func(fileRef) error) ([]Boundary, error) {
+	return admittedBelow(ctx, root, scope, relDir, nil, visit)
+}
+
+// admittedBelow also reports the last look at each folder the walk opened.
+func admittedBelow(ctx context.Context, root Root, scope *sourcescope.Scope, relDir string, folderDone func(rel, abs string), visit func(fileRef) error) ([]Boundary, error) {
 	if err := scope.Err(); err != nil {
 		return nil, err
 	}
@@ -57,7 +62,7 @@ func admittedUnder(ctx context.Context, root Root, scope *sourcescope.Scope, rel
 		walkRoot = filepath.Join(root.Path, filepath.FromSlash(relDir))
 		walkScope = subtreeScope{base: relDir, scope: scope}
 	}
-	opts := sandbox.SurveyOptions{IncludeHidden: true, Scope: walkScope, Budgets: scope.Budgets(), Stream: !scope.Budgets().Bounded()}
+	opts := sandbox.SurveyOptions{IncludeHidden: true, Scope: walkScope, Budgets: scope.Budgets(), Stream: !scope.Budgets().Bounded(), OnDirDone: folderDone}
 	opts.OnBoundary = func(b sandbox.SurveyBoundary) {
 		boundaries = append(boundaries, Boundary{
 			RootPath: root.Path, Path: joinRel(relDir, b.Rel),

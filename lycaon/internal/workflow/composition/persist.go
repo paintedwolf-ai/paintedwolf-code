@@ -1,11 +1,16 @@
 package composition
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/conditions"
@@ -53,8 +58,53 @@ type Persister struct {
 	Policy       *ComposePolicy
 }
 
+// Publication is a session draft that is checked and ready to be written into
+// the project.
+type Publication struct {
+	ProjectDir string `json:"project_dir"`
+	// Dir and Path are the folder and file, Path relative to the project.
+	Dir     string                `json:"dir"`
+	Path    string                `json:"path"`
+	YAML    string                `json:"yaml"`
+	Draft   workflowdrafts.Record `json:"draft"`
+	Summary api.WorkflowSummary   `json:"summary"`
+	// Trigger is the trigger in force once the file is published.
+	Trigger string `json:"trigger,omitempty"`
+	// Before is the file the publication replaces; Exists tells an empty file
+	// from an absent one.
+	Before []byte `json:"before,omitempty"`
+	Exists bool   `json:"exists,omitempty"`
+}
+
+// File is the absolute path that Publish replaces.
+func (p Publication) File() string { return filepath.Join(p.Dir, config.WorkflowManifestName) }
+
+func (p Publication) target() fseffect.Location {
+	return fseffect.Location{Root: p.Dir, Rel: config.WorkflowManifestName}
+}
+
 // Persist validates and atomically writes a session workflow to the project overlay.
 func (p *Persister) Persist(ctx context.Context, req PersistRequest) (*PersistResult, error) {
+	for {
+		publication, err := p.Plan(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		if err := p.Publish(ctx, *publication); errors.Is(err, ErrManifestMoved) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		if err := p.SessionStore.DeletePublished(context.WithoutCancel(ctx), publication.Draft); err != nil {
+			return nil, fmt.Errorf("workflow published to %s, but removing draft failed: %w", publication.Path, err)
+		}
+		return &PersistResult{Path: publication.Path, Summary: publication.Summary}, nil
+	}
+}
+
+// Plan checks that a session draft may become a workflow of the project, and
+// writes nothing.
+func (p *Persister) Plan(ctx context.Context, req PersistRequest) (*Publication, error) {
 	if p == nil || p.SessionStore == nil {
 		return nil, fmt.Errorf("persist not configured")
 	}
@@ -139,44 +189,175 @@ func (p *Persister) Persist(ctx context.Context, req PersistRequest) (*PersistRe
 	if triggerOverride != "" {
 		effective.Trigger = triggerOverride
 	}
-	if trigger := strings.TrimSpace(effective.Trigger); trigger != "" {
-		if collision := p.checkTriggerCollision(projectDir, workflowdef.ManifestKey(workflowID, version), trigger); collision != nil {
-			return nil, collision
-		}
-	}
 	yamlOut, err := projectManifestYAML(rec.AuthoredYAML, triggerOverride, effective)
 	if err != nil {
 		return nil, err
 	}
 	path := ProjectWorkflowOverlayPath(featureDir)
-	issues, err := workflowcatalog.ValidatePublication(projectDir, path, []byte(yamlOut))
-	if err != nil {
-		return nil, err
-	}
-	if len(issues) > 0 {
-		return nil, &ComposeValidationFailed{Errors: issues}
-	}
-	overlayDir := filepath.Join(projectDir, settingsoverlay.DirName(), "workflows", featureDir)
-	if err := os.MkdirAll(overlayDir, 0o750); err != nil {
-		return nil, err
-	}
-	if _, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: overlayDir, Rel: config.WorkflowManifestName},
-		Source:   strings.NewReader(yamlOut),
-		Mode:     0o600,
-		DirMode:  0o750,
-	}); err != nil {
-		return nil, err
-	}
-	if err := p.SessionStore.DeletePublished(ctx, *rec); err != nil {
-		return nil, err
-	}
+	dir := filepath.Join(projectDir, settingsoverlay.DirName(), "workflows", featureDir)
 	summary := effective.Summary()
 	summary.Scope = api.WorkflowScopeProject
-	return &PersistResult{
-		Path:    path,
-		Summary: summary,
-	}, nil
+	publication := &Publication{
+		ProjectDir: projectDir, Dir: dir, Path: path, YAML: yamlOut, Draft: *rec, Summary: summary,
+		Trigger: strings.TrimSpace(effective.Trigger),
+	}
+	if publication.Before, publication.Exists, err = readManifest(publication.target()); err != nil {
+		return nil, err
+	}
+	if err := p.checkPublication(publication); err != nil {
+		return nil, err
+	}
+	return publication, nil
+}
+
+// checkPublication checks the prepared file against the project's other workflows.
+func (p *Persister) checkPublication(pub *Publication) error {
+	if pub.Trigger != "" {
+		key := workflowdef.ManifestKey(pub.Draft.WorkflowID, pub.Draft.Version)
+		if collision := p.checkTriggerCollision(pub.ProjectDir, key, filepath.Base(pub.Dir), pub.Trigger); collision != nil {
+			return collision
+		}
+	}
+	issues, err := workflowcatalog.ValidatePublication(pub.ProjectDir, pub.Path, []byte(pub.YAML))
+	if err != nil {
+		return err
+	}
+	if len(issues) > 0 {
+		return &ComposeValidationFailed{Errors: issues}
+	}
+	return nil
+}
+
+// ErrManifestMoved reports that the workflow file is no longer the one the
+// publication was prepared over.
+var ErrManifestMoved = errors.New("the project workflow changed after it was read")
+
+type projectPublishLock struct {
+	ch   chan struct{}
+	refs int
+}
+
+var (
+	projectPublishLocksMu sync.Mutex
+	projectPublishLocks   = map[string]*projectPublishLock{}
+)
+
+// lockProjectPublish serializes workflow publication commits within one project
+// so concurrent publications cannot both pass trigger or catalog checks.
+func lockProjectPublish(ctx context.Context, projectDir string) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	key := filepath.Clean(projectDir)
+	if abs, err := filepath.Abs(key); err == nil {
+		key = abs
+	}
+	projectPublishLocksMu.Lock()
+	entry := projectPublishLocks[key]
+	if entry == nil {
+		ch := make(chan struct{}, 1)
+		ch <- struct{}{}
+		entry = &projectPublishLock{ch: ch}
+		projectPublishLocks[key] = entry
+	}
+	entry.refs++
+	projectPublishLocksMu.Unlock()
+
+	releaseRef := func() {
+		projectPublishLocksMu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(projectPublishLocks, key)
+		}
+		projectPublishLocksMu.Unlock()
+	}
+
+	select {
+	case <-ctx.Done():
+		releaseRef()
+		return nil, ctx.Err()
+	case <-entry.ch:
+		return func() {
+			entry.ch <- struct{}{}
+			releaseRef()
+		}, nil
+	}
+}
+
+// Publish puts a prepared workflow into the project. The file and the project's
+// other workflows are checked again under the project's publication lock.
+// Publishing the same workflow twice changes nothing.
+func (p *Persister) Publish(ctx context.Context, pub Publication) error {
+	unlock, err := lockProjectPublish(ctx, pub.ProjectDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := p.Check(ctx, pub); err != nil {
+		return err
+	}
+	return replaceManifest(pub.target(), []byte(pub.YAML), func(fseffect.Target, fseffect.Result) error { return p.Check(ctx, pub) })
+}
+
+// Check reports what keeps a prepared workflow from being published now.
+func (p *Persister) Check(ctx context.Context, pub Publication) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	current, exists, err := readManifest(pub.target())
+	if err != nil {
+		return err
+	}
+	published := exists && bytes.Equal(current, []byte(pub.YAML))
+	if !published && (exists != pub.Exists || !bytes.Equal(current, pub.Before)) {
+		return ErrManifestMoved
+	}
+	return p.checkPublication(&pub)
+}
+
+// Beside refuses a publication that cannot be in the project together with
+// others that are prepared with it: one file holds one workflow, and one
+// trigger starts one.
+func (p Publication) Beside(others []Publication) error {
+	for _, other := range others {
+		switch {
+		case other.File() == p.File():
+			return &ComposeValidationFailed{Errors: []api.ComposeValidationError{{
+				Field: "workflow_id", Code: "workflow_file_taken",
+				Message: fmt.Sprintf("workflow %q is saved twice at once; the project keeps one version of it", p.Draft.WorkflowID),
+			}}}
+		case p.Trigger != "" && other.Trigger == p.Trigger:
+			return &ComposeValidationFailed{Errors: []api.ComposeValidationError{{
+				Field: "trigger", Code: "trigger_collision",
+				Message: fmt.Sprintf("trigger %q already declared by %s", p.Trigger, workflowdef.ManifestKey(other.Draft.WorkflowID, other.Draft.Version)),
+			}}}
+		}
+	}
+	return nil
+}
+
+func replaceManifest(target fseffect.Location, content []byte, unmoved func(fseffect.Target, fseffect.Result) error) error {
+	if err := os.MkdirAll(target.Root, 0o750); err != nil {
+		return err
+	}
+	_, err := fseffect.Replace(fseffect.ReplaceRequest{
+		Location: target, Source: bytes.NewReader(content),
+		Mode: 0o600, DirMode: 0o750, BeforeCommit: unmoved,
+	})
+	return err
+}
+
+func readManifest(target fseffect.Location) ([]byte, bool, error) {
+	file, err := fseffect.OpenRead(target)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = file.Close() }()
+	raw, err := io.ReadAll(file)
+	return raw, true, err
 }
 
 func (p *Persister) checkApproval(req PersistRequest) error {
@@ -234,12 +415,12 @@ func (p *Persister) validateRulesPaths(projectDir string, rules []string) []api.
 	return c.validateRulesPaths(projectDir, rules)
 }
 
-func (p *Persister) checkTriggerCollision(projectDir, excludeKey, trigger string) *ComposeValidationFailed {
+func (p *Persister) checkTriggerCollision(projectDir, excludeKey, excludeFeatureDir, trigger string) *ComposeValidationFailed {
 	trigger = strings.TrimSpace(trigger)
 	if trigger == "" {
 		return nil
 	}
-	bindings, err := p.collectTriggers(projectDir)
+	bindings, err := p.collectTriggers(projectDir, excludeFeatureDir)
 	if err != nil {
 		return &ComposeValidationFailed{Errors: []api.ComposeValidationError{{
 			Field: "trigger", Code: "trigger_scan_error", Message: err.Error(),
@@ -255,7 +436,7 @@ func (p *Persister) checkTriggerCollision(projectDir, excludeKey, trigger string
 	return nil
 }
 
-func (p *Persister) collectTriggers(projectDir string) (map[string]string, error) {
+func (p *Persister) collectTriggers(projectDir, excludeFeatureDir string) (map[string]string, error) {
 	out := map[string]string{}
 	bundledRaw, _, err := workflowdef.LoadPackManifestsForCatalog(nil)
 	if err != nil {
@@ -269,7 +450,7 @@ func (p *Persister) collectTriggers(projectDir string) (map[string]string, error
 	if strings.TrimSpace(projectDir) != "" {
 		overlayDir := filepath.Join(projectDir, settingsoverlay.DirName(), "workflows")
 		if info, statErr := os.Stat(overlayDir); statErr == nil && info.IsDir() {
-			overlayRaw, err := workflowdef.LoadManifestsRaw(overlayDir)
+			overlayRaw, err := workflowdef.LoadManifestsRaw(overlayDir, excludeFeatureDir)
 			if err != nil {
 				return nil, err
 			}

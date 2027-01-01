@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
-	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -21,18 +24,24 @@ import (
 
 // RunningProgramResult identifies the original program; no statements are replayed.
 type RunningProgramResult struct {
-	ProgramID     string                  `json:"program_id"`
-	State         api.CommandProgramState `json:"state"`
-	Handle        string                  `json:"handle"`
-	WatchHandle   string                  `json:"watch_handle,omitempty"`
-	WaitCondition *awaitstore.Condition   `json:"wait_condition,omitempty"`
-	OutputCursor  int64                   `json:"output_cursor"`
-	NextCalls     []toolreach.Call        `json:"next_calls,omitempty"`
+	ProgramID string                  `json:"program_id"`
+	State     api.CommandProgramState `json:"state"`
+	Handle    string                  `json:"handle"`
+	// ListeningPorts are the approved ports on which the program was last seen to
+	// listen when this call returned.
+	ListeningPorts []uint16 `json:"listening_ports,omitempty"`
+	// Chunks are the output so far, up to OutputCursor. UnreadBytes of it stay
+	// for a read from there. Truncated says that the host dropped the start.
+	Chunks       []bgprocess.OutputChunk `json:"chunks,omitempty"`
+	Truncated    bool                    `json:"truncated,omitempty"`
+	UnreadBytes  int64                   `json:"unread_bytes,omitempty"`
+	OutputCursor int64                   `json:"output_cursor"`
+	NextCalls    []toolreach.Call        `json:"next_calls,omitempty"`
 }
 
 func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluation, ending *programEnding, startedAt time.Time) (string, error) {
 	run := e.run
-	handle, stamped, err := r.startProgramJob(ctx, e, ending, startedAt, nil)
+	job, err := r.startProgramJob(ctx, e, ending, startedAt, nil)
 	if err != nil {
 		if !errors.Is(err, errProgramOutputDetached) {
 			interruptForeground(ctx, r.Supervisor, r.clock(), run.root.Identity.ProgramID, ending)
@@ -52,14 +61,29 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 		}
 	}
 	storeLateEdits(context.WithoutCancel(ctx), r.Effects, run)
-	e.observeRunningConfinement(handle)
+	e.observeRunningConfinement(job.handle)
 	if out := e.callTC.Effects.Out; out != nil {
-		if stamped.Observation.Applied {
+		if job.stamped.Observation.Applied {
 			out.Facts.Confine = out.Facts.Confine.WithoutStageReports()
 		}
-		out.Facts = tools.ApplyRefusalFacts(out.Facts, stamped)
+		out.Facts = tools.ApplyRefusalFacts(out.Facts, job.stamped)
 	}
-	return r.runningProgramResult(ctx, e, handle)
+	run.tc.Effects.LeftOut.State(e.callTC.Effects.Out)
+	running := r.runningProgram(ctx, e, job)
+	if r.DerivedWatches != nil {
+		if watchErr := r.DerivedWatches.WatchCommand(context.WithoutCancel(ctx), e.callTC, job.handle); watchErr != nil {
+			slog.WarnContext(ctx, "a continued program is named without a watch", "handle", job.handle, "error", watchErr)
+		}
+	}
+	result, err := literaljson.Marshal(running)
+	return string(result), err
+}
+
+// startedProgramJob is the background job a running program continues as.
+type startedProgramJob struct {
+	handle    string
+	stamped   confine.StampedRefusal
+	listening []uint16
 }
 
 // errProgramOutputDetached reports a job that started but could not take over
@@ -67,17 +91,18 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 var errProgramOutputDetached = errors.New("program output could not follow its job")
 
 // startProgramJob continues a running program as a background job that
-// carries its stages and output, and returns the job's handle.
-func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluation, ending *programEnding, startedAt time.Time, delivery <-chan bool) (string, confine.StampedRefusal, error) {
+// carries its stages and output.
+func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluation, ending *programEnding, startedAt time.Time, delivery <-chan bool) (startedProgramJob, error) {
 	run := e.run
 	supervisor := r.Supervisor
 	programID := run.root.Identity.ProgramID
 	attached := make(chan error, 1)
 	named := make(chan string, 1)
 	registry, session := r.Supervisor.Background, run.tc.Identity.SessionID
-	var stamped confine.StampedRefusal
+	var job startedProgramJob
 	handle, err := e.stages.Bind(func(history bgprocess.ProgramHistory, observed confine.SandboxRefusals) (string, error) {
-		stamped = confine.StampRefusal(run.tool, session, history.Boundary, confine.RefusalContext{
+		job.listening = history.Listening
+		job.stamped = confine.StampRefusal(run.tool, session, history.Boundary, confine.RefusalContext{
 			MediatedNetwork:        history.Network,
 			RemotePackageExecution: history.Report.RemotePackageExecution,
 			Running:                true,
@@ -87,7 +112,7 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 		})
 		cwdDisplay := e.paths.Cwd().DisplayPath
 		if abs := e.paths.Cwd().Abs; abs != "" {
-			cwdDisplay = commandDirDisplay(run.tc, abs)
+			cwdDisplay = run.tc.PathDisplay(abs)
 		}
 		return registry.StartProgram(ctx, bgprocess.ProgramJobSpec{
 			SessionID: session, RootSessionID: run.tc.ChatSessionID(),
@@ -118,37 +143,79 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 	})
 	named <- handle
 	if err != nil {
-		return "", confine.StampedRefusal{}, err
+		return startedProgramJob{}, err
 	}
 	if err := <-attached; err != nil {
-		return "", confine.StampedRefusal{}, errors.Join(errProgramOutputDetached, err)
+		return startedProgramJob{}, errors.Join(errProgramOutputDetached, err)
 	}
-	stamped.Observation.RunningHandle = handle
+	job.handle, job.stamped.Observation.RunningHandle = handle, handle
 	ending.continued.Store(true)
 	supervisor.continueAs(programID, handle)
 	e.waits.promoted(func() func() { return registry.BeginPersonWait(session, handle) })
-	return handle, stamped, nil
+	return job, nil
 }
 
-func (r *ProgramRuntime) runningProgramResult(ctx context.Context, e *programEvaluation, handle string) (string, error) {
-	run := e.run
-	runningResult := RunningProgramResult{
-		ProgramID:    run.root.Identity.ProgramID,
-		State:        api.CommandProgramStateRunning,
-		Handle:       handle,
-		OutputCursor: 0,
-		NextCalls:    jobControls(ctx, r.Supervisor, e.callTC, handle),
+// runningProgram describes the job with its screened output so far. Output that
+// cannot be read now stays for a read from the cursor.
+func (r *ProgramRuntime) runningProgram(ctx context.Context, e *programEvaluation, job startedProgramJob) RunningProgramResult {
+	running := RunningProgramResult{
+		ProgramID: e.run.root.Identity.ProgramID, State: api.CommandProgramStateRunning, Handle: job.handle,
+		ListeningPorts: job.listening, NextCalls: jobControls(ctx, r.Supervisor, e.callTC, job.handle),
 	}
-	if r.DerivedWatches != nil {
-		if handoff, ok, hErr := r.DerivedWatches.HandoffCommand(context.WithoutCancel(ctx), e.callTC, handle, 0); hErr == nil && ok {
-			wc := handoff.WaitCondition
-			runningResult.WatchHandle = handoff.WatchHandle
-			runningResult.WaitCondition = &wc
-			runningResult.OutputCursor = handoff.OutputCursor
+	snapshot, err := r.Supervisor.Background.Output.ReadCommandOutput(context.WithoutCancel(ctx), e.run.tc.Identity.SessionID, job.handle, 0)
+	if err != nil {
+		return running
+	}
+	output := snapshot.Output
+	running.Chunks, running.OutputCursor = firstOutput(output, CommandOutputBudget(e.run.tc.Host.ModelContextWindow))
+	running.Truncated, running.UnreadBytes = output.Truncated, output.Next-running.OutputCursor
+	return running
+}
+
+// firstOutput is the output that fits budget and the cursor just past it. Only a
+// chunk without a screened value can be cut, because its text has the source's
+// offsets; one with such a value is shown whole when nothing else would be.
+func firstOutput(output bgprocess.RawOutput, budget int) (shown []bgprocess.OutputChunk, cursor int64) {
+	for i, chunk := range output.Chunks {
+		end := output.Next
+		if i+1 < len(output.Chunks) {
+			end = output.Chunks[i+1].Cursor
+		}
+		if len(chunk.Text) > budget {
+			if end-chunk.Cursor == int64(len(chunk.Text)) {
+				chunk.Text = wholeCharacters(chunk.Text, budget)
+				if line := strings.LastIndexByte(chunk.Text, '\n'); line >= 0 {
+					chunk.Text = chunk.Text[:line+1]
+				}
+				end = chunk.Cursor + int64(len(chunk.Text))
+			} else if len(shown) > 0 {
+				end = chunk.Cursor
+				chunk.Text = ""
+			}
+			if chunk.Text != "" {
+				shown = append(shown, chunk)
+			}
+			return shown, end
+		}
+		budget -= len(chunk.Text)
+		shown = append(shown, chunk)
+	}
+	return shown, output.Next
+}
+
+// wholeCharacters is the start of text that fits limit bytes and splits no
+// character. Bytes that are no text stay and count as what they are.
+func wholeCharacters(text string, limit int) string {
+	limit = max(0, min(limit, len(text)))
+	for cut := limit; cut > 0 && limit-cut < utf8.UTFMax; cut-- {
+		if utf8.RuneStart(text[cut-1]) {
+			if utf8.FullRuneInString(text[cut-1 : limit]) {
+				return text[:limit]
+			}
+			return text[:cut-1]
 		}
 	}
-	result, err := literaljson.Marshal(runningResult)
-	return string(result), err
+	return text[:limit]
 }
 
 func programReceiptCertainty(outcome ProgramOutcome) toolcontract.EffectCertainty {
@@ -224,6 +291,8 @@ func (e *programEnding) jobResult(run *programRun) bgprocess.ProgramJobResult {
 	settled.ProgramStop.Code, settled.ProgramStop.Unstarted = outcome.StopCode, e.settlement.unstarted
 	if refusal := outcome.Refusal; refusal != nil {
 		settled.ProgramStop.Code, settled.ProgramStop.Feedback = refusal.Code, refusal.Feedback
+		settled.ProgramStop.ChangesSaved, _ = oarcopy.CountObservation(refusal.Details["changes_saved"])
+		settled.ProgramStop.JobsStopped, _ = oarcopy.CountObservation(refusal.Details["jobs_stopped"])
 	}
 	return settled
 }

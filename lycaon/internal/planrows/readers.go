@@ -8,7 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
-// Source reads the plan that both the readers and update_progress show.
+// Source reads the plan that the relations show.
 type Source interface {
 	Plan(ctx context.Context, sessionID string) (progress.Snapshot, []progress.Check, error)
 }

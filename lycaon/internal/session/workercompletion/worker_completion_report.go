@@ -8,9 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -77,36 +75,8 @@ type WorkerFinding struct {
 	Cite string `json:"cite,omitempty"`
 }
 
-// LastCompleteLegReport reads the latest host-accepted report.
-func LastCompleteLegReport(msgs []api.Message) (WorkerCompletionReport, string, bool) {
-	accepted, id, ok := AcceptedWorkerReport(msgs, "")
-	if !ok {
-		return WorkerCompletionReport{}, "", false
-	}
-	return ReportFromWire(accepted.Report), id, true
-}
-
-// AcceptedWorkerReport excludes rejected calls and other worker jobs.
-func AcceptedWorkerReport(msgs []api.Message, jobID string) (*api.WorkerReportAcceptance, string, bool) {
-	for i := len(msgs) - 1; i >= 0; i-- {
-		tr := msgs[i].ToolResult
-		if msgs[i].Role != api.MessageRoleTool || tr == nil || tr.Tool != workertools.CompleteLegTool || tr.Outcome != api.ToolResultOutcomeCompleted {
-			continue
-		}
-		accepted := tr.WorkerReport
-		if accepted == nil || accepted.WorkerID == "" || accepted.Report == nil || accepted.Grounding == nil {
-			continue
-		}
-		if jobID != "" && accepted.WorkerID != jobID {
-			continue
-		}
-		return accepted, msgs[i].ID, true
-	}
-	return nil, "", false
-}
-
-// ReportFromCompleteLegArgs decodes a complete_leg argument snapshot.
-func ReportFromCompleteLegArgs(args map[string]any) (WorkerCompletionReport, bool) {
+// ReportFromArgs decodes the arguments of a report.
+func ReportFromArgs(args map[string]any) (WorkerCompletionReport, bool) {
 	if len(args) == 0 {
 		return WorkerCompletionReport{}, false
 	}
@@ -117,16 +87,16 @@ func ReportFromCompleteLegArgs(args map[string]any) (WorkerCompletionReport, boo
 	return decodeWorkerCompletionReport(string(raw))
 }
 
-// DecodeCompleteLegArgs validates the submission shape.
-func DecodeCompleteLegArgs(args map[string]any) (WorkerCompletionReport, error) {
-	report, ok := ReportFromCompleteLegArgs(args)
+// DecodeReport validates the submission shape.
+func DecodeReport(args map[string]any) (WorkerCompletionReport, error) {
+	report, ok := ReportFromArgs(args)
 	if !ok {
-		return WorkerCompletionReport{}, &toolrejection.ToolReject{Code: policycode.CompleteLegStatusRequired, Data: map[string]any{"tool": workertools.CompleteLegTool}}
+		return WorkerCompletionReport{}, &toolrejection.ToolReject{Code: policycode.CompleteLegStatusRequired, Data: map[string]any{}}
 	}
 	seen := map[string]bool{}
 	for i, gap := range report.CoverageGaps {
 		if strings.TrimSpace(gap.ID) == "" || strings.TrimSpace(gap.Subject) == "" || strings.TrimSpace(gap.Reason) == "" || seen[gap.ID] {
-			return WorkerCompletionReport{}, &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": workertools.CompleteLegTool, "field": fmt.Sprintf("coverage_gaps[%d]", i), "reason": "unique_gap_id_subject_and_reason_required"}}
+			return WorkerCompletionReport{}, &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": fmt.Sprintf("coverage_gaps[%d]", i), "reason": "unique_gap_id_subject_and_reason_required"}}
 		}
 		seen[gap.ID] = true
 	}
@@ -367,7 +337,7 @@ func compileEvidenceObligations(proof WorkerCompletionProof) []EvidenceObligatio
 	}
 	failed := false
 	for _, receipt := range proof.currentReceipts(proof.supportsValidation) {
-		if receipt.Tool != toolcontract.ToolCompleteLeg && receipt.Verdict != api.SourceVerdictPassed {
+		if !receipt.Delivery && receipt.Verdict != api.SourceVerdictPassed {
 			failed = true
 			continue
 		}

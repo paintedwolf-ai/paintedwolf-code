@@ -16,11 +16,8 @@ func TestLoadFamiliesRespectsAvailability(t *testing.T) {
 		{"terminal controls", []string{"terminal_read"}, []string{"terminal_open", "terminal_read", "terminal_close"}, []string{"terminal_read", "terminal_close"}},
 		{"page", []string{"page_act"}, []string{"page_open", "page_act", "page_snapshot"}, []string{"page_act", "page_snapshot"}},
 		{"unavailable seed", []string{"page_open"}, []string{"page_act"}, nil},
-		{"unrelated", []string{"edit", "edit", "mcp_example"}, []string{"edit", "command_output", "mcp_example"}, []string{"edit", "mcp_example"}},
-		{"job launcher", []string{"command"}, []string{"command", "command_output"}, []string{"command", "command_output"}},
-		{"command job", []string{"command_output"}, []string{"command", "command_output"}, []string{"command_output"}},
+		{"unrelated", []string{"edit", "edit", "mcp_example"}, []string{"edit", "command", "mcp_example"}, []string{"edit", "mcp_example"}},
 		{"worker starter", []string{"task"}, []string{"task", "instruct_worker", "worker_history"}, []string{"task", "instruct_worker", "worker_history"}},
-		{"worker control", []string{"answer_decision"}, []string{"task", "instruct_worker", "answer_decision"}, []string{"answer_decision"}},
 		{"closed", []string{"terminal_open"}, nil, nil},
 	}
 	for _, tc := range cases {

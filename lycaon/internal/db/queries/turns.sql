@@ -111,13 +111,13 @@ SELECT CAST(COALESCE(MAX(iteration), 0) AS INTEGER) AS max_iteration
 FROM model_outputs
 WHERE turn_attempt_id = ?;
 
--- name: ListPendingModelOutputs :many
-SELECT output.*
+-- name: ListSessionsWithPendingModelOutputs :many
+SELECT DISTINCT output.session_id
 FROM model_outputs output
 LEFT JOIN model_output_projections projection ON projection.model_output_id = output.id
-WHERE projection.model_output_id IS NULL
-ORDER BY output.settled_at, output.id
-LIMIT 256;
+WHERE output.session_id > sqlc.arg(after) AND projection.model_output_id IS NULL
+ORDER BY output.session_id
+LIMIT sqlc.arg(page_size);
 
 -- name: ListPendingModelOutputsForSession :many
 SELECT output.*
@@ -170,106 +170,6 @@ SET status = sqlc.arg(status),
     stopped_by = sqlc.arg(stopped_by),
     progressed_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id) AND active_attempt_id = sqlc.arg(active_attempt_id) AND status = 'running';
-
--- name: CompleteFinalizingTurns :exec
-UPDATE turns
-SET status = 'complete', revision = revision + 1,
-    final_output_id = NULLIF(json_extract((
-        SELECT checkpoint_json FROM turn_attempts
-        WHERE turn_attempts.id = turns.active_attempt_id
-    ), '$.final_output_id'), ''),
-    result_json = json_extract((
-        SELECT checkpoint_json FROM turn_attempts
-        WHERE turn_attempts.id = turns.active_attempt_id
-    ), '$.result'),
-    error = '', updated_at = ?, completed_at = ?
-WHERE status = 'running' AND EXISTS (
-    SELECT 1 FROM turn_attempts
-    WHERE turn_attempts.id = turns.active_attempt_id
-      AND turn_attempts.status = 'running' AND turn_attempts.phase = 'finalizing'
-);
-
--- name: CompleteFinalizingTurnAttempts :exec
-UPDATE turn_attempts
-SET status = 'complete', phase = 'complete', error = '', updated_at = ?, completed_at = ?
-WHERE status = 'running' AND phase = 'finalizing'
-  AND EXISTS (
-      SELECT 1 FROM turns
-      WHERE turns.active_attempt_id = turn_attempts.id AND turns.status = 'complete'
-  );
-
--- name: CloseSubmissionsOfEndedTurns :exec
-UPDATE prompt_submissions
-SET status = (
-        SELECT turns.status
-        FROM turn_submissions
-        JOIN turns ON turns.id = turn_submissions.turn_id
-        WHERE turn_submissions.submission_id = prompt_submissions.id
-    ),
-    result_json = (
-        SELECT turns.result_json
-        FROM turn_submissions
-        JOIN turns ON turns.id = turn_submissions.turn_id
-        WHERE turn_submissions.submission_id = prompt_submissions.id
-    ),
-    error = (
-        SELECT turns.error
-        FROM turn_submissions
-        JOIN turns ON turns.id = turn_submissions.turn_id
-        WHERE turn_submissions.submission_id = prompt_submissions.id
-    ),
-    completed_at = ?
-WHERE status = 'running' AND EXISTS (
-    SELECT 1
-    FROM turn_submissions
-    JOIN turns ON turns.id = turn_submissions.turn_id
-    WHERE turn_submissions.submission_id = prompt_submissions.id
-      AND turns.status NOT IN (
-          -- codegen:TurnStatus.unpublished:start
-          'running', 'recovering'
-          -- codegen:TurnStatus.unpublished:end
-      )
-);
-
--- name: InterruptRunningTurnAttempts :exec
-UPDATE turn_attempts
-SET status = 'interrupted', error = 'host stopped during turn execution',
-    updated_at = ?, completed_at = ?
-WHERE status = 'running';
-
--- A turn the app lost runs again once; a turn lost again while recovered waits
--- for the person. A closeout or grounding turn belongs to its worker job's
--- claim, which runs it again. The app's own exit interrupted the last host turn
--- on purpose, so that one always continues.
--- name: RecoverRunningTurns :exec
-UPDATE turns
-SET status = CASE WHEN status = 'interrupted' OR (continuation_handoff >= 0 AND loss_recovered = 0 AND origin IN (
-    -- codegen:TurnOrigin.resumable:start
-    'user', 'loop_wake', 'worker'
-    -- codegen:TurnOrigin.resumable:end
-)) THEN 'recovering' ELSE 'interrupted' END,
-    continuation_handoff = 0,
-    revision = revision + 1, updated_at = ?,
-    completed_at = CASE WHEN status = 'interrupted' OR (continuation_handoff >= 0 AND loss_recovered = 0 AND origin IN (
-        -- codegen:TurnOrigin.resumable:start
-        'user', 'loop_wake', 'worker'
-        -- codegen:TurnOrigin.resumable:end
-    )) THEN NULL ELSE ? END,
-    error = 'host stopped during turn execution',
-    stopped_by = CASE WHEN status = 'running' THEN 'app_loss' ELSE stopped_by END,
-    loss_recovered = CASE WHEN status = 'running' THEN 1 ELSE loss_recovered END
-WHERE status = 'running'
-   OR (origin = 'loop_wake' AND status = 'interrupted' AND stopped_by = 'app_exit'
-       AND EXISTS (SELECT 1 FROM session_turn_heads head WHERE head.turn_id = turns.id));
-
--- name: ListRecoveringTurns :many
-SELECT id, session_id, project_id, origin, input_json, status, revision,
-       active_attempt_id, final_output_id, result_json, error,
-       created_at, updated_at, completed_at, progressed_at, continuation_handoff, stopped_by, loss_recovered
-FROM turns
-WHERE status = 'recovering'
-ORDER BY created_at, id
-LIMIT 256;
 
 -- name: DeleteTurnsFromSessionOrd :exec
 DELETE FROM turns

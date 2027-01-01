@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -51,12 +50,12 @@ func (m *Service) observeAskWorkerWrites(ctx context.Context, sess *api.Session,
 	}
 	var reject *toolrejection.ToolReject
 	switch tool {
-	case toolcontract.ToolTask:
-		reject = toolrejection.AsToolReject(workeradmission.RequireAskReadScope(tool, identity.MutationCapable, true, identity.Scope))
+	case startWorkerRow:
+		reject = toolrejection.AsToolReject(workeradmission.RequireAskReadScope(identity.MutationCapable, true, identity.Scope))
 		if reject != nil && identity.AgentType != "" {
 			reject.Data["agent_type"] = identity.AgentType
 		}
-	case toolcontract.ToolInstructWorker:
+	case instructWorkerRow:
 		if m.checkAskInstruction != nil {
 			reject = toolrejection.AsToolReject(m.checkAskInstruction(ctx, sess.ID, args))
 		}

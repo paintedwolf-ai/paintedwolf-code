@@ -18,7 +18,7 @@ func TestCoordinatorReadLineLimitInPolicyVars(t *testing.T) {
 
 func TestCoordinatorPolicyGuidanceTracksOfferedTools(t *testing.T) {
 	sticky := make([]string, 1, 4)
-	sticky[0] = "recall"
+	sticky[0] = "read"
 	deferred := []string{"command", "capture_page", "summarize"}
 	reader, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  toolProfiles(t),
@@ -32,7 +32,7 @@ func TestCoordinatorPolicyGuidanceTracksOfferedTools(t *testing.T) {
 	})
 	testutil.FailErr(t, "NewReader", err)
 	vars := reader.Facts()
-	if vars["profile_has_recall"] != true || len(reader.Requestable()) == 0 {
+	if vars["profile_has_read"] != true || len(reader.Requestable()) == 0 {
 		t.Fatalf("offered tool guidance: %#v", vars)
 	}
 	// A loadable tool is untaught until it loads; its schema is not on the call.
@@ -54,7 +54,6 @@ func TestCoordinatorPolicyFactKeys(t *testing.T) {
 	vars := reader.Facts()
 	for _, key := range []string{
 		"is_coordinator",
-		"recall_may_widen",
 		"visual_review_cadence",
 	} {
 		if _, ok := vars[key]; !ok {

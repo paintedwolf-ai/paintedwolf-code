@@ -159,16 +159,19 @@ func TestSummaryNewestCoverageSurvivesPersistedGenerationsAndReopen(t *testing.T
 	for i, item := range view2.Continuation.Summary.Facts {
 		gotTexts[i] = item.Text
 	}
-	wantTexts := append(append([]string(nil), p2Facts...), p3Facts...)
+	wantTexts := slices.Concat(p1Facts, p2Facts, p3Facts)
 	if !slices.Equal(gotTexts, wantTexts) {
 		t.Fatalf("reopened gen2 facts = %v, want %v", gotTexts, wantTexts)
 	}
 	for i := range 8 {
-		if view2.Continuation.Summary.Facts[i].StartOrd != rows1[1].Ord || view2.Continuation.Summary.Facts[i].EndOrd != rows1[1].Ord {
-			t.Fatalf("reopened p2 fact[%d] range = [%d,%d], want [%d,%d]", i, view2.Continuation.Summary.Facts[i].StartOrd, view2.Continuation.Summary.Facts[i].EndOrd, rows1[1].Ord, rows1[1].Ord)
+		if view2.Continuation.Summary.Facts[i].EndOrd != rows1[0].Ord {
+			t.Fatalf("reopened p1 fact[%d] end_ord = %d, want %d", i, view2.Continuation.Summary.Facts[i].EndOrd, rows1[0].Ord)
 		}
-		if view2.Continuation.Summary.Facts[8+i].EndOrd != rows2[3].Ord {
-			t.Fatalf("reopened p3 fact[%d] end_ord = %d, want %d", i, view2.Continuation.Summary.Facts[8+i].EndOrd, rows2[3].Ord)
+		if view2.Continuation.Summary.Facts[8+i].StartOrd != rows1[1].Ord || view2.Continuation.Summary.Facts[8+i].EndOrd != rows1[1].Ord {
+			t.Fatalf("reopened p2 fact[%d] range = [%d,%d], want [%d,%d]", i, view2.Continuation.Summary.Facts[8+i].StartOrd, view2.Continuation.Summary.Facts[8+i].EndOrd, rows1[1].Ord, rows1[1].Ord)
+		}
+		if view2.Continuation.Summary.Facts[16+i].EndOrd != rows2[3].Ord {
+			t.Fatalf("reopened p3 fact[%d] end_ord = %d, want %d", i, view2.Continuation.Summary.Facts[16+i].EndOrd, rows2[3].Ord)
 		}
 	}
 
@@ -176,8 +179,8 @@ func TestSummaryNewestCoverageSurvivesPersistedGenerationsAndReopen(t *testing.T
 	for _, src := range view2.Continuation.Sources {
 		disps[src.MessageID] = src.Disposition
 	}
-	if disps["g1-m1"] != "reference" || disps["g1-m2"] != "summary_and_reference" || disps["g2-m3"] != "summary_and_reference" {
-		t.Fatalf("reopened gen2 dispositions = %+v, want g1-m1=reference g1-m2=summary_and_reference g2-m3=summary_and_reference", disps)
+	if disps["g1-m1"] != "summary_and_reference" || disps["g1-m2"] != "summary_and_reference" || disps["g2-m3"] != "summary_and_reference" {
+		t.Fatalf("reopened gen2 dispositions = %+v, want g1-m1=summary_and_reference g1-m2=summary_and_reference g2-m3=summary_and_reference", disps)
 	}
 	if view2.Continuation.SummaryThroughOrd != rows2[3].Ord {
 		t.Fatalf("reopened gen2 SummaryThroughOrd = %d, want %d", view2.Continuation.SummaryThroughOrd, rows2[3].Ord)
@@ -274,9 +277,10 @@ func TestSummaryOversizedSplitSourceDowngradesAcrossSQLiteReopen(t *testing.T) {
 	cfg.SummaryMessageTokens = 400
 	cfg.ChunkMaxPerPass = 8
 
-	p1 := []string{"p1-01", "p1-02", "p1-03", "p1-04", "p1-05"}
-	p2 := []string{"p2-01", "p2-02", "p2-03", "p2-04", "p2-05"}
-	p3 := []string{"p3-01", "p3-02", "p3-03", "p3-04", "p3-05"}
+	// The smallest record has room for the facts of three pages.
+	cfg.ModelContextWindow = 1024
+	fact := func(page string) []string { return []string{page + " " + strings.Repeat("f", 145)} }
+	p1, p2, p3 := fact("p1"), fact("p2"), fact("p3")
 	st2, sqlDB2, view1 := compactPersistAndReopenView(t, dbPath, st1, sqlDB1, cfg, splitSourceGenStep{
 		sessID: sess.ID, input: rows1, lastRow: rows1[len(rows1)-1], latestReqID: "g1-tail", generation: 1,
 		replies: []string{testSummaryJSON(t, p1), testSummaryJSON(t, p2), testSummaryJSON(t, p3)},
@@ -289,16 +293,16 @@ func TestSummaryOversizedSplitSourceDowngradesAcrossSQLiteReopen(t *testing.T) {
 		t.Fatalf("reopened gen1 big-row = %+v, want summary_and_reference pages [1,2,3]", big1)
 	}
 
-	// Generation 2: 1 new page (PageID 4) returns 6 facts (15+6=21 -> 16), evicting all 5 PageID-1 items
-	// while PageID 2 and 3 survive -> big-row must downgrade to partial_summary_and_reference.
+	// Generation 2: a fourth page takes the room of PageID 3 while PageID 1 and 2
+	// survive, so big-row must downgrade to partial_summary_and_reference.
 	testutil.FailErr(t, "append gen2 messages", st2.Transcript.AppendMessages(t.Context(), sess.ID,
-		api.Message{ID: "g2-row", Role: api.MessageRoleAssistant, Content: strings.Repeat("y", 900)},
+		api.Message{ID: "g2-row", Role: api.MessageRoleAssistant, Content: strings.Repeat("y", 780)},
 		api.Message{ID: "g2-tail", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Next.", ContextPinned: true},
 	))
 	rows2, err := st2.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "read gen2 transcript", err)
 	gen2Input := append(append([]api.Message(nil), view1.Messages...), rows2[len(rows1):]...)
-	p4 := []string{"p4-01", "p4-02", "p4-03", "p4-04", "p4-05", "p4-06"}
+	p4 := fact("p4")
 	st3, sqlDB3, view2 := compactPersistAndReopenView(t, dbPath, st2, sqlDB2, cfg, splitSourceGenStep{
 		sessID: sess.ID, input: gen2Input, lastRow: rows2[len(rows2)-1], prior: view1.Continuation, latestReqID: "g2-tail", generation: 2,
 		replies: []string{testSummaryJSON(t, p4)},
@@ -307,22 +311,21 @@ func TestSummaryOversizedSplitSourceDowngradesAcrossSQLiteReopen(t *testing.T) {
 		t.Fatalf("gen2 view after reopen = %+v", view2)
 	}
 	big2 := findContinuationSourceByID(t, view2.Continuation.Sources, "big-row")
-	if big2.Disposition != "partial_summary_and_reference" || big2.SummaryComplete || !slices.Equal(big2.SummaryPages, []uint64{2, 3}) {
-		t.Fatalf("reopened gen2 big-row = %+v, want partial_summary_and_reference pages [2,3]", big2)
+	if big2.Disposition != "partial_summary_and_reference" || big2.SummaryComplete || !slices.Equal(big2.SummaryPages, []uint64{1, 2}) {
+		t.Fatalf("reopened gen2 big-row = %+v, want partial_summary_and_reference pages [1,2]", big2)
 	}
 
-	// Generation 3: 2 new pages (PageID 5 & 6) returning 8+8=16 facts evict all PageID 2, 3, 4 items
-	// -> big-row must downgrade to reference with no surviving pages.
+	// Generation 3: two more pages leave room for the newest one beside PageID 1
+	// and 2; the pages between lose their facts.
 	testutil.FailErr(t, "append gen3 messages", st3.Transcript.AppendMessages(t.Context(), sess.ID,
-		api.Message{ID: "g3-row-a", Role: api.MessageRoleAssistant, Content: strings.Repeat("z", 980)},
-		api.Message{ID: "g3-row-b", Role: api.MessageRoleAssistant, Content: strings.Repeat("w", 900)},
+		api.Message{ID: "g3-row-a", Role: api.MessageRoleAssistant, Content: strings.Repeat("z", 780)},
+		api.Message{ID: "g3-row-b", Role: api.MessageRoleAssistant, Content: strings.Repeat("w", 780)},
 		api.Message{ID: "g3-tail", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Finish.", ContextPinned: true},
 	))
 	rows3, err := st3.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "read gen3 transcript", err)
 	gen3Input := append(append([]api.Message(nil), view2.Messages...), rows3[len(rows2):]...)
-	p5 := []string{"p5-01", "p5-02", "p5-03", "p5-04", "p5-05", "p5-06", "p5-07", "p5-08"}
-	p6 := []string{"p6-01", "p6-02", "p6-03", "p6-04", "p6-05", "p6-06", "p6-07", "p6-08"}
+	p5, p6 := fact("p5"), fact("p6")
 	_, sqlDB4, view3 := compactPersistAndReopenView(t, dbPath, st3, sqlDB3, cfg, splitSourceGenStep{
 		sessID: sess.ID, input: gen3Input, lastRow: rows3[len(rows3)-1], prior: view2.Continuation, latestReqID: "g3-tail", generation: 3,
 		replies: []string{testSummaryJSON(t, p5), testSummaryJSON(t, p6)},
@@ -332,8 +335,8 @@ func TestSummaryOversizedSplitSourceDowngradesAcrossSQLiteReopen(t *testing.T) {
 		t.Fatalf("gen3 view after reopen = %+v", view3)
 	}
 	big3 := findContinuationSourceByID(t, view3.Continuation.Sources, "big-row")
-	if big3.Disposition != "reference" || big3.SummaryComplete || len(big3.SummaryPages) != 0 {
-		t.Fatalf("reopened gen3 big-row = %+v, want reference with no surviving pages", big3)
+	if big3.Disposition != "partial_summary_and_reference" || big3.SummaryComplete || !slices.Equal(big3.SummaryPages, []uint64{1, 2}) {
+		t.Fatalf("reopened gen3 big-row = %+v, want partial_summary_and_reference pages [1,2]", big3)
 	}
 	g2Row := findContinuationSourceByID(t, view3.Continuation.Sources, "g2-row")
 	if g2Row.Disposition != "reference" || len(g2Row.SummaryPages) != 0 {
@@ -341,7 +344,7 @@ func TestSummaryOversizedSplitSourceDowngradesAcrossSQLiteReopen(t *testing.T) {
 	}
 	g3a := findContinuationSourceByID(t, view3.Continuation.Sources, "g3-row-a")
 	g3b := findContinuationSourceByID(t, view3.Continuation.Sources, "g3-row-b")
-	if g3a.Disposition != "summary_and_reference" || g3b.Disposition != "summary_and_reference" {
+	if g3a.Disposition != "reference" || g3b.Disposition != "summary_and_reference" {
 		t.Fatalf("reopened gen3 g3 rows = %+v, %+v", g3a, g3b)
 	}
 	if view3.Continuation.SummaryThroughOrd != rows3[len(rows3)-2].Ord {

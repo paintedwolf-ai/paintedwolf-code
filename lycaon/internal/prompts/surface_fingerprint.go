@@ -22,6 +22,7 @@ func (surface AgentPromptSurface) CacheFingerprint() string {
 		SessionScratchDir     string
 		ReviewsConfinedWrites bool
 		CommandExternalHidden bool
+		ClosedPersonalPlaces  []string
 	}{
 		len(surface.Skills) > 0,
 		surface.FullCatalog,
@@ -32,6 +33,7 @@ func (surface AgentPromptSurface) CacheFingerprint() string {
 		surface.SessionScratchDir,
 		surface.Posture.ReviewsConfinedWrites(),
 		surface.CommandExternalHidden,
+		surface.ClosedPersonalPlaces,
 	})
 	if err != nil {
 		return surface.Fingerprint

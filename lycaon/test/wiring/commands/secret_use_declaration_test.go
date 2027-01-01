@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"cmp"
 	"encoding/base64"
 	"io"
 	"io/fs"
@@ -23,12 +24,15 @@ import (
 )
 
 type secretUseTestResult struct {
-	outcomes      []programOutcome
-	childCount    int
-	useCount      int
-	seen          []string
-	toolText      []string
-	cards         []string
+	outcomes   []programOutcome
+	childCount int
+	useCount   int
+	seen       []string
+	toolText   []string
+	cards      []string
+	// secretCards counts the cards that ask about a secret; starting a program
+	// can show a card of its own.
+	secretCards   int
 	sentinelLeaks bool
 	reference     string
 	url           string
@@ -80,7 +84,7 @@ func startSecretUseRecorder(t *testing.T, run *secretSinkRun) (string, func() []
 		mu.Lock()
 		seen = append(seen, auth)
 		mu.Unlock()
-		_, _ = io.WriteString(w, "ok\n")
+		_, _ = io.WriteString(w, cmp.Or(run.page, "ok\n"))
 	}))
 	t.Cleanup(server.Close)
 	parsed, err := url.Parse(server.URL)

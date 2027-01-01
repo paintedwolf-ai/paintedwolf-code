@@ -265,7 +265,7 @@ func (h *a13Harness) wireProgramOwners(t *testing.T) {
 						}
 						return command.NativePrepared{
 							Mode: prepared.Mode, Review: prepared.Review, Release: prepared.Close,
-							ManagedWrite: prepared.ManagedWrite.ToToolRequest(),
+							ManagedWrite: prepared.ManagedWrite.ToToolRequest(), PlacesSecrets: prepared.PlacesSecrets, SecretWriteTools: prepared.SecretWriteTools(),
 							Invoke: func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 								h.wrapFileSecretResolver(&admitted)
 								ports.ToolContext = admitted
@@ -284,9 +284,10 @@ func (h *a13Harness) wireProgramOwners(t *testing.T) {
 						if err != nil {
 							return command.NativePrepared{}, err
 						}
+						denied, _ := prepared.ManagedWrite.LegacyDeniedTools()
 						return command.NativePrepared{
 							Mode: prepared.Mode, Review: prepared.Review,
-							ManagedWrite: prepared.ManagedWrite.ToToolRequest(),
+							ManagedWrite: prepared.ManagedWrite.ToToolRequest(), SecretWriteTools: denied,
 							Invoke: func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 								h.wrapFileSecretResolver(&admitted)
 								return prepared.InvokeOwner(ctx, admitted, streams)
@@ -527,10 +528,10 @@ func TestA13PortableEditEquivalentsAndRevisionConflict(t *testing.T) {
 	// 1. Line range + indentation + no-final-newline + path with spaces via sed.
 	spacedPath := filepath.Join(h.fixture.Dir, "my configs", "service.env")
 	testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(spacedPath), 0o755))
-	initial := "  # header\n  TOKEN=placeholder\n  TOKEN=keep-line-3\n  TAIL=no-nl"
+	initial := "  # header\n  TOKEN=" + h.oldVal + "\n  TOKEN=keep-line-3\n  TAIL=no-nl"
 	testutil.FailErr(t, "seed service.env", os.WriteFile(spacedPath, []byte(initial), 0o600))
 
-	out, raw, err := h.run(t.Context(), `sed -i "2,2s|placeholder|$NEW|" "my configs/service.env"`)
+	out, raw, err := h.run(t.Context(), `sed -i "2,2s|^  TOKEN=$OLD$|  TOKEN=$NEW|" "my configs/service.env"`)
 	testutil.FailErr(t, "sed line range", err)
 	if out.Status != 0 {
 		t.Fatalf("sed line range failed: status=%d raw=%s", out.Status, raw)
@@ -647,6 +648,11 @@ func TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks(t *testing.T) {
 			cmd:     `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`,
 		},
 		{
+			name:    "deny_replace_lines_blocks_sed_placing",
+			profile: sandbox.ToolProfile{ID: "deny-replace-lines", CommandEffects: allEffects, DenyTools: []string{"replace_lines"}},
+			cmd:     `sed -i "s|^API_KEY=.*|API_KEY=$NEW|" app.env`,
+		},
+		{
 			name:    "deny_jq_edit_blocks_yq",
 			profile: sandbox.ToolProfile{ID: "deny-jq-edit", CommandEffects: allEffects, DenyTools: []string{"jq_edit"}},
 			cmd:     `yq -i --arg v "$NEW" '.database.password = $v' config.yaml`,
@@ -665,6 +671,9 @@ func TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks(t *testing.T) {
 			out, raw, runErr := h.run(t.Context(), tc.cmd)
 			if runErr == nil && out.Status == 0 {
 				t.Fatalf("expected denial for %s, got success: %s", tc.name, raw)
+			}
+			if rej := toolrejection.AsToolReject(runErr); len(tc.profile.DenyTools) > 0 && (rej == nil || rej.Code != policycode.CommandOperationNotAllowed) && !strings.Contains(raw, "COMMAND_OPERATION_NOT_ALLOWED") {
+				t.Fatalf("%s: err=%v raw=%s, want the denial of %q", tc.name, runErr, raw, tc.profile.DenyTools)
 			}
 			if h.resolveCalls.Load() != 0 {
 				t.Fatalf("%s triggered %d secret resolution(s), want 0", tc.name, h.resolveCalls.Load())

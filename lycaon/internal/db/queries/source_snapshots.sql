@@ -145,6 +145,12 @@ WHERE id = ?;
 -- name: GetSourceSnapshotHeadID :one
 SELECT snapshot_id FROM source_snapshot_heads WHERE roots_key = ?;
 
+-- name: GetSourceSnapshotHead :one
+SELECT snapshot_id, published_ts FROM source_snapshot_heads WHERE roots_key = ?;
+
+-- name: GetNewestSourceSnapshotID :one
+SELECT id FROM source_snapshots WHERE roots_key = ? ORDER BY created_ts DESC LIMIT 1;
+
 -- name: ListSourceSnapshotRoots :many
 SELECT snapshot_id, root_path, ordinal, manifest_id
 FROM source_snapshot_roots

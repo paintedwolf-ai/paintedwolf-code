@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/rowsecrets"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -68,6 +69,17 @@ type ToolResultFacts struct {
 	// could not be read. RecordOutcomeUnknownRelations names the relations known.
 	RecordOutcomesUnknown         bool
 	RecordOutcomeUnknownRelations []recordrelations.Name
+	// RowWrites are the writes in record relations that this call settled.
+	RowWrites []RowWrites
+	// RowSecrets are the columns of rows that this call wrote in which the host
+	// replaced a secret value.
+	RowSecrets rowsecrets.Found
+}
+
+// WithRowSecrets adds the columns in which the host replaced a secret value.
+func (f ToolResultFacts) WithRowSecrets(found rowsecrets.Found) ToolResultFacts {
+	f.RowSecrets = f.RowSecrets.With(found)
+	return f
 }
 
 // RecordOutcomeNotice names the outcome that one record of a relation had, and
@@ -122,6 +134,15 @@ func RenderRecordOutcomeNotices(notices []RecordOutcomeNotice) []string {
 		}
 	}
 	return lines
+}
+
+// shownNames bounds the names one sentence lists.
+const shownNames = 20
+
+// ShownNames returns the names a sentence lists and how many it leaves out.
+func ShownNames(names []string) (shown []string, more int) {
+	shown = names[:min(len(names), shownNames)]
+	return shown, len(names) - len(shown)
 }
 
 // RenderRecordOutcomeUnknown writes the catalog's notice for records whose
@@ -385,6 +406,8 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	next = next.WithSystemRefusal(other.SystemRefusal)
 	next = next.WithLeftOut(other.LeftOut...)
 	next.LeftOutMore = next.LeftOutMore || other.LeftOutMore
+	next = next.WithRowSecrets(other.RowSecrets)
+	next = next.WithRowWrites(other.RowWrites...)
 	next = next.WithRecordOutcomeNotices(other.RecordOutcomeNotices...)
 	if other.RecordOutcomesUnknown {
 		next = next.WithRecordOutcomesUnknown(other.RecordOutcomeUnknownRelations...)

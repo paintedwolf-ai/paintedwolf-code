@@ -14,8 +14,8 @@ import (
 func TestContinuationRetainsFailedExecutionWithoutSummary(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	code := 1
-	result := &api.ToolResult{Tool: "command", ToolCallID: "call", Outcome: api.ToolResultOutcomeCompleted,
-		Invocation:     &api.InvocationReceipt{ID: "receipt", ToolCallID: "call", Invoked: true, Status: "completed", SourceRevision: "revision", SourceVerdict: "failed"},
+	result := &api.ToolResult{Tool: "command", ToolCallID: "call", ToolArgs: map[string]any{"command": "make build | verify"}, Outcome: api.ToolResultOutcomeCompleted,
+		Invocation:     &api.InvocationReceipt{ID: "receipt", ToolCallID: "call", Invoked: new(true), Status: "completed", SourceRevision: "revision", SourceVerdict: "failed"},
 		CommandProgram: &api.CommandProgramReceipt{ID: "program", ParentReceiptID: "receipt", State: "completed", StatusCode: &code, Activities: []api.CommandActivity{{CompletedEffects: 2, UncertainEffects: 1, JobHandle: "job"}}},
 		Process:        &api.ToolProcessHandle{Handle: "process"}}
 	row := ContextMessageFromAPI(api.Message{ID: "result", Ord: 5, Role: api.MessageRoleTool, Content: "failed build", ToolResult: result})
@@ -40,6 +40,21 @@ func TestContinuationRetainsFailedExecutionWithoutSummary(t *testing.T) {
 	}
 	if rendered == "" || strings.Contains(rendered, `"receipt_id":"receipt"`) {
 		t.Fatal("continuation rendered internal receipt JSON")
+	}
+}
+
+func TestOnlyAStatedCheckCarriesAVerdict(t *testing.T) {
+	for command, want := range map[string]string{
+		"curl -s http://localhost:3000": "",
+		"go test ./... | verify":        "passed",
+	} {
+		exec := ContextMessageFromAPI(api.Message{ID: "result", Role: api.MessageRoleTool, Content: "done", ToolResult: &api.ToolResult{
+			Tool: "command", ToolCallID: "call", ToolArgs: map[string]any{"command": command},
+			Invocation: &api.InvocationReceipt{ID: "receipt", Tool: "command", ToolCallID: "call", Invoked: new(true), Status: "completed", SourceVerdict: "passed"},
+		}}).Execution
+		if exec == nil || exec.SourceVerdict != want {
+			t.Errorf("%s: recorded execution = %+v, want verdict %q", command, exec, want)
+		}
 	}
 }
 

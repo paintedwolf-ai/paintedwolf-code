@@ -17,9 +17,10 @@ func TestComparisonSurveysContentWithoutProvenDelivery(t *testing.T) {
 	for _, status := range []repochange.SettleStatus{repochange.SettleQuiet, repochange.SettleUnproven, repochange.SettleUnsettled, repochange.SettleUnwatched} {
 		t.Run(fmt.Sprint("status ", status), func(t *testing.T) {
 			store := openSnapshotStore(t)
+			promiseNothing(store)
 			root := t.TempDir()
 			controlWatcher(store, func(string) repochange.SettleStatus { return status })
-			req := Request{Roots: []Root{{Path: root}}, Verify: VerifyContentOnLag, Settle: true}
+			req := Request{Roots: []Root{{Path: root}}, Verify: VerifyContentOnLag}
 			delivered := status == repochange.SettleQuiet
 			read := func() Snapshot {
 				t.Helper()
@@ -74,7 +75,7 @@ func TestALaggingRootBarsTheReceiptOfEveryRoot(t *testing.T) {
 			}
 			return repochange.SettleUnproven
 		})
-		snap, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: proven}, {Path: lagging}}, Verify: VerifyContentOnLag, Settle: true})
+		snap, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: proven}, {Path: lagging}}, Verify: VerifyContentOnLag})
 		testutil.FailErr(t, "compare both roots", err)
 		if snap.ComparisonOnly != barred || snap.Quality != CaptureExact || snap.FileCount != 2 {
 			t.Errorf("status %v beside an unproven root: %+v, want barred = %t", status, snap, barred)

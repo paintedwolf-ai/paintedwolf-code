@@ -18,9 +18,7 @@ x-paintedwolf-scenarios:
   - id: tools_available
     vars:
       session_role: worker
-      tool: complete_leg
-      can_complete_leg: true
+      tool: command
   - id: tools_unavailable
     vars:
       session_role: worker
-      can_complete_leg: false

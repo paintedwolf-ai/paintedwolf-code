@@ -49,7 +49,7 @@ type SettlementDecision struct {
 // DecideSettlement is the single decision table for what follows a settled
 // worker round. A stop decides first, however the round ended: only an
 // instruction sent after it starts another round. Without a stop, only a job
-// that was neither canceled nor failed, with an accepted complete_leg report,
+// that was neither canceled nor failed, with an accepted report,
 // counts as delivered.
 func DecideSettlement(f SettlementFacts) SettlementDecision {
 	var startedBy api.WorkerRoundStartedBy

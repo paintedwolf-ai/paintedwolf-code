@@ -183,8 +183,9 @@ export function createFilesTreeSource(props: SourceProps, deps: {
       const chat = props.chatId;
       const workspace = props.workspaceId;
       const workers = current?.intent.chat_id === chat ? current?.worker_workspaces ?? [] : [];
-      return { view, viewId: current?.id ?? "", chat, workspace, workers, intentDisclosures: current?.intent.disclosures };
-    }, ({ view, viewId, chat, workspace, workers, intentDisclosures }) => {
+      const scratchWorkers = new Set((current?.outside_locations ?? []).flatMap(location => location.workspace_key ?? []));
+      return { view, viewId: current?.id ?? "", chat, workspace, workers, scratchWorkers, intentDisclosures: current?.intent.disclosures };
+    }, ({ view, viewId, chat, workspace, workers, scratchWorkers, intentDisclosures }) => {
       if (!view || !viewId || !chat || !workspace || workers.length === 0) return;
       const scopeKey = `${viewId}\0${workspace}\0${chat}`;
       if (replayScopeKey !== scopeKey) {
@@ -198,7 +199,7 @@ export function createFilesTreeSource(props: SourceProps, deps: {
       const batchWorkers: string[] = [];
       const toReplay: typeof saved = [];
       for (const ws of workers) {
-        if (ws.state !== WORKER_WORKSPACE_STATE.READY) continue;
+        if (ws.state !== WORKER_WORKSPACE_STATE.READY && !scratchWorkers.has(ws.workspace_key)) continue;
         const wsKey = ws.workspace_key;
         if (acceptedWorkers.has(wsKey) || inFlightWorkers.has(wsKey)) continue;
         const allowed = new Set([wsKey, ...ws.roots.map(r => r.captured_root_id)]);

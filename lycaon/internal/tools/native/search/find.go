@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"mvdan.cc/sh/v3/pattern"
+
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -15,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/datetext"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"mvdan.cc/sh/v3/pattern"
 )
 
 // Boolean nodes short-circuit before reaching predicates or actions.
@@ -488,6 +489,9 @@ func (r *findRun) empty(e entry) (bool, error) {
 	case e.dir():
 		if err := r.walker.visit(); err != nil {
 			return false, err
+		}
+		if e.depth > 0 && e.bound.StaysClosed() {
+			return false, nil
 		}
 		names, err := r.walker.directoryNames(e)
 		if err != nil {

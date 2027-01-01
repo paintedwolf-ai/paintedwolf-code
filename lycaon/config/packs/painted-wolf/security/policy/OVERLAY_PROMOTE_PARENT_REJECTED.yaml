@@ -2,9 +2,7 @@ spec_version: "1.0"
 id: OVERLAY_PROMOTE_PARENT_REJECTED
 kind: policy
 on: tool.rejected
-selector:
-  x-paintedwolf-tools:
-    - {class: overlay_promote}
+selector: {}
 requires_facts: [paintedwolf.base_overlay_id, paintedwolf.overlay_id, paintedwolf.rejection_code, paintedwolf.worker]
 when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_PARENT_REJECTED"
 effect: block

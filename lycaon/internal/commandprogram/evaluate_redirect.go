@@ -106,7 +106,7 @@ func (s *descriptorScope) bind(ctx context.Context, g *frame, r commandsurface.P
 				return nil, false, g.state.latch.withRecordingError(nil)
 			}
 		}
-		input, err := s.input.OpenInput(ctx, InputDestination{Invocation: child.inv, Redirect: r, Target: field})
+		input, err := s.input.OpenInput(ctx, InputDestination{Invocation: child.inv, Statement: s.statementID, Redirect: r, Target: field, Reader: s.reader, ReaderStreams: s.readerStreams})
 		if err != nil {
 			if stop := g.redirectFailure(ctx, child, r.Operator, field.Value, err); stop != nil {
 				return nil, true, stop
@@ -127,7 +127,7 @@ func (s *descriptorScope) bind(ctx context.Context, g *frame, r commandsurface.P
 	}
 	if staged == nil {
 		var openErr error
-		staged, openErr = s.output.Open(ctx, OutputDestination{Invocation: child.inv, Redirect: r, Target: field, Check: g.judged, SecretIDs: s.secretsFor(r)})
+		staged, openErr = s.output.Open(ctx, OutputDestination{Invocation: child.inv, Redirect: r, Target: field, Check: g.judged, Marks: g.e.ports.SecretMarks})
 		if openErr != nil {
 			if stop := g.redirectFailure(ctx, child, r.Operator, field.Value, openErr); stop != nil {
 				return nil, true, stop

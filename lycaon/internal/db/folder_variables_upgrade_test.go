@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db/migrations"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -23,7 +24,9 @@ func TestFolderVariablesMigrationBackfillsInAttachOrder(t *testing.T) {
 		('r-1', 'p-var-test', '/tmp/fp01-a', 'my.app', 1, '2026-01-01T00:00:01Z', 'attached'),
 		('r-2', 'p-var-test', '/tmp/fp01-b', 'my_app_2', 0, '2026-01-01T00:00:02Z', 'attached'),
 		('r-3', 'p-var-test', '/tmp/fp01-c', 'my-app', 0, '2026-01-01T00:00:03Z', 'attached'),
-		('r-4', 'p-var-test', '/tmp/fp01-d', 'git-tools', 0, '2026-01-01T00:00:04Z', 'attached')`)
+		('r-4', 'p-var-test', '/tmp/fp01-d', 'git-tools', 0, '2026-01-01T00:00:04Z', 'attached'),
+		('r-5', 'p-var-test', '/tmp/fp01-e', 'Output', 0, '2026-01-01T00:00:05Z', 'attached'),
+		('r-6', 'p-var-test', '/tmp/fp01-f', 'output-2', 0, '2026-01-01T00:00:06Z', 'attached')`)
 	testutil.FailErr(t, "insert test roots", err)
 	testutil.FailErr(t, "close seeded v1.0.2 fixture", raw.Close())
 
@@ -46,6 +49,8 @@ func TestFolderVariablesMigrationBackfillsInAttachOrder(t *testing.T) {
 		"r-2": "my_app_2",
 		"r-3": "my_app_3",
 		"r-4": "folder_git_tools",
+		"r-5": "output_3",
+		"r-6": "output_2",
 	}
 	for id, wantVar := range want {
 		var got string
@@ -54,6 +59,19 @@ func TestFolderVariablesMigrationBackfillsInAttachOrder(t *testing.T) {
 			t.Fatalf("root %s variable = %q, want %q", id, got, wantVar)
 		}
 	}
+
+	// A project whose folder carries a host label cannot be read.
+	labels, err := upgraded.QueryContext(ctx, `SELECT label FROM project_roots WHERE kind != 'outside'`)
+	testutil.FailErr(t, "query labels", err)
+	defer func() { _ = labels.Close() }()
+	for labels.Next() {
+		var label string
+		testutil.FailErr(t, "scan label", labels.Scan(&label))
+		if projectroot.IsVirtualRootLabel(label) {
+			t.Errorf("a folder keeps the host label %q", label)
+		}
+	}
+	testutil.FailErr(t, "read labels", labels.Err())
 
 	var outsideWithVar int
 	testutil.FailErr(t, "check outside variable", upgraded.QueryRowContext(ctx, `SELECT COUNT(*) FROM project_roots WHERE kind = 'outside' AND variable != ''`).Scan(&outsideWithVar))

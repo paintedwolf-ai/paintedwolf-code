@@ -4,17 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/rowsecrets"
+	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
@@ -32,12 +37,27 @@ type RecordWrites struct {
 	Profiles recordaccess.Profiles
 	// Current brings a tool call's context to the folders that its project has now.
 	Current func(context.Context, tools.ToolContext) (tools.ToolContext, error)
+	// Rules asks the rules of the posture, the workflow and the project about one
+	// row. Without it no row is written.
+	Rules func(ctx context.Context, sessionID string, op recordrelations.WriteOperation, row map[string]any) error
 	// Relations replaces the compiled catalog. Production leaves it nil.
 	Relations []recordrelations.Relation
+	// Settled hears what became of the work that a tool call left for its end.
+	Settled func(context.Context, tools.ToolContext, []recordcommits.Record) error
 }
 
 // SetWrites makes record relations writable for the calls that run here.
 func (r *Records) SetWrites(writes RecordWrites) { r.writes = writes }
+
+// serve is the host of the record writes of a call. What a row still changes in
+// files after the command is reviewed as a change of that call.
+func (r *Records) serve(tool string, args map[string]any, tc tools.ToolContext) *shell.RecordRequestHost {
+	if r.writes.Store == nil {
+		return nil
+	}
+	tc.Files.FileChangeReview, tc.Files.FileChangeAsks = r.Boundary.fileChangeReviews(tool, args, tc)
+	return r.requests(tc)
+}
 
 // requests is the host of the record writes that one tool call asks for.
 // The entry point that runs the SQL adds what kind of execution it is.
@@ -57,20 +77,105 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 		},
 		Admission: func() recordcommits.Admission {
 			c := &recordCommit{r: r, tc: tc}
-			return recordcommits.Admission{Admit: c.admit, Approve: c.approve}
+			return recordcommits.Admission{Screen: c.screen, Admit: c.admit, Approve: c.approve}
 		},
-		Applied: func(record recordcommits.Record) { notePlanProgress(tc.Effects.Out, record) },
+		Applied: func(record recordcommits.Record) { noteWrites(tc.Effects.Out, record) },
+		Ended:   func(record recordcommits.Record) { noteEnd(tc.Effects.Out, record) },
+		Unmatched: func(id string, relation recordrelations.Name, form recordrelations.WriteFormKind) {
+			noteRowWrites(tc.Effects.Out, guidance.RowWrites{Relation: relation, Write: id, Unmatched: form})
+		},
 		OnOutcomeNotices: func(res recordcommits.CallOutcomeNoticesResult) {
 			attachOutcomeNotices(tc, res)
 		},
 	}
+	if r.writes.Settled != nil {
+		host.Settled = func(ctx context.Context, records []recordcommits.Record) error {
+			return r.writes.Settled(ctx, tc, records)
+		}
+	}
 	return host
 }
 
-// notePlanProgress states what a commit did for the plan, as update_progress
-// states it for its own call.
+// noteWrites states which relations a commit wrote in and what it did for the
+// plan.
+func noteWrites(out *tools.ToolInvocationOut, record recordcommits.Record) {
+	if out == nil {
+		return
+	}
+	countRows(out, record.Key, "commit", record.CommitOutcome)
+	if !record.Changed() {
+		return
+	}
+	noteRows(out, record.CommitRequests, record.CommitOutcome)
+	notePlanProgress(out, record)
+}
+
+// countRows states how many rows of each relation one part of a commit changed
+// and how many already held what was asked for.
+func countRows(out *tools.ToolInvocationOut, key recordcommits.Key, half string, part *recordcommits.Outcome) {
+	if part == nil || part.Status != recordcommits.StatusApplied && part.Status != recordcommits.StatusUnchanged {
+		return
+	}
+	var counts []guidance.RowWrites
+	for _, row := range part.Rows {
+		i := slices.IndexFunc(counts, func(c guidance.RowWrites) bool { return c.Relation == row.Relation })
+		if i < 0 {
+			i = len(counts)
+			counts = append(counts, guidance.RowWrites{Relation: row.Relation, Write: fmt.Sprintf("%s/%d/%s", key.OperationID, key.Position, half)})
+		}
+		if row.Changed {
+			counts[i].Changed++
+		} else {
+			counts[i].Same++
+		}
+	}
+	noteRowWrites(out, counts...)
+}
+
+func noteRowWrites(out *tools.ToolInvocationOut, writes ...guidance.RowWrites) {
+	if out == nil {
+		return
+	}
+	out.WithLock(func(out *tools.ToolInvocationOut) { out.Facts = out.Facts.WithRowWrites(writes...) })
+}
+
+// noteRows states which relations one part of a commit wrote in, and by which
+// operations. Apply returns one result for each request, in order.
+func noteRows(out *tools.ToolInvocationOut, requests []recordrelations.WriteRequest, part *recordcommits.Outcome) {
+	if part == nil || part.Status != recordcommits.StatusApplied {
+		return
+	}
+	for i := range part.Rows {
+		if part.Rows[i].Changed {
+			out.RecordWritten(string(part.Rows[i].Relation))
+			if i < len(requests) {
+				out.RecordOperation(requests[i].Operation)
+			}
+		}
+	}
+}
+
+// noteEnd states what the end part of a commit wrote and what it did to the turn.
+func noteEnd(out *tools.ToolInvocationOut, record recordcommits.Record) {
+	part := record.EndOutcome
+	if out == nil || part == nil || part.Status != recordcommits.StatusApplied {
+		return
+	}
+	countRows(out, record.Key, "end", part)
+	noteRows(out, record.EndRequests, part)
+	for i, request := range record.EndRequests {
+		if request.Turn == recordrelations.TurnContinues || i >= len(part.Rows) {
+			continue
+		}
+		row := part.Rows[i]
+		out.SetTurnEffect(tools.TurnEffect{Kind: request.Turn, Operation: request.Operation, RowID: row.RowID, JobID: row.JobID})
+	}
+}
+
+// notePlanProgress states what a commit did for the plan, for the
+// turn that follows.
 func notePlanProgress(out *tools.ToolInvocationOut, record recordcommits.Record) {
-	if out == nil || record.CommitOutcome == nil {
+	if record.CommitOutcome == nil {
 		return
 	}
 	for _, row := range record.CommitOutcome.Rows {
@@ -118,9 +223,26 @@ func writeMode(tc tools.ToolContext) recordrelations.WriteMode {
 // recordCommit decides one commit of record writes. It keeps the folders that
 // the call has now, and what a person has reviewed.
 type recordCommit struct {
-	r    *Records
-	tc   tools.ToolContext
-	acts []*policyAct
+	r  *Records
+	tc tools.ToolContext
+	// requests are the ones that the acts stand for, as last prepared.
+	requests []recordrelations.WriteRequest
+	acts     []*policyAct
+}
+
+// screen replaces the secret values in the requests, for the checks, the card,
+// the store and every reader alike, and tells the call where it did.
+func (c *recordCommit) screen(ctx context.Context, requests []recordrelations.WriteRequest) error {
+	if c.r.Secrets == nil {
+		return nil
+	}
+	attribution := secretmatch.AskAttributionFrom(ctx)
+	attribution.ProjectID, attribution.SessionID, attribution.RootSessionID = c.tc.Identity.ProjectID, c.tc.Identity.SessionID, c.tc.ChatSessionID()
+	found, err := rowsecrets.Screen(secretmatch.WithAskAttribution(ctx, attribution), c.r.Secrets.secretMatcher, c.r.writes.Relations, requests)
+	if out := c.tc.Effects.Out; out != nil && err == nil {
+		out.WithLock(func(out *tools.ToolInvocationOut) { out.Facts = out.Facts.WithRowSecrets(found) })
+	}
+	return err
 }
 
 // admit judges the commit by the folders and profile that hold when it is
@@ -148,6 +270,9 @@ func (c *recordCommit) admit(ctx context.Context, requests []recordrelations.Wri
 		if err := reach.Refuses(relations[i], request, writeMode(tc)); err != nil {
 			return nil, err
 		}
+		if err := c.askRules(ctx, request); err != nil {
+			return nil, err
+		}
 	}
 	preparers := make(map[string]recordcommits.Preparer, len(r.writes.Preparers))
 	for service, preparer := range r.writes.Preparers {
@@ -156,16 +281,36 @@ func (c *recordCommit) admit(ctx context.Context, requests []recordrelations.Wri
 	return preparers, nil
 }
 
-// approve applies the person's approval rules to each request as the tool call
-// it stands for. The requests of one commit that need a person are one card,
-// which accepts or declines all of them.
-func (c *recordCommit) approve(ctx context.Context, requests []recordrelations.WriteRequest, answered func(context.Context, string) error) error {
+// askRules has the rules judge a request by its operation and its values. It
+// runs for every declared operation, whatever its approval says, and before
+// anything is prepared or shown to a person.
+func (c *recordCommit) askRules(ctx context.Context, request recordrelations.WriteRequest) error {
+	_, op, ok := recordrelations.OperationOf(c.r.writes.Relations, request)
+	if !ok {
+		return fmt.Errorf("record write names unknown operation %q", request.Operation)
+	}
+	if c.r.writes.Rules == nil {
+		return toolpolicy.ErrRulesUnavailable
+	}
+	row := recordrelations.CloneRow(request.Before)
+	if row == nil {
+		row = map[string]any{}
+	}
+	maps.Copy(row, recordrelations.CloneRow(request.Values))
+	return refusedRequest(request, c.r.writes.Rules(ctx, c.tc.Identity.SessionID, op, row))
+}
+
+// approve applies the person's approval rules to each request. The requests of
+// one commit that need a person are one card, which accepts or declines all of
+// them.
+func (c *recordCommit) approve(ctx context.Context, requests []recordrelations.WriteRequest, answered recordcommits.Answered) error {
 	r := c.r
+	c.requests = requests
 	if r.Boundary.Metadata.policy == nil {
 		return nil
 	}
 	if c.acts == nil {
-		if err := c.actsOf(requests); err != nil {
+		if err := c.actsOf(ctx); err != nil {
 			return err
 		}
 		call, _ := ctx.Value(callApprovalsKey{}).(*callApprovals)
@@ -181,44 +326,107 @@ func (c *recordCommit) approve(ctx context.Context, requests []recordrelations.W
 			return err
 		}
 	}
-	return r.Boundary.reviewUntilSettled(ctx, c.acts, func(ctx context.Context, open []*policyAct) error {
+	return r.Boundary.reviewUntilSettled(ctx, c.acts, func(ctx context.Context, open []*policyAct) (bool, error) {
 		approval, err := r.ask(ctx, c.tc, open)
 		if err != nil || approval == "" {
-			return err
+			return err == nil, err
 		}
-		return answered(ctx, approval)
+		c.requests, err = answered(ctx, approval)
+		return true, err
 	})
 }
 
-// actsOf names the tool call that each request stands for, if any.
-func (c *recordCommit) actsOf(requests []recordrelations.WriteRequest) error {
+// actsOf makes an act of each request that the rules can be about.
+func (c *recordCommit) actsOf(ctx context.Context) error {
+	r := c.r
 	c.acts = []*policyAct{}
-	for _, request := range requests {
-		tool, args, err := c.r.writes.Store.Act(request)
-		if err != nil {
-			return err
+	for i, request := range c.requests {
+		spec, op, ok := recordrelations.OperationOf(c.r.writes.Relations, request)
+		if !ok {
+			return fmt.Errorf("record write names unknown operation %q", request.Operation)
 		}
-		if tool == "" {
+		if op.Approval.Unjudged != "" {
 			continue
 		}
-		tc := requestContext(c.tc, tool)
-		c.acts = append(c.acts, &policyAct{
-			recordOperation: request.Operation, tool: tool, profileID: tc.ProfileID(), args: args, tc: &tc,
+		tc := requestContext(c.tc)
+		act := &policyAct{
+			tool: op.ID, profileID: tc.ProfileID(), tc: &tc,
 			refused: func(err error) error { return refusedRequest(request, err) },
-			source:  func() tools.InvocationSource { return c.tc.Source },
-		})
+			renew: func(ctx context.Context, act *policyAct) error {
+				request := c.requests[i]
+				does, err := c.r.writes.Store.Act(request)
+				if err != nil {
+					return err
+				}
+				act.args, act.tc.Source = does.Args, c.tc.Source
+				act.tc.Invocation.Row = rowOperation(spec, op, request, does)
+				return r.Boundary.stateContent(ctx, act, does.Files)
+			},
+		}
+		if err := act.renew(ctx, act); err != nil {
+			return err
+		}
+		c.acts = append(c.acts, act)
+	}
+	return nil
+}
+
+// rowOperation is the declared operation filled with the values of the request.
+func rowOperation(spec *recordrelations.WriteSpec, op recordrelations.WriteOperation, request recordrelations.WriteRequest, act recordcommits.Act) *hitl.RowOperation {
+	row := &hitl.RowOperation{
+		Tier: op.Approval.Tier, Title: op.Approval.Title, Text: op.Approval.Describe(spec.Columns, request), IfWrong: op.Approval.IfWrong,
+		ReleasedTools: op.ReleasedTools,
+	}
+	for _, file := range act.Files {
+		row.Files = append(row.Files, hitl.NativePathTarget{Path: file.Path, Write: file.Write})
+	}
+	return row
+}
+
+// stateContent adds to an act what it does to the content of its files, and
+// whether the running workflow or a review rule wants a person to see that.
+func (b *Boundary) stateContent(ctx context.Context, act *policyAct, files []recordcommits.ActFile) error {
+	files = slices.DeleteFunc(slices.Clone(files), func(file recordcommits.ActFile) bool { return file.Change == nil })
+	if len(files) == 0 {
+		return nil
+	}
+	row := act.tc.Invocation.Row
+	placer := tools.NewFilePlacer(*act.tc)
+	var changes []tools.FileChange
+	var places []projectroot.FilePlaces
+	for _, file := range files {
+		before := tools.FileBefore{Exists: file.Change.Exists, Size: file.Change.Size, SHA256: file.Change.SHA256}
+		if before.SHA256 == "" {
+			before = tools.FileBeforeBytes(file.Change.Before, file.Change.Exists)
+		}
+		change := tools.ContentChange(*act.tc, file.Path, before, file.Change.After)
+		changes, places = append(changes, change), append(places, placer.OfChange(ctx, change, file.Path))
+		row.Content.FileChanges = append(row.Content.FileChanges, change.Preview)
+	}
+	if b.Approvals.contentReview == nil {
+		return nil
+	}
+	action := proposedActionFromPolicy(b.preInvokePolicyContext(act.tool, act.profileID, act.args, *act.tc, act.confine))
+	action.Invocation.Places = places
+	// A review rule that names a tool holds for the rows that stand for it.
+	for _, name := range append([]string{act.tool}, row.ReleasedTools...) {
+		workflow, required, err := b.Approvals.contentReview.ReviewNeedForChanges(ctx, name, action, changes)
+		if err != nil {
+			return act.refuse(err)
+		}
+		if required {
+			row.Content.ContentReview, row.Content.WorkflowReview = true, workflow
+			break
+		}
 	}
 	return nil
 }
 
 // requestContext is the tool call's context without what belongs to the command
 // that ran the SQL.
-func requestContext(tc tools.ToolContext, tool string) tools.ToolContext {
-	entry := tools.Invocation{ActionEntry: tc.Invocation.ActionEntry}
-	tc.Invocation, tc.Execution = entry, tools.InvocationExecution{}
-	if contract, ok := toolcontract.Lookup(tool); ok {
-		tc.Invocation.Contract = contract
-	}
+func requestContext(tc tools.ToolContext) tools.ToolContext {
+	tc.Invocation = tools.Invocation{ActionEntry: tc.Invocation.ActionEntry}
+	tc.Execution = tools.InvocationExecution{}
 	return tc
 }
 
@@ -249,17 +457,7 @@ func (r *Records) ask(ctx context.Context, tc tools.ToolContext, open []*policyA
 }
 
 func (r *Records) reviewCommit(ctx context.Context, tc tools.ToolContext, reviews []*hitl.PreparedApproval) (string, error) {
-	first := reviews[0].Request.ProposedAction
-	action := hitl.ProposedAction{
-		Invocation: hitl.ActionInvocation{Tool: first.Invocation.Tool, ToolCallID: tc.Identity.ToolCallID, ActionID: first.Invocation.ActionID},
-		Scope:      first.Scope, Resources: first.Resources,
-	}
-	acts := make([]any, len(reviews))
-	for i, review := range reviews {
-		acts[i] = review.Request.ProposedAction.Invocation.Args
-	}
-	action.Invocation.Args = map[string]any{"requests": acts}
-	plan, decision, err := hitl.ComposeActionApprovals(action, reviews)
+	action, plan, decision, err := hitl.ComposeRowApprovals(tc.Identity.ToolCallID, reviews)
 	if err != nil {
 		return "", fmt.Errorf("compose the approval of a record commit: %w", err)
 	}

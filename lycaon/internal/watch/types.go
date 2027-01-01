@@ -166,7 +166,6 @@ type RegisterReceipt struct {
 	Delivery            DeliveryMode               `json:"delivery"`
 	Destination         string                     `json:"destination"`
 	ExpiresAt           string                     `json:"expires_at"`
-	WaitCondition       awaitstore.Condition       `json:"wait_condition"`
 	PendingMatches      int                        `json:"pending_matches"`
 	Hint                string                     `json:"hint,omitempty"`
 	StandingDraft       bool                       `json:"standing_draft,omitempty"`
@@ -202,6 +201,10 @@ type Registration struct {
 	UpdatedAt            time.Time
 	EndedAt              *time.Time
 }
+
+// isProposal reports a watch that waits for the person to keep it. It observes
+// nothing until then.
+func (r Registration) isProposal() bool { return r.Standing != nil && r.Owner.Kind == OwnerSession }
 
 // Lifecycle groups mutable watch state and retention metadata.
 type Lifecycle struct {

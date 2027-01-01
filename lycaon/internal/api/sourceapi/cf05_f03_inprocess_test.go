@@ -38,6 +38,10 @@ func (*cf05RecordingInventory) InventoryState(context.Context, string, sourcebra
 	return sourceledger.InventoryState{Phase: sourceledger.InventoryReady, Complete: false}, nil
 }
 
+func (*cf05RecordingInventory) HeadMovedSincePass(context.Context, string, []sourceledger.RootSpec) bool {
+	return true
+}
+
 func (r *cf05RecordingInventory) ObservePaths(_ context.Context, _ string, _ []sourceledger.RootSpec, refs []sourceledger.PathRef) (int, error) {
 	r.mu.Lock()
 	r.observed = append(r.observed, refs...)

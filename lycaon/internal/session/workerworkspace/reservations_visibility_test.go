@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/call"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -73,5 +74,41 @@ func TestPeerReservationsHideOwnHoldsAndRetainSiblingLabels(t *testing.T) {
 	rows.err = errors.New("store unread")
 	if peers, err := service.PeerReservations(ctx, "child"); !errors.Is(err, rows.err) || peers != nil {
 		t.Fatalf("unread holds = %+v, %v", peers, err)
+	}
+}
+
+type siblingJobs struct {
+	jobs []api.WorkerTask
+	err  error
+}
+
+func (s siblingJobs) ListBySession(context.Context, string, string, ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	return s.jobs, s.err
+}
+
+func TestOtherWorkersAreTheOpenOnesOfTheChat(t *testing.T) {
+	own := api.WorkerTask{ID: "own", WorkerRecordID: "worker", ChildSessionID: "child", Status: api.WorkerStatusRunning}
+	next := api.WorkerTask{ID: "next", WorkerRecordID: "worker", Status: api.WorkerStatusPending}
+	ended := api.WorkerTask{ID: "ended", ChildSessionID: "other", Status: api.WorkerStatusComplete}
+	open := api.WorkerTask{ID: "open", ChildSessionID: "other", WorkerRecordID: "peer", Status: api.WorkerStatusPending}
+	failure := errors.New("store unread")
+	for _, tc := range []struct {
+		jobs siblingJobs
+		want inject.OtherWorkers
+	}{
+		{siblingJobs{}, inject.OtherWorkersNone},
+		{siblingJobs{jobs: []api.WorkerTask{own, ended}}, inject.OtherWorkersNone},
+		{siblingJobs{jobs: []api.WorkerTask{next, own}}, inject.OtherWorkersNone},
+		{siblingJobs{jobs: []api.WorkerTask{own, next, open}}, inject.OtherWorkersOpen},
+		{siblingJobs{jobs: []api.WorkerTask{own, ended, open}}, inject.OtherWorkersOpen},
+		{siblingJobs{err: failure}, inject.OtherWorkersUnread},
+	} {
+		service := New(reservationSessions{}, nil, nil)
+		service.SetSiblings(tc.jobs)
+		got, err := service.OtherWorkers(workercontext.WithJob(t.Context(), "own"), "child")
+		service.Close()
+		if got != tc.want || !errors.Is(err, tc.jobs.err) {
+			t.Errorf("jobs %+v: %q, %v; want %q", tc.jobs, got, err, tc.want)
+		}
 	}
 }

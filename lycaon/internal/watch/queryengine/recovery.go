@@ -2,8 +2,10 @@ package queryengine
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/watch"
 )
 
@@ -11,8 +13,9 @@ import (
 // fire no message has shown, and the fires that were never offered into a fresh
 // Engine. It returns the number of live ones.
 //
-// It fails closed when evaluator or catalog bindings are missing and when an end
-// cannot be stored. A subscription that is revoked or whose stored state does not
+// It fails closed when evaluator or catalog bindings are missing. A subscription
+// whose end cannot be stored is reported, watches nothing and waits for the next
+// start; the others go on. A subscription that is revoked or whose stored state does not
 // decode ends in the store with its owed notice and shows nothing else.
 func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 	if e.store == nil {
@@ -26,27 +29,33 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	live := 0
-	for _, sub := range subs {
+	unsettled := bootrecovery.Each(ctx, "watched query", subs, func(sub *Subscription) string { return sub.WatchID }, func(ctx context.Context, sub *Subscription) error {
 		if err := e.restoreSubscription(ctx, sub); err != nil {
-			return live, err
+			e.live.forget(sub)
+			return err
 		}
 		if sub.State != StateTerminal {
 			live++
 		}
+		return nil
+	})
+	if _, fault := bootrecovery.SplitItems(unsettled); fault != nil {
+		return live, unsettled
 	}
 
 	// Drain durable wake work written before crash/restart (lost-hint recovery).
 	wakeRows, err := e.store.DrainWakeWork(ctx, 512)
 	if err != nil {
-		return live, err
+		return live, errors.Join(unsettled, err)
 	}
 	for _, row := range wakeRows {
 		e.SignalHostAdvance(row)
 	}
 
 	fires, err := e.store.LoadPendingDeliveries(ctx)
-	if err != nil {
-		return live, err
+	unsettled = errors.Join(unsettled, err)
+	if _, fault := bootrecovery.SplitItems(err); fault != nil {
+		return live, unsettled
 	}
 	for _, env := range fires {
 		if sub, ok := e.live.byWatch(env.WatchID); ok {
@@ -54,7 +63,7 @@ func (e *Engine) RestoreFromStore(ctx context.Context) (int, error) {
 		}
 	}
 	e.live.scheduled()
-	return live, nil
+	return live, unsettled
 }
 
 // restoreSubscription reauthorizes a live subscription and schedules one

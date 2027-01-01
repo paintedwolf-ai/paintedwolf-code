@@ -65,6 +65,7 @@ func (NushellExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 	// RAW_STRING_BEGIN: r#+'
 	if nushellValid(validSymbols, nushellTokRawStringBegin) && s.level == 0 {
 		// Skip whitespace
+		lexer.SkipBlanks(true)
 		for unicode.IsSpace(lexer.Lookahead()) && lexer.Lookahead() != 0 {
 			lexer.Advance(true)
 		}

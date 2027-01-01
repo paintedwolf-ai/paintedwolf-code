@@ -346,7 +346,7 @@ func TestStaleIdleAfterHostYieldsImmediately(t *testing.T) {
 	}
 }
 
-// Pending ask_user, human approval, and host obligation stay quiet
+// Pending question, human approval, and host obligation stay quiet
 // until released and then drain still-owed work once via DrainPending.
 func TestGenuineHoldsDrainOnceOnRelease(t *testing.T) {
 	genuineHoldCases := []struct {
@@ -356,7 +356,7 @@ func TestGenuineHoldsDrainOnceOnRelease(t *testing.T) {
 		hostOb   bool
 		wantKind SleepHoldKind
 	}{
-		{name: "pending ask_user", ask: true, wantKind: SleepHoldPendingAsk},
+		{name: "pending question", ask: true, wantKind: SleepHoldPendingAsk},
 		{name: "human approval", approval: true, wantKind: SleepHoldHumanApproval},
 		{name: "host obligation", hostOb: true, wantKind: SleepHoldHostObligation},
 	}

@@ -3,14 +3,16 @@ package guidance
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/policycode"
 )
 
-// TypedCitation is one typed citation from a record_finding ref.
+// TypedCitation is one typed citation from the reference of a shared finding.
 type TypedCitation struct {
 	Path    string
 	Handle  string
@@ -20,12 +22,15 @@ type TypedCitation struct {
 	Raw     string
 }
 
-// FindingGroundingEval is the outcome of record_finding evidence grounding.
+// FindingGroundingEval is the outcome of grounding one shared finding.
 // Typed citation failures warn or block per grounding.yaml. Prose leaks are advisory:
 // observed tokens in narrative never trigger FINDING_UNGROUNDED.
 type FindingGroundingEval struct {
-	Code                 policycode.Code
-	Offenders            []string
+	Code      policycode.Code
+	Offenders []string
+	// UnreadFile is the command word of the first file that the reference names
+	// and the author has not read.
+	UnreadFile           string
 	Grounded             bool
 	ProseDuplicateTokens []string
 	ProseDuplicateCount  int
@@ -35,7 +40,7 @@ type FindingGroundingEval struct {
 
 var findingHandleLineRE = regexp.MustCompile(`^((?:[a-zA-Z0-9_-]+:)?[a-z]+#[1-9][0-9]*)(?::(\d+))?(?:\s+(.*))?$`)
 
-// EvaluateFindingSummary checks one record_finding summary against the ledger.
+// EvaluateFindingSummary checks one shared finding against the ledger.
 func EvaluateFindingSummary(roots evidence.CitationRoots, summary, ref string, ev evidence.Ledger) FindingGroundingEval {
 	var typed []TypedCitation
 	if evidenceRef := noteEvidenceTypedCitation(ref); len(evidenceRef) > 0 {
@@ -49,12 +54,43 @@ func noteEvidenceTypedCitation(ref string) []TypedCitation {
 	if ref == "" {
 		return nil
 	}
-	return parseCitationToken(ref)
+	var out []TypedCitation
+	for _, token := range citationList(ref) {
+		out = append(out, parseCitationToken(token)...)
+	}
+	return out
+}
+
+var (
+	citationSeparatorRE = regexp.MustCompile(`[,;]\s+|\s*\n\s*`)
+	// citationHandleRE is a handle with at most a line, which a blank ends.
+	citationHandleRE = regexp.MustCompile(`^(?:[a-zA-Z0-9_-]+:)?[a-z_]+#[1-9][0-9]*(?::[1-9][0-9]*)?$`)
+)
+
+// citationList splits a reference that names several sources. Handles and
+// addresses may stand with only blanks or commas between them; paths need a
+// comma or semicolon and a blank, since a name can hold either. Anything else is
+// one source.
+func citationList(ref string) []string {
+	words := strings.FieldsFunc(ref, func(r rune) bool { return unicode.IsSpace(r) || r == ',' || r == ';' })
+	if !slices.ContainsFunc(words, func(w string) bool { return !citationHandleRE.MatchString(w) && !isURLToken(w) }) {
+		return words
+	}
+	parts := slices.DeleteFunc(citationSeparatorRE.Split(ref, -1), func(p string) bool { return p == "" })
+	if slices.ContainsFunc(parts, func(p string) bool { return strings.ContainsFunc(p, unicode.IsSpace) }) {
+		return []string{ref}
+	}
+	return parts
+}
+
+func isURLToken(token string) bool {
+	return strings.HasPrefix(token, "http://") || strings.HasPrefix(token, "https://")
 }
 
 func evaluateNarrative(roots evidence.CitationRoots, narrative string, typed []TypedCitation, ev evidence.Ledger) FindingGroundingEval {
 	var offenders []string
 	seen := map[string]struct{}{}
+	unread := ""
 
 	for _, cite := range typed {
 		if !typedCitationGrounded(roots, cite, ev) {
@@ -63,6 +99,9 @@ func evaluateNarrative(roots evidence.CitationRoots, narrative string, typed []T
 				raw = citationDisplay(cite)
 			}
 			addOffender(&offenders, seen, raw)
+			if unread == "" && cite.Path != "" {
+				unread = fileOperand(roots, ev, cite.Path)
+			}
 		}
 	}
 
@@ -73,6 +112,7 @@ func evaluateNarrative(roots evidence.CitationRoots, narrative string, typed []T
 		return FindingGroundingEval{
 			Code:                 policycode.FindingUngrounded,
 			Offenders:            offenders,
+			UnreadFile:           unread,
 			ProseDuplicateTokens: append([]string(nil), proseEval.DuplicateTokens...),
 			ProseDuplicateCount:  len(proseEval.DuplicateTokens),
 			ProseAdvisoryTokens:  append([]string(nil), proseEval.AdvisoryLeakTokens...),
@@ -189,7 +229,7 @@ func parseCitationToken(token string) []TypedCitation {
 	if token == "" {
 		return nil
 	}
-	if strings.HasPrefix(token, "http://") || strings.HasPrefix(token, "https://") {
+	if isURLToken(token) {
 		return []TypedCitation{{URL: token, Raw: token}}
 	}
 	if m := findingHandleLineRE.FindStringSubmatch(token); m != nil {
@@ -222,9 +262,6 @@ func parseCitationToken(token string) []TypedCitation {
 				Raw:     token,
 			}}
 		}
-	}
-	if norm, ok := evidence.NormalizeCitationPath("", token); ok {
-		return []TypedCitation{{Path: norm, Raw: token}}
 	}
 	return []TypedCitation{{Path: filepath.ToSlash(token), Raw: token}}
 }

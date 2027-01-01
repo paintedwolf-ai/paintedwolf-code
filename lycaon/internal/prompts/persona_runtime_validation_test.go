@@ -94,7 +94,7 @@ func TestRenderPersonaHandlesDisabledWebSearchAndWithheldTools(t *testing.T) {
 		WebSearch: false,
 	}, TurnProjection{
 		ProfileID: "implement",
-		Offered:   []string{"command", "fetch_url", "complete_leg", "update_progress"},
+		Offered:   []string{"command", "fetch_url", "update_progress"},
 		Declared:  true,
 	})
 	testutil.FailErr(t, "NewReader implementer web=false", err)

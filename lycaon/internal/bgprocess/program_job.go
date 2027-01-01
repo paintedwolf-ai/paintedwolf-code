@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // processKindProgram is a host-evaluated background statement. It owns no OS
@@ -47,6 +49,15 @@ type ProgramStop struct {
 	Code      string
 	Feedback  string
 	Unstarted UnstartedStatements
+	// ChangesSaved and JobsStopped are what an interruption left behind: files
+	// and databases already saved, and jobs that ended with the program.
+	ChangesSaved, JobsStopped int64
+}
+
+// InterruptedByStop reports a program whose only stop is the one its
+// termination reason names. Its code repeats that and is no refusal.
+func (c Completion) InterruptedByStop() bool {
+	return c.TerminationReason.IsStopped() && c.ProgramStop.Code == policycode.ToolOwnerInterrupted.String()
 }
 
 // UnstartedStatements names what a stop kept from starting: the first
@@ -128,6 +139,11 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		if settled.ActivityState != "" {
 			failed = settled.ActivityState != api.CommandActivityStateCompleted || err != nil
 		}
+		failure := hostcmd.ExecFailureOf(err)
+		if runCtx.Err() != nil && onlyCanceled(err) {
+			// Only a stop cancels a job, and the termination reason tells of it.
+			failure = nil
+		}
 		cancel(nil)
 		finishedAt := settled.FinishedAt
 		if finishedAt.IsZero() {
@@ -135,7 +151,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		}
 		settleCtx := context.WithoutCancel(ctx)
 		r.Output.settle(settleCtx, proc, jobExit{
-			code: exitCode, failed: failed, stopCode: settled.ProgramStop.Code, failure: hostcmd.ExecFailureOf(err), at: finishedAt,
+			code: exitCode, failed: failed, stopCode: settled.ProgramStop.Code, failure: failure, at: finishedAt,
 			observation: settled.Observation, returned: settled.EndReturned,
 			byItself: err == nil && settled.ActivityState == api.CommandActivityStateCompleted,
 			publish: func() {
@@ -160,6 +176,18 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		close(proc.done)
 	}()
 	return handle, nil
+}
+
+// onlyCanceled reports that err is a cancellation with no other error beside it.
+func onlyCanceled(err error) bool {
+	switch wrapped := err.(type) { //nolint:errorlint // The tree is walked here; errors.Is hides an error beside the cancellation.
+	case interface{ Unwrap() []error }:
+		members := wrapped.Unwrap()
+		return len(members) > 0 && !slices.ContainsFunc(members, func(member error) bool { return !onlyCanceled(member) })
+	case interface{ Unwrap() error }:
+		return onlyCanceled(wrapped.Unwrap())
+	}
+	return err == context.Canceled //nolint:errorlint // A leaf of the tree.
 }
 
 // Wait blocks until the handle settles or ctx ends, then returns its exit state.

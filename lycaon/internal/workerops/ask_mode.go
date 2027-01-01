@@ -11,10 +11,10 @@ import (
 
 // CheckAskInstruction projects the same target check used under the worker lock.
 func (s *Service) CheckAskInstruction(ctx context.Context, sessionID string, args map[string]any) error {
-	name, _ := args["worker"].(string)
+	ref, _ := args["worker_id"].(string)
 	agent, _ := args["agent_type"].(string)
 	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
-	worker, err := s.Reader.Records.Resolve(ctx, actor, strings.TrimSpace(name))
+	worker, err := ResolveWorker(ctx, s.Reader.Records, actor, ref)
 	if err != nil {
 		return err
 	}
@@ -24,12 +24,12 @@ func (s *Service) CheckAskInstruction(ctx context.Context, sessionID string, arg
 func (s *Service) checkAskInstruction(worker workerrecords.Worker, agent string) error {
 	scope := api.TaskScope{Mode: api.TaskScopeMode(worker.ScopeMode)}
 	writes, known := s.Agents(worker.AgentType)
-	if err := workeradmission.RequireAskReadScope("instruct_worker", writes, known, scope); err != nil {
+	if err := workeradmission.RequireAskReadScope(writes, known, scope); err != nil {
 		return err
 	}
 	if agent == "" || agent == worker.AgentType {
 		return nil
 	}
 	writes, known = s.Agents(agent)
-	return workeradmission.RequireAskReadScope("instruct_worker", writes, known, scope)
+	return workeradmission.RequireAskReadScope(writes, known, scope)
 }

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"reflect"
+
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -25,7 +27,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
-	"reflect"
 )
 
 const testAdvisoryText = "Code: DELIVERY_PROBE\nCarry this boundary observation forward"

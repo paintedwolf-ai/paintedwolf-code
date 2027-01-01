@@ -53,7 +53,7 @@ func newPreviewBindingFixture(t *testing.T) *previewBindingFixture {
 			ID:     "root-docs",
 			Branch: "docs-branch",
 			Dir:    f.docsDir,
-			AdmitPath: func(_ context.Context, _ string, _ bool, _ bool) error {
+			AdmitPath: func(_ context.Context, _ string, _ pythondocuments.PathUse, _ bool) error {
 				if f.revoked.Load() {
 					return fs.ErrPermission
 				}

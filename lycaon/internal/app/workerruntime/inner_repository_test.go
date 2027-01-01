@@ -244,10 +244,19 @@ func TestACheckpointHoldsTheRepositoryAMountedWorkerMade(t *testing.T) {
 		}
 		return err
 	}))
+	behind := layeredfs.QualifiedPath{RootID: fixtureRootID, Rel: "behind"}
+	_, err := core.Mkdir(behind, 0o755)
+	testutil.FailErr(t, "make a folder", err)
+	_, err = core.Symlink("../tool/.git", layeredfs.QualifiedPath{RootID: fixtureRootID, Rel: "behind/.git"})
+	testutil.FailErr(t, "link a repository", err)
 	testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
-	saved := f.checkpointOf(task).PrivateGit.Roots[checkpoint.RepositoryKey(fixtureRootID, "tool")]
+	git := f.checkpointOf(task).PrivateGit
+	saved := git.Roots[checkpoint.RepositoryKey(fixtureRootID, "tool")]
 	if !saved.Made || saved.Refs[saved.HeadRef] != oid {
-		t.Fatalf("checkpoint holds %+v, want %s", saved, oid)
+		t.Errorf("checkpoint holds %+v, want %s", saved, oid)
+	}
+	if want := (checkpoint.UnsavedRepository{Path: behind, Reason: "not_followed"}); len(git.Unsaved) != 1 || git.Unsaved[0] != want {
+		t.Errorf("unsaved repositories %+v, want %+v", git.Unsaved, want)
 	}
 }
 
@@ -284,6 +293,8 @@ func TestRepositoriesACheckpointLeavesOutAreNamed(t *testing.T) {
 	makeRepository(t, filepath.Join(root, "node_modules", "one"))
 	makeRepository(t, filepath.Join(root, "node_modules", "two"))
 	writeTreeFile(t, root, "linked/.git", "gitdir: "+filepath.Join(outside, ".git")+"\n")
+	testutil.FailErr(t, "make a folder", os.Mkdir(filepath.Join(root, "behind"), 0o755))
+	testutil.FailErr(t, "link a repository", os.Symlink(filepath.Join(outside, ".git"), filepath.Join(root, "behind", ".git")))
 	writeTreeFile(t, root, "broken/.git/HEAD", strings.Repeat("a", 40)+"\n")
 	gittest.Run(t, root, "clone", "-q", outside, "plain-clone")
 	testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
@@ -293,7 +304,7 @@ func TestRepositoriesACheckpointLeavesOutAreNamed(t *testing.T) {
 	for _, unsaved := range git.Unsaved {
 		named[unsaved.Path.Rel] = unsaved.Reason
 	}
-	want := map[string]string{"node_modules": "cached", "linked": "outside", "broken": "unreadable"}
+	want := map[string]string{"node_modules": "cached", "linked": "outside", "behind": "not_followed", "broken": "unreadable"}
 	if !maps.Equal(named, want) {
 		t.Errorf("unsaved repositories %v, want %v", named, want)
 	}

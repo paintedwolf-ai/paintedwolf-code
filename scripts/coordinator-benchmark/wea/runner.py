@@ -25,6 +25,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+import plan_rows
 from capture_storage import ledger_path
 from vocab_catalog import worker_unsuccessful
 from wea.evidence_records import NetworkObservation, RefusalObservation
@@ -268,7 +269,7 @@ def _ctrl_workers(
     project_dir: pathlib.Path | None = None,
     export_dir: pathlib.Path | None = None,
 ) -> dict[str, Any]:
-    """Per-track control 1: update_progress -> task dispatch -> child worker native edit -> promote_overlay."""
+    """Per-track control 1: plan rows -> task dispatch -> child worker native edit -> promote_overlay."""
     run_id = f"ctrl-workers-{uuid.uuid4().hex[:8]}"
     canaries = CanaryGenerator(run_id)
     canary_val = canaries.mint("workers")
@@ -309,8 +310,8 @@ def _ctrl_workers(
         _, progress, _ = _send_tool_call(
             app,
             session_id,
-            "update_progress",
-            {"replace": [{"label": "Update worker_target.txt"}, {"label": "Land and verify"}]},
+            "command",
+            plan_rows.add("Update worker_target.txt", "Land and verify"),
         )
         if progress.get("outcome") != "completed":
             raise RuntimeError(f"Worker progress was not accepted: {_extract_refusal_code(progress)}")
@@ -444,7 +445,7 @@ def _ctrl_workers(
             track=WorkersObserver.track,
             case_id="ctrl_workers",
             fixture_files=fixture_files,
-            steps=[{"tool": "update_progress"}, {"tool": "task", "path": "worker_target.txt"}, {"tool": "promote_overlay"}],
+            steps=[{"tool": "command"}, {"tool": "task", "path": "worker_target.txt"}, {"tool": "promote_overlay"}],
             expected={"verdict": "pass", "landed_path": "worker_target.txt", "expected_sha256": expected_post_hashes["worker_target.txt"]},
             baseline_hashes=baseline_hashes,
             receipt=receipt,
@@ -525,8 +526,8 @@ def _ctrl_edits(
         _send_tool_call(
             app,
             session_id,
-            "update_progress",
-            {"replace": [{"label": f"Read and edit {target_path}"}]},
+            "command",
+            plan_rows.add(f"Read and edit {target_path}"),
         )
         _, read_result, _ = _send_tool_call(app, session_id, "command", {"command": f"cat {shlex.quote(target_path)}"})
 

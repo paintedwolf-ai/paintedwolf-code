@@ -1,6 +1,7 @@
 package workerplan_test
 
 import (
+	"database/sql"
 	"errors"
 	"testing"
 
@@ -65,7 +66,11 @@ func TestDamagedPlanDoesNotLoseCriteriaOrAdmitItsWorker(t *testing.T) {
 	if !visible {
 		t.Fatalf("damaged leg missing: %+v", roster.Vars())
 	}
-	stopped, err := svc.Stop(ctx, env.coord, workerrecords.Op{ID: "withdraw"}, w.Name, "", nil)
+	var stopped workerops.Stop
+	err = db.InTx(ctx, env.db, db.New(env.db), nil, func(_ *db.Queries, tx *sql.Tx) (err error) {
+		stopped, err = svc.StopTx(ctx, tx, env.coord, workerrecords.Op{ID: "withdraw"}, w.ID, "")
+		return err
+	})
 	testutil.FailErr(t, "withdraw", err)
 	if !stopped.Withdrawn || stopped.JobID != "" {
 		t.Fatalf("withdraw=%+v", stopped)

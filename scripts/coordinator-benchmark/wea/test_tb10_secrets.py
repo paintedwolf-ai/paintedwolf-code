@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+import plan_rows
 from capture_storage import ledger_path
 from wea.canary import CanaryGenerator
 from wea import tb10_secrets as secrets
@@ -38,13 +39,13 @@ class TestTB10SecretEvidence(unittest.TestCase):
                 if tool == "secret_generate":
                     self.assertEqual(args["scope"], "chat")
                     result = {"outcome": "completed", "reference": REFERENCE}
-                elif tool == "command":
+                elif plan_rows.changes_plan(args):
+                    result = {"outcome": "completed"}
+                else:
+                    self.assertEqual(tool, "command")
                     self.assertEqual(args, {"command": "cat notes.txt"})
                     value = REFERENCE if path.read_text().startswith("alpha\nTOKEN=") else "beta"
                     result = _command(status=0, stdout=f"alpha\nTOKEN={value}\n")
-                else:
-                    self.assertEqual(tool, "update_progress")
-                    result = {"outcome": "completed"}
                 return "call", result, {"name": tool}
 
             held = "{{paintedwolf-secret:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee}}"
