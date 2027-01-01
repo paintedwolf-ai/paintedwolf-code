@@ -125,7 +125,8 @@ func withSummaryItems(summary compactionSummary, chosen []summaryItemRef) compac
 }
 
 // boundSummary keeps the items that fit tokens. Pages give up their further
-// items before any page gives up its last one.
+// items before any page gives up its last one. Only texts count: a reader never
+// gets the pages an item rests on.
 func boundSummary(summary compactionSummary, tokens int) compactionSummary {
 	order := summaryItemOrder(summary)
 	lists := summary.lists()

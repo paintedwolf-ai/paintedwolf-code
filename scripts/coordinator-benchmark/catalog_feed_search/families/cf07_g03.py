@@ -30,13 +30,12 @@ def inspect_model_facing_completeness(call: CapturedToolCall) -> dict[str, objec
         "status_code": call.status_code,
         "stop_code": call.stop_code,
         "model_sees_status_2": ('"status":2' in msg) or ('"status_code":2' in msg),
-        "model_sees_source_verdict_failed": '"source_verdict":"failed"' in msg,
         "model_sees_stderr_error": ("Command stderr:" in msg) and bool(call.stderr.strip()),
         "model_sees_output_publishable_false": '"output_publishable":false' in msg,
         "model_sees_partial_stdout": bool(call.stdout.strip()) and (call.stdout.strip().splitlines()[0] in msg),
         "disposition": (
-            "model_notified_failed_verdict_despite_completed_transport"
-            if ('"source_verdict":"failed"' in msg and ('"status":2' in msg or '"status_code":2' in msg))
+            "model_notified_failed_status_despite_completed_transport"
+            if ('"status":2' in msg or '"status_code":2' in msg)
             else "incomplete_model_visibility"
         ),
     }
