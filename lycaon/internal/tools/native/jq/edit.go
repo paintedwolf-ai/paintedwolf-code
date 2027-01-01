@@ -157,7 +157,11 @@ func (d *Document) Run(ctx context.Context, program *Program, query string, inpu
 		}
 		var queryErr *QueryError
 		if errors.As(err, &queryErr) {
-			return nil, safecmd.Reject(policycode.JqQueryError, map[string]any{"query": query, "detail": queryErr.Error()})
+			detail := queryErr.Error()
+			if d.unquoted {
+				detail = gojq.ErrorKinds(queryErr.Err)
+			}
+			return nil, safecmd.Reject(policycode.JqQueryError, map[string]any{"query": query, "detail": detail})
 		}
 		if err != nil {
 			return nil, err

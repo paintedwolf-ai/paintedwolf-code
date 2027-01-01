@@ -108,6 +108,7 @@ func (e *DocumentEdit) edit(ctx context.Context, doc *nativejq.Document, content
 	if err != nil {
 		return "", nativejq.RejectQuery(e.Query, errors.New(run.unmarked(err.Error())))
 	}
+	doc.WithoutQuotes()
 	inputs, err := doc.Inputs()
 	if err != nil {
 		return "", err

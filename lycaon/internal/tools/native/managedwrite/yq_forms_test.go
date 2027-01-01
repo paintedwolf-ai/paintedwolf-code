@@ -202,3 +202,49 @@ func TestYqRefusesToLookIntoASecret(t *testing.T) {
 		})
 	}
 }
+
+// An error names the operation and the types. A cut quotation of a value in
+// the file would pass every screen.
+func TestYqErrorsQuoteNoValueOfTheFile(t *testing.T) {
+	env := newManagedWriteTestEnv(t)
+	path := filepath.Join(env.root, "e.yaml")
+	testutil.FailErr(t, "write the file", os.WriteFile(path, []byte("b: PartQ1w2E3r4t5Y6\nn: 1\nl: [PartQ1w2E3r4t5Y6]\n"), 0o600))
+	for query, want := range map[string]string{
+		".b + 1 | .k = $v":                        "string and number cannot be added",
+		"(.n | keys) | .k = $v":                   "number has no keys",
+		"(.b | tonumber) | .k = $v":               "string cannot be parsed as a number",
+		".l[.b] | .k = $v":                        "Cannot index array with string",
+		"(.b | .[]) | .k = $v":                    "Cannot iterate over string",
+		"(.b | error) | .k = $v":                  "error raised with string",
+		"({(.b): 1} | .[.l[0]] | .x.y) | .k = $v": "",
+		"(.b | fromjson) | .k = $v":               "fromjson cannot be applied to: string",
+		"(.b | ltrimstr(1) | .a) | .k = $v":       "ltrimstr(number) cannot be applied to: string",
+		"({} | .[.a]) | .k = $v":                  "",
+		"(.b | split(1)) | .k = $v":               "",
+		"(.l | implode) | .k = $v":                "",
+		"(.b | @csv) | .k = $v":                   "",
+		"(.b | sub(1; \"x\")) | .k = $v":          "",
+		"(.b | strptime(\"%Y\")) | .k = $v":       "",
+		"(.l | map(-.)) | .k = $v":                "string cannot be negated",
+		"(.b / 0) | .k = $v":                      "string and number cannot be divided",
+		"(.n / 0) | .k = $v":                      "number and number cannot be divided because the divisor is zero",
+		"(.b | path(. + \"x\" | .[0])) | .k = $v": "",
+	} {
+		t.Run(query, func(t *testing.T) {
+			bound, fields := bindCommand(t, "yq", "yq", "-i", "--arg", "v", env.newRef, query, "e.yaml")
+			request, err := managedwrite.ParseYqRequest(bound, fields)
+			testutil.FailErr(t, "parse", err)
+			_, err = managedwrite.Execute(t.Context(), env.deps, env.tc, request)
+			reject := toolrejection.AsToolReject(err)
+			if reject == nil {
+				t.Fatalf("ended with %v, want a refusal", err)
+			}
+			if detail, _ := reject.Data["detail"].(string); want != "" && detail != want {
+				t.Errorf("the refusal says %q, want %q", detail, want)
+			}
+			data, err := json.Marshal(reject.Data)
+			testutil.FailErr(t, "encode the refusal", err)
+			exposure.Absent(t, string(data), "PartQ1")
+		})
+	}
+}
