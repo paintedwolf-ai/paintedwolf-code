@@ -58,44 +58,40 @@ func TestSourceViewNotificationsAnnounceOnlyObservableChanges(t *testing.T) {
 	}
 	settled := ready()
 	awaitEvent(settled.ProjectionRevision)
-drainSettled:
-	for {
-		select {
-		case <-stream:
-		default:
-			break drainSettled
-		}
-	}
-
 	view, release, err := server.Views.sourceViewRegistry().registry.Acquire(pagedview.Scope{Person: testutil.HostOwner().ID, Project: proj.ID}, created.ID)
 	testutil.FailErr(t, "pin tree view", err)
 	defer release()
-	for range 5 {
-		server.Views.publishSourceView(view)
-		view.notifier.Notify(true)
-	}
-checkUnchanged:
-	for {
-		select {
-		case envelope := <-stream:
-			if envelope.Topic != wire.EventTopicSourceView {
-				continue
+	announced := func() bool {
+		t.Helper()
+		found := false
+		for {
+			select {
+			case envelope := <-stream:
+				if envelope.Topic != wire.EventTopicSourceView {
+					continue
+				}
+				var event wire.SourceViewEvent
+				testutil.FailErr(t, "decode source view event", json.Unmarshal(envelope.Data, &event))
+				found = found || event.ViewID == created.ID
+			default:
+				return found
 			}
-			var event wire.SourceViewEvent
-			testutil.FailErr(t, "decode source view event", json.Unmarshal(envelope.Data, &event))
-			if event.ViewID == created.ID {
-				t.Fatalf("unchanged snapshot announced: %+v", event)
-			}
-		default:
-			break checkUnchanged
 		}
 	}
+	// The source inventory can still change a tree that is ready, and that is announced.
+	testutil.WaitFor(t, "repeated progress announces nothing", func() bool {
+		announced()
+		for range 5 {
+			server.Views.publishSourceView(view)
+			view.notifier.Notify(true)
+		}
+		return !announced()
+	})
 
 	update := wire.SourceTreeViewUpdate{Kind: "tree", OperationID: uuid.NewString(), ExpectedIntentRevision: settled.IntentRevision,
 		Command: wire.SourceTreeCommand{Disclose: &wire.SourceTreeDisclose{Kind: "disclose", Disclosures: []wire.SourceTreeDisclosure{{Address: wire.SourceTreeAddress{RootID: proj.Roots[0].ID, Path: "src"}, Open: true}}}}}
 	readSourceViewResponse(t, callSourceViewHandler(t, server.Trees.HandleApplySourceViewIntent, proj.ID, created.ID, update), http.StatusOK)
-	event := awaitEvent("")
-	if event.IntentRevision == settled.IntentRevision {
-		t.Fatalf("intent change event=%+v", event)
+	for event := awaitEvent(""); event.IntentRevision == settled.IntentRevision; {
+		event = awaitEvent("")
 	}
 }
