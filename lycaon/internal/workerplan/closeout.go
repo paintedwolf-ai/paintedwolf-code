@@ -147,6 +147,7 @@ func (s *Service) checkWorkerCloseout(ctx context.Context, actor workerrecords.A
 	// alone cannot tie the check to this job or the version it delivered.
 	in := DeliveryInput{
 		Worker: w, Job: job, JobComplete: true, Recorded: disp.CriteriaOutcomes,
+		ResultUnread: job.Result == nil,
 	}
 	if job.Result != nil {
 		in.Summary = job.Result.Summary
