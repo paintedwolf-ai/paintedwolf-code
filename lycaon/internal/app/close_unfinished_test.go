@@ -7,6 +7,7 @@ import (
 	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // closeApp closes app at the end of the test and reports what did not end.
@@ -62,4 +63,12 @@ func TestCloseDisconnectsAnEngineWhoseWorkDoesNotEnd(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Work that goes on in a disconnected engine still learns which files hold credentials.
+func TestDisconnectedEngineStillScreensCredentialFiles(t *testing.T) {
+	app := buildServeAppForTest(t)
+	testutil.FailErr(t, "disconnect", app.resources.disconnect(t.Context()))
+	testutil.FailErr(t, "screen for the work that goes on",
+		app.Sessions.Manager.ToolContext.CredentialFiles.Await(t.Context(), tools.CredentialWait{ProjectID: "project"}))
 }

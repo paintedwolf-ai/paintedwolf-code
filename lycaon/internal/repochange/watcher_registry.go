@@ -283,6 +283,8 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 
 // ensure fails when it could not tell whether the root is attached, and when
 // ctx ends first. A watch that is opening by then opens for the next caller.
+// A root that the platform cannot watch is no failure, for the caller that opened
+// it or for one that joined: its coverage says so, and readers walk it instead.
 func (r *watcherRegistry) ensure(ctx context.Context, projectDir string, requireAttached bool) error {
 	if r == nil {
 		return nil
