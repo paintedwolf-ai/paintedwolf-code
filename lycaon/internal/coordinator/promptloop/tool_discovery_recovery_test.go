@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -231,7 +232,7 @@ func TestUnknownToolDiscoveryGuidanceRequiresProjectedCurrentCatalog(t *testing.
 func TestRetiredToolNameReportsItsCommandForms(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	active := tools.NewMemoryActivation()
-	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s", Agent: "coordinator"}, Turn: tools.InvocationTurn{TurnSurfaceID: "fixture", TurnOfferedToolNames: []string{"command", "request_tools"}, TurnToolPlan: toolsurface.Compile([]string{"command", "request_tools"}, nil)}}
+	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s", Agent: "coordinator"}, Turn: tools.InvocationTurn{TurnSurfaceID: "fixture", TurnOfferedToolNames: []string{"command", "request_tools"}, TurnToolPlan: toolsurface.Compile([]string{"command", "request_tools"}, nil), TurnPrograms: toolreach.TableFromPrograms(func(string) bool { return true })}}
 	loop := discoveryRecoveryLoop(t, reg, active.Active)
 	rejected := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, api.ToolCall{Name: "read", Args: map[string]any{"path": "a"}}, tctx, policycode.ToolNotOffered, nil)
 	data := toolrejection.AsToolReject(rejected).Data

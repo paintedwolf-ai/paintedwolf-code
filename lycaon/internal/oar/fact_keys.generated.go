@@ -82,7 +82,6 @@ var (
 	KeyCanCommand                               = NewFactKey[bool]("paintedwolf.can_command", oarcore.TypeBool)
 	KeyCanCommandOutput                         = NewFactKey[bool]("paintedwolf.can_command_output", oarcore.TypeBool)
 	KeyCanCompleteLeg                           = NewFactKey[bool]("paintedwolf.can_complete_leg", oarcore.TypeBool)
-	KeyCanEdit                                  = NewFactKey[bool]("paintedwolf.can_edit", oarcore.TypeBool)
 	KeyCanFetchURL                              = NewFactKey[bool]("paintedwolf.can_fetch_url", oarcore.TypeBool)
 	KeyCanFind                                  = NewFactKey[bool]("paintedwolf.can_find", oarcore.TypeBool)
 	KeyCanGrep                                  = NewFactKey[bool]("paintedwolf.can_grep", oarcore.TypeBool)
@@ -1068,7 +1067,6 @@ var generatedCanCallFactKeys = map[string]FactKey[bool]{
 	"can_command":          KeyCanCommand,
 	"can_command_output":   KeyCanCommandOutput,
 	"can_complete_leg":     KeyCanCompleteLeg,
-	"can_edit":             KeyCanEdit,
 	"can_fetch_url":        KeyCanFetchURL,
 	"can_find":             KeyCanFind,
 	"can_grep":             KeyCanGrep,

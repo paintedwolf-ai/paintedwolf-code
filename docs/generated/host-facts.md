@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 1030 |
+| OAR host facts | 1029 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 94 |
 | Reader fact families | 7 |
@@ -133,7 +133,6 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.can_command` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | `COMMAND_EFFECT_NOT_ALLOWED (copy)`, `COMMAND_REDIRECTION_UNSUPPORTED (copy)`, `MUTATION_BROKE_PARSE (copy)`, `SANDBOX_DIRECT_IP_REQUEST_INVALID (copy)`, `SESSION_ASK_MODE_ACTIVE (copy)`, `SESSION_ASK_MODE_WORKFLOW_REQUIRES_AGENT (copy)` |
 | `paintedwolf.can_command_output` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | 0 shipped consumers; available to extensions |
 | `paintedwolf.can_complete_leg` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | 0 shipped consumers; available to extensions |
-| `paintedwolf.can_edit` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | 0 shipped consumers; available to extensions |
 | `paintedwolf.can_fetch_url` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | 0 shipped consumers; available to extensions |
 | `paintedwolf.can_find` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | `READ_PATH_NOT_FOUND (copy)`, `RECALL_LIVE_CODE_NOT_IN_SCOPE (copy)` |
 | `paintedwolf.can_grep` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | `RECALL_LIVE_CODE_NOT_IN_SCOPE (copy)` |

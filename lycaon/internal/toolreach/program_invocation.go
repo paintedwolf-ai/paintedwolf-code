@@ -3,6 +3,7 @@ package toolreach
 import (
 	"context"
 	"maps"
+	"slices"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
@@ -166,6 +167,36 @@ func (r Request) ProgramMode(name, mode string) bool {
 	}
 	return loadGuaranteedModes()[name][mode]
 }
+
+// ProgramChangesFiles reports whether the request admits name for changing
+// files. A program that also reads is admitted in its writing mode; one that
+// only prints needs its output redirected.
+func (r Request) ProgramChangesFiles(name string) bool {
+	modes := writingModes()[name]
+	if len(modes) == 0 {
+		return r.RedirectPublication() && r.Program(name)
+	}
+	return slices.ContainsFunc(modes, func(mode string) bool { return r.ProgramMode(name, mode) })
+}
+
+// writingModes lists each program's effect modes that change files themselves.
+var writingModes = sync.OnceValue(func() map[string][]string {
+	writing := map[string][]string{}
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	if err != nil {
+		return writing
+	}
+	child, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	for _, spec := range catalog.Commands {
+		for _, requirement := range spec.Effects {
+			if effects, err := requirement.CommandEffects(&child); err == nil && effects.Allows(mutation) {
+				writing[spec.Name] = append(writing[spec.Name], requirement.Mode)
+			}
+		}
+	}
+	return writing
+})
 
 // ProgramInvocation reports whether concrete command words are admitted on this request.
 func (r Request) ProgramInvocation(ctx context.Context, words ...string) bool {

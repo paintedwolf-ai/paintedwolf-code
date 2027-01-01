@@ -285,7 +285,7 @@ func (l *toolInvocations) truncateToolResultForSession(
 	compactFacts := compactSpillFacts{
 		spillPath:        out.SpillPath,
 		spillCapped:      out.SpillCapped,
-		commandReachable: reach.Status("command") == toolreach.Callable && reach.Program("sed"),
+		commandReachable: reach.Status("command") == toolreach.Callable && reach.ProgramInvocation(ctx, "sed", "-n", "1,50p", "FILE"),
 	}
 	hintVars := spillHintVars(out)
 	if overlayPromote {
