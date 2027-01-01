@@ -296,6 +296,13 @@ func (op WriteOperation) Tool() string {
 	return op.ReleasedTools[0]
 }
 
+// Request completes r, a row of the relation, with what the operation declares.
+func (op WriteOperation) Request(relation Name, r WriteRequest) WriteRequest {
+	r.Relation, r.Operation = relation, op.ID
+	r.Service, r.Settles, r.Effect, r.Tool = op.Service, op.Settles, op.Effect, op.Tool()
+	return r
+}
+
 func (op WriteOperation) inserts() bool {
 	return slices.ContainsFunc(op.Forms, func(f WriteFormSpec) bool {
 		return f.Kind == WriteFormInsert || f.Kind == WriteFormInsertSelect

@@ -79,6 +79,20 @@ func BranchRootPaths(branchRoot string, roots []RootRef) ([]string, error) {
 	return out, nil
 }
 
+// ActiveBranchRoot returns the directory that the active root has inside branchRoot.
+func ActiveBranchRoot(branchRoot string, roots []RootRef, activeRootID string) (string, error) {
+	active, err := ActiveRoot(roots, activeRootID)
+	if err != nil {
+		return "", err
+	}
+	ids := make([]string, len(roots))
+	for i, r := range roots {
+		ids[i] = r.ID
+	}
+	targets, err := BranchTargetDirs(branchRoot, ids)
+	return targets[active.ID], err
+}
+
 // RootForBranchRel identifies the attached root whose isolated branch directory
 // prefixes a worker-branch-relative path, replacing display-string round trips
 // as the structural check that a branch location belongs to the layout.

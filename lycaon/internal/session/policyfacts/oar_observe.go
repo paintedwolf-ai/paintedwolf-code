@@ -44,7 +44,7 @@ func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
 	gc.Execution.FailedStages = append([]string(nil), obs.FailedStages...)
 	gc.Execution.CompletedStages = append([]string(nil), obs.SucceededStages...)
 	gc.Execution.ProcessRunning = obs.Running
-	observeSandboxRefusals(gc, obs.Refusals)
+	observeRefusedPrograms(gc, obs)
 	gc.Execution.GHCredentialStoreRefused = len(gc.Refusals.RefusedCredentialStorePaths) > 0 && slices.Contains(obs.FailedCredentialReaders, "gh")
 	data := map[string]any{"tool": gc.Invocation.Tool}
 	if obs.Running && obs.RunningHandle != "" {
@@ -70,6 +70,28 @@ func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
 	for _, code := range hintregistry.CodesIn(hintregistry.FamilySandboxPostInvoke) {
 		gc.PutRejectData(code, data)
 	}
+}
+
+// observeRefusedPrograms publishes what the sandbox refused, and the programs
+// that did not succeed after it. A capability can be advised once the command has
+// ended and such a program had failed; then only what those were refused counts.
+func observeRefusedPrograms(gc *oar.GuardContext, obs confine.Observation) {
+	execution := &gc.Execution
+	execution.RefusedFailedCommands, execution.RefusedFailedOperations = obs.RefusedFailed.Commands(), refusedOperations(obs.RefusedFailed)
+	execution.RefusedStoppedCommands, execution.RefusedStoppedOperations = obs.RefusedStopped.Commands(), refusedOperations(obs.RefusedStopped)
+	refusals := obs.Refusals
+	if execution.SandboxAdviceApplies() {
+		refusals = obs.RefusedFailed.Refusals()
+	}
+	observeSandboxRefusals(gc, refusals)
+}
+
+func refusedOperations(programs confine.RefusedPrograms) []string {
+	var out []string
+	for _, refusal := range programs.Refusals().Refusals {
+		out = appendUnique(out, refusal.Display())
+	}
+	return out
 }
 
 // observeSettled publishes what the host ended, with or without a sandbox.
@@ -442,6 +464,15 @@ func ObserveGitStashUnfinished(gc *oar.GuardContext, raised guidance.ToolResultF
 	gc.PutRejectData(policycode.GitStashUnfinished.String(), raised.FeedbackFor(policycode.GitStashUnfinished).Details)
 }
 
+// ObserveSnapshotProgramRunning publishes what a snapshot program that has not
+// exited has written to post-tool policy.
+func ObserveSnapshotProgramRunning(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil || !raised.HasCode(policycode.SnapshotProgramRunning) {
+		return
+	}
+	gc.PutRejectData(policycode.SnapshotProgramRunning.String(), raised.FeedbackFor(policycode.SnapshotProgramRunning).Details)
+}
+
 // ObserveGrepStoppedFiles publishes a program's stopped grep inputs to
 // post-tool policy.
 func ObserveGrepStoppedFiles(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
@@ -458,15 +489,6 @@ func ObserveRelatedCheck(gc *oar.GuardContext, raised guidance.ToolResultFacts) 
 		return
 	}
 	gc.PutRejectData(policycode.VerifyRunRelated.String(), raised.FeedbackFor(policycode.VerifyRunRelated).Details)
-}
-
-// ObserveWorkerStartedInNewChat publishes the rounds an instructed worker's new
-// chat does not hold to post-tool policy.
-func ObserveWorkerStartedInNewChat(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
-	if gc == nil || !raised.HasCode(policycode.WorkerStartedInNewChat) {
-		return
-	}
-	gc.PutRejectData(policycode.WorkerStartedInNewChat.String(), raised.FeedbackFor(policycode.WorkerStartedInNewChat).Details)
 }
 
 // ObserveLostVersion publishes the version file a program could not

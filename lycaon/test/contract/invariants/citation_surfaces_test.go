@@ -107,11 +107,13 @@ func TestCitationVerdictsAndRoots(t *testing.T) {
 	for name, tc := range map[string]struct {
 		rule, body string
 		want       invariantstest.Outcome
+		site       string
+		column     int
 	}{
-		"verdict read":     {"citation-verdicts-come-from-the-resolver", "", invariantstest.Passes},
-		"verdict declared": {"citation-verdicts-come-from-the-resolver", "func accept() evidence.Verdict { return evidence.VerdictTraced }\n", invariantstest.Violates},
-		"every folder":     {"citation-roots-name-every-folder", "", invariantstest.Passes},
-		"one folder":       {"citation-roots-name-every-folder", "func roots() any { return evidence.CitationRoots{ProjectDir: \"/a\"} }\n", invariantstest.Violates},
+		"verdict read":     {"citation-verdicts-come-from-the-resolver", "", invariantstest.Passes, "", 0},
+		"verdict declared": {"citation-verdicts-come-from-the-resolver", "func accept() evidence.Verdict { return evidence.VerdictTraced }\n", invariantstest.Violates, "accept", 50},
+		"every folder":     {"citation-roots-name-every-folder", "", invariantstest.Passes, "", 0},
+		"one folder":       {"citation-roots-name-every-folder", "func roots() any { return evidence.CitationRoots{ProjectDir: \"/a\"} }\n", invariantstest.Violates, "roots", 36},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -121,7 +123,11 @@ func TestCitationVerdictsAndRoots(t *testing.T) {
 			}
 			rule := invariantstest.Rule(t, forbiddencalls.Family, tc.rule)
 			rule.Exempt = nil
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 1)
+			result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+			invariantstest.Expect(t, result, tc.want, 1)
+			if tc.site != "" {
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/guidance/accept.go", 5, tc.column, invariants.ID{Call: "check", Finding: "violation", Key: "internal/guidance/accept.go:" + tc.site})
+			}
 		})
 	}
 }

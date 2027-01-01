@@ -22,7 +22,7 @@ func TestClassifyTierUsesStructuredFacts(t *testing.T) {
 			name: "reversible edit in project",
 			action: hitl.ProposedAction{
 				Invocation: hitl.ActionInvocation{
-					Tool:  "edit",
+					Tool:  "write",
 					Files: []string{"/proj/src/a.go"},
 				},
 				Scope: hitl.ActionScope{
@@ -47,7 +47,7 @@ func TestClassifyTierUsesStructuredFacts(t *testing.T) {
 			name: "structured path escape",
 			action: hitl.ProposedAction{
 				Invocation: hitl.ActionInvocation{
-					Tool:  "edit",
+					Tool:  "write",
 					Files: []string{"/etc/hosts"},
 				},
 				Scope: hitl.ActionScope{

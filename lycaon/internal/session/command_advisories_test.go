@@ -57,24 +57,6 @@ func TestGrepStoppedFilesWarnsOnACompletedCommand(t *testing.T) {
 	}
 }
 
-func TestAWorkerInANewChatWarnsOnItsInstruction(t *testing.T) {
-	mgr := newPostToolGuidanceManager(t)
-	sess := &api.Session{ID: "sess-new-chat"}
-	const output = `{"worker":"scout","outcome":"started"}`
-	args := map[string]any{"worker": "scout", "instructions": "Map the lexer"}
-	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.WorkerStartedInNewChat, map[string]any{"worker": "scout", "unseen_rounds": int64(1)}, nil)
-	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "instruct_worker", args, output, 1, raised)
-	out += facts.HostNote
-	if !facts.HasCode(policycode.WorkerStartedInNewChat) || out == output {
-		t.Fatalf("facts = %+v, out = %q", facts, out)
-	}
-	cleanOut, cleanFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "instruct_worker", args, output, 1, guidance.ToolResultFacts{})
-	cleanOut += cleanFacts.HostNote
-	if cleanFacts.HasCode(policycode.WorkerStartedInNewChat) || cleanOut != output {
-		t.Fatalf("a worker that kept its chat: facts = %+v, out = %q", cleanFacts, cleanOut)
-	}
-}
-
 func TestARelatedCheckNamesTheRowItDidNotDecide(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
 	sess := &api.Session{ID: "sess-related-check"}

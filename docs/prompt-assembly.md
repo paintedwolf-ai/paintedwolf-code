@@ -99,7 +99,7 @@ Each summary page sent to the summarizer renders rows as a header line of host i
 
 The current instruction, a bounded window of earlier instructions and the active worker assignment are preserved, and operational state is rendered from its owning subsystem. A summary never establishes permissions, verification or workflow completion. Summaries are untrusted data: they cannot carry user authority, invent host state or erase redaction provenance. A long autonomous turn keeps a canonical working set, and a summary range that crosses its boundary is never clipped.
 
-A replacement is published only when it saves a configured minimum in both the transcript estimate and the model-facing text. A bounded memo remembers insufficient summaries, and attempts that found nothing wait for new rows, a new instruction or an edit. Transient provider failures retry a bounded number of times. Compaction is triggered by context, never by price.
+A replacement is published only when it saves a configured minimum in both the transcript estimate and the model-facing text. A bounded memo remembers insufficient summaries, and attempts that found nothing wait for new rows, a new instruction or an edit. Transient provider failures retry a bounded number of times. Compaction is triggered by context, never by price, and below the watermark nothing already sent is shortened, because that would renew the provider's cache behind it.
 
 ## Token truth
 

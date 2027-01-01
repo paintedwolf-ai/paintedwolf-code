@@ -238,8 +238,8 @@ func waitEventMatches(triggers []WaitTrigger, in waitMatchInput) bool {
 	return matched
 }
 
-// refusalEndsWait reports a refusal by a process the wait names directly or
-// watches. The watch itself stays armed for the process's exit.
+// refusalEndsWait reports a job whose refused program failed, and that the wait
+// names directly or watches. The watch itself stays armed for the process's exit.
 func refusalEndsWait(set map[WaitTrigger]struct{}, in waitMatchInput) bool {
 	if in.matchesProcess(set, in.Subject) {
 		return true
@@ -264,8 +264,7 @@ func waitConditionForWake(triggers []WaitTrigger, in waitMatchInput) (awaitstore
 		ok := in.matchesProcess(set, in.Subject)
 		return awaitstore.Condition{Kind: string(WaitTriggerProcessDone), Handles: []string{in.Subject}, Outcome: awaitstore.OutcomeSatisfied}, ok
 	case anchor.ProcessRefused:
-		// A refusal wakes the waiter while the job continues running.
-		return awaitstore.Condition{Kind: string(WaitTriggerProcessDone), Handles: []string{in.Subject}, Outcome: awaitstore.OutcomeRefused}, refusalEndsWait(set, in)
+		return awaitstore.Condition{Kind: string(WaitTriggerProcessDone), Handles: []string{in.Subject}, Outcome: awaitstore.OutcomeRunning}, refusalEndsWait(set, in)
 	case anchor.WorkerTaskFinished, anchor.LegFinished:
 		if in.OverlayPromoteDue {
 			if _, ok := set[WaitTriggerOverlayPromote]; ok {
@@ -315,15 +314,15 @@ func (in waitMatchInput) workerHandle(job string) string {
 
 func (in waitMatchInput) matchesProcess(set map[WaitTrigger]struct{}, subject string) bool {
 	if len(in.Conditions) > 0 {
-		return conditionsMatchHandle(in.Conditions, WaitTriggerProcessDone, subject)
+		return processConditionsMatch(in.Conditions, subject)
 	}
 	_, ok := set[WaitTriggerProcessDone]
 	return ok && handleMatches(in.ProcessHandles, subject)
 }
 
-func conditionsMatchHandle(conditions []awaitstore.Condition, trigger WaitTrigger, completed string) bool {
+func processConditionsMatch(conditions []awaitstore.Condition, completed string) bool {
 	for _, c := range conditions {
-		if WaitTrigger(c.Kind) == trigger && handleMatches(c.Handles, completed) {
+		if WaitTrigger(c.Kind) == WaitTriggerProcessDone && handleMatches(c.Handles, completed) {
 			return true
 		}
 	}

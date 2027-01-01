@@ -13,12 +13,12 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
-// ReviewPathRefusals collects only refusals correlated to the failed action.
+// ReviewPathRefusals collects only what the programs that failed were refused.
 // A decision records future authority without continuing the finished command.
 func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in command.PathRefusalReview) {
 	obs := in.Observation
 	if b == nil || b.Checkpoints == nil || in.ToolCallID == "" || ctx.Err() != nil ||
-		!obs.Applied || obs.Running || len(obs.FailedStages) == 0 ||
+		!obs.Applied || obs.Running || len(obs.RefusedFailed) == 0 ||
 		(obs.TerminationReason != "" && obs.TerminationReason != string(bgprocess.TerminationExited)) {
 		return
 	}
@@ -37,7 +37,7 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 		path     string
 	}
 	seen := make(map[reviewKey]bool)
-	for _, refusal := range obs.Refusals.With(confine.RecoverWriteRoot, confine.RecoverReadPath) {
+	for _, refusal := range obs.RefusedFailed.Refusals().With(confine.RecoverWriteRoot, confine.RecoverReadPath) {
 		path := reviewedRefusalPath(refusal)
 		if path == "" {
 			continue

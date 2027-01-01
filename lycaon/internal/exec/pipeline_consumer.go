@@ -16,7 +16,7 @@ type consumerWriter struct {
 	pipe *os.File
 	// consumerEnded is closed once the stage that reads the pipe has ended.
 	consumerEnded chan struct{}
-	*consumerEvidence
+	evidence      *consumerEvidence
 }
 
 type consumerEvidence struct {
@@ -35,13 +35,13 @@ func (c *consumerEvidence) wrap(dest io.Writer) io.Writer {
 	if dest == nil {
 		return nil
 	}
-	return &consumerWriter{dest: dest, consumerEvidence: c}
+	return &consumerWriter{dest: dest, evidence: c}
 }
 
 func (w *consumerWriter) Write(p []byte) (int, error) {
 	n, err := w.dest.Write(p)
-	if err != nil && w.rejected(err) {
-		w.closed.Store(true)
+	if err != nil && w.evidence.rejected(err) {
+		w.evidence.closed.Store(true)
 	}
 	return n, err
 }

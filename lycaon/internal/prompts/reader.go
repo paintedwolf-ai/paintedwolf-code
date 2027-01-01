@@ -248,6 +248,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		Effects:           effects,
 		RecordsDatabase:   host.RecordsDatabase,
 		RecordsUnreadable: host.RecordsUnreadable,
+		RecordServices:    nil, // only for a reader that queries databases
 		PythonRuntime:     host.PythonServices.Runtime,
 		Held:              held,
 		Reachable:         reachable,

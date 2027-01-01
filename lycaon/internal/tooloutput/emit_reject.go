@@ -74,14 +74,6 @@ func unpaginatedMissingArgs(tool string, args map[string]any) []string {
 	return slices.Clone(contract.PaginatedArguments)
 }
 
-func stringArg(args map[string]any, key string) string {
-	if args == nil {
-		return ""
-	}
-	v, _ := args[key].(string)
-	return v
-}
-
 func hasPaginationArg(args map[string]any, key string) bool {
 	if args == nil {
 		return false

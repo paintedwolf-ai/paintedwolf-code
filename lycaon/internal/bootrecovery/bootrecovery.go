@@ -48,7 +48,7 @@ type Entry struct {
 	// After names entries that must complete first.
 	After []string
 	// Run settles the subsystem owner's recoverable state. A step over sessions,
-	// projects, files or operations settles them with Each, Drain or Items, so
+	// projects, files or operations settles them with Each or Items, so
 	// that one of them never decides whether the engine starts.
 	Run func(context.Context) error
 }

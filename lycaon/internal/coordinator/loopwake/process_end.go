@@ -33,7 +33,7 @@ func (l *Nudges) EndProcessWait(ctx context.Context, sessionID, handle string, e
 }
 
 func (l *WaitSubscriptions) endProcessWait(ctx context.Context, lease awaitstore.Lease, handle string, env anchor.Envelope) (bool, error) {
-	if !conditionsMatchHandle(lease.Conditions, WaitTriggerProcessDone, handle) {
+	if !processConditionsMatch(lease.Conditions, handle) {
 		return false, nil
 	}
 	winner := awaitstore.Condition{
