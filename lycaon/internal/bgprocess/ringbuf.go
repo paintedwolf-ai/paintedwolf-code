@@ -43,8 +43,8 @@ type RingBuffer struct {
 	// screened is the end of the last window screening saw. The buffer keeps
 	// everything until screening has seen it.
 	screened int64
-	// settled is where the chunks that may be dropped end: no value that starts
-	// before it reaches past what screening saw.
+	// settled is where the chunks that may be dropped end. By the last screening,
+	// no value that starts before it reaches past what screening saw.
 	settled  int64
 	sequence *outputSequence
 	mono     func() time.Duration
@@ -213,7 +213,7 @@ func (b *RingBuffer) markScreened(through, longest int64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.screened = max(b.screened, through)
-	b.settled = max(b.settled, through-min(longest, int64(b.maxBytes)))
+	b.settled = through - min(longest, int64(b.maxBytes))
 }
 
 func (b *RingBuffer) evictLocked() {
