@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,11 +59,32 @@ func (b *WriteRootCheckpointBroker) posture(projectDir string) gate.Posture {
 	return b.Posture(projectDir)
 }
 
-func (b *WriteRootCheckpointBroker) pathRules(ctx context.Context, call hitl.ActionScope, path string) []settings.ApprovalRule {
-	if b.Rules == nil {
-		return nil
+// judgePathRules returns the rules that ask about path, or those that deny it.
+// The gate that holds the saved approvals decides a denial, for a read as for a
+// write and before any approval counts. Rules that cannot be judged are an error,
+// so they open nothing.
+func (b *WriteRootCheckpointBroker) judgePathRules(ctx context.Context, call hitl.ActionScope, path string) (asking []settings.ApprovalRule, denying []hitl.ApprovalRuleMatch, err error) {
+	if b.Authority != nil {
+		judged, err := b.Authority.Evaluate(ctx, hitl.ProposedAction{
+			Invocation: hitl.ActionInvocation{Files: []string{path}},
+			Scope:      call,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		if judged != nil && judged.Denied && len(judged.MatchedRules) > 0 {
+			return nil, slices.Clone(judged.MatchedRules), nil
+		}
 	}
-	return b.Rules(ctx, call, path)
+	if b.Rules == nil {
+		return nil, nil, nil
+	}
+	rules := b.Rules(ctx, call, path)
+	if len(rules) > 0 && rules[0].Effect == settings.ApprovalEffectDeny {
+		_, denying = askedRules(rules, path)
+		return nil, denying, nil
+	}
+	return rules, nil, nil
 }
 
 // askedRules is what a card says about the ask rules for path.
@@ -152,17 +174,20 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		ProjectID: in.ProjectID, ProjectDir: projectDir, Folders: in.Folders, SessionID: invokingSessionID, RootSessionID: rootSessionID,
 		SessionScratchRoot: in.SessionScratchRoot, SessionOutputRoot: in.SessionOutputRoot,
 	}
-	rules := b.pathRules(ctx, call, proposed)
-	userRules, approvalMatches := askedRules(rules, proposed)
-	if len(rules) > 0 && rules[0].Effect == settings.ApprovalEffectDeny {
-		b.recordRuleDeny(ctx, invokingSessionID, in.ProjectDir, "write_root", map[string]any{"proposed_write_root": proposed}, approvalMatches)
+	rules, denying, err := b.judgePathRules(ctx, call, proposed)
+	if err != nil {
+		return out, err
+	}
+	if len(denying) > 0 {
+		b.recordRuleDeny(ctx, invokingSessionID, in.ProjectDir, "write_root", map[string]any{"proposed_write_root": proposed}, denying)
 		return command.SandboxWriteRootResult{
 			Denied:            true,
 			DenialCause:       isolation.PathDenialApprovalRule,
-			DeniedRules:       approvalMatches,
+			DeniedRules:       denying,
 			ProposedWriteRoot: proposed,
 		}, nil
 	}
+	userRules, approvalMatches := askedRules(rules, proposed)
 	var location *sensitivepath.Match
 	if b.Locations != nil {
 		if m, ok := b.Locations.ClassifyResolved(proposed, sensitivepath.ModeWrite); ok {

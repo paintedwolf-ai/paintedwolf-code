@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -251,6 +253,9 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 		testutil.FailErr(t, "write the rule", os.WriteFile(filepath.Join(ruleHolder, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals),
 			fmt.Appendf(nil, "rules:\n  - {category: path, pattern: 'data/secrets/**', effect: %s}\n", effect), 0o600))
 	}
+	if effect == "deny" {
+		s.approve(t, holder, covered, file)
+	}
 	before, beforeGit, beforeCards := treeEntries(t, covered), gitDigest(t, covered), approvalCards(t, s)
 	dir := covered
 	if c.above {
@@ -330,8 +335,27 @@ func TestPathCallsSucceedWithoutARule(t *testing.T) {
 	}
 }
 
+// approve saves approvals for this chat to change each path and all below it,
+// given on cards that named the rule.
+func (s *commandProgramSession) approve(t *testing.T, paths ...string) {
+	t.Helper()
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		testutil.FailErr(t, "stat an approved path", err)
+		_, err = s.h.Sessions.ApprovalGate.ApplyGrant(hitl.ApprovalGrant{
+			ID: "saved " + path, Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: s.session, ProjectID: s.project,
+			Predicate: hitl.ApprovalGrantPredicate{
+				Category: hitl.ApprovalGrantCategoryPath, Pattern: path,
+				Path: &pathgrant.Path{Path: path, Access: pathgrant.AccessWrite, Tree: info.IsDir(), Rules: []string{"data/secrets/**"}},
+			},
+		})
+		testutil.FailErr(t, "save an approval", err)
+	}
+}
+
 // A path a person's rule denies is neither read nor changed, whichever path
-// operation of the catalog names it or a folder above it, in every folder.
+// operation of the catalog names it or a folder above it, in every folder and
+// whatever approval is saved for it.
 func TestDeniedPathsAreClosedToEveryOperation(t *testing.T) {
 	template := newRefusalTemplate(t)
 	host := newProgramHost(t)
