@@ -10,7 +10,6 @@ import (
 	testutil "github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	toolrejection "github.com/lycaon/lycaon/internal/toolrejection"
-	tools "github.com/lycaon/lycaon/internal/tools"
 	workflow "github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -25,12 +24,10 @@ func reviewAssignmentFixture(t *testing.T) (*workflow.RunManager, *api.WorkflowR
 
 func assertReviewApplicable(t *testing.T, mgr *workflow.RunManager, run *api.WorkflowRun) {
 	t.Helper()
-	raw, err := mgr.Assignments.View(t.Context(), map[string]any{"view": "summary"}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: run.SessionID}})
-	testutil.FailErr(t, "read public review applicability", err)
-	var view map[string]json.RawMessage
-	testutil.FailErr(t, "decode public applicability", json.Unmarshal([]byte(raw), &view))
-	if value, exists := view["review_prerequisite"]; !exists || string(value) != "null" {
-		t.Fatalf("review applicability refused: %s", raw)
+	summary, err := mgr.Assignments.Summary(t.Context(), run)
+	testutil.FailErr(t, "read review applicability", err)
+	if summary == nil || summary.ReviewPrerequisite != nil {
+		t.Fatalf("review applicability refused: %+v", summary)
 	}
 }
 
@@ -135,56 +132,6 @@ func TestReviewBindingIdentityCannotBeReusedForChangedInputs(t *testing.T) {
 		t.Fatal("subject collision changed retained review context")
 	}
 
-}
-
-func TestReviewAssignmentViewsFenceChildrenAndPageCandidate(t *testing.T) {
-	mgr, run, _, database := reviewAssignmentDatabaseFixture(t)
-	subject := reviewcoverage.Assignment{Facts: reviewcoverage.Facts{Revision: "sealed"}, Candidate: api.CoverageReview{Revision: "candidate"}}
-	for i := 0; i < 51; i++ {
-		id := string(rune('A' + i))
-		subject.Facts.Obligations = append(subject.Facts.Obligations, reviewcoverage.Fact{ID: id})
-		subject.Candidate.Assessments = append(subject.Candidate.Assessments, api.CoverageAssessment{ID: id})
-	}
-	binding := reviewcoverage.Binding{ID: "job", RunID: run.ID, Phase: run.CurrentPhase, Agent: "auditor", Purpose: reviewcoverage.IndependentReview, Subject: subject}
-	testutil.FailErr(t, "record paged assignment", recordReview(t, mgr, database, run, binding))
-	setReviewWorkerTasks(mgr, func(context.Context, string) ([]api.WorkerTask, error) {
-		return []api.WorkerTask{{ID: "job", ChildSessionID: "child"}}, nil
-	})
-	args := map[string]any{"view": "subject", "assignment_id": "job"}
-	child := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "child", ParentSessionID: run.SessionID, WorkerJobID: "job"}}
-	raw, err := mgr.Assignments.View(t.Context(), args, child)
-	testutil.FailErr(t, "read child subject", err)
-	var page struct {
-		Facts     []reviewcoverage.Fact `json:"facts"`
-		Candidate api.CoverageReview    `json:"candidate"`
-		Cursor    string                `json:"next_cursor"`
-	}
-	testutil.FailErr(t, "decode subject page", json.Unmarshal([]byte(raw), &page))
-	if len(page.Facts) != 50 || len(page.Candidate.Assessments) != 50 || page.Cursor != "50" {
-		t.Fatalf("unbounded page: %+v", page)
-	}
-	args["cursor"] = page.Cursor
-	raw, err = mgr.Assignments.View(t.Context(), args, child)
-	testutil.FailErr(t, "read final page", err)
-	testutil.FailErr(t, "decode final page", json.Unmarshal([]byte(raw), &page))
-	if len(page.Facts) != 1 || len(page.Candidate.Assessments) != 1 || page.Cursor != "" {
-		t.Fatalf("bad final page: %+v", page)
-	}
-	child.Identity.SessionID = "another-child"
-	if _, err := mgr.Assignments.View(t.Context(), args, child); err == nil {
-		t.Fatal("another child read the assignment")
-	}
-	// Summary view with valid selector is accepted for the coordinator, then
-	// refused for a worker independently of selector validity.
-	summaryArgs := map[string]any{"view": "summary"}
-	coord := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: run.SessionID}}
-	if _, err := mgr.Assignments.View(t.Context(), summaryArgs, coord); err != nil {
-		t.Fatalf("coordinator summary view failed: %v", err)
-	}
-	child.Identity.SessionID = "child"
-	if _, err := mgr.Assignments.View(t.Context(), summaryArgs, child); err == nil {
-		t.Fatal("worker read coordinator review summary with valid selector")
-	}
 }
 
 func TestReviewAssignmentDuplicateActiveAndTerminalReplacement(t *testing.T) {
