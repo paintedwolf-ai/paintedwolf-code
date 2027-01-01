@@ -1031,6 +1031,9 @@ func TestTextIsEitherShownOrTheModelIsTold(t *testing.T) {
 	}
 	refusedWait := api.Message{ID: "w0", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "wait", Outcome: api.ToolResultOutcomeRejected, Codes: []string{policycode.WaitHiddenText.String()}}}
 	unread := &noticeerr.UnreadError{Fact: "stop state", Cause: errors.New("offline")}
+	exhausted := slices.Concat(
+		[]api.Message{{ID: "old", Role: api.MessageRoleAssistant, Content: "Earlier.", ToolCalls: []api.ToolCall{{ID: "old-a", Name: "wait"}}}},
+		slices.Repeat([]api.Message{refusedWait}, limits.DefaultWaitVisibilityRepairs))
 	settings := []struct {
 		name, call string
 		before     []api.Message
@@ -1040,9 +1043,8 @@ func TestTextIsEitherShownOrTheModelIsTold(t *testing.T) {
 	}{
 		{name: "ordinary call", call: "recall"},
 		{name: "beside wait", call: "wait"},
-		{name: "beside a wait no longer refused", call: "wait", code: policycode.MidTurnNoteWaitFallback.String(), before: slices.Concat(
-			[]api.Message{{ID: "old", Role: api.MessageRoleAssistant, Content: "Earlier.", ToolCalls: []api.ToolCall{{ID: "old-a", Name: "wait"}}}},
-			slices.Repeat([]api.Message{refusedWait}, limits.DefaultWaitVisibilityRepairs))},
+		{name: "beside a wait no longer refused", call: "wait", code: policycode.MidTurnNoteWaitFallback.String(), before: exhausted},
+		{name: "a wait no longer refused that cannot start", call: "wait", runnable: unread, ends: unread, before: exhausted},
 		{name: "batch that cannot start", call: "recall", runnable: unread, ends: unread},
 		{name: "run that was stopped", call: "recall", runnable: errors.New("run stopped")},
 	}

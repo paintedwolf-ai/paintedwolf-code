@@ -18,11 +18,13 @@ var (
 	// wordAfterHandle is a plain word beside a handle, as in `[task#4 round 4]`.
 	wordAfterHandle = regexp.MustCompile(`^[\pL\pN]+(?:[-'][\pL\pN]+)*$`)
 	// linesAfterHandle spells a coordinate in words, so that it is checked as one.
-	linesAfterHandle = regexp.MustCompile(`^lines?[ \t]+([0-9]+)(?:-([0-9]+))?$`)
-	linesOnly        = regexp.MustCompile(`^([0-9]+)(?:-([0-9]+))?$`)
-	coordinateTail   = regexp.MustCompile(`:(?:line[ \t]*)?([0-9]+)(?:-(?:line[ \t]*)?([0-9]+))?$`)
-	artifactID       = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-	repairTarget     = regexp.MustCompile(`^c[1-9][0-9]*$`)
+	linesAfterHandle = regexp.MustCompile(`^(?i:lines?)[ \t]+([0-9]+)(?:-([0-9]+))?$`)
+	// linesAmongWords is a coordinate that words do not spell alone.
+	linesAmongWords = regexp.MustCompile(`(?i)\blines?\b.*\pN`)
+	linesOnly       = regexp.MustCompile(`^([0-9]+)(?:-([0-9]+))?$`)
+	coordinateTail  = regexp.MustCompile(`:(?:line[ \t]*)?([0-9]+)(?:-(?:line[ \t]*)?([0-9]+))?$`)
+	artifactID      = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	repairTarget    = regexp.MustCompile(`^c[1-9][0-9]*$`)
 )
 
 // maxWordsAfterHandle bounds the remark a handle's bracket may hold; more is prose.
@@ -213,6 +215,9 @@ func (r *memberReader) member() (*Citation, IssueCode) {
 			if code := setLines(c, match[2], match[3]); code != "" {
 				return nil, code
 			}
+			if taken, code := r.remark(c); taken || code != "" {
+				return c, code
+			}
 			return r.afterHandle(c)
 		}
 		if match := handleWithPath.FindStringSubmatch(lexeme); match != nil && (r.gate == nil || r.gate.opts.claimsHandle(terminalKind(match[1]))) {
@@ -265,9 +270,6 @@ func (r *memberReader) afterHandle(c *Citation) (*Citation, IssueCode) {
 	if r.skipSpace(); r.done() || r.body[r.at] == ',' {
 		return c, ""
 	}
-	if taken, code := r.remark(c); taken || code != "" {
-		return c, code
-	}
 	if r.atQuote() {
 		saved := r.at
 		text, ok := r.quoted()
@@ -287,11 +289,13 @@ func (r *memberReader) afterHandle(c *Citation) (*Citation, IssueCode) {
 }
 
 // remark reads the rest of a member as plain words about its handle. Words that name
-// lines are a coordinate instead. One word that could name a file stays a path.
+// lines are a coordinate instead. Beside a record that may hold a file, one word stays
+// a path and a number is no remark: it may name a line nobody checked.
 func (r *memberReader) remark(c *Citation) (bool, IssueCode) {
 	if r.gate == nil {
 		return false, ""
 	}
+	r.skipSpace()
 	end := len(r.body)
 	if comma := strings.IndexByte(r.body[r.at:], ','); comma >= 0 {
 		end = r.at + comma
@@ -302,7 +306,7 @@ func (r *memberReader) remark(c *Citation) (bool, IssueCode) {
 		return true, setLines(c, match[1], match[2])
 	}
 	words := strings.Fields(text)
-	if len(words) == 0 || len(words) > maxWordsAfterHandle || linesAfterHandle.MatchString(text) {
+	if len(words) == 0 || len(words) > maxWordsAfterHandle || linesAmongWords.MatchString(text) {
 		return false, ""
 	}
 	if first, _ := utf8.DecodeRuneInString(words[0]); !unicode.IsLetter(first) || r.gate.opts.known(words[0]) {
@@ -313,7 +317,7 @@ func (r *memberReader) remark(c *Citation) (bool, IssueCode) {
 			return false, ""
 		}
 	}
-	if len(words) == 1 && !r.gate.opts.namesNoFile(terminalKind(c.Handle)) {
+	if (len(words) == 1 || strings.ContainsFunc(text, unicode.IsNumber)) && !r.gate.opts.namesNoFile(terminalKind(c.Handle)) {
 		return false, ""
 	}
 	r.words = Span{r.at, r.at + len(text)}

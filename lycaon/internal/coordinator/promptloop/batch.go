@@ -346,6 +346,10 @@ func (l *toolBatch) executeToolCallsInTurn(
 		notRunnable = l.Control.Deps.AssertRunnable(ctx, sessionID)
 		runStopped = notRunnable != nil && stopsAnsweredTurn(assistantMessageID, notRunnable)
 	}
+	var startHolds batchHolds
+	if notRunnable == nil {
+		startHolds, notRunnable = l.Control.batchStartHolds(ctx, sessionID, turnSurfaceID)
+	}
 	var frame inject.CoordinatorTurnFrame
 	var machine inject.Machine
 	ctx, frame, machine = applyTurnStateToToolContext(ctx, &baseToolCtx, history, turnSurfaceID, st)
@@ -353,7 +357,11 @@ func (l *toolBatch) executeToolCallsInTurn(
 	// Publication precedes every tool, and the wait guard reads its result. It
 	// also precedes the tool cards, which a reader sees below the note. A batch that
 	// cannot start keeps its text for the model, so that text is settled here too.
-	published, err := l.publishMidTurnText(ctx, sess, sessionID, result.history, assistantMessageID, turnSurfaceID, toolCalls, &lastToolTS, st)
+	starting := toolCalls
+	if notRunnable != nil {
+		starting = nil
+	}
+	published, err := l.publishMidTurnText(ctx, sess, sessionID, result.history, assistantMessageID, turnSurfaceID, starting, &lastToolTS, st)
 	result.history = published
 	if err != nil {
 		return result, err
@@ -373,10 +381,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 		result.history, result.turnTools, err = l.closeBatchForHostFault(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, fault)
 		return result, err
 	}
-	startHolds, err := l.Control.batchStartHolds(ctx, sessionID, turnSurfaceID)
-	if err != nil {
-		return stopBatch(err)
-	}
+	l.Closeout.retireBeforeEffects(ctx, sessionID, st, toolCalls)
 	// Batch closure survives request cancellation.
 	l.Nudges.publishWorkerProgress(ctx, sess, st.workerRunID(), st.progress().BeginBatch(toolCallNames(toolCalls), time.Now()), false)
 	defer func() {

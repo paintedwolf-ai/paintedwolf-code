@@ -31,14 +31,15 @@ const (
 
 // publishMidTurnText decides the fate of a carrier's text before its first tool
 // runs. It never stops the tools: only a storage failure on a note it means to
-// publish ends the batch, because claiming publication would be false.
+// publish ends the batch, because claiming publication would be false. starting holds
+// the calls about to run: none in a batch that cannot start, where no wait goes ahead.
 func (l *toolBatch) publishMidTurnText(
 	ctx context.Context,
 	sess *api.Session,
 	sessionID string,
 	history []api.Message,
 	carrierID, surfaceID string,
-	toolCalls []api.ToolCall,
+	starting []api.ToolCall,
 	lastToolTS *time.Time,
 	st *promptLoopTurnState,
 ) ([]api.Message, error) {
@@ -62,7 +63,7 @@ func (l *toolBatch) publishMidTurnText(
 	if audit.Outcome == guidance.MidTurnWithhold && guidance.MidTurnNoteChargesFriction(audit.Code) && l.Closeout.Deps.RecordGroundingFriction != nil {
 		_, _ = l.Closeout.Deps.RecordGroundingFriction(ctx, sessionID)
 	}
-	hasWait := slices.ContainsFunc(toolCalls, func(call api.ToolCall) bool { return call.Name == toolcontract.ToolWait })
+	hasWait := slices.ContainsFunc(starting, func(call api.ToolCall) bool { return call.Name == toolcontract.ToolWait })
 	if hasWait && guard.DeriveWaitVisibility(history).NeedsFallback() {
 		return l.settleExhaustedVisibility(ctx, sess, sessionID, history, carrierID, surfaceID, lastToolTS, st, audit)
 	}

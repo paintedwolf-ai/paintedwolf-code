@@ -367,7 +367,6 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 	if st != nil {
 		st.carrierRepairs = repairs
 	}
-	settleRetained := l.Closeout.keepRetainedForObservers(ctx, sessionID, st, completion.ToolCalls)
 	if st != nil && st.turnID != "" && st.attemptID != "" && l.Projection.Deps.CheckpointTurn != nil {
 		checkpoint := fmt.Sprintf(`{"model_output_id":%q,"assistant_message_id":%q}`, st.output.id, assistantMsg.ID)
 		if err := l.Projection.Deps.CheckpointTurn(ctx, st.turnID, st.attemptID, store.TurnPhaseTools, checkpoint); err != nil {
@@ -382,7 +381,7 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 		return out, err
 	}
 	l.observeBatchCompletionCue(sess, sessionID, st, st.history, batchResult)
-	settleRetained(st.history, assistantMsg.ID)
+	l.Closeout.retireAfterCommands(ctx, sessionID, st, completion.ToolCalls, st.history, assistantMsg.ID)
 	out, err = l.endOrContinueAfterBatch(ctx, sess, sessionID, st, assistantMsg, completion, batchResult)
 	if repairs {
 		return l.settleRepairBesideTools(ctx, sess, sessionID, surfaceID, st, assistantMsg, lastTurn, out, err)

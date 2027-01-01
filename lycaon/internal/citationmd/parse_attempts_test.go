@@ -19,7 +19,7 @@ func registeredKinds(names ...string) func(string) bool {
 // a structural signal.
 func TestCitationAttempts(t *testing.T) {
 	t.Parallel()
-	opts := Options{KnownHandleKind: registeredKinds("read", "grep", "task", "command"), KnownPath: registeredKinds("Dockerfile", "a/b.go", "docs/x.md", "@shared/a.go")}
+	opts := Options{KnownHandleKind: registeredKinds("read", "grep", "task", "command"), KindNamesNoFile: registeredKinds("task"), KnownPath: registeredKinds("Dockerfile", "a/b.go", "docs/x.md", "@shared/a.go")}
 	cases := []struct {
 		name, source string
 		occurrences  []string
@@ -84,6 +84,12 @@ func TestCitationAttempts(t *testing.T) {
 		{"lines in words after a handle", "[read#1 lines 3-9]", []string{"read#1 lines 3-9"}, nil},
 		{"backward lines in words", "[read#1 lines 9-3]", nil, []IssueCode{IssueInvalidRange}},
 		{"lines twice after a handle", "[read#1:3 line 9]", nil, []IssueCode{IssueMalformedCitation}},
+		{"a line among words", "[read#1 at line 999]", nil, []IssueCode{IssueMalformedCitation}},
+		{"a line among words of an event", "[task#4 at line 999]", nil, []IssueCode{IssueMalformedCitation}},
+		{"two lines without a dash", "[read#1 lines 10 999]", nil, []IssueCode{IssueMalformedCitation}},
+		{"a number beside a file's handle", "[read#1 at 999]", nil, []IssueCode{IssueMalformedCitation}},
+		{"a path of two words after a slash", "[read#1/missing file]", nil, []IssueCode{IssueMalformedCitation}},
+		{"a path after an event's slash", "[task#4/missing]", []string{"task#4/missing"}, nil},
 		{"numbers after a handle", "[read#1 10 20]", nil, []IssueCode{IssueMalformedCitation}},
 		{"a handle among the words", "[task#4 and read#1]", nil, []IssueCode{IssueMalformedCitation}},
 		{"an observed path among the words", "[read#1 Dockerfile round 4]", nil, []IssueCode{IssueMalformedCitation}},

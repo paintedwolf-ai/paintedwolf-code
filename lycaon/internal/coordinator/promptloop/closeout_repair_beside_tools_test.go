@@ -21,7 +21,8 @@ import (
 
 // A directive beside calls that only observe repairs the kept answer, on what those
 // calls observed and however the batch ends. A call with effects retires that answer,
-// so nothing is published and the model is told. Words beside it stay an update.
+// so nothing is published and the model is told. A call that never started retires
+// nothing, and a run that stopped publishes nothing. Words beside it stay an update.
 func TestADirectiveBesideToolCallsRepairsTheKeptAnswer(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	errStillOpen := errors.New("still open")
@@ -30,7 +31,7 @@ func TestADirectiveBesideToolCallsRepairsTheKeptAnswer(t *testing.T) {
 		name, tool, beside, want string
 		awaiting, lastBlock      bool
 		notices                  int
-		refuse                   error
+		refuse, stopped          error
 	}{
 		{name: "read", tool: "read", want: repaired},
 		{name: "words beside it", tool: "read", beside: "Checking the retry code.\n\n- ", want: repaired},
@@ -38,6 +39,9 @@ func TestADirectiveBesideToolCallsRepairsTheKeptAnswer(t *testing.T) {
 		{name: "a repair still open when the batch ends the cycle", tool: "read", awaiting: true, refuse: errStillOpen},
 		{name: "a repair exhausted when the batch ends the cycle", tool: "read", awaiting: true, refuse: guidance.ErrCloseoutStopped},
 		{name: "a refused question that ends the run", tool: "ask_user", lastBlock: true, want: repaired},
+		{name: "a read in a stopped run", tool: "read", stopped: errors.New("run stopped")},
+		{name: "a command in a stopped run", tool: "command", stopped: errors.New("run stopped")},
+		{name: "a write in a stopped run", tool: "write", stopped: errors.New("run stopped")},
 		{name: "a command with effects", tool: "command", notices: 1},
 		{name: "write", tool: "write", beside: "Changing the retry count.\n\n- ", notices: 1},
 	} {
@@ -62,7 +66,10 @@ func TestADirectiveBesideToolCallsRepairsTheKeptAnswer(t *testing.T) {
 			loop := NewPromptLoopForTest(PromptLoopDeps{
 				Context: ContextDeps{Tools: reg},
 				Tools:   ToolsDeps{PolicyCode: stockPolicyCode},
-				Control: ControlDeps{HumanApprovalAwaiting: func(context.Context, string) (bool, error) { return awaiting, nil }},
+				Control: ControlDeps{
+					HumanApprovalAwaiting: func(context.Context, string) (bool, error) { return awaiting, nil },
+					AssertRunnable:        func(context.Context, string) error { return tc.stopped },
+				},
 				Closeout: CloseoutDeps{
 					HintConfig: hints, RejectFmt: guidance.NewStaticRejectFormatter(hints), EvidenceLedger: ledger,
 					CloseoutStallState: func(context.Context, string) guidance.RetainedCloseout { return retained },
@@ -114,11 +121,14 @@ func TestADirectiveBesideToolCallsRepairsTheKeptAnswer(t *testing.T) {
 			sess := &api.Session{ID: "s", WorkspacePath: t.TempDir()}
 			out, err := loop.processPromptLoopAssistantTurn(t.Context(), sess, sess.ID, PromptRunInput{}, 0, 20, "implement_investigate", "inspect", st, carrier, &modelcall.Completion{ToolCalls: carrier.ToolCalls})
 			testutil.FailErr(t, "process the turn", err)
-			if published != tc.want || out.breakLoop != (tc.want != "" || tc.awaiting) {
+			if published != tc.want || out.breakLoop != (tc.want != "" || tc.awaiting || tc.stopped != nil) {
 				t.Fatalf("published %q, want %q; outcome %+v", published, tc.want, out)
 			}
 			if tc.refuse != nil && (out.exit != loopExitToolBoundary || st.lastAssistantID != carrier.ID || !retained.Active) {
 				t.Fatalf("exit %v on %q, kept answer %+v", out.exit, st.lastAssistantID, retained)
+			}
+			if tc.stopped != nil && (out.exit != loopExitToolBoundary || !retained.Active || len(st.history) != 3) {
+				t.Fatalf("exit %v, %d rows, kept answer %+v", out.exit, len(st.history), retained)
 			}
 			if notices != tc.notices {
 				t.Fatalf("%d notices, want %d", notices, tc.notices)
