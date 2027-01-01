@@ -384,7 +384,7 @@ func (p *ProgramPaths) bindAuthority(ctx context.Context, bound BoundPath, write
 		if _, err := ResolveRead(ctx, p.boundary, p.context, authority); err != nil {
 			return err
 		}
-		return AdmitRuledRead(p.context, actual)
+		return AdmitAskedRead(p.context, actual)
 	}
 	bound.reviewRead = func(paths ...string) error { return p.context.ReviewFileReads(ctx, paths...) }
 	// Entry metadata is admitted at the entry's own address: the held walk

@@ -145,9 +145,9 @@ func (s *ReadSession) stat(resolved Resolved, follow bool) (fseffect.EntryStat, 
 // Open opens a path Resolve returned relative to its root's held descriptor.
 func (s *ReadSession) Open(ctx context.Context, resolved Resolved) (*os.File, error) {
 	s.mu.Lock()
-	closed := s.tctx.Files.ClosedPlaces
+	tctx := s.tctx
 	s.mu.Unlock()
-	if err := admitRead(closed, resolved.Abs); err != nil {
+	if err := AdmitAskedRead(tctx, resolved.Abs); err != nil {
 		return nil, err
 	}
 	loc := resolved.EffectLocation()
@@ -155,7 +155,7 @@ func (s *ReadSession) Open(ctx context.Context, resolved Resolved) (*os.File, er
 	if err != nil {
 		return nil, err
 	}
-	file, err := resolved.OpenRead(ctx, s.tctx, root)
+	file, err := resolved.OpenRead(ctx, tctx, root)
 	if err != nil {
 		return nil, err
 	}
