@@ -151,7 +151,10 @@ type processIOState struct {
 	publishMu     sync.Mutex
 	safePublished string
 	// withheld stores masked absolute ranges. Guarded by publishMu.
-	withheld   []cursorRange
+	withheld []cursorRange
+	// unscreened is the end of the last window that screening did not reach.
+	// Guarded by publishMu.
+	unscreened cursorRange
 	originTool string
 	toolCallID string
 	// failure is the run error the exit status does not carry.

@@ -5,8 +5,11 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
@@ -108,18 +111,78 @@ func TestCommandOutputNeverFallsBackToRawOnProjectionFailure(t *testing.T) {
 	}
 }
 
-// Reaching a screening limit withholds the window; the read still says how the
-// job stands and where its output ends.
-func TestCommandOutputPastAScreeningLimitWithholdsTheWindow(t *testing.T) {
+// Wherever a limit stops the screening, the read shows what was screened before
+// it, in the words of the whole screening, and says that the rest is missing.
+func TestCommandOutputStoppedByALimitShowsItsScreenedBeginning(t *testing.T) {
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
+	t.Cleanup(func() { guidance.SetGuidanceRenderer(nil) })
 	h := commandEchoHarness(t, DefaultRingBufferBytes)
-	whole := strings.Repeat(projectionSecret, DefaultRingBufferBytes/len(projectionSecret))
-	h.write("stdout", whole)
+	line := strings.Repeat("ordinary é text ", 600) + projectionSecret + "\n"
+	raw := strings.Repeat(line, DefaultRingBufferBytes/len(line))
+	h.write("stdout", raw)
+	read := func() string {
+		snapshot, err := h.reg.Output.ReadCommandOutput(t.Context(), "s1", "h1", 0)
+		if err != nil || snapshot.Output.Next != int64(len(raw)) {
+			t.Fatalf("read command output: next %d of %d, %v", snapshot.Output.Next, len(raw), err)
+		}
+		text := joinOutputChunks(snapshot.Output.Chunks)
+		if strings.Contains(text, projectionSecret) || !utf8.ValidString(text) {
+			t.Fatal("the output shows a secret or half a character")
+		}
+		return text
+	}
+	whole := read()
+	notice, err := guidance.RenderGuidance(t.Context(), guidance.UtilityBackgroundOutputUncheckedRef, nil)
+	if err != nil {
+		t.Fatalf("render notice: %v", err)
+	}
+	memory, err := h.reg.Output.screenMemory()
+	if err != nil {
+		t.Fatalf("projection memory: %v", err)
+	}
+	var complete, partial int
+	for free := int64(64 << 10); complete == 0 && free < memory.AvailableWorking(); free += 64 << 10 {
+		release, err := memory.Reserve(t.Context(), memory.AvailableWorking()-free)
+		if err != nil {
+			t.Fatalf("occupy projection memory: %v", err)
+		}
+		text := read()
+		release()
+		begun, stopped := strings.CutSuffix(text, notice)
+		switch {
+		case text == whole:
+			complete++
+		case text == captureUnavailableText:
+		case !stopped || !strings.HasPrefix(whole, strings.TrimSuffix(begun, "\n")):
+			t.Fatalf("with %d bytes free the output is no screened beginning: %.200q ... %q", free, text, text[max(0, len(text)-200):])
+		case begun != "":
+			partial++
+		}
+	}
+	if complete == 0 || partial == 0 {
+		t.Fatalf("%d complete and %d partial reads, want both", complete, partial)
+	}
+}
+
+// Output that could not be screened can leave the buffer with the beginning of a
+// value in it. Screening that works again must not show the rest.
+func TestCommandOutputWithholdsTheTailOfAValueNoScreeningSaw(t *testing.T) {
+	h := commandEchoHarness(t, 28)
+	projector := h.reg.Output.projector
+	h.reg.Output.SetCaptureProjector(nil)
+	for _, part := range []string{strings.Repeat("A", 16), projectionSecret[:8], projectionSecret[8:], strings.Repeat("B", 12), strings.Repeat("C", 12)} {
+		h.write("stdout", part)
+	}
+	if h.proc.buffer.Head() != 24 {
+		t.Fatalf("the buffer starts at %d, want it inside the value", h.proc.buffer.Head())
+	}
+	h.reg.Output.SetCaptureProjector(projector)
 	snapshot, err := h.reg.Output.ReadCommandOutput(t.Context(), "s1", "h1", 0)
 	if err != nil {
 		t.Fatalf("read command output: %v", err)
 	}
-	if text := joinOutputChunks(snapshot.Output.Chunks); text != captureUnavailableText || snapshot.Output.Next != int64(len(whole)) {
-		t.Fatalf("output = %.80q, next %d, want it withheld up to %d", text, snapshot.Output.Next, len(whole))
+	if text := joinOutputChunks(snapshot.Output.Chunks); strings.Contains(text, projectionSecret[8:]) || !strings.Contains(text, "CCCC") {
+		t.Fatalf("output = %q, want the later text without the value's tail", text)
 	}
 }
 

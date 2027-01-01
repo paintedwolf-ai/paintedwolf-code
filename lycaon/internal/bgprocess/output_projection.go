@@ -2,10 +2,12 @@ package bgprocess
 
 import (
 	"context"
+	"log/slog"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -25,6 +27,8 @@ type safeProjection struct {
 	Screened bool
 	// Empty is true when the buffer holds nothing to project.
 	Empty bool
+	// Limit is set when screening stopped at a limit. Text and Chunks then hold
+	// what was screened before it and a notice.
 	Limit *captureprojection.LimitError
 	// retained is the raw window the projection was made from.
 	retained []OutputChunk
@@ -38,13 +42,23 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 	if len(chunks) == 0 {
 		return safeProjection{Next: next, Truncated: truncated, Screened: true, Empty: true}
 	}
-	// A window that cannot be screened is never shown, so it need not be kept.
-	defer proc.buffer.markScreened(next)
 	head := chunks[0].Cursor
+	if proc.unscreened.start < head && head < proc.unscreened.end {
+		proc.withheld = append(proc.withheld, proc.unscreened)
+	}
+	start := max(head, withheldThrough(proc.withheld, head))
+	// Bytes that screening did not reach are never shown, so the buffer need not
+	// keep them. A value among them can lose its beginning with the buffer's, and
+	// then the rest is shown to nobody either.
+	through := start
+	defer func() {
+		proc.unscreened = cursorRange{start: through, end: next}
+		proc.buffer.markScreened(next)
+	}()
 	r.jobs.mu.Lock()
 	projector := r.projector
 	r.jobs.mu.Unlock()
-	out := safeProjection{Head: head, Next: next, Truncated: truncated, retained: chunks}
+	out := safeProjection{Head: start, Next: next, Truncated: truncated, retained: chunks}
 	if projector == nil {
 		return out
 	}
@@ -61,17 +75,20 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 		return out
 	}
 	defer memory.ReleaseBytes(rawCharge)
-	raw := joinOutputChunks(chunks)
-	if resume := withheldThrough(proc.withheld, head); resume > head {
-		drop := min(int(resume-head), len(raw))
-		raw = raw[drop:]
-		out.Head = head + int64(drop)
-	}
+	raw := joinOutputChunks(chunks)[start-head:]
 	text, mappings, release, err := r.screenWindow(ctx, proc, projector, raw)
 	defer release()
+	var notice string
+	screened := len(raw)
 	if err != nil {
-		out.Limit = captureprojection.ScreeningLimit(err)
-		return out
+		if out.Limit = screeningLimit(err); out.Limit == nil {
+			return out
+		}
+		if notice, err = guidance.RenderGuidance(ctx, guidance.UtilityBackgroundOutputUncheckedRef, nil); err != nil || notice == "" {
+			slog.ErrorContext(ctx, "background output notice", "err", err)
+			return out
+		}
+		screened = sourceLength(text, mappings)
 	}
 	copyCharge := int64(len(text))*2 + int64(len(chunks))*128
 	if err = memory.ReserveBytes(ctx, copyCharge); err != nil {
@@ -83,10 +100,30 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 		spans[i] = captureprojection.Span{Start: int(span.InputStart), End: int(span.InputEnd)}
 	}
 	proc.withheld = recordWithheld(proc.withheld, head, out.Head, spans)
+	through = start + int64(screened)
 	out.Text = text
-	out.Chunks = projectedChunks(chunks, out.Head, cursor, raw, text, mappings)
+	out.Chunks = projectedChunks(chunks, out.Head, cursor, raw[:screened], text, mappings)
 	out.Screened = true
+	if out.Limit != nil {
+		out.addNotice(notice, max(cursor, through))
+	}
 	return out
+}
+
+// addNotice ends the projection with a line that says where screening stopped.
+func (p *safeProjection) addNotice(notice string, at int64) {
+	if p.Text != "" && !strings.HasSuffix(p.Text, "\n") {
+		notice = "\n" + notice
+	}
+	p.Text += notice
+	if at >= p.Next {
+		return
+	}
+	stream := p.retained[0].Stream
+	if len(p.Chunks) > 0 {
+		stream = p.Chunks[len(p.Chunks)-1].Stream
+	}
+	p.Chunks = append(p.Chunks, OutputChunk{Cursor: at, Stream: stream, Text: notice, HostOrigin: true})
 }
 
 // withheldThrough returns the end of the range the head sits inside, if any.

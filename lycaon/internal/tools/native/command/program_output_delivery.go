@@ -331,7 +331,7 @@ func (o *screenedProgramOutput) deliver(ctx context.Context, run *programRun, sa
 	}
 	o.inline, o.window, o.ranges, err = sample.Window(ctx, programRunOutputReach(ctx, run), outputwindow.Stream{
 		Name: o.name, Ref: invocation.ProgramOutputReference(program, o.name), Path: "$output/" + program + "." + o.name,
-		Complete: o.complete(), Unchecked: o.screeningStopped(), ReadCommand: readCommand,
+		Complete: o.complete(), Cut: o.stream.wasCut(), Unchecked: o.screeningStopped(), ReadCommand: readCommand,
 	})
 	if err != nil {
 		return err
