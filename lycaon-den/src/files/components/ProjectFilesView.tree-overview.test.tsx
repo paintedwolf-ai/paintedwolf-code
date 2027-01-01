@@ -219,14 +219,19 @@ describe("ProjectFilesView stage chrome", () => {
       posture: "build", status: "idle", created_at: "t", activity_at: "t", updated_at: "t",
     });
     const worker: WorkerWorkspaceDescriptor = {
-      workspace_key: "ws-1", worker_record_id: "rec-1", binding_job_id: "job-1", label: "Cleanup", worker_name: "Cleanup",
+      workspace_key: "ws-1", worker_record_id: "rec-1", preparation: 1, binding_job_id: "job-1", label: "Cleanup", worker_name: "Cleanup",
       state: "ready", incarnation: "inc-1", roots: [], change_summary: { changed: 0, deleted: 2 },
     };
     const row: SourceTreeRow = {
       address: { workspace_key: "ws-1", root_id: "ws-1", path: "." }, name: "Cleanup", kind: "workspace", depth: 0, expanded: false,
       workspace_key: "ws-1", workspace_state: "ready", incarnation: "inc-1", change_summary: worker.change_summary,
     };
-    const client = stubFilesClient({ ...getLycaonClient()!, getSourceWorkspace: async () => sourceWorkspace("project", ROOTS) });
+    const client = stubFilesClient({
+      ...getLycaonClient()!,
+      getSourceWorkspace: async () => sourceWorkspace("project", ROOTS),
+      browseProjectSource: async (_project: string, input: { rootId: string; dir: string }) =>
+        ({ workspace_id: "project", root_id: input.rootId, dir: input.dir, watch_complete: true, entries: [] }),
+    });
     const withWorker = (view: SourceView): SourceView => view.kind === "tree"
       ? { ...view, worker_workspaces: [worker], extent: { ...view.extent, rows: view.extent.rows + 1 } }
       : view;
