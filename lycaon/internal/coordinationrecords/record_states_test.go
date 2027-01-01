@@ -420,6 +420,7 @@ func TestEveryCoordinationRelationTellsUnreadFromEmpty(t *testing.T) {
 }
 
 type secondReadFailingRuns struct {
+	coordinationrecords.WorkflowRunSource
 	runs []api.WorkflowRun
 	err  error
 }

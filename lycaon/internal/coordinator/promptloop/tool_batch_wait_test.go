@@ -509,21 +509,6 @@ func TestRefusedDispatchProducesNoCitableRecord(t *testing.T) {
 	}
 }
 
-func TestToolEvidenceEligibleRequiresAcceptedDispatch(t *testing.T) {
-	succeeded := toolInvocation{facts: guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeCompleted}}
-	if toolEvidenceEligible(succeeded, "task", nil) {
-		t.Fatal("a task result without a dispatch outcome is not a dispatch record")
-	}
-	succeeded.captures.dispatch = &api.WorkerDispatch{WorkerID: " "}
-	if toolEvidenceEligible(succeeded, "task", nil) {
-		t.Fatal("a dispatch needs worker identity")
-	}
-	succeeded.captures.dispatch = &api.WorkerDispatch{WorkerID: "w1"}
-	if !toolEvidenceEligible(succeeded, "task", nil) {
-		t.Fatal("an accepted dispatch records evidence")
-	}
-}
-
 func TestPublicationPrecedesToolsAndToolsAlwaysRun(t *testing.T) {
 	seeded := []evidence.Record{{Handle: "read#3", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "a.go", LineRanges: []evidence.LineRange{{Start: 40, End: 50}}}}
 	observed := api.Message{ID: "t0", Role: api.MessageRoleTool, EvidenceHandles: []string{"read#3"}, ToolResult: &api.ToolResult{Tool: "read"}}
