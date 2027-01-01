@@ -26,11 +26,20 @@ func (r ApprovalRule) pathRules(folders []pathrule.Folder) []pathrule.Rule {
 	return pathrule.In(r.Pattern, folders, at)
 }
 
-// EvaluatePathRules returns the path rules that decide about path in the call's
-// folders: one that denies, or every one that asks. The device's rules come
-// before the project's, and the most specific pattern of each comes first.
-func EvaluatePathRules(layers ApprovalRuleLayers, folders []pathrule.Folder, path string) []ApprovalRule {
-	var asks []ApprovalRule
+// RulesForPath returns the path rules that decide about path for a call: those
+// that deny it, or every one that asks. The device's rules come before the
+// project's, and the most specific pattern of each comes first.
+func (g *RuleApprovalGate) RulesForPath(ctx context.Context, scope hitl.ActionScope, path string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	if g == nil || g.store == nil {
+		return nil, nil, nil
+	}
+	settingsScope, ref := approvalScopeRef(hitl.ProposedAction{Scope: scope})
+	layers := EffectiveApprovalRuleLayers(ctx, g.store, g.sources.ApprovalRules, settingsScope, ref)
+	asks, denies := rulesForPath(layers, ruleFolders(scope), path)
+	return approvalRuleMatches(asks, ""), approvalRuleMatches(denies, ""), nil
+}
+
+func rulesForPath(layers ApprovalRuleLayers, folders []pathrule.Folder, path string) (asks, denies []ApprovalRule) {
 	places := pathrule.PlacesOf(path)
 	for _, rules := range [][]ApprovalRule{layers.Device, layers.Project} {
 		var matches []ApprovalRule
@@ -48,12 +57,18 @@ func EvaluatePathRules(layers ApprovalRuleLayers, folders []pathrule.Folder, pat
 			}
 			return 0
 		})
-		if len(matches) > 0 && matches[0].Effect == ApprovalEffectDeny {
-			return matches[:1]
+		for _, rule := range matches {
+			if rule.Effect == ApprovalEffectDeny {
+				denies = append(denies, rule)
+			} else {
+				asks = append(asks, rule)
+			}
 		}
-		asks = append(asks, matches...)
 	}
-	return asks
+	if len(denies) > 0 {
+		return nil, denies
+	}
+	return asks, nil
 }
 
 // ruleFolders are the folders that the path rules of an action are read from.

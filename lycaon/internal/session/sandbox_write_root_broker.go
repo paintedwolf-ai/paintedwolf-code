@@ -4,9 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
-	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -38,14 +37,13 @@ type WriteRootCheckpointBroker struct {
 	// write roots: a grant in one never covers the other.
 	ReadRuntime *approvalstate.SandboxPathGrantRuntime
 	Consequence toolapproval.ConsequenceDeriver
-	Authority   hitl.ApprovalGate
+	// Authority holds the person's rules and saved approvals. Without it no path
+	// opens.
+	Authority hitl.ApprovalGate
 	// ApprovalsDisabled authorizes the request without a prompt.
 	ApprovalsDisabled func(projectDir string) bool
 	// Posture reads the ask-line for a project.
 	Posture func(projectDir string) gate.Posture
-	// Rules returns the path rules that decide about a path for a call: one
-	// that denies, or every one that asks.
-	Rules func(ctx context.Context, call hitl.ActionScope, path string) []settings.ApprovalRule
 	// Locations supplies sensitive-path matches.
 	Locations *sensitivepath.Catalog
 	Authz     authzledger.Recorder
@@ -59,43 +57,22 @@ func (b *WriteRootCheckpointBroker) posture(projectDir string) gate.Posture {
 	return b.Posture(projectDir)
 }
 
-// judgePathRules returns the rules that ask about path, or those that deny it.
-// The gate that holds the saved approvals decides a denial, for a read as for a
-// write and before any approval counts. Rules that cannot be judged are an error,
-// so they open nothing.
-func (b *WriteRootCheckpointBroker) judgePathRules(ctx context.Context, call hitl.ActionScope, path string) (asking []settings.ApprovalRule, denying []hitl.ApprovalRuleMatch, err error) {
-	if b.Authority != nil {
-		judged, err := b.Authority.Evaluate(ctx, hitl.ProposedAction{
-			Invocation: hitl.ActionInvocation{Files: []string{path}},
-			Scope:      call,
-		})
-		if err != nil {
-			return nil, nil, err
-		}
-		if judged != nil && judged.Denied && len(judged.MatchedRules) > 0 {
-			return nil, slices.Clone(judged.MatchedRules), nil
-		}
+var errNoApprovalGate = errors.New("the path request has no approval gate")
+
+func (b *WriteRootCheckpointBroker) rulesForPath(ctx context.Context, call hitl.ActionScope, path string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	if b.Authority == nil {
+		return nil, nil, errNoApprovalGate
 	}
-	if b.Rules == nil {
-		return nil, nil, nil
-	}
-	rules := b.Rules(ctx, call, path)
-	if len(rules) > 0 && rules[0].Effect == settings.ApprovalEffectDeny {
-		_, denying = askedRules(rules, path)
-		return nil, denying, nil
-	}
-	return rules, nil, nil
+	return b.Authority.RulesForPath(ctx, call, path)
 }
 
 // askedRules is what a card says about the ask rules for path.
-func askedRules(rules []settings.ApprovalRule, path string) ([]gate.UserRule, []hitl.ApprovalRuleMatch) {
+func askedRules(rules []hitl.ApprovalRuleMatch, path string) []gate.UserRule {
 	var asked []gate.UserRule
-	var matches []hitl.ApprovalRuleMatch
 	for _, rule := range rules {
-		asked = append(asked, gate.UserRule{Category: string(settings.ApprovalCategoryPath), Pattern: rule.Pattern, Subject: path})
-		matches = append(matches, approvalRuleMatch(rule))
+		asked = append(asked, gate.UserRule{Category: rule.Category, Pattern: rule.Pattern, Subject: path})
 	}
-	return asked, matches
+	return asked
 }
 
 // answersGuard reports whether the approval of granted was given for what the
@@ -174,7 +151,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		ProjectID: in.ProjectID, ProjectDir: projectDir, Folders: in.Folders, SessionID: invokingSessionID, RootSessionID: rootSessionID,
 		SessionScratchRoot: in.SessionScratchRoot, SessionOutputRoot: in.SessionOutputRoot,
 	}
-	rules, denying, err := b.judgePathRules(ctx, call, proposed)
+	approvalMatches, denying, err := b.rulesForPath(ctx, call, proposed)
 	if err != nil {
 		return out, err
 	}
@@ -187,7 +164,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 			ProposedWriteRoot: proposed,
 		}, nil
 	}
-	userRules, approvalMatches := askedRules(rules, proposed)
+	userRules := askedRules(approvalMatches, proposed)
 	var location *sensitivepath.Match
 	if b.Locations != nil {
 		if m, ok := b.Locations.ClassifyResolved(proposed, sensitivepath.ModeWrite); ok {
@@ -480,13 +457,6 @@ func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 		Action: grantAction, Title: plan.Subject.Title, Plan: plan,
 		Decision: decision, ApprovalMatches: approvalMatches,
 	}, nil
-}
-
-func approvalRuleMatch(rule settings.ApprovalRule) hitl.ApprovalRuleMatch {
-	return hitl.ApprovalRuleMatch{
-		Category: string(rule.Category), Pattern: rule.Pattern, Effect: string(rule.Effect),
-		UnitID: rule.Source.UnitID, PackID: rule.Source.PackID, Scope: string(rule.Source.Scope),
-	}
 }
 
 // recordRuleDeny records a declared path a deny rule refused before any card.

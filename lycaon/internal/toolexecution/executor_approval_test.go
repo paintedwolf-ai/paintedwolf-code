@@ -35,6 +35,10 @@ type countingApprovalGate struct {
 	calls atomic.Int32
 }
 
+func (*countingApprovalGate) RulesForPath(context.Context, hitl.ActionScope, string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	return nil, nil, nil
+}
+
 func (*countingApprovalGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
 	return nil
 }

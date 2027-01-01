@@ -100,7 +100,7 @@ func (b *WriteRootCheckpointBroker) reviewControlPlane(
 	if in.identity.NativeRead {
 		ruleCtx = settings.WithExactControlPlaneReads(ctx, []string{binding.Path})
 	}
-	rules, denied, err := b.controlPlaneDenyRules(ruleCtx, binding, action)
+	rules, denied, err := b.controlPlaneDenyRules(ruleCtx, action)
 	if err != nil {
 		return out, err
 	}
@@ -143,17 +143,9 @@ func (b *WriteRootCheckpointBroker) reviewControlPlane(
 	return out, nil
 }
 
-func (b *WriteRootCheckpointBroker) controlPlaneDenyRules(
-	ctx context.Context, binding confine.ControlPlaneAccessBinding, action hitl.ProposedAction,
-) ([]hitl.ApprovalRuleMatch, bool, error) {
-	if binding.Access == confine.AccessWrite {
-		_, denying, err := b.judgePathRules(ctx, action.Scope, binding.Path)
-		if err != nil || len(denying) > 0 {
-			return denying, len(denying) > 0, err
-		}
-	}
+func (b *WriteRootCheckpointBroker) controlPlaneDenyRules(ctx context.Context, action hitl.ProposedAction) ([]hitl.ApprovalRuleMatch, bool, error) {
 	if b.Authority == nil {
-		return nil, false, nil
+		return nil, false, errNoApprovalGate
 	}
 	evaluated, err := b.Authority.Evaluate(ctx, action)
 	if err != nil {

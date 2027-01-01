@@ -57,7 +57,7 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		ProjectID: in.ProjectID, ProjectDir: projectDir, Folders: in.Folders, SessionID: invokingSessionID, RootSessionID: rootSessionID,
 		SessionScratchRoot: in.SessionScratchRoot, SessionOutputRoot: in.SessionOutputRoot,
 	}
-	rules, denying, err := b.judgePathRules(ctx, call, proposed)
+	approvalMatches, denying, err := b.rulesForPath(ctx, call, proposed)
 	if err != nil {
 		return out, err
 	}
@@ -71,7 +71,7 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		}, nil
 	}
 	// An ask rule needs an answer that was given for the path, not for a wider folder.
-	userRules, approvalMatches := askedRules(rules, proposed)
+	userRules := askedRules(approvalMatches, proposed)
 	ruled := len(userRules) > 0
 	if !ruled && pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: in.SessionScratchRoot, Access: pathgrant.AccessRead, Tree: true}, proposed, pathgrant.AccessRead) {
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil

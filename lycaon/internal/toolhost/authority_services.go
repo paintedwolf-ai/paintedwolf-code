@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
-	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -94,16 +93,6 @@ func (r *AuthorityServices) ApprovalsDisabled(projectDir string) bool {
 	}
 	cfg := effectiveEgressApprovalConfig(r.approvals, confine.EgressCommand{ProjectDir: projectDir})
 	return cfg.NeverAsk != nil && *cfg.NeverAsk
-}
-
-// PathRules returns the path rules that decide about path for a call.
-func (r *AuthorityServices) PathRules(ctx context.Context, call hitl.ActionScope, path string) []settings.ApprovalRule {
-	if r == nil || r.approvals == nil {
-		return nil
-	}
-	scope, ref := settings.ScopeForProjectRef(settings.ProjectRef{ID: call.ProjectID, Dir: call.ProjectDir})
-	layers := settings.EffectiveApprovalRuleLayers(ctx, r.approvals, r.approvalRules, scope, ref)
-	return settings.EvaluatePathRules(layers, pathrule.FoldersIn(call.Folders, call.ProjectDir), path)
 }
 
 func (r *AuthorityServices) SetMCPToolPinSource(src settings.MCPToolPinSource) {

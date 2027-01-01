@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -79,6 +80,15 @@ func (d *DeferredGate) ReadHolds(ctx context.Context, action hitl.ProposedAction
 		}}
 	}
 	return inner.ReadHolds(ctx, action)
+}
+
+// RulesForPath delegates once sealed. Before that no rules are known.
+func (d *DeferredGate) RulesForPath(ctx context.Context, scope hitl.ActionScope, path string) (asking, denying []hitl.ApprovalRuleMatch, err error) {
+	inner := d.inner()
+	if inner == nil {
+		return nil, nil, errors.New("path rules are not loaded")
+	}
+	return inner.RulesForPath(ctx, scope, path)
 }
 
 // An unsealed gate has no policy facts to support grant offers.
