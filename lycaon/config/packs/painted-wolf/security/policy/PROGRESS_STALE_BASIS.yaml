@@ -15,7 +15,7 @@ message: Prepared progress edit is stale against the current plan
 what: '{% if paintedwolf.changed_ids %}Prepared update_progress targeted rows whose labels changed since preparation: {{ paintedwolf.changed_ids }}.{% else %}Prepared update_progress ran after the progress plan was replaced or cleared.{% endif %}'
 cause: While this invocation waited to apply, another turn replaced the plan or relabeled a targeted row.
 why: Applying a delayed edit over a replaced plan or relabeled deliverable could close or overwrite unreviewed work.
-fix: '{{ paintedwolf.next_steps }} Review the returned snapshot and submit a fresh update against the current rows.'
+fix: '{{ paintedwolf.next_steps }}'
 instead: Inspect the returned snapshot and submit a fresh update_progress call
 x-paintedwolf-scenarios:
   - id: relabeled_row

@@ -79,29 +79,20 @@ func aim(page *rod.Page, method string, opts map[string]any) (aimResult, json.Ra
 // document meanwhile no longer has the target at that point, so it is aimed at again there.
 func approach(page *rod.Page, drive *pageDrive, method string, opts map[string]any, timeoutMS int) (aimResult, json.RawMessage, error) {
 	opts = withTimeout(opts, timeoutMS)
-	started := time.Now()
-	for {
-		document, err := ShownDocument(page)
-		if err != nil {
-			return aimResult{}, nil, err
+	var aimed aimResult
+	var report json.RawMessage
+	document, found, err := findOnOneDocument(page, opts, func() (bool, error) {
+		var err error
+		if aimed, report, err = aim(page, method, opts); err != nil || !aimed.OK {
+			return false, err
 		}
-		aimed, report, err := aim(page, method, opts)
-		if err != nil || !aimed.OK {
-			return aimed, report, err
-		}
-		if err := moveTo(page, drive, aimed.Point, pointerMoveSteps, "", 0); err != nil {
-			return aimResult{}, nil, err
-		}
-		shown, err := ShownDocument(page)
-		if err != nil {
-			return aimResult{}, nil, err
-		}
-		if shown == document {
-			aimed.document = document
-			return aimed, report, nil
-		}
-		opts["waited_ms"] = time.Since(started).Milliseconds()
+		return true, moveTo(page, drive, aimed.Point, pointerMoveSteps, "", 0)
+	})
+	if err != nil || !found {
+		return aimResult{}, report, err
 	}
+	aimed.document = document
+	return aimed, report, nil
 }
 
 func mouseButton(name string) (proto.InputMouseButton, error) {

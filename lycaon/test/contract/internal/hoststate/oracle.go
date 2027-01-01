@@ -2,6 +2,7 @@ package hoststate
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"maps"
@@ -114,8 +115,8 @@ type authorityMemoStore struct {
 	schemas    sync.Map // schemaKey to frozen argument schema
 
 	frozenMu      sync.RWMutex
-	frozenTurns   map[string]TurnAuthority
 	frozenWorkers map[string]TurnAuthority
+	distinct      map[[sha256.Size]byte]TurnAuthority
 }
 
 func newAuthorityMemoStore() *authorityMemoStore {
@@ -123,9 +124,32 @@ func newAuthorityMemoStore() *authorityMemoStore {
 		executors:     map[executorCacheKey]executorBundle{},
 		registries:    map[registryCacheKey]*tools.DefaultRegistry{},
 		projTurns:     map[string]projectedTurnToolsEntry{},
-		frozenTurns:   map[string]TurnAuthority{},
 		frozenWorkers: map[string]TurnAuthority{},
+		distinct:      map[[sha256.Size]byte]TurnAuthority{},
 	}
+}
+
+// shared returns the held authority with the same content as auth, or holds
+// auth. Thousands of states freeze to the same turn, and each reader carries
+// its own fact maps. The key covers all that the reader shows and every host
+// fact from which it derives other readers.
+func (s *authorityMemoStore) shared(auth TurnAuthority, host prompts.HostFacts, posture api.SessionPosture) TurnAuthority {
+	if auth.Digest == "" {
+		return auth
+	}
+	revision := ""
+	if host.Catalog != nil {
+		revision = host.Catalog.Revision
+	}
+	host.Catalog, host.Profiles, host.Schemas = nil, nil, nil
+	key := sha256.Sum256(fmt.Appendf(nil, "%s|%s|%s|%s|%+v|%+v", auth.Digest, auth.Reader.Fingerprint(), revision, posture, host, auth.Plan))
+	s.frozenMu.Lock()
+	defer s.frozenMu.Unlock()
+	if held, ok := s.distinct[key]; ok {
+		return held
+	}
+	s.distinct[key] = auth
+	return auth
 }
 
 var (
@@ -473,114 +497,49 @@ func FreezeTurnAuthorityWithResources(
 		return TurnAuthority{}, err
 	}
 
-	var proj projectedTurnToolsEntry
-	cacheKey := ""
-	fullKey := ""
-	if len(state.History) == 0 {
-		if state.TurnProfile.SurfaceID != "" {
-			// ProjectTurnTools depends only on resolved SurfaceID, active-run presence
-			// (and PhaseCoordinatorSurface under Ask), root count, posture/mode/overlay,
-			// spawn allowlist, loaded tools, project identity, and live resource presence.
-			hasRun := state.RunContext.RunID != "" || state.TurnProfile.WorkflowActive
-			askPhaseSurf := ""
-			if state.SessionMode == api.SessionModeAsk && hasRun {
-				askPhaseSurf = state.RunContext.PhaseCoordinatorSurface
-				if askPhaseSurf == "" {
-					askPhaseSurf = state.TurnProfile.PhaseCoordinatorSurface
-				}
-				if askPhaseSurf == "" {
-					askPhaseSurf = state.TurnProfile.SurfaceID
-				}
-			}
-			cacheKey = fmt.Sprintf(
-				"cs|%s|%s|%s|%t|%t|%s|%d|%s|%t|%s|%s|%s",
-				overlay.Catalog.Revision, state.SessionMode, state.Posture,
-				state.WebSearch, state.CommandExternalHidden, state.MCPState, state.RootCount,
-				state.TurnProfile.SurfaceID, hasRun, askPhaseSurf,
-				strings.Join(state.SpawnAllowlist, ","), sortedBoolKeys(state.Loaded),
-			)
-		} else {
-			cacheKey = fmt.Sprintf(
-				"c|%s|%s|%s|%t|%t|%s|%d|%s|%t|%s|%s|%s|%s|%s|%t|%t|%s|%+v|%s",
-				overlay.Catalog.Revision, state.SessionMode, state.Posture,
-				state.WebSearch, state.CommandExternalHidden, state.MCPState, state.RootCount,
-				state.TurnProfile.SurfaceID, state.TurnProfile.WorkflowActive,
-				state.TurnProfile.AdvanceWhenGateMet, state.TurnProfile.PhaseCoordinatorSurface,
-				state.RunContext.RunID, state.RunContext.WorkflowID, state.RunContext.PhaseCoordinatorSurface,
-				state.RunContext.PhaseHostHeld, state.RunContext.HasComposeDraft,
-				strings.Join(state.SpawnAllowlist, ","), state.ImplementState, sortedBoolKeys(state.Loaded),
-			)
-		}
-		cacheKey += fmt.Sprintf("|project-chat=%t|resources=%+v|python-host=%+v", state.ProjectChat, resources, state.PythonHost)
-		fullKey = fmt.Sprintf(
-			"%s|git=%t/%t|appr=%s|scratch=%s|vision=%t|allowed=%s|roots=%+v",
-			cacheKey, state.HasGit, state.HasAnyGitRoot, state.ApprovalPosture,
-			state.SessionScratchDir, state.Vision,
-			strings.Join(state.RunContext.AllowedAgents, ","), state.Roots,
-		)
-		store.frozenMu.RLock()
-		if cachedAuth, ok := store.frozenTurns[fullKey]; ok {
-			store.frozenMu.RUnlock()
-			return cachedAuth, nil
-		}
-		store.frozenMu.RUnlock()
-		store.projTurnMu.Lock()
-		cached, hit := store.projTurns[cacheKey]
-		store.projTurnMu.Unlock()
-		if hit {
-			proj = cached
-		}
+	deps, sess, history, frame := buildCoordinatorTurnInputs(state, bundle, resources)
+	turn, pErr := promptloop.ProjectTurnTools(ctx, deps, sess, history, frame)
+	if pErr != nil {
+		return TurnAuthority{}, fmt.Errorf("ProjectTurnTools: %w", pErr)
 	}
-	if proj.offered == nil {
-		deps, sess, history, frame := buildCoordinatorTurnInputs(state, bundle, resources)
-		turn, pErr := promptloop.ProjectTurnTools(ctx, deps, sess, history, frame)
-		if pErr != nil {
-			return TurnAuthority{}, fmt.Errorf("ProjectTurnTools: %w", pErr)
-		}
-		metas, plan, resolvedSurfaceID := turn.Metas, turn.Plan, turn.SurfaceID
-		if state.TurnProfile.SurfaceID != "" && resolvedSurfaceID != state.TurnProfile.SurfaceID {
-			return TurnAuthority{}, fmt.Errorf(
-				"resolved surface %q disagrees with state.TurnProfile.SurfaceID %q",
-				resolvedSurfaceID, state.TurnProfile.SurfaceID,
-			)
-		}
-		filter := platform.ToolFilter{
-			ProfileID:        prompts.CoordinatorProfileID,
-			SurfaceID:        resolvedSurfaceID,
-			ProjectRootCount: state.RootCount,
-			RecordsDatabase:  recordsOperand,
-			RecordWriteMode:  recordrelations.WriteModeFor(state.SessionMode == api.SessionModeAsk),
-		}
-		progReach, rErr := bundle.programReach(ctx, filter)
-		if rErr != nil {
-			return TurnAuthority{}, fmt.Errorf("Metadata.ProgramReach: %w", rErr)
-		}
-		progTable, tErr := bundle.programTable(ctx, filter)
-		if tErr != nil {
-			return TurnAuthority{}, fmt.Errorf("Metadata.ProgramTable: %w", tErr)
-		}
-		postLoadSchemas := turn.DeferredSchemas
-		offered := toolMetaNames(metas)
-		projectedSchemas := store.freezeSchemas(metas, postLoadSchemas)
-		schemasDigest, encErr := digestAdmittedValue(projectedSchemas)
-		proj = projectedTurnToolsEntry{
-			metas:            metas,
-			plan:             plan,
-			resolvedSurface:  resolvedSurfaceID,
-			progReach:        progReach,
-			progTable:        progTable,
-			postLoadSchemas:  postLoadSchemas,
-			offered:          offered,
-			projectedSchemas: projectedSchemas,
-			schemasDigest:    schemasDigest,
-			schemasOK:        encErr == nil,
-			programs:         computeProgramsList(progReach),
-		}
-		if cacheKey != "" {
-			store.projTurnMu.Lock()
-			store.projTurns[cacheKey] = proj
-			store.projTurnMu.Unlock()
-		}
+	metas, plan, resolvedSurfaceID := turn.Metas, turn.Plan, turn.SurfaceID
+	if state.TurnProfile.SurfaceID != "" && resolvedSurfaceID != state.TurnProfile.SurfaceID {
+		return TurnAuthority{}, fmt.Errorf(
+			"resolved surface %q disagrees with state.TurnProfile.SurfaceID %q",
+			resolvedSurfaceID, state.TurnProfile.SurfaceID,
+		)
+	}
+	filter := platform.ToolFilter{
+		ProfileID:        prompts.CoordinatorProfileID,
+		SurfaceID:        resolvedSurfaceID,
+		ProjectRootCount: state.RootCount,
+		RecordsDatabase:  recordsOperand,
+		RecordWriteMode:  recordrelations.WriteModeFor(state.SessionMode == api.SessionModeAsk),
+	}
+	progReach, rErr := bundle.programReach(ctx, filter)
+	if rErr != nil {
+		return TurnAuthority{}, fmt.Errorf("Metadata.ProgramReach: %w", rErr)
+	}
+	progTable, tErr := bundle.programTable(ctx, filter)
+	if tErr != nil {
+		return TurnAuthority{}, fmt.Errorf("Metadata.ProgramTable: %w", tErr)
+	}
+	postLoadSchemas := turn.DeferredSchemas
+	offered := toolMetaNames(metas)
+	projectedSchemas := store.freezeSchemas(metas, postLoadSchemas)
+	schemasDigest, encErr := digestAdmittedValue(projectedSchemas)
+	proj := projectedTurnToolsEntry{
+		metas:            metas,
+		plan:             plan,
+		resolvedSurface:  resolvedSurfaceID,
+		progReach:        progReach,
+		progTable:        progTable,
+		postLoadSchemas:  postLoadSchemas,
+		offered:          offered,
+		projectedSchemas: projectedSchemas,
+		schemasDigest:    schemasDigest,
+		schemasOK:        encErr == nil,
+		programs:         computeProgramsList(progReach),
 	}
 
 	host, err := CoordinatorHostFacts(state, narrowed, overlay.Schemas)
@@ -601,14 +560,7 @@ func FreezeTurnAuthorityWithResources(
 
 	assembled := assembleTurnAuthorityFromEntry(proj, reader)
 	assembled.PythonRuntime = host.PythonServices.Runtime
-	if fullKey != "" {
-		store.frozenMu.Lock()
-		if len(store.frozenTurns) < 2048 {
-			store.frozenTurns[fullKey] = assembled
-		}
-		store.frozenMu.Unlock()
-	}
-	return assembled, nil
+	return store.shared(assembled, host, state.Posture), nil
 }
 
 func buildCoordinatorTurnInputs(
