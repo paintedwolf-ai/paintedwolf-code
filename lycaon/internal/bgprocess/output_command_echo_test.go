@@ -111,6 +111,7 @@ func TestCommandOutputWithholdsTheTailOfAValueNoScreeningSaw(t *testing.T) {
 				h.write("stdout", part)
 			}
 			h.reg.Output.SetCaptureProjector(projector)
+			told := false
 			for _, later := range []string{"", "D", projectionSecret + "E"} {
 				if later != "" {
 					h.write("stdout", later)
@@ -129,7 +130,9 @@ func TestCommandOutputWithholdsTheTailOfAValueNoScreeningSaw(t *testing.T) {
 				}
 				at, rows := got.Tasks[0].Head, ""
 				for _, row := range got.Rows {
-					if row.Offset != at || row.Text == "" {
+					// A value shown by its reference leaves its later rows empty.
+					told = told || strings.Contains(row.Text, commandEchoReference)
+					if row.Offset != at || row.Text == "" && !told {
 						t.Fatalf("%d before, split at %d: row %+v passes over output from %d", before, split, row, at)
 					}
 					at, rows = row.EndOffset, rows+row.Text
