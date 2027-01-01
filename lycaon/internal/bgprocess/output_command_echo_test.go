@@ -98,6 +98,44 @@ func TestCommandOutputWithholdsEvictedManagedTail(t *testing.T) {
 	}
 }
 
+// Output that could not be screened can leave the buffer with the beginning of a
+// value in it. Screening that works again must not show the rest, and shows what
+// was written later, a whole value included.
+func TestCommandOutputWithholdsTheTailOfAValueNoScreeningSaw(t *testing.T) {
+	const size = 64
+	for before := range size {
+		for split := 1; split < len(projectionSecret); split++ {
+			h := commandEchoHarness(t, size)
+			projector := h.reg.Output.projector
+			h.reg.Output.SetCaptureProjector(nil)
+			h.write("stdout", strings.Repeat("A", before))
+			for _, part := range []string{projectionSecret[:split], projectionSecret[split:], strings.Repeat("B", 30), strings.Repeat("C", 30)} {
+				h.write("stdout", part)
+			}
+			h.reg.Output.SetCaptureProjector(projector)
+			for _, later := range []string{"", "D", projectionSecret + "E"} {
+				if later != "" {
+					h.write("stdout", later)
+				}
+				snapshot, err := h.reg.Output.ReadCommandOutput(t.Context(), "s1", "h1", 0)
+				if err != nil {
+					t.Fatalf("read command output: %v", err)
+				}
+				view, err := h.reg.Output.ReadOutput(t.Context(), "s1", "h1")
+				if err != nil {
+					t.Fatalf("read output: %v", err)
+				}
+				for _, text := range []string{joinOutputChunks(snapshot.Output.Chunks), view.Chunks[0].Text} {
+					rest := strings.ReplaceAll(text, commandEchoReference, "")
+					if strings.Trim(rest, "ABCDE") != "" || later != "" && !strings.HasSuffix(rest, later[len(later)-1:]) {
+						t.Fatalf("%d before, split at %d, then %q: output = %q", before, split, later, text)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestCommandOutputNeverFallsBackToRawOnProjectionFailure(t *testing.T) {
 	h := commandEchoHarness(t, DefaultRingBufferBytes)
 	h.write("stdout", projectionSecret)
@@ -161,28 +199,6 @@ func TestCommandOutputStoppedByALimitShowsItsScreenedBeginning(t *testing.T) {
 	}
 	if complete == 0 || partial == 0 {
 		t.Fatalf("%d complete and %d partial reads, want both", complete, partial)
-	}
-}
-
-// Output that could not be screened can leave the buffer with the beginning of a
-// value in it. Screening that works again must not show the rest.
-func TestCommandOutputWithholdsTheTailOfAValueNoScreeningSaw(t *testing.T) {
-	h := commandEchoHarness(t, 28)
-	projector := h.reg.Output.projector
-	h.reg.Output.SetCaptureProjector(nil)
-	for _, part := range []string{strings.Repeat("A", 16), projectionSecret[:8], projectionSecret[8:], strings.Repeat("B", 12), strings.Repeat("C", 12)} {
-		h.write("stdout", part)
-	}
-	if h.proc.buffer.Head() != 24 {
-		t.Fatalf("the buffer starts at %d, want it inside the value", h.proc.buffer.Head())
-	}
-	h.reg.Output.SetCaptureProjector(projector)
-	snapshot, err := h.reg.Output.ReadCommandOutput(t.Context(), "s1", "h1", 0)
-	if err != nil {
-		t.Fatalf("read command output: %v", err)
-	}
-	if text := joinOutputChunks(snapshot.Output.Chunks); strings.Contains(text, projectionSecret[8:]) || !strings.Contains(text, "CCCC") {
-		t.Fatalf("output = %q, want the later text without the value's tail", text)
 	}
 }
 

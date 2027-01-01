@@ -152,9 +152,9 @@ type processIOState struct {
 	safePublished string
 	// withheld stores masked absolute ranges. Guarded by publishMu.
 	withheld []cursorRange
-	// unscreened is the end of the last window that screening did not reach.
-	// Guarded by publishMu.
-	unscreened cursorRange
+	// unscreened stores absolute ranges that no screening has seen, as far as
+	// the buffer may still hold them. Guarded by publishMu.
+	unscreened []cursorRange
 	originTool string
 	toolCallID string
 	// failure is the run error the exit status does not carry.
