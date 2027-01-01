@@ -63,11 +63,15 @@ type runGuard interface {
 	// so the command must come from exec.CommandContext — os/exec rejects a
 	// Cancel hook on a context-free command at Start.
 	configure(*exec.Cmd)
+	// start starts a configured command with the output that its guard needs.
+	start(*exec.Cmd) error
 	// onStarted takes over a started command and hands its process to record, if
 	// there is one. release hands over what a stop has left running.
 	onStarted(cmd *exec.Cmd, record func(osprocess.Incarnation) error) error
 	// wait snapshots surviving session members before reaping the leader. After a
 	// stop it first gives them the rest of TerminateGrace and ends what remains.
+	// Once a command that leaves its programs running has ended by itself, nothing
+	// below signals them any more.
 	// Its error is the command's own outcome; release tells what a stop left.
 	wait(*exec.Cmd) error
 	// settledProcesses reports how many processes the host ended when the

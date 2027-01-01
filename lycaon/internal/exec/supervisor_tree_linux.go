@@ -43,19 +43,22 @@ func reapChildren(options int) bool {
 // supervision settles one primary command and every descendant of root.
 type supervision struct {
 	root, primary int
-	finished      <-chan error
-	events        <-chan os.Signal
+	// leaves says that the tree goes on once the primary has ended by itself.
+	leaves   bool
+	finished <-chan error
+	events   <-chan os.Signal
 	// gone closes when the engine that launched the command disappears.
 	gone  <-chan struct{}
 	grace time.Duration
 	ops   sessionOps
 }
 
-// settle ends the tree once the primary finishes or the engine asks, without
-// further delay on a kill request. Engine loss starts the same grace as a stop.
-// It returns the primary's outcome and what it could not end. Without an engine nobody hears of that, so it
-// returns only once everything has ended: until then the engine's companion sees
-// the supervisor and keeps the directories that its programs may use.
+// settle ends the tree once the primary finishes, unless that leaves it running, or
+// once the engine asks, without further delay on a kill request. Engine loss starts
+// the same grace as a stop. It returns the primary's outcome and what it could not
+// end. Without an engine nobody hears of that, so it returns only once everything
+// has ended: until then the engine's companion sees the supervisor and keeps the
+// directories that its programs may use.
 func (s supervision) settle() (result, left error) {
 	// The primary is known without a look at the process table.
 	var known []osprocess.Incarnation
@@ -65,6 +68,9 @@ func (s supervision) settle() (result, left error) {
 	collected, hard := false, false
 	select {
 	case result = <-s.finished:
+		if s.leaves {
+			return result, nil
+		}
 		collected = true
 	case sig := <-s.events:
 		hard = sig == syscall.SIGUSR2

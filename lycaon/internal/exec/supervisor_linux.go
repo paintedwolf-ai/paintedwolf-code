@@ -192,6 +192,9 @@ func superviseCommand(cmd *exec.Cmd, cleanup func(), priority ProcessPriority) (
 	if confine.ReportsSettlement(cmd) {
 		layout = "settlement:" + layout
 	}
+	if leavesPrograms(cmd) {
+		layout = "leaves:" + layout
+	}
 	cmd.Args = append([]string{self, supervisorCommand, layout, string(priority), cmd.Path}, cmd.Args...)
 	cmd.Path = self
 	// Under the protected launch nothing the engine starts executes inside
@@ -245,20 +248,23 @@ func signalSupervisor(pid int, start int64, hard bool) bool {
 type supervisorTarget struct {
 	descriptors string
 	settlement  bool
-	priority    ProcessPriority
-	path        string
-	args        []string
+	// leaves is LaunchPlan.leavesPrograms.
+	leaves   bool
+	priority ProcessPriority
+	path     string
+	args     []string
 }
 
 func parseSupervisorTarget(args []string) (supervisorTarget, bool) {
 	if len(args) < 4 {
 		return supervisorTarget{}, false
 	}
-	layout, settlement := strings.CutPrefix(args[0], "settlement:")
+	layout, leaves := strings.CutPrefix(args[0], "leaves:")
+	layout, settlement := strings.CutPrefix(layout, "settlement:")
 	if !validFileLayout(layout) {
 		return supervisorTarget{}, false
 	}
-	return supervisorTarget{descriptors: layout, settlement: settlement, priority: ProcessPriority(args[1]), path: args[2], args: args[3:]}, true
+	return supervisorTarget{descriptors: layout, settlement: settlement, leaves: leaves, priority: ProcessPriority(args[1]), path: args[2], args: args[3:]}, true
 }
 
 // command hands the target the descriptors its parent installed for it: the
@@ -403,7 +409,7 @@ func runCommandSupervisor(args []string) int {
 	finished := make(chan error, 1)
 	go func() { finished <- cmd.Wait() }()
 	result, left := supervision{
-		root: os.Getpid(), primary: cmd.Process.Pid, finished: finished, events: events, gone: gone,
+		root: os.Getpid(), primary: cmd.Process.Pid, leaves: target.leaves, finished: finished, events: events, gone: gone,
 		grace: TerminateGrace, ops: treeOps(),
 	}.settle()
 	reportEnd(reports, left)

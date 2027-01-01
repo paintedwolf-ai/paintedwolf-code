@@ -40,6 +40,8 @@ func newRunGuard(priority ProcessPriority) (runGuard, error) {
 	}, nil
 }
 
+func (g *windowsGuard) start(cmd *exec.Cmd) error { return cmd.Start() }
+
 func (g *windowsGuard) configure(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}

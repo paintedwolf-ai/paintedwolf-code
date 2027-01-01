@@ -84,7 +84,11 @@ type unixGuard struct {
 	belowNormal bool
 	supervised  bool
 	mark        sandboxmark.Launch
-	leader      osprocess.Incarnation
+	// leaves says that the command's programs go on once it has ended by itself,
+	// and output then reads what they still write.
+	leaves bool
+	output *keptOutput
+	leader osprocess.Incarnation
 	// untrack releases the group from the reaper that kills it if the engine dies.
 	untrack func()
 	ops     guardOps
@@ -131,6 +135,9 @@ type unixGuard struct {
 	// terminated marks a tree that was asked to exit, by a stop or because its
 	// command has ended; release then sweeps whatever outlived the leader.
 	terminated bool
+	// left is set when the command has ended by itself and its programs go on. They
+	// are no longer the command's: nothing here signals or tracks them.
+	left bool
 	// awaitingLaunch holds termination until a supervised command reports its
 	// launch: before the supervisor installs its handlers a signal kills it,
 	// and the parent would see a failed start instead of a terminated command.
@@ -176,6 +183,23 @@ func (g *unixGuard) configure(cmd *exec.Cmd) {
 	}
 }
 
+func (g *unixGuard) start(cmd *exec.Cmd) error {
+	if !leavesPrograms(cmd) {
+		return cmd.Start()
+	}
+	output, err := keepOutput(cmd)
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		output.discard()
+		return err
+	}
+	output.started()
+	g.output = output
+	return nil
+}
+
 func (g *unixGuard) onStarted(cmd *exec.Cmd, record func(osprocess.Incarnation) error) error {
 	if cmd == nil || cmd.Process == nil {
 		return nil
@@ -184,6 +208,7 @@ func (g *unixGuard) onStarted(cmd *exec.Cmd, record func(osprocess.Incarnation) 
 	g.mu.Lock()
 	g.record = record
 	g.mark = launchMark(cmd)
+	g.leaves = leavesPrograms(cmd)
 	g.supervised = commandSupervisor(cmd)
 	g.recordSessionLocked(cmd)
 	g.mu.Unlock()
@@ -273,6 +298,7 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 		exited = g.ops.awaitExit(cmd.Process.Pid)
 	}
 	g.mu.Lock()
+	g.left = exited && g.leaves && !g.terminated
 	g.snapshotMembersLocked(cmd)
 	if exited {
 		g.askRestLocked(cmd)
@@ -286,6 +312,11 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 	}
 	g.mu.Unlock()
 	ended, stopErr, waitErr := waitWithLaunchMark(cmd, g.mark)
+	if g.output != nil {
+		if outputErr := g.output.wait(cmd.WaitDelay); waitErr == nil {
+			waitErr = outputErr
+		}
+	}
 	g.mu.Lock()
 	supervisorEnd := g.supervisorEnd
 	g.mu.Unlock()
@@ -304,6 +335,7 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 	g.settledCount = ended
 	g.launchLeft = stopErr
 	if !exited {
+		g.left = g.leaves && !g.terminated
 		g.lookAfterReapLocked()
 		g.askRestLocked(cmd) // release waits for them and ends them
 	}
@@ -314,7 +346,7 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 // lookAfterReapLocked lists the session of a command whose exit nobody observed: it
 // may have started a program after the listing before that.
 func (g *unixGuard) lookAfterReapLocked() {
-	if g.supervised || g.leader.PID <= 0 || g.end != nil || g.mark != (sandboxmark.Launch{}) {
+	if g.left || g.supervised || g.leader.PID <= 0 || g.end != nil || g.mark != (sandboxmark.Launch{}) {
 		return
 	}
 	if err := g.ops.newSessionEnd(g.leader, false, g.snapshot).lookAgain(); err != nil {
@@ -325,7 +357,7 @@ func (g *unixGuard) lookAfterReapLocked() {
 // askRestLocked asks the programs that a command left to exit, once the command
 // has ended by itself. They have the time that a stop gives, as under a supervisor.
 func (g *unixGuard) askRestLocked(cmd *exec.Cmd) {
-	if g.terminated || g.supervised || g.leader.PID <= 0 || g.mark != (sandboxmark.Launch{}) {
+	if g.left || g.terminated || g.supervised || g.leader.PID <= 0 || g.mark != (sandboxmark.Launch{}) {
 		return // the end of a sandboxed launch is found by its mark
 	}
 	if len(g.snapshot) == 0 && g.snapshotErr == nil {
@@ -400,7 +432,7 @@ func (g *unixGuard) settledProcesses() int {
 // failed is no empty one: it is repeated for as long as an end may take, unless the
 // command is being stopped, whose end lists again by itself.
 func (g *unixGuard) snapshotMembersLocked(cmd *exec.Cmd) {
-	if g.reaped {
+	if g.reaped || g.left {
 		return
 	}
 	g.identifyLocked(cmd)
@@ -436,7 +468,7 @@ func (g *unixGuard) snapshotMembersLocked(cmd *exec.Cmd) {
 func (g *unixGuard) terminate(cmd *exec.Cmd) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.terminated {
+	if g.terminated || g.left {
 		return
 	}
 	g.terminated = true
@@ -498,6 +530,9 @@ func (g *unixGuard) deliverTerminateLocked(cmd *exec.Cmd) {
 func (g *unixGuard) kill(cmd *exec.Cmd) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.left {
+		return
+	}
 	g.terminated = true
 	g.killAttempted = true
 	if g.timers.kill != nil {
@@ -587,8 +622,8 @@ func (g *unixGuard) confirmEnding(cmd *exec.Cmd, waitDone <-chan struct{}) bool 
 }
 
 // settledLocked reports that nothing may signal the command any more: it is
-// settled, or its end signals whom it must.
-func (g *unixGuard) settledLocked() bool { return g.timers.released || g.end != nil }
+// settled, its programs are their own, or its end signals whom it must.
+func (g *unixGuard) settledLocked() bool { return g.timers.released || g.left || g.end != nil }
 
 // killLocked ends every program at once. Until the leader is reaped, its group is
 // killed too, which reaches programs that no listing has shown. Afterwards the end
@@ -724,9 +759,12 @@ func (g *unixGuard) listLocked() bool {
 
 func (g *unixGuard) leaderAlive() bool { return g.ops.phase(g.leader).Reserves() }
 
-// endedLocked reports whether the session is known to hold no program any more,
+// endedLocked reports whether the session is known to hold no program of the command any more,
 // so that the companion need not track it.
 func (g *unixGuard) endedLocked() bool {
+	if g.left {
+		return true
+	}
 	if g.end != nil {
 		return g.sessionLeft == nil
 	}

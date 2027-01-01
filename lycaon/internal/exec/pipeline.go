@@ -429,7 +429,7 @@ func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, 
 	for i := range wired {
 		err := confine.ValidateProcessInputs(ctx, wired[i].cmd)
 		if err == nil {
-			err = wired[i].cmd.Start()
+			err = wired[i].guard.start(wired[i].cmd)
 		}
 		if err != nil {
 			closePipelineReaders(wired)
