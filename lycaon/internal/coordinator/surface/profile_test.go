@@ -90,10 +90,10 @@ func TestCompileToolPlansFailClosedWithoutModeRef(t *testing.T) {
 	configtest.Only(t, map[config.Rel]string{config.CoordinatorSurface: `
 review_adjudicate:
   activity_label: Reviewing
-  exit: submit_verdict
-  floor: [submit_verdict]
+  exit: verdict
+  floor: [command]
 no_folder_allowlist:
-  floor: [submit_verdict]
+  floor: [web_search]
 `})
 	_, err := surface.CompileToolPlans(1)
 	if err == nil || !strings.Contains(err.Error(), "mode_ref is required") {

@@ -363,8 +363,8 @@ func TestReviewAdjudicateUsesVerdictModeContract(t *testing.T) {
 	testutil.FailErr(t, "read review adjudicate mode", err)
 	text := string(body)
 	// Field and citation shapes come from the offered schema; the mode names the
-	// exit tool and the host pause state it must honor.
-	for _, want := range []string{"`submit_verdict`", "`review_blocked`"} {
+	// verdict rows and the host pause state it must honor.
+	for _, want := range []string{"`verdicts`", "`review_blocked`"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("review adjudicate mode missing %q", want)
 		}

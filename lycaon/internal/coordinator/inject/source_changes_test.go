@@ -84,7 +84,9 @@ func TestACBRF03CountedWorkingSetFilesChangeTheElsewhereClaim(t *testing.T) {
 	}
 }
 
-func TestACOC01OwnCommandRowsRenderDifferently(t *testing.T) {
+// The ledger does not know who wrote these files, so the row must not hand on
+// the class of an unattributed change as if it named a writer.
+func TestACOC01OwnCommandRowsNameNoActor(t *testing.T) {
 	renderer := promptstest.InjectRenderer(t)
 	reader := sourceChangesTestReader(t, true)
 	render := func(own bool) string {
@@ -92,8 +94,12 @@ func TestACOC01OwnCommandRowsRenderDifferently(t *testing.T) {
 			Files: []inject.SourceChangeFile{{Path: "gen.go", Actor: "external", Op: "create", At: "14:02 UTC", Effects: 1, DuringYourCommand: own}},
 		})
 	}
-	if flagged, plain := render(true), render(false); flagged == plain || plain == "" {
-		t.Fatalf("own command row renders like a foreign row:\n%s", flagged)
+	own, foreign := render(true), render(false)
+	if !strings.Contains(own, "gen.go") || strings.Contains(own, "external") {
+		t.Errorf("own command row must show the file and no actor:\n%s", own)
+	}
+	if !strings.Contains(foreign, "external") {
+		t.Errorf("foreign row lost its actor:\n%s", foreign)
 	}
 }
 

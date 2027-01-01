@@ -191,7 +191,7 @@ func measureCoordinatorInjectBlock(
 		return direct
 	case "source_changes":
 		// OwnTruncated selects the longer of the two overflow lines.
-		brief := inject.SourceChangeBrief{OwnTruncated: true, OtherFiles: 240, OtherEffects: 999}
+		brief := inject.SourceChangeBrief{OwnTruncated: true, Unread: true, OtherFiles: 240, OtherEffects: 999}
 		for i := 0; i < 20; i++ {
 			brief.Files = append(brief.Files, inject.SourceChangeFile{
 				Path:    fmt.Sprintf("@secondary/src/components/project/%02d/ReviewDiffViewLongName.tsx", i),
@@ -202,6 +202,8 @@ func measureCoordinatorInjectBlock(
 				Effects: 12,
 				// A non-working-set last row selects the longer elsewhere sentence.
 				WorkingSet: i < 15,
+				// Both kinds of rows, so both of their sentences are measured.
+				DuringYourCommand: i >= 18,
 			})
 		}
 		for i := 0; i < 10; i++ {

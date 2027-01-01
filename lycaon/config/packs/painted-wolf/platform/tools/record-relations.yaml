@@ -1684,9 +1684,6 @@ relations:
     presentation: { tool: workflow_catalog_summaries }
     subject: workflows
     fields:
-      - { field: workflow.workflowCatalogSummariesResult.bundled_workflows, column: id }
-      - { field: workflow.workflowCatalogSummariesResult.session_workflows, column: id }
-      - { field: workflow.workflowCatalogSummariesResult.templates, column: id }
       - { field: api.WorkflowSummary.description, column: summary }
       - { field: api.WorkflowSummary.scope, column: source }
       - { field: api.WorkflowSummary.icon, drop: prose }

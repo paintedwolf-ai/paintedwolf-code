@@ -32,7 +32,7 @@ type Evidence interface {
 }
 
 type Roots interface {
-	Roots(context.Context, *api.Session) ([]projectroot.RootRef, error)
+	HistoryRoots(context.Context, *api.Session) ([]projectroot.RootRef, error)
 }
 
 type Service struct {
@@ -87,27 +87,51 @@ func (m *Service) Record(ctx context.Context, sess *api.Session, openingMessageI
 }
 
 // Recorded returns the session's recorded briefs keyed by the message
-// that opened each turn.
+// that opened each turn. A brief that cannot be read is returned as unread; when
+// none can, the running turn's stands for them.
 func (m *Service) Recorded(ctx context.Context, sess *api.Session) map[string]inject.SourceChangeBrief {
 	if m == nil || m.turnStore == nil || sess == nil {
 		return nil
 	}
 	recorded, err := m.turnStore.TurnSourceBriefs(ctx, sess.ID)
-	if err != nil || len(recorded) == 0 {
+	if err != nil {
+		return m.unreadOpening(ctx, sess, err)
+	}
+	if len(recorded) == 0 {
 		return nil
 	}
 	out := make(map[string]inject.SourceChangeBrief, len(recorded))
 	for openingID, raw := range recorded {
 		var brief inject.SourceChangeBrief
-		if json.Unmarshal([]byte(raw), &brief) == nil && !brief.Empty() {
+		if err := json.Unmarshal([]byte(raw), &brief); err != nil {
+			brief = unreadBrief(ctx, sess, "stored brief", err)
+		}
+		if !brief.Empty() {
 			out[openingID] = brief
 		}
 	}
 	return out
 }
 
+func (m *Service) unreadOpening(ctx context.Context, sess *api.Session, cause error) map[string]inject.SourceChangeBrief {
+	brief := unreadBrief(ctx, sess, "stored briefs", cause)
+	if m.transcriptStore == nil {
+		return nil
+	}
+	turn, err := m.transcriptStore.ReadSourceTurn(ctx, sess.ID, 0)
+	if err != nil || turn.Number < 2 || turn.OpeningMessageID == "" {
+		return nil
+	}
+	return map[string]inject.SourceChangeBrief{turn.OpeningMessageID: brief}
+}
+
+func unreadBrief(ctx context.Context, sess *api.Session, part string, err error) inject.SourceChangeBrief {
+	slog.WarnContext(ctx, "source changes not read", "session_id", sess.ID, "part", part, "err", err)
+	return inject.SourceChangeBrief{Unread: true}
+}
+
 // Build fixes the foreign-change window at turn start.
-// Missing boundaries leave the baseline unknown.
+// Missing boundaries leave the baseline unknown; a failed read is stated.
 func (m *Service) Build(ctx context.Context, sess *api.Session) inject.SourceChangeBrief {
 	if m == nil || sess == nil || sess.ProjectID == "" {
 		return inject.SourceChangeBrief{}
@@ -117,62 +141,66 @@ func (m *Service) Build(ctx context.Context, sess *api.Session) inject.SourceCha
 		return inject.SourceChangeBrief{}
 	}
 	turnSource, err := m.transcriptStore.ReadSourceTurn(ctx, sess.ID, 0)
+	if err != nil {
+		return unreadBrief(ctx, sess, "turn", err)
+	}
 	turn := turnSource.Number
-	if err != nil || turn < 2 {
+	if turn < 2 {
 		return inject.SourceChangeBrief{}
 	}
 	current, foundCurrent, err := m.checkpoints.TurnCheckpoint(ctx, sess.ProjectID, sess.ID, turn)
-	if err != nil || !foundCurrent {
-		return inject.SourceChangeBrief{}
+	if err != nil {
+		return unreadBrief(ctx, sess, "turn boundary", err)
 	}
 	previous, foundPrevious, err := m.checkpoints.TurnCheckpoint(ctx, sess.ProjectID, sess.ID, turn-1)
-	if err != nil || !foundPrevious {
+	if err != nil {
+		return unreadBrief(ctx, sess, "previous turn boundary", err)
+	}
+	if !foundCurrent || !foundPrevious {
 		return inject.SourceChangeBrief{}
+	}
+	in := sourceChangeBriefInputs{SessionID: sess.ID, ActiveRootID: sess.WorkspaceRootID}
+	note := func(part string, err error) {
+		if err != nil {
+			in.Unread = unreadBrief(ctx, sess, part, err).Unread
+		}
 	}
 	// Each class has its own cap, so a build's output cannot fill the page a
 	// person's edit is on.
-	readClass := func(duringCommand bool) ([]sourceledger.Effect, bool, error) {
+	readClass := func(part string, duringCommand bool) ([]sourceledger.Effect, bool) {
 		effects, err := reader.Files.EffectsForBriefClass(
 			ctx, sess.ProjectID, sess.ID, duringCommand, previous.CreatedOrdinal, current.CreatedOrdinal, sourceChangeBriefEffectCap+1,
 		)
+		note(part, err)
 		if len(effects) > sourceChangeBriefEffectCap {
-			return effects[:sourceChangeBriefEffectCap], true, err
+			return effects[:sourceChangeBriefEffectCap], true
 		}
-		return effects, false, err
+		return effects, false
 	}
-	foreign, foreignOverflow, err := readClass(false)
-	if err != nil {
-		return inject.SourceChangeBrief{}
-	}
-	own, ownOverflow, err := readClass(true)
-	if err != nil {
-		return inject.SourceChangeBrief{}
-	}
+	foreign, foreignOverflow := readClass("other actors' changes", false)
+	own, ownOverflow := readClass("command changes", true)
+	in.Truncated, in.OwnTruncated = foreignOverflow, ownOverflow
 	// Ref movements are part of the same window: a bare commit changes what
 	// "since last commit" means even when no file byte moved.
-	transitions, err := reader.Git.GitTransitionsBetween(
+	in.Transitions, err = reader.Git.GitTransitionsBetween(
 		ctx, sess.ProjectID, previous.CreatedOrdinal, current.CreatedOrdinal, sourceChangeBriefGitCap,
 	)
+	note("git movements", err)
+	if len(foreign) == 0 && len(own) == 0 && len(in.Transitions) == 0 {
+		return inject.SourceChangeBrief{Unread: in.Unread}
+	}
+	// Recorded paths mean nothing without the folders they are in.
+	in.Roots, err = m.roots.HistoryRoots(ctx, sess)
 	if err != nil {
-		transitions = nil
+		return unreadBrief(ctx, sess, "folders", err)
 	}
-	if len(foreign) == 0 && len(own) == 0 && len(transitions) == 0 {
-		return inject.SourceChangeBrief{}
-	}
-	roots, err := m.roots.Roots(ctx, sess)
+	in.Effects = slices.Concat(foreign, own)
+	in.Touched, err = m.sessionTouchedPaths(ctx, sess, reader, in.Roots)
 	if err != nil {
-		return inject.SourceChangeBrief{}
+		in.TouchedUnread = true
+		slog.WarnContext(ctx, "files the session touched not read", "session_id", sess.ID, "err", err)
 	}
-	return assembleSourceChangeBrief(sourceChangeBriefInputs{
-		Effects:      slices.Concat(foreign, own),
-		Transitions:  transitions,
-		Truncated:    foreignOverflow,
-		OwnTruncated: ownOverflow,
-		SessionID:    sess.ID,
-		Roots:        roots,
-		ActiveRootID: sess.WorkspaceRootID,
-		Touched:      m.sessionTouchedPaths(ctx, sess, reader, roots),
-	})
+	return assembleSourceChangeBrief(in)
 }
 
 type sourceChangeBriefInputs struct {
@@ -180,10 +208,13 @@ type sourceChangeBriefInputs struct {
 	Transitions  []sourceledger.GitTransition
 	Truncated    bool
 	OwnTruncated bool
+	Unread       bool
 	SessionID    string
 	Roots        []projectroot.RootRef
 	ActiveRootID string
 	Touched      map[string]bool
+	// TouchedUnread reports that Touched may lack files the session touched.
+	TouchedUnread bool
 }
 
 // fileGroups collects one class of effects per file. Effects arrive newest
@@ -216,7 +247,7 @@ func (g *fileGroups) add(effect sourceledger.Effect) {
 // windows touched, so a build's output cannot displace a person's edit. Files
 // that did not fit are counted. Observed ref movements precede their file effects.
 func assembleSourceChangeBrief(in sourceChangeBriefInputs) inject.SourceChangeBrief {
-	brief := inject.SourceChangeBrief{Truncated: in.Truncated, OwnTruncated: in.OwnTruncated}
+	brief := inject.SourceChangeBrief{Truncated: in.Truncated, OwnTruncated: in.OwnTruncated, Unread: in.Unread}
 	for i := len(in.Transitions) - 1; i >= 0; i-- {
 		brief.Git = append(brief.Git, sourceGitLine(in.Roots, in.Transitions[i]))
 	}
@@ -248,7 +279,7 @@ func assembleSourceChangeBrief(in sourceChangeBriefInputs) inject.SourceChangeBr
 			if len(brief.Files) >= sourceChangeBriefFileCap {
 				brief.OtherFiles++
 				brief.OtherEffects += group.effects
-				brief.OtherWorkingSet = brief.OtherWorkingSet || workingSet
+				brief.OtherWorkingSet = brief.OtherWorkingSet || workingSet || in.TouchedUnread
 				continue
 			}
 			brief.Files = append(brief.Files, inject.SourceChangeFile{
@@ -270,19 +301,20 @@ func assembleSourceChangeBrief(in sourceChangeBriefInputs) inject.SourceChangeBr
 	return brief
 }
 
-// sessionTouchedPaths joins observed and authored paths. Failed lookups remain unclassified.
+// sessionTouchedPaths joins observed and authored paths. With an error, the
+// paths are those that could be read.
 func (m *Service) sessionTouchedPaths(
 	ctx context.Context,
 	sess *api.Session,
 	reader tools.SourceHistory,
 	roots []projectroot.RootRef,
-) map[string]bool {
-	paths := touchedpaths.List(ctx, sess.ProjectID, sess.ID, sess.WorkspaceRootID, roots, m.evidenceStore, reader.Authorship, 0)
+) (map[string]bool, error) {
+	paths, err := touchedpaths.List(ctx, sess.ProjectID, sess.ID, sess.WorkspaceRootID, roots, m.evidenceStore, reader.Authorship, 0)
 	touched := make(map[string]bool, len(paths))
 	for _, p := range paths {
 		touched[projectroot.DisplayPath(roots, sess.WorkspaceRootID, p.RootID, p.RelPath)] = true
 	}
-	return touched
+	return touched, err
 }
 
 // sourceGitLine renders one transition as brief facts: abbreviated commits,

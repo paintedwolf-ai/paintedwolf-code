@@ -522,3 +522,14 @@ func TestWorkTallyChargesInterleavedWriteOnceWithOpenCursor(t *testing.T) {
 		t.Fatalf("interleaved write charged %d rows, want 1 (work=%+v)", w.RowsChanged, w)
 	}
 }
+
+func TestLongHoldsNameWhatTheTransactionWrote(t *testing.T) {
+	var holds holdTimes
+	holds.note("notes", longHold)
+	holds.note("notes", 2*longHold)
+	holds.note("audit", longHold-1)
+	holds.note("", longHold)
+	if got, want := holds.snapshot(), map[string]time.Duration{"notes": 3 * longHold}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("holds = %v, want %v", got, want)
+	}
+}
