@@ -12,9 +12,9 @@ x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
 message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} cannot land.'
 what: 'The result is still pending for folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}.'
-cause: 'The target folder is {% if paintedwolf.root_status %}{{ paintedwolf.root_status }}{% else %}unavailable{% endif %}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.{% if paintedwolf.requested_path %} The chat now uses `{{ paintedwolf.requested_path }}`.{% endif %}'
+cause: '{% if paintedwolf.root_status == "unavailable" %}The folders that this chat uses now could not be read.{% else %}The target folder is {{ paintedwolf.root_status }}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.{% if paintedwolf.requested_path and paintedwolf.requested_path != paintedwolf.path %} The chat now uses `{{ paintedwolf.requested_path }}`.{% endif %}{% endif %}'
 why: 'Landing the result could recreate stale paths or write outside the current workspace.'
-fix: '{% if paintedwolf.chat_worktree %}Only the user can restore this chat''s worktree: in the Git tab they choose {% if not paintedwolf.requested_path %}Return to project folder and then {% endif %}Create worktree, which uses the same folder again.{% else %}{% if paintedwolf.project_folder %}Only the user can put the project folder back at that path.{% if not paintedwolf.requested_path %} If this chat has a worktree, they also choose Return to project folder in the Git tab.{% endif %}{% else %}Only the user can restore that folder and attach it to the project, with the Folders button.{% endif %}{% endif %} Tell the user this and keep the result pending or shelved. Once that is done, land it again with the same `overlay_id`.{% if paintedwolf.next_steps %} {{ paintedwolf.next_steps }}{% endif %}'
+fix: '{% if paintedwolf.root_status == "unavailable" %}{% if paintedwolf.chat_worktree %}Only the user can repair this chat''s worktree at that path.{% else %}If this chat has a worktree, only the user can repair it, or choose Return to project folder in the Git tab.{% endif %}{% elif paintedwolf.chat_worktree %}Only the user can restore this chat''s worktree: {% if paintedwolf.root_status == "missing" %}in the Git tab they choose {% if not paintedwolf.requested_path %}Return to project folder and then {% endif %}Create worktree, which uses the same folder again.{% elif paintedwolf.root_status == "inaccessible" %}they make that path accessible again{% if paintedwolf.requested_path %}, then move it away and choose Create worktree in the Git tab{% endif %}.{% else %}they move away what is at that path, then in the Git tab choose {% if not paintedwolf.requested_path %}Return to project folder and then {% endif %}Create worktree.{% endif %}{% elif paintedwolf.project_folder %}Only the user can {% if paintedwolf.root_status == "inaccessible" %}make the project folder accessible again{% else %}put the project folder back at that path{% endif %}.{% if not paintedwolf.requested_path %} If this chat has a worktree, they also choose Return to project folder in the Git tab.{% elif paintedwolf.requested_path != paintedwolf.path %} They also choose Return to project folder in the Git tab, because this chat uses another folder now.{% endif %}{% else %}The result can land only while that folder is there and this chat uses it; a folder removed from the project and added again counts as a new one.{% endif %} Tell the user this and keep the result pending or shelved. Once that is done, land it again with the same `overlay_id`.{% if paintedwolf.next_steps %} {{ paintedwolf.next_steps }}{% endif %}'
 instead: 'Do not make the changes again or land them another way unless the user asks for it.'
 x-paintedwolf-scenarios:
   - id: missing
@@ -28,19 +28,76 @@ x-paintedwolf-scenarios:
       requested_path: /tmp/project
   - id: missing_while_bound
     vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
       path: /tmp/worktree
       root_status: missing
       chat_worktree: true
   - id: inaccessible
     vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
       path: /tmp/worktree
       root_status: inaccessible
       reason: permission denied
+      chat_worktree: true
   - id: replaced
     vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
       path: /tmp/worktree
       root_status: not a directory
+      chat_worktree: true
+  - id: project_missing
+    vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/project
+      root_status: missing
+      project_folder: true
+      requested_path: /tmp/project
+  - id: project_missing_from_worktree
+    vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/project
+      root_status: missing
+      project_folder: true
+      requested_path: /tmp/worktree
+  - id: project_inaccessible
+    vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/project
+      root_status: inaccessible
+      reason: permission denied
+      project_folder: true
+  - id: other_missing
+    vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/other
+      root_status: missing
   - id: unresolved
     vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
+      path: /tmp/project
+      root_status: unavailable
+      project_folder: true
+  - id: worktree_damaged
+    vars:
+      overlay_id: result-worktree
+      worker: parser-fix
+      root_label: repo
       path: /tmp/worktree
       root_status: unavailable
+      chat_worktree: true

@@ -573,8 +573,8 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"repair_targets":   []map[string]any{{"claim": "c1", "web_link": true}, {"claim": "c2", "web_link": false}},
 	}
 	if kick == "coordinator-root-detach-canceled" {
-		// A chat can lose workers alone, or changes alone.
-		out = append(out, map[string]any{"label": "web", "workers": extraA["workers"]}, map[string]any{"label": "web", "overlays": extraA["overlays"]})
+		// A chat can lose workers alone, changes alone, or nothing of its own.
+		out = append(out, map[string]any{"label": "web"}, map[string]any{"label": "web", "workers": extraA["workers"]}, map[string]any{"label": "web", "overlays": extraA["overlays"]})
 	}
 	if kick == "coordinator-roots-changed" {
 		protected := maps.Clone(extraA)

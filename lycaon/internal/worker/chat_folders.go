@@ -103,8 +103,10 @@ func (c ChatFolders) refuseTargets(ctx context.Context, task *api.WorkerTask, ta
 		}
 		data := map[string]any{"root_status": status, "reason": reason}
 		if current, _, err := c.current(ctx, task); err == nil {
-			if equal, recorded, now := workerlane.SameRootSet([]projectroot.RootRef{root}, current); !equal && recorded.ID != "" {
+			if _, recorded, now := workerlane.SameRootSet([]projectroot.RootRef{root}, current); recorded.ID != "" {
 				data["requested_path"] = now.Path
+			} else if root.ID != "" && len(current) > 0 {
+				data["requested_path"] = filepath.Clean(root.Path)
 			}
 		}
 		return refuse(policycode.OverlayPromoteTargetUnavailable, root, data)

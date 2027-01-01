@@ -1337,6 +1337,18 @@ func TestValidatePromoteTargetsAndWorkspaceRoots(t *testing.T) {
 			t.Fatalf("detached folder has a replacement: %+v", rej.Data)
 		}
 
+		withGone := []projectroot.RootRef{twoRoots[1], {ID: "r2", Label: "foreign", Path: missingDir}}
+		for name, service := range map[string]*MergeService{"used": {
+			SessionRoots: func(context.Context, string) ([]projectroot.RootRef, error) { return withGone, nil },
+		}, "detached": detached} {
+			want := map[string]string{"used": missingDir, "detached": ""}[name]
+			err = service.validatePromoteTargets(ctx, task.ID, task, withGone, checkpoint.Manifest{}, false, []string{"@foreign/file.go"})
+			rej = overlayRequireRejectCode(t, err, policycode.OverlayPromoteTargetUnavailable.String())
+			if rej.Data["requested_path"] != want {
+				t.Fatalf("missing folder that is %s: %+v", name, rej.Data)
+			}
+		}
+
 		errored := &MergeService{
 			SessionRoots: func(context.Context, string) ([]projectroot.RootRef, error) {
 				return nil, errors.New("session gone")
