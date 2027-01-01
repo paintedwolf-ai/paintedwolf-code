@@ -4,7 +4,7 @@ kind: policy
 on: tool.post_invoke
 selector: {}
 requires_facts: [paintedwolf.left_out_count, paintedwolf.left_out_locations, paintedwolf.left_out_commits, paintedwolf.copy_lacks_files]
-when: paintedwolf.left_out_count > 0 || paintedwolf.left_out_commits > 0 || paintedwolf.copy_lacks_files
+when: 'true'
 effect: warn
 x-paintedwolf-category: informational
 x-paintedwolf-emit: guard:files_left_out
