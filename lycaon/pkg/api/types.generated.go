@@ -12439,9 +12439,9 @@ type TurnLoad struct {
 	Tools []TurnLoadTool `json:"tools"`
 	// Present on a turn decision.
 	Boundary *TurnLoadBoundary `json:"boundary,omitempty"`
-	// The skill whose body the turn carries: read at the turn decision, or by the tool_event that this receipt records.
-	PreloadedSkill *TurnLoadSkill `json:"preloaded_skill,omitempty"`
-	Match          *TurnLoadMatch `json:"match,omitempty"`
+	// The skill a turn decision named to the model. A tool_event names its skill in match.
+	NamedSkill *TurnLoadSkill `json:"named_skill,omitempty"`
+	Match      *TurnLoadMatch `json:"match,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -12504,7 +12504,7 @@ func (v TurnLoadMatch) MarshalJSON() ([]byte, error) {
 	return literaljson.Marshal(value)
 }
 
-// TurnLoadSkill The skill automatically read for this turn.
+// TurnLoadSkill The skill a turn was told about in one line.
 type TurnLoadSkill struct {
 	Name  string  `json:"name"`
 	Score float64 `json:"score"`

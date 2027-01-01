@@ -25853,10 +25853,10 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/TurnLoadBoundary'
           description: Present on a turn decision.
-        preloaded_skill:
+        named_skill:
           x-go-pointer: true
           $ref: '#/components/schemas/TurnLoadSkill'
-          description: 'The skill whose body the turn carries: read at the turn decision, or by the tool_event that this receipt records.'
+          description: The skill a turn decision named to the model. A tool_event names its skill in match.
         match:
           x-go-pointer: true
           $ref: '#/components/schemas/TurnLoadMatch'
@@ -25870,7 +25870,7 @@ components:
         - tools
     TurnLoadTrigger:
       type: string
-      description: What asked the decision engine. A turn decision runs before the model's first call of a visible user turn or a worker leg; a request resolves request_tools text; a lookup resolves skills_read text; a tool_event ranks the skills against the request and the first loadable tool the turn called, and reads or points to the best one. A visibility receipt records a changed continuation surface without asking the decision engine.
+      description: What asked the decision engine. A turn decision runs before the model's first call of a visible user turn or a worker leg; a request resolves request_tools text; a lookup resolves skills_read text; a tool_event ranks the skills against the request and the first loadable tool the turn called, and names the best one. A visibility receipt records a changed continuation surface without asking the decision engine.
       enum:
         - turn
         - request
@@ -35443,7 +35443,7 @@ components:
       x-go-generate: true
       type: object
       additionalProperties: false
-      description: The skill automatically read for this turn.
+      description: The skill a turn was told about in one line.
       properties:
         name:
           type: string

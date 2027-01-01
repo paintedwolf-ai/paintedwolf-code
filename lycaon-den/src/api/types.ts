@@ -9791,12 +9791,12 @@ export interface components {
             tools: components["schemas"]["TurnLoadTool"][];
             /** @description Present on a turn decision. */
             boundary?: components["schemas"]["TurnLoadBoundary"];
-            /** @description The skill whose body the turn carries: read at the turn decision, or by the tool_event that this receipt records. */
-            preloaded_skill?: components["schemas"]["TurnLoadSkill"];
+            /** @description The skill a turn decision named to the model. A tool_event names its skill in match. */
+            named_skill?: components["schemas"]["TurnLoadSkill"];
             match?: components["schemas"]["TurnLoadMatch"];
         };
         /**
-         * @description What asked the decision engine. A turn decision runs before the model's first call of a visible user turn or a worker leg; a request resolves request_tools text; a lookup resolves skills_read text; a tool_event ranks the skills against the request and the first loadable tool the turn called, and reads or points to the best one. A visibility receipt records a changed continuation surface without asking the decision engine.
+         * @description What asked the decision engine. A turn decision runs before the model's first call of a visible user turn or a worker leg; a request resolves request_tools text; a lookup resolves skills_read text; a tool_event ranks the skills against the request and the first loadable tool the turn called, and names the best one. A visibility receipt records a changed continuation surface without asking the decision engine.
          * @enum {string}
          */
         TurnLoadTrigger: "turn" | "request" | "lookup" | "tool_event" | "visibility";
@@ -13682,7 +13682,7 @@ export interface components {
             stamp: string;
             source?: components["schemas"]["MessageDietSource"];
         };
-        /** @description The skill automatically read for this turn. */
+        /** @description The skill a turn was told about in one line. */
         TurnLoadSkill: {
             name: string;
             /** Format: double */
