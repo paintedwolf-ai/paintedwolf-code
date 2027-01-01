@@ -12,6 +12,15 @@ import (
 // CheckSedStream admits a sed that prints its result and has secrets in the
 // replacements of its substitutions only. Such a run places a secret whole.
 func CheckSedStream(bound commandprogram.BoundArgv) error {
+	err := checkSedStream(bound)
+	if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == policycode.SecretReferenceOutsideSink && reject.Data["secret_place"] != "path" {
+		reject.Data["secret_place"] = "replacement"
+		return reject
+	}
+	return err
+}
+
+func checkSedStream(bound commandprogram.BoundArgv) error {
 	var scripts []string
 	for _, item := range bound.Items {
 		if item.Option == nil {

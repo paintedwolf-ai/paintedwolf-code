@@ -34,21 +34,32 @@ func secretRefusals() []secretRefusal {
 		{"cut by printf", opaque, map[string]any{"opaque_operation": "printf %.5s"}},
 		{"counted by a command", opaque, map[string]any{"opaque_operation": "wc"}},
 		{"matched against a pattern", opaque, map[string]any{"opaque_operation": "pattern"}},
+		{"searched by sed", opaque, map[string]any{"opaque_operation": "sed s|a|", "command": "sed"}},
+		{"sed writes it to a file", outside, map[string]any{"secret_place": "replacement", "command": "sed", "native_command": "sed", "field": "w"}},
+		{"sed writes a variable to a file", outside, map[string]any{"secret_place": "replacement", "command": "sed", "native_command": "sed", "field": "w", "secret_variable": "TOKEN"}},
 		{"length", opaque, map[string]any{"opaque_operation": "length", "secret_variable": "TOKEN"}},
 	}
+	for _, command := range []string{"yq", "jq"} {
+		out = append(out, expressionRefusals(command)...)
+	}
+	return out
+}
+
+func expressionRefusals(command string) []secretRefusal {
+	var out []secretRefusal
 	for _, expression := range []string{".[0:4]", `test("^a")`, `$TOKEN > "m"`} {
-		out = append(out, secretRefusal{"yq reads " + expression, opaque, map[string]any{"command": "yq", "secret_expression": expression, "secret_variable": "TOKEN"}})
+		out = append(out, secretRefusal{command + " reads " + expression, policycode.SecretValueOpaque, map[string]any{"command": command, "native_command": command, "secret_expression": expression, "secret_variable": "TOKEN"}})
 	}
 	for _, problem := range []string{"", "defines", "key", "encoding", "structure", "unused"} {
 		for _, variable := range []string{"", "TOKEN"} {
-			data := map[string]any{"command": "yq", "secret_expression": "length"}
+			data := map[string]any{"command": command, "native_command": command, "secret_expression": "length"}
 			if problem != "" {
 				data["secret_expression_"+problem] = true
 			}
 			if variable != "" {
 				data["secret_variable"] = variable
 			}
-			out = append(out, secretRefusal{"yq expression " + problem + " " + variable, opaque, data})
+			out = append(out, secretRefusal{command + " expression " + problem + " " + variable, policycode.SecretValueOpaque, data})
 		}
 	}
 	return out

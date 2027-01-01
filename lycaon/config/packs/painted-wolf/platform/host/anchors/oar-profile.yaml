@@ -1292,6 +1292,9 @@ host_facts:
  - name: paintedwolf.secret_place_redirect
    type: bool
    diagnostic: true
+ - name: paintedwolf.secret_place_replacement
+   type: bool
+   diagnostic: true
  - name: paintedwolf.secret_place_non_sink_option
    type: bool
    diagnostic: true
