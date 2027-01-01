@@ -746,6 +746,7 @@ func confineKnobs(sources []string, sshCauses []confine.SSHFailureCause) []caseg
 		{Name: "confine.applied", Facts: append([]string{"paintedwolf.confine_applied"}, confineFacts...), Values: []any{true, false}},
 		{Name: "confine.running", Facts: []string{"paintedwolf.process_running"}, Values: []any{false, true}},
 		{Name: "confine.settled", Facts: settledFacts, Values: settledValues()},
+		{Name: "confine.output_open", Facts: []string{"paintedwolf.output_left_open"}, Values: []any{false, true}},
 		{Name: "confine.failed", Facts: []string{"paintedwolf.failed_stages"}, Values: []any{[]string{}, []string{"run"}}},
 		{Name: "confine.signals", Facts: []string{"paintedwolf.confine_signals"}, Values: signals},
 		{Name: "confine.denial", Facts: []string{"paintedwolf.denial_subject"}, Values: denial},
@@ -924,6 +925,8 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			}
 		case name == "confine.settled":
 			o.confine.Settled = v.(confine.Settled)
+		case name == "confine.output_open":
+			o.confine.OutputLeftOpen = v.(bool)
 		case name == "confine.failed":
 			o.confine.FailedStages = v.([]string)
 		case name == "confine.signals":

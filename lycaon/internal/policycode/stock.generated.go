@@ -117,6 +117,7 @@ var stock = map[string]Code{
 	"COMMAND_OPERATION_NOT_ALLOWED":                    {"COMMAND_OPERATION_NOT_ALLOWED", api.ToolResultUiVisibilityBenign},
 	"COMMAND_OPTION_FILE_CHANGED":                      {"COMMAND_OPTION_FILE_CHANGED", api.ToolResultUiVisibilityBenign},
 	"COMMAND_OPTION_UNSUPPORTED":                       {"COMMAND_OPTION_UNSUPPORTED", api.ToolResultUiVisibilityBenign},
+	"COMMAND_OUTPUT_LEFT_OPEN":                         {"COMMAND_OUTPUT_LEFT_OPEN", api.ToolResultUiVisibilityBenign},
 	"COMMAND_OUTPUT_NO_LIVE_JOB":                       {"COMMAND_OUTPUT_NO_LIVE_JOB", api.ToolResultUiVisibilityBenign},
 	"COMMAND_OUTPUT_READ_UNAVAILABLE":                  {"COMMAND_OUTPUT_READ_UNAVAILABLE", api.ToolResultUiVisibilityBenign},
 	"COMMAND_OUTPUT_SCREEN_LIMIT":                      {"COMMAND_OUTPUT_SCREEN_LIMIT", api.ToolResultUiVisibilityBenign},

@@ -134,6 +134,8 @@ type jobExit struct {
 	code     int
 	signal   string
 	timedOut bool
+	// byItself says that the command had ended before a stop reached it.
+	byItself bool
 	stopCode string
 	failure  *hostcmd.ExecFailure
 	at       time.Time
@@ -168,7 +170,7 @@ func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 	reason := proc.reason
 	if exit.timedOut {
 		reason = TerminationTimedOut
-	} else if !proc.stopped || reason == "" {
+	} else if !proc.stopped || exit.byItself || reason == "" {
 		reason = TerminationExited
 	}
 	confinement, refusalsShown := proc.confinementLocked(), proc.refusals.count()

@@ -545,6 +545,11 @@
       "emit": "guard:command_composition_redirect",
       "summary": "{% if paintedwolf.command %}{{ paintedwolf.command }}{% else %}This command{% endif %} cannot use {% if paintedwolf.word %}{{ paintedwolf.word }}{% else %}the supplied option{% endif %}{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %}."
     },
+    "COMMAND_OUTPUT_LEFT_OPEN": {
+      "category": "informational",
+      "emit": "guard:command_output_left_open",
+      "summary": "A program that the command started without the sandbox is still running and has the command output open. What it writes there from now on is not kept."
+    },
     "COMMAND_OUTPUT_NO_LIVE_JOB": {
       "category": "recoverable",
       "emit": "guard:tool",

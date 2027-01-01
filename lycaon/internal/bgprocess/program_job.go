@@ -133,6 +133,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		r.Output.settle(settleCtx, proc, jobExit{
 			code: exitCode, failed: failed, stopCode: settled.ProgramStop.Code, failure: hostcmd.ExecFailureOf(err), at: finishedAt,
 			observation: settled.Observation, returned: settled.EndReturned,
+			byItself: err == nil && settled.ActivityState == api.CommandActivityStateCompleted,
 			publish: func() {
 				r.jobs.noteStopLocked(proc, err)
 				proc.activityState = settled.ActivityState

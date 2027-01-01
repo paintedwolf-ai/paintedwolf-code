@@ -91,7 +91,7 @@ func (s supervision) settle() (result error, ended osprocess.Ended, left error) 
 	}
 	if s.leaves {
 		members, _ := s.ops.sessionMembers(s.root) // whoever was listed is named
-		ended = osprocess.LeftBehind(s.primary, members)
+		ended, _ = osprocess.LeftBehind(s.primary, members)
 	}
 	end := s.ops.newSessionEnd(osprocess.Incarnation{PID: s.root}, true, known)
 	if !collected && !hard {

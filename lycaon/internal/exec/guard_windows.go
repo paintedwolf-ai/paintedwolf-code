@@ -95,7 +95,9 @@ func (g *windowsGuard) confirmEnding(cmd *exec.Cmd, _ <-chan struct{}) bool {
 }
 
 func (g *windowsGuard) settledProcesses() osprocess.Ended { return osprocess.Ended{} }
-func (g *windowsGuard) servedPID() int                    { return 0 }
+
+func (*windowsGuard) leftRunning() (left, outputOpen bool) { return false, false }
+func (g *windowsGuard) servedPID() int                     { return 0 }
 
 func (g *windowsGuard) kill(cmd *exec.Cmd) {
 	if g != nil && g.job != 0 {

@@ -247,3 +247,25 @@ func TestAResultNamesTheServiceThatTheHostEnded(t *testing.T) {
 		}
 	}
 }
+
+// A stop that arrives once the command has ended by itself changes nothing, and the
+// result says so. The service still has the command's output open.
+func TestAStopAfterTheCommandsOwnEndIsNoInterruption(t *testing.T) {
+	stage, opts, dir := serviceCommand(t, false, false)
+	pidFile := filepath.Join(dir, "service.pid")
+	run, err := StartPipelineAsync(t.Context(), []Stage{stage}, opts, io.Discard, io.Discard)
+	testutil.FailErr(t, "start", err)
+	pid := waitForPIDFile(t, pidFile)
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	guard := run.run.live[0].guard
+	testutil.WaitFor(t, "the command ends", func() bool { left, _ := guard.leftRunning(); return left })
+	run.Kill()
+	result, err := run.Wait()
+	testutil.FailErr(t, "wait", err)
+	if result.Interrupted != nil || !result.EndedByItself || result.ExitCode != 0 || !result.OutputLeftOpen || result.SettledProcesses.Count != 0 {
+		t.Errorf("the result is %+v", result)
+	}
+	if !osprocess.Alive(pid) {
+		t.Error("the late stop ended the service")
+	}
+}

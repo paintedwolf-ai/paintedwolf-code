@@ -193,13 +193,13 @@ func observeBackgroundOutput(
 	}
 	stamped := confine.StampRefusal("command_output", tctx.Identity.SessionID, confinement.Boundary, observed)
 	merged := confinement.MergedObservation(stamped.Observation)
-	stamped.Observation = confine.Observation{Settled: merged.Settled}
+	stamped.Observation = confine.Observation{Settled: merged.Settled, OutputLeftOpen: merged.OutputLeftOpen}
 	if confinement.Boundary.Applied {
 		stamped.Observation = merged
 		report.BoundaryRefusal = string(stamped.Attribution)
 	}
 	if out.Running {
-		stamped.Observation.Settled = confine.Settled{}
+		stamped.Observation.Settled, stamped.Observation.OutputLeftOpen = confine.Settled{}, false
 	}
 	settledProcesses = stamped.Observation.Settled.Ended
 	if tctx.Effects.Out != nil {

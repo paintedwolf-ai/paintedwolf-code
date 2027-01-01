@@ -164,6 +164,7 @@ type ExecutionFacts struct {
 	SettledAtEnd                  bool
 	SettledAtStop                 bool
 	SettledAtTimeLimit            bool
+	OutputLeftOpen                bool
 	GitTransportCause             string
 	GitTransportStage             string
 	GitTransportDestination       string

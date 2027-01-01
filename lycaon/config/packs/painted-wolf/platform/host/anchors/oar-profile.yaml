@@ -276,6 +276,9 @@ host_facts:
  - name: paintedwolf.settled_at_time_limit
    type: bool
    observation: True when some were ended because their command reached its time limit.
+ - name: paintedwolf.output_left_open
+   type: bool
+   observation: True when a command without a sandbox ended by itself and a program it left running still has the command's output open, where the host keeps nothing more.
  - name: paintedwolf.refused_write_paths
    type: list<string>
    observation: Paths the kernel refused the invocation's processes for writing, at any layer; empty when none.

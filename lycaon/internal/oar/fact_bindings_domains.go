@@ -483,6 +483,8 @@ func executionDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) bool { return gc.Execution.SettledAtStop }),
 		bindScalar(KeySettledAtTimeLimit, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Execution.SettledAtTimeLimit }),
+		bindScalar(KeyOutputLeftOpen, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Execution.OutputLeftOpen }),
 		bindScalar(KeyGitTransportCause, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Execution.GitTransportCause }),
 		bindScalar(KeyGitTransportOutsideSandbox, FactSource{Symbol: ExecutionSourceSymbol, Kind: SourcePureDerivation}, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,

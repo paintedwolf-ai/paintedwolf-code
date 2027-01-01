@@ -37,6 +37,9 @@ type RefusalContext struct {
 	// SettledProcesses are the programs that the command had left running and that
 	// the host ended.
 	SettledProcesses osprocess.Ended
+	// OutputLeftOpen says that a program the command left running still has the
+	// command's output open.
+	OutputLeftOpen bool
 	// Refusals is what the kernel reported refusing the invocation.
 	Refusals SandboxRefusals
 	// GitTransports carries host-evidenced transport outcomes for network Git executions.
@@ -70,7 +73,7 @@ func StampRefusal(tool, sessionID string, b Boundary, context RefusalContext) St
 // AttributeRefusal derives a denial's attribution from its observations. It
 // records nothing, so a read may call it.
 func AttributeRefusal(b Boundary, context RefusalContext) StampedRefusal {
-	out := StampedRefusal{Observation: Observation{Applied: b.Applied, Settled: settledBy(b.Applied, context.TerminationReason, context.SettledProcesses)}}
+	out := StampedRefusal{Observation: Observation{Applied: b.Applied, Settled: settledBy(b.Applied, context.TerminationReason, context.SettledProcesses), OutputLeftOpen: context.OutputLeftOpen}}
 	if !b.Applied {
 		return out
 	}

@@ -400,12 +400,14 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 				continue
 			}
 			for sIdx, settled := range SettledStates() {
-				_ = h.takeAdvisories()
-				_, _ = h.Policy.AfterTool(cctx, sess, tool, map[string]any{"command": "run"}, "ok", 1, guidance.ToolResultFacts{
-					Confine: confine.Observation{Applied: settled.Sandboxed, Settled: settled},
-				})
-				h.EvalCount++
-				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/%s settled[%d]", tool, sIdx), cell, true)
+				for _, outputOpen := range []bool{false, true} {
+					_ = h.takeAdvisories()
+					_, _ = h.Policy.AfterTool(cctx, sess, tool, map[string]any{"command": "run"}, "ok", 1, guidance.ToolResultFacts{
+						Confine: confine.Observation{Applied: settled.Sandboxed, Settled: settled, OutputLeftOpen: outputOpen},
+					})
+					h.EvalCount++
+					h.drainAdvisoriesTo(&out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/%s settled[%d,output open=%t]", tool, sIdx, outputOpen), cell, true)
+				}
 			}
 		}
 		if hasCmd || cell.IsBoundary {

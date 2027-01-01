@@ -140,6 +140,8 @@ type unixGuard struct {
 	// left is set when the command has ended by itself and its programs go on. They
 	// are no longer the command's: nothing here signals or tracks them.
 	left bool
+	// outputOpen is set when a program that goes on still has the command's output.
+	outputOpen bool
 	// awaitingLaunch holds termination until a supervised command reports its
 	// launch: before the supervisor installs its handlers a signal kills it,
 	// and the parent would see a failed start instead of a terminated command.
@@ -315,7 +317,11 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 	g.mu.Unlock()
 	ended, stopErr, waitErr := waitWithLaunchMark(cmd, g.mark)
 	if g.output != nil {
-		if outputErr := g.output.wait(cmd.WaitDelay); waitErr == nil {
+		outputErr := g.output.wait(cmd.WaitDelay)
+		g.mu.Lock()
+		g.outputOpen = errors.Is(outputErr, exec.ErrWaitDelay)
+		g.mu.Unlock()
+		if waitErr == nil {
 			waitErr = outputErr
 		}
 	}
@@ -428,6 +434,12 @@ func (g *unixGuard) settledProcesses() osprocess.Ended {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.settled
+}
+
+func (g *unixGuard) leftRunning() (left, outputOpen bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.left, g.left && g.outputOpen
 }
 
 // snapshotMembersLocked records the leader's session members while its session

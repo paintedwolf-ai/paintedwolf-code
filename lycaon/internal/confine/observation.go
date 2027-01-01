@@ -39,6 +39,9 @@ type Observation struct {
 	TerminationReason string
 	// Settled is known of a command without a sandbox too.
 	Settled Settled
+	// OutputLeftOpen says that a program left running without a sandbox still has its
+	// command's output open, where nothing it writes is kept any more.
+	OutputLeftOpen bool
 	// Refusals is what the kernel reported refusing the invocation.
 	Refusals SandboxRefusals
 	// FailedCredentialReaders pairs a failed executable with the credential
@@ -59,17 +62,16 @@ func (o Observation) WithoutStageReports() Observation {
 
 // Merge combines boundary observations across stages of one invocation.
 func (o Observation) Merge(other Observation) Observation {
-	settled := o.Settled.Merge(other.Settled)
+	settled, open := o.Settled.Merge(other.Settled), o.OutputLeftOpen || other.OutputLeftOpen
+	o.Settled, other.Settled = settled, settled
+	o.OutputLeftOpen, other.OutputLeftOpen = open, open
 	if !other.Applied {
-		o.Settled = settled
 		return o
 	}
 	if !o.Applied {
-		other.Settled = settled
 		return other
 	}
 	merged := o
-	merged.Settled = settled
 	merged.Signals = append([]string(nil), o.Signals...)
 	merged.FailedStages = append([]string(nil), o.FailedStages...)
 	merged.SucceededStages = append([]string(nil), o.SucceededStages...)

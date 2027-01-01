@@ -381,9 +381,10 @@ func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolC
 	network := bound.close(settleCtx)
 	exitCode := 127
 	var settledProcesses osprocess.Ended
+	var outputOpen bool
 	if run != nil {
 		exitCode = run.ExitCode
-		settledProcesses = run.SettledProcesses
+		settledProcesses, outputOpen = run.SettledProcesses, run.OutputLeftOpen
 		if len(run.Stages) == 1 {
 			exitCode = run.Stages[0].ExitStatus()
 		}
@@ -393,7 +394,7 @@ func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolC
 		refusals, sshRecoveries = evaluateDirectSSHStage(settleCtx, tctx, boundary, commandLine, launchArgv, stageEnv, exitCode, network, refusals)
 	}
 	settleJob(refusals, network)
-	if !boundary.Applied && settledProcesses.Count == 0 {
+	if !boundary.Applied && settledProcesses.Count == 0 && !outputOpen {
 		return
 	}
 	termination := string(bgprocess.TerminationExited)
@@ -430,6 +431,7 @@ func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolC
 		SucceededStages:        succeeded,
 		TerminationReason:      termination,
 		SettledProcesses:       settledProcesses,
+		OutputLeftOpen:         outputOpen,
 		Refusals:               refusals,
 		SSHRecoveries:          sshRecoveries,
 	})

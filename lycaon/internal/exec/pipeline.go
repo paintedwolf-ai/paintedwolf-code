@@ -69,6 +69,12 @@ type PipelineResult struct {
 	Interrupted error
 	// SettledProcesses are those of all stages.
 	SettledProcesses osprocess.Ended
+	// EndedByItself says that the last stages had ended before a stop or the time
+	// limit reached them, so that what they left running goes on.
+	EndedByItself bool
+	// OutputLeftOpen says that such a program still has the output open. What it
+	// writes there later is not kept.
+	OutputLeftOpen bool
 }
 
 // FinalProcessEnvironment is the environment a launched program receives,

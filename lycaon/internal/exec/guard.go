@@ -78,6 +78,9 @@ type runGuard interface {
 	// that the host ended: those a sandboxed command left at its end, and those
 	// whose starter was gone when an unsandboxed command was stopped.
 	settledProcesses() osprocess.Ended
+	// leftRunning reports that the command ended by itself and what it started goes
+	// on, and whether that still has the command's output open.
+	leftRunning() (left, outputOpen bool)
 	// servedPID is the supervisor's PID in its execution namespace once the
 	// launch is confirmed, or 0 for an unsupervised command.
 	servedPID() int

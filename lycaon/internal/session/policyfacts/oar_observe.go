@@ -30,6 +30,10 @@ func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
 		return
 	}
 	observeSettled(gc, obs.Settled)
+	if obs.OutputLeftOpen {
+		gc.Execution.OutputLeftOpen = true
+		gc.PutRejectData(policycode.CommandOutputLeftOpen.String(), map[string]any{"tool": gc.Invocation.Tool})
+	}
 	if !obs.Applied {
 		return
 	}

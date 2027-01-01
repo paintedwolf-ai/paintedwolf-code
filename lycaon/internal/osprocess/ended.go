@@ -36,7 +36,7 @@ func (e Ended) Merge(other Ended) Ended {
 
 // LeftBehind are those of the members below primary that nobody waits for any
 // more: the process that started them has ended, as a service's starter does.
-func LeftBehind(primary int, members []Incarnation) Ended {
+func LeftBehind(primary int, members []Incarnation) (Ended, map[Incarnation]bool) {
 	parents := map[int]bool{primary: true}
 	for _, inc := range members {
 		if inc.Phase().MayRun() {
@@ -44,6 +44,7 @@ func LeftBehind(primary int, members []Incarnation) Ended {
 		}
 	}
 	var left Ended
+	which := map[Incarnation]bool{}
 	for _, inc := range members {
 		parent, known := ParentPID(inc.PID)
 		if inc.PID == primary || !known || parents[parent] || !inc.Phase().MayRun() {
@@ -51,6 +52,7 @@ func LeftBehind(primary int, members []Incarnation) Ended {
 		}
 		name, _ := CommandName(inc.PID)
 		left.Add(name)
+		which[inc] = true
 	}
-	return left
+	return left, which
 }

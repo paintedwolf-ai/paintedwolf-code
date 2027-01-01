@@ -38,9 +38,11 @@ type sequenceRun struct {
 	// cpu is each waited stage's user and system processor time.
 	cpu     [][2]time.Duration
 	settled []osprocess.Ended
-	skipped []bool
-	started time.Time
-	timeout *TimeoutError
+	// byItself and outputOpen are PipelineResult.EndedByItself and OutputLeftOpen.
+	byItself, outputOpen bool
+	skipped              []bool
+	started              time.Time
+	timeout              *TimeoutError
 
 	interrupted error
 	closures    []bool
@@ -242,6 +244,7 @@ func (s *sequenceRun) waitGroup(ctx context.Context, group StageGroup) {
 
 	interrupted, waitErrs := waitWiredStages(ctx, wired)
 	copy(s.waitErrs[group.Start:group.End], waitErrs)
+	allLeft := true
 	for i, stage := range wired {
 		s.closures[group.Start+i] = stage.consumer.expectedClosure(waitErrs[i])
 		if state := stage.cmd.ProcessState; state != nil {
@@ -249,7 +252,14 @@ func (s *sequenceRun) waitGroup(ctx context.Context, group StageGroup) {
 		}
 		if stage.guard != nil {
 			s.settled[group.Start+i] = stage.guard.settledProcesses()
+			left, open := stage.guard.leftRunning()
+			allLeft, s.outputOpen = allLeft && left, s.outputOpen || open
+		} else {
+			allLeft = false
 		}
+	}
+	if s.byItself = allLeft && group.End == len(s.stages); s.byItself {
+		interrupted = nil // it came too late
 	}
 	if errors.Is(interrupted, context.DeadlineExceeded) {
 		s.timeout = commandTimeout(ctx, s.started)
@@ -407,6 +417,8 @@ func (s *sequenceRun) finalize(buf []byte, truncated bool, maxOut int) (*Pipelin
 		TimedOut:         s.timeout != nil,
 		Interrupted:      s.interrupted,
 		SettledProcesses: settledTotal,
+		EndedByItself:    s.byItself,
+		OutputLeftOpen:   s.outputOpen,
 	}
 	// A stage that never started has no exit status to explain the failure.
 	var launchErr error
