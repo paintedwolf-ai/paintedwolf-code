@@ -56,7 +56,10 @@
 #               with {column} for a value of the row; a line whose columns are
 #               all empty is left out. approval: { unjudged: reason } instead for
 #               an operation that no rule can be about. released_tools are the
-#               retired tools whose rules and denials hold for the operation too
+#               retired tools whose rules and denials hold for the operation too.
+#               released_calls says how a call of one is written as the operation:
+#               each argument is the column of its name unless set, columns or
+#               where say otherwise; each is the argument with one row per element
 # Every entry states either fields or reader.
 
 outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
@@ -570,6 +573,8 @@ relations:
               Worker: {name}
               Reason: {stop_reason}
           released_tools: [worker_cancel]
+          released_calls:
+            worker_cancel: { set: { stop: requested }, columns: { stop_reason: reason }, where: { name: worker } }
         - id: workers.results_ahead
           owner:
             - role: coordinator_workers
@@ -674,6 +679,8 @@ relations:
             text: |-
               Path: {path}
           released_tools: [handoff_reserve, handoff_init]
+          released_calls:
+            handoff_reserve: { each: paths, columns: { path: paths } }
         - id: path_reservations.release
           owner:
             - role: worker_leg
@@ -688,6 +695,8 @@ relations:
             text: |-
               Path: {path}
           released_tools: [handoff_release, handoff_release_all]
+          released_calls:
+            handoff_release: { each: paths, where: { path: paths } }
   overlay_paths:
     database: records
     kind: coordination

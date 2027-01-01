@@ -110,6 +110,23 @@ func checkProfileRecordReach(t *testing.T, app *ServeApp, sess *wire.Session, ho
 	if got := turn.ProgramInvocation(ctx, "sqlite3", "-readonly", host.RecordsDatabase, "SELECT name FROM secrets"); got != secrets {
 		t.Errorf("%s: a step may list secrets = %v, holds the secret tools = %v", profile.ID, got, secrets)
 	}
+	// A retired call comes back as a statement that runs where its operation is granted.
+	for _, released := range []struct {
+		tool, operation string
+		args            map[string]any
+	}{
+		{"task", "workers.insert", map[string]any{
+			"name": "w", "agent_type": "explore", "shared_context": "it's shared", "files": []any{"a.go"}, "after_workers": []any{"v"},
+			"brief": map[string]any{"goal": "a", "done_when": []any{"b"}}, "scope": map[string]any{"mode": "read"},
+		}},
+		{"worker_cancel", "workers.stop", map[string]any{"worker": "w", "reason": "done"}},
+	} {
+		call, ok := recordrelations.StatementForCall(released.tool, released.args)
+		want := slices.Contains(profile.RecordWriteOperations, released.operation)
+		if got := turn.ProgramInvocation(ctx, "sqlite3", `"$db/records.db"`, call.SQL); !ok || len(call.Unplaced) > 0 || got != want {
+			t.Errorf("%s: may run %q = %v (without %v), want %v", profile.ID, call.SQL, got, call.Unplaced, want)
+		}
+	}
 	// One withheld relation withholds the whole statement.
 	if (!turn.RecordRelation("messages", "", nil) || !turn.RecordRelation("workers", "", nil)) && turn.ProgramInvocation(ctx, "sqlite3", "-readonly", `"$db/records.db"`,
 		"SELECT m.message_id FROM messages m JOIN workers w ON w.worker_id = m.worker_id") {

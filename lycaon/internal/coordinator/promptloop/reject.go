@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -213,8 +214,14 @@ func (l *toolInvocations) rejectToolOccurrence(ctx context.Context, sess *api.Se
 		if len(route.Forms) > 0 || route.Formless && reach.Status("command") != toolreach.Absent {
 			data["tool_retired_to_command"], data["tool_command_forms"] = true, route.Forms
 		}
+		if relations := recordrelations.RelationsForTool(tc.Name); route.Retired && len(relations) > 0 {
+			delete(data, "tool_command_forms")
+			data["tool_retired_to_command"], data["tool_retired_to_records"] = false, true
+			describeRecordSuccessor(ctx, reach, relations, tc, data)
+		}
 		data["offered_tools"] = append([]string(nil), toolCtx.Turn.TurnOfferedToolNames...)
-		data["tool_discovery_available"] = tools.ToolOffered(ctx, "request_tools") && len(toolCtx.Turn.TurnToolPlan.DeferredNames()) > 0
+		data["tool_discovery_available"] = data["tool_record_command"] == nil && data["tool_record_schema"] == nil &&
+			tools.ToolOffered(ctx, "request_tools") && len(toolCtx.Turn.TurnToolPlan.DeferredNames()) > 0
 	}
 	tr := &toolrejection.ToolReject{Code: code, FailureClass: api.FailureClassPolicyRejection, Data: data}
 	if code == policycode.ToolNotOffered && data["tool_loadable"] == false && data["tool_discovery_available"] == true && data["tool_retired_to_content"] == false {
@@ -233,6 +240,25 @@ func (l *toolInvocations) rejectToolOccurrence(ctx context.Context, sess *api.Se
 		return refusal
 	}
 	return l.toolReject(code, tr.Data).WithCause(tr)
+}
+
+// recordStatementMaxBytes bounds a call that a refusal writes out again.
+const recordStatementMaxBytes = 8 << 10
+
+// describeRecordSuccessor gives the command that does a retired call's work as
+// rows, or the one that describes the tables when the call's own arguments make
+// no statement this request can run.
+func describeRecordSuccessor(ctx context.Context, reach toolreach.Request, relations []recordrelations.Name, tc api.ToolCall, data map[string]any) {
+	database := reach.RecordsDatabase(relations[0])
+	if database == "" {
+		return
+	}
+	if call, ok := recordrelations.StatementForCall(tc.Name, tc.Args); ok && len(call.SQL) <= recordStatementMaxBytes &&
+		reach.ProgramInvocation(ctx, "sqlite3", database, call.SQL) {
+		data["tool_record_command"], data["tool_record_unplaced"] = recordrelations.SQLiteCommand(database, call.SQL), call.Unplaced
+		return
+	}
+	data["tool_record_schema"] = "sqlite3 " + database + " '.schema " + string(relations[0]) + "'"
 }
 
 // curateToolRejectOccurrence routes a pre-constructed ToolReject through the OAR
