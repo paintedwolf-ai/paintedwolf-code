@@ -108,6 +108,21 @@ func (m *SecretMarks) Public(text string) string {
 	})
 }
 
+// Holds reports whether a mark of this program is in text.
+func (m *SecretMarks) Holds(text string) bool { return m.Used() && m.Public(text) != text }
+
+// Stored replaces each mark in text by a reference that outlasts the program.
+// It reports false when a mark stands for a text made from a secret.
+func (m *SecretMarks) Stored(text string) (string, bool) {
+	public := m.Public(text)
+	for _, id := range m.SecretIDs(text) {
+		if _, derived := m.Derived(id); derived {
+			return public, false
+		}
+	}
+	return public, true
+}
+
 // SecretIDs lists the secrets that the marks in text stand for.
 func (m *SecretMarks) SecretIDs(text string) []string {
 	if !m.Used() || !HoldsSecretMark(text) {
@@ -518,7 +533,9 @@ type secretTextUse struct{ arguments, input bool }
 var secretTextCommands = map[string]secretTextUse{
 	"echo": {arguments: true}, "printf": {arguments: true}, "printenv": {arguments: true}, "export": {arguments: true},
 	"cat": {input: true}, "base64": {input: true}, "tee": {input: true}, "tr": {input: true},
-	"xargs": {arguments: true, input: true}, "env": {arguments: true, input: true},
+	// sqlite3 puts a mark into a row's text and refuses it anywhere else.
+	"sqlite3": {arguments: true, input: true},
+	"xargs":   {arguments: true, input: true}, "env": {arguments: true, input: true},
 	"timeout": {arguments: true, input: true}, "nohup": {arguments: true, input: true},
 }
 

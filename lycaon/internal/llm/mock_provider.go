@@ -135,7 +135,7 @@ func (p *MockProvider) matchEntryFromMessages(messages []api.Message, available 
 			continue
 		}
 		for _, part := range messages[i].ContentParts {
-			if part.Authority != api.ContentAuthorityUser {
+			if part.Authority.Effective() != api.ContentAuthorityUser {
 				continue
 			}
 			if entry := p.matchEntry(part.Content, available); entry != nil {

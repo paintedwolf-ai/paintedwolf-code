@@ -138,6 +138,8 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 	return command.NativeOperation{Tool: "sqlite3", SelectMode: func(ctx context.Context, args commandprogram.Fields) (string, bool) {
 		return selectDatabaseOperationMode(ctx, boundary, root, args)
 	}, Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+		// Rules, cards and detection see references; only the shell gets the marks.
+		request = request.Public()
 		args := request.Argv.Values()[1:]
 		opts, err := shell.Parse(args)
 		if err != nil {
@@ -177,6 +179,8 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 			return command.NativePrepared{}, workspace.ErrUnavailable
 		}
 		args[len(args)-len(opts.Statements)-1] = path
+		marked := request.WithMarks().Argv.Values()
+		copy(args[len(args)-len(opts.Statements):], marked[len(marked)-len(opts.Statements):])
 		check := func(ctx context.Context) error {
 			return frame.Guard(ctx, []string{entry.Key}, func() error { return nil })
 		}
@@ -189,7 +193,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 			}
 			proof = toolcontract.BoundDatabaseBatch(request.Invocation.Identity.ExecutionID, request.Argv.Values())
 		}
-		return command.NativePrepared{DatabaseBatch: proof, Mode: mode, Review: bound.Review("sqlite3"), CheckAdmission: check,
+		return command.NativePrepared{DatabaseBatch: proof, Mode: mode, PlacesSecrets: true, Review: bound.Review("sqlite3"), CheckAdmission: check,
 			Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				fail := func(cause *toolrejection.ToolReject) (toolcontract.ProducerResult, error) {
 					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerRefused, Status: 2, EffectCertainty: toolcontract.EffectNone, StopCode: cause.Code}, cause
@@ -213,7 +217,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				if commandprogram.InBackgroundJob(ctx) {
 					requests = requests.In(recordrelations.WriteContextBackgroundJob)
 				}
-				in := shell.Invocation{Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution, CopyState: copyState, Records: requests}
+				in := shell.Invocation{Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution, CopyState: copyState, Records: requests, Secrets: request.Marks}
 				result, err := shell.Run(ctx, in)
 				if result.Untrusted {
 					command.MarkUntrustedOutput(ctx)

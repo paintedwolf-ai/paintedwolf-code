@@ -99,6 +99,7 @@ var rejectCodeObservation = map[string]string{
 	policycode.InstructWorkerAgentChangesOpen.String():       "instruct_worker_agent_changes_open",
 	policycode.ResultChangesNotAdmitted.String():             "result_changes_not_admitted",
 	policycode.ShelveOverlayNoChanges.String():               "shelve_overlay_no_changes",
+	policycode.NoteReplyUnknown.String():                     "message_reply_unknown",
 	policycode.RequestDecisionAddressedSession.String():      "decision_addressed_session",
 	policycode.RequestDecisionArtifactArity.String():         "decision_artifact_arity",
 	policycode.RequestDecisionArtifactForeign.String():       "decision_artifact_foreign",
