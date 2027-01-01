@@ -49,6 +49,7 @@ func newSecondRoundHarness(t *testing.T) *harness {
 	sqlDB := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "r1", source)
 	testdbseed.InsertSession(t, sqlDB, "coordinator", testdbseed.DefaultProjectID)
+	testdbseed.InsertChildSession(t, sqlDB, "child", "coordinator")
 	branches := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches")
 	privateGit, err := workspace.OpenPrivateGit(branches)
 	testutil.FailErr(t, "open private Git", err)
@@ -64,11 +65,11 @@ func newSecondRoundHarness(t *testing.T) *harness {
 	service.SetBranches(queue.Branches)
 
 	actor := workerrecords.Actor{SessionID: "coordinator", Role: workerrecords.RoleCoordinator, PrincipalID: "coordinator"}
-	created, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite})
+	created, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: "child"})
 	testutil.FailErr(t, "create worker", err)
 	for round := range 2 {
 		job, err := queue.Enqueue(t.Context(), api.WorkerTask{
-			ProjectID: testdbseed.DefaultProjectID, WorkspacePath: source, WorkspaceRootID: "r1", ParentSessionID: "coordinator",
+			ProjectID: testdbseed.DefaultProjectID, WorkspacePath: source, WorkspaceRootID: "r1", ParentSessionID: "coordinator", ChildSessionID: "child",
 			Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, AgentType: "implementer", Prompt: "Change main.go", Brief: "Change main.go",
 		})
 		testutil.FailErr(t, "enqueue", err)
@@ -77,13 +78,15 @@ func newSecondRoundHarness(t *testing.T) *harness {
 		claimed, err := queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 		testutil.FailErr(t, "claim", err)
 		tc := h.tc
-		tc.Identity.WorkerJobID = job
+		tc.Identity.WorkerJobID, tc.Identity.SessionID, tc.Identity.ParentSessionID = job, "child", "coordinator"
+		tc.Source.ActiveRootID = "r1"
 		tc, err = service.EnsureBranch(t.Context(), tc)
 		testutil.FailErr(t, "enter the folder", err)
 		if round == 0 {
 			if won, err := queue.Fail(t.Context(), claimed, os.ErrDeadlineExceeded); err != nil || !won {
 				t.Fatalf("end the first round: won %t, error %v", won, err)
 			}
+			testutil.FailErr(t, "deliver the first round", queue.MarkOutcomeDelivered(t.Context(), job))
 			continue
 		}
 		h.tc, h.root = tc, tc.Source.WorkerBranchRoot
@@ -128,9 +131,12 @@ func TestEveryGitToolReachesTheRepositoryOfALaterRound(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newSecondRoundHarness(t)
 			h.write("main.go", "package main // changed\n")
-			if err := use(t, h, native.GitMutations{Git: h.owners.Git, Boundary: h.owners.Boundary}); err != nil {
+			view, finish, err := tools.PrepareGitView(t.Context(), h.tc, h.owners.PrivateGit)
+			testutil.FailErr(t, "open the repository of the folder", err)
+			if err := use(t, h, native.GitMutations{Git: h.owners.Git, Boundary: h.owners.Boundary, View: view}); err != nil {
 				t.Errorf("a worker in its second round: %v", err)
 			}
+			testutil.FailErr(t, "keep what Git wrote", finish())
 		})
 	}
 }

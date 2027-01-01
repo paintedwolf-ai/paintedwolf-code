@@ -381,7 +381,7 @@ func TestWriteRootPlanInstallsOneDeviceGrantAndProjectsItsAuthority(t *testing.T
 		Stage: gate.StagePreSpawn,
 		Ran: gate.ProducerContainment | gate.ProducerDetection | gate.ProducerConsent |
 			gate.ProducerFilePath | gate.ProducerLease | gate.ProducerRule,
-		UserRule: &gate.UserRule{Category: "write_root", Pattern: proposed, Subject: proposed},
+		UserRules: []gate.UserRule{{Category: "write_root", Pattern: proposed, Subject: proposed}},
 	}, gate.PostureLight)
 	offers, offerErr := approvals.GrantOffers(action, &hitl.ApprovalResult{Decision: writeDecision})
 	testutil.FailErr(t, "build approval offers", offerErr)

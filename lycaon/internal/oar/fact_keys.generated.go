@@ -412,7 +412,6 @@ var (
 	KeyGitTransportPolicyReason                 = NewFactKey[string]("paintedwolf.git_transport_policy_reason", oarcore.TypeString)
 	KeyGitTransportPort                         = NewFactKey[string]("paintedwolf.git_transport_port", oarcore.TypeString)
 	KeyGitTransportStage                        = NewFactKey[string]("paintedwolf.git_transport_stage", oarcore.TypeString)
-	KeyGitViewSyncFailed                        = NewFactKey[bool]("paintedwolf.git_view_sync_failed", oarcore.TypeBool)
 	KeyGitViewUnavailable                       = NewFactKey[bool]("paintedwolf.git_view_unavailable", oarcore.TypeBool)
 	KeyGlobLimit                                = NewFactKey[string]("paintedwolf.glob_limit", oarcore.TypeString)
 	KeyGlobLimitKnown                           = NewFactKey[bool]("paintedwolf.glob_limit_known", oarcore.TypeBool)

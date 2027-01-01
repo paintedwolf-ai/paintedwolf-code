@@ -200,8 +200,7 @@ func (d *refusalDelivery) Observed() bool {
 	if d == nil || d.bg == nil {
 		return false
 	}
-	// Once the job leaves the registry (its completion already reported all
-	// refusals) or every refusal has already been delivered, suppress the kick.
+	// An ended job has its end to tell of them, and its agent may have stopped it.
 	_, total, unshown, ok := d.bg.RefusalObservation(d.sessionID, d.handle)
 	return !ok || (total > 0 && unshown <= 0)
 }
@@ -286,36 +285,24 @@ func (m *Service) HandleCommandRefusal(ctx context.Context, notice bgprocess.Ref
 	m.Guidance.Emit(ctx, notice.SessionID, anchor.ProcessRefused, env)
 }
 
+// renderCommandRefusal says what the sandbox refused a running job. It is empty
+// for one that has ended meanwhile: what its session has yet to learn of it, its
+// end tells.
 func (m *Service) renderCommandRefusal(ctx context.Context, notice bgprocess.RefusalNotice, delivery *refusalDelivery) string {
-	status, known := m.refusalJobStatus(notice.SessionID, notice.Handle)
-	var obs confine.Observation
-	var unshown int
-	if m.Background != nil {
-		liveObs, total, remaining, ok := m.Background.RefusalObservation(notice.SessionID, notice.Handle)
-		if !ok || (total > 0 && remaining <= 0) {
-			return ""
-		}
-		obs = liveObs
-		unshown = remaining
-		if delivery != nil && total > 0 {
-			delivery.recordRendered(total)
-		}
+	obs, total, unshown, ok := m.Background.RefusalObservation(notice.SessionID, notice.Handle)
+	if !ok || (total > 0 && unshown <= 0) {
+		return ""
 	}
-	obs.Running = status.Running
-	digest := commandRefusalDigest(notice, obs, unshown, status, known)
+	if total > 0 {
+		delivery.recordRendered(total)
+	}
+	digest := commandRefusalDigest(notice, obs, unshown, m.Background.RunTime(notice.SessionID, notice.Handle))
 	if m.store != nil && m.ToolPolicy != nil {
 		if sess, err := m.store.Get(ctx, notice.SessionID); err == nil && sess != nil {
 			digest = m.withPostToolGuidance(ctx, sess, notice.OriginTool, digest, guidance.ToolResultFacts{Confine: obs})
 		}
 	}
 	return digest
-}
-
-func (m *Service) refusalJobStatus(sessionID, handle string) (bgprocess.JobStatus, bool) {
-	if m == nil || m.Background == nil {
-		return bgprocess.JobStatus{}, false
-	}
-	return m.Background.JobStatus(sessionID, handle)
 }
 
 // withPostToolGuidance appends the policy guidance the observation raises for
@@ -386,22 +373,11 @@ func CommandCompletionDigest(completion bgprocess.Completion) string {
 	return digest
 }
 
-func commandRefusalDigest(notice bgprocess.RefusalNotice, obs confine.Observation, unshown int, status bgprocess.JobStatus, known bool) string {
-	const maxCommandBytes = 1024
-	stateField := "state=unknown"
-	switch {
-	case status.Running:
-		stateField = "state=running"
-	case known && status.HasExit:
-		stateField = fmt.Sprintf("state=finished termination=%s exit_code=%d", status.TerminationReason, status.ExitCode)
-	case known:
-		stateField = "state=finished"
-	}
-	digest := fmt.Sprintf("handle=%s tool=%s mode=%s %s elapsed=%s unshown_refusals=%d",
-		notice.Handle, notice.OriginTool, notice.Mode, stateField,
-		time.Since(notice.StartedAt).Round(time.Millisecond), unshown)
+func commandRefusalDigest(notice bgprocess.RefusalNotice, obs confine.Observation, unshown int, ran time.Duration) string {
+	digest := fmt.Sprintf("handle=%s tool=%s mode=%s state=running elapsed=%s unshown_refusals=%d",
+		notice.Handle, notice.OriginTool, notice.Mode, ran.Round(time.Millisecond), unshown)
 	if len(notice.Stages) > 0 {
-		digest += "\ncommand=" + truncateUTF8Head(notice.Stages[0].Command, maxCommandBytes)
+		digest += "\ncommand=" + truncateUTF8Head(notice.Stages[0].Command, maxReportedCommandBytes)
 	}
 	return digest + sandboxRefusalLines(obs)
 }
