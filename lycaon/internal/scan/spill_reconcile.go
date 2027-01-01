@@ -13,9 +13,9 @@ import (
 )
 
 // ReconcileSpills removes spilled results and kept chunks whose scan was
-// deleted. Spills live under each project's host data tree, keyed by
-// scan id; deleting a scan releases them, and this removes the bytes. It traverses via os.Root without following symlinks and removes only
-// known scan-spill artifacts. It returns how many entries it removed.
+// deleted. Spills live under each project's host data tree, keyed by scan id.
+// It traverses via os.Root without following symlinks and removes only known
+// scan-spill artifacts. It returns how many entries it removed.
 func ReconcileSpills(ctx context.Context, dataDir string, store *SQLStore) (int, error) {
 	dataDir = strings.TrimSpace(dataDir)
 	if dataDir == "" || store == nil {
