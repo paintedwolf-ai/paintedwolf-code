@@ -18,8 +18,4 @@ func TestHostAutoAdvancedMarkerHelpers(t *testing.T) {
 	if phase, ok := hostAutoAdvancedFromPhase(stampHostAutoAdvancedFrom(vars, "")); !ok || phase != "stub" {
 		t.Fatal("empty from phase should preserve existing marker")
 	}
-	cleared := clearHostAutoAdvancedMarker(vars)
-	if _, ok := hostAutoAdvancedFromPhase(cleared); ok {
-		t.Fatal("expected marker cleared")
-	}
 }

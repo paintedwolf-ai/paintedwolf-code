@@ -166,7 +166,6 @@ type RegisterReceipt struct {
 	Delivery            DeliveryMode               `json:"delivery"`
 	Destination         string                     `json:"destination"`
 	ExpiresAt           string                     `json:"expires_at"`
-	WaitCondition       awaitstore.Condition       `json:"wait_condition"`
 	PendingMatches      int                        `json:"pending_matches"`
 	Hint                string                     `json:"hint,omitempty"`
 	StandingDraft       bool                       `json:"standing_draft,omitempty"`
