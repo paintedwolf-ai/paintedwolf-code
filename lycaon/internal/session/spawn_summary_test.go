@@ -36,6 +36,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
@@ -702,7 +703,9 @@ func TestAReportLargerThanTheModelDoesNotStopTheChat(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			client := &windowedClient{window: 60_000, unnamed: tc.unnamed, LLMClient: llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "Noted."}}})}
 			store := storetest.New(t, testdbseed.DefaultProjectID)
-			mgr := session.NewHost(store, session.Models{Client: client, Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+			registry := toolstest.NewRegistry()
+			testutil.FailErr(t, "register command", registry.Register(toolreach.ProgramTool, func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil }))
+			mgr := session.NewHost(store, session.Models{Client: client, Limits: settings.DefaultSessionLimits()}, registry)
 			wirePromptTestManager(t, mgr)
 			mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()}))
 			mgr.SetOARPipeline(sessionTestOARPipeline(t), oar.NewRenderer(nil, nil))
@@ -740,7 +743,11 @@ func TestAReportLargerThanTheModelDoesNotStopTheChat(t *testing.T) {
 					t.Fatal("the stored card lost part of the report")
 				}
 				before := len(client.accepted)
-				_, err = promptloop.NewPromptLoop(mgr.Coordinator.RuntimeDependencies().LoopDeps()).Run(t.Context(), promptloop.PromptRunInput{
+				deps := mgr.Coordinator.RuntimeDependencies().LoopDeps()
+				deps.Tools.ProgramReach = func(context.Context, string, string) *toolreach.ProgramTable {
+					return promptstest.DatabasePrograms(recordrelations.Reach{}, map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+				}
+				_, err = promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
 					SessionID: parent.ID, Session: sess, History: history, ProfileID: "coordinator", HostTurn: true,
 				})
 				testutil.FailErr(t, "run the turn on the report", err)
@@ -753,6 +760,11 @@ func TestAReportLargerThanTheModelDoesNotStopTheChat(t *testing.T) {
 						t.Fatal("the request lost the report")
 					}
 					shown = append(shown, request[at].Content)
+					if !slices.ContainsFunc(request[at].ContentParts, func(part api.MessageContentPart) bool {
+						return part.Source == api.ContentSourceWorkerReportShortened && strings.Contains(part.Content, request[at].ID)
+					}) {
+						t.Error("the host's note does not name the record that holds the whole report")
+					}
 					words := request[at].ContentParts[len(request[at].ContentParts)-1].Content
 					start, _ := datamark.Unwrap(words)
 					start = strings.TrimRight(start, "\n")
