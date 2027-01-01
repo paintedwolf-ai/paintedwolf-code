@@ -106,6 +106,8 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 		var drop int
 		drop, text, mappings = dropBeginning(min(int(hidden-start), screened), text, mappings)
 		raw, screened, out.Head = raw[drop:], screened-drop, start+int64(drop)
+	}
+	if hidden > head {
 		out.unseen = out.Head
 	}
 	out.Text = text

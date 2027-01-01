@@ -104,14 +104,17 @@ func TestCommandOutputWithholdsEvictedManagedTail(t *testing.T) {
 // was written later, a whole value included. Rows state the rest as lost.
 func TestCommandOutputWithholdsTheTailOfAValueNoScreeningSaw(t *testing.T) {
 	const size = 64
-	for before := range size {
+	inside := 0
+	for after := range size {
 		for split := 1; split < len(projectionSecret); split++ {
 			h := commandEchoHarness(t, size)
 			projector := h.reg.Output.projector
 			h.reg.Output.SetCaptureProjector(nil)
-			h.write("stdout", strings.Repeat("A", before))
-			for _, part := range []string{projectionSecret[:split], projectionSecret[split:], strings.Repeat("B", 30), strings.Repeat("C", 30)} {
+			for _, part := range []string{"AAAAA", projectionSecret[:split], projectionSecret[split:], strings.Repeat("B", after), strings.Repeat("C", 30)} {
 				h.write("stdout", part)
+			}
+			if h.proc.buffer.Head() == int64(len("AAAAA")+split) {
+				inside++
 			}
 			h.reg.Output.SetCaptureProjector(projector)
 			told := false
@@ -136,21 +139,24 @@ func TestCommandOutputWithholdsTheTailOfAValueNoScreeningSaw(t *testing.T) {
 					// A value shown by its reference leaves its later rows empty.
 					told = told || strings.Contains(row.Text, commandEchoReference)
 					if row.Offset != at || row.Text == "" && !told {
-						t.Fatalf("%d before, split at %d: row %+v passes over output from %d", before, split, row, at)
+						t.Fatalf("%d after, split at %d: row %+v passes over output from %d", after, split, row, at)
 					}
 					at, rows = row.EndOffset, rows+row.Text
 				}
 				if at != got.Tasks[0].Held {
-					t.Fatalf("%d before, split at %d: rows end at %d of %+v", before, split, at, got.Tasks[0])
+					t.Fatalf("%d after, split at %d: rows end at %d of %+v", after, split, at, got.Tasks[0])
 				}
 				for _, text := range []string{joinOutputChunks(snapshot.Output.Chunks), view.Chunks[0].Text, rows} {
 					rest := strings.ReplaceAll(text, commandEchoReference, "")
 					if strings.Trim(rest, "ABCDE") != "" || later != "" && !strings.HasSuffix(rest, later[len(later)-1:]) {
-						t.Fatalf("%d before, split at %d, then %q: output = %q", before, split, later, text)
+						t.Fatalf("%d after, split at %d, then %q: output = %q", after, split, later, text)
 					}
 				}
 			}
 		}
+	}
+	if inside == 0 {
+		t.Fatal("no buffer started inside the value")
 	}
 }
 
