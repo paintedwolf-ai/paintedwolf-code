@@ -76,7 +76,7 @@ Export runs the ledger query in the store. SARIF carries decisions as suppressio
 
 ## Agent summary
 
-The summary never truncates silently. When guidance rows are omitted, it states how many and offers `scan_query` to go deeper. Analysis limitations, such as bounded alias analysis or an unavailable callback body, describe uncertainty; they are not findings, do not raise severity, and cannot turn incomplete analysis into a clean gate.
+The summary never truncates silently. When guidance rows are omitted, it states how many, and `scan_groups` and `scan_findings` hold the rest. Analysis limitations, such as bounded alias analysis or an unavailable callback body, describe uncertainty; they are not findings, do not raise severity, and cannot turn incomplete analysis into a clean gate.
 
 ## Process and result budgets
 
@@ -84,7 +84,7 @@ The bundled policy has no overall deadline, so repository size never decides whe
 
 ## Comparison
 
-`scan_compare` diffs two runs by primary fingerprint and refuses incompatible pairs rather than rendering findings appearing or disappearing ([Scan supply chain](scan-supply-chain.md#scan_compare-verify-fix-diff)).
+`scan_comparison` diffs two runs by primary fingerprint and refuses incompatible pairs rather than rendering findings appearing or disappearing ([Scan supply chain](scan-supply-chain.md#scan_comparison-verify-fix-diff)).
 
 ## Invariants
 

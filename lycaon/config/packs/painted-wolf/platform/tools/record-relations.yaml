@@ -91,7 +91,7 @@
 #               Every operation states them; [] says that it does none of these
 # Every entry states either fields or reader.
 
-owners: [findings, progress, sessions, source_ledger, watches, scans]
+owners: [board, findings, progress, scans, sessions, source_ledger, watches]
 
 outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
 
@@ -2722,6 +2722,7 @@ relations:
           settles: commit
           service: github.com/lycaon/lycaon/internal/watch.(*ProposalRows).Apply
           effect: host_state
+          facts: []
           stable_key: [watch_id]
           key_at_commit: true
           permanent_rows: true

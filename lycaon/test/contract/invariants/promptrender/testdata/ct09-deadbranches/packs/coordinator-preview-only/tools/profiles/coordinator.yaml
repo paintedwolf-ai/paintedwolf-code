@@ -15,7 +15,6 @@ tools:
   inspect_source: sticky
   recall: sticky
   pack_board: sticky
-  read_review: sticky
   plan_from_blueprint: sticky
   worker_cancel: sticky
   reject_overlay: sticky
@@ -30,11 +29,6 @@ tools:
   fanout_plan: sticky
   submit_verdict: sticky
   state_start: sticky
-  scan_pack: sticky
-  scan_list: true
-  scan_summary: true
-  scan_query: true
-  scan_compare: true
   web_search: sticky
   fetch_url: sticky
   command: sticky
