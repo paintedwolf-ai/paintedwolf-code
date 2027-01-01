@@ -469,6 +469,7 @@ func workerAsked(t *testing.T, dump storeDump) bool {
 // not the one under test.
 func checkOwedShownOnce(t *testing.T, dump storeDump, sessionID string, work owedKind, killed bool) {
 	t.Helper()
+	checkCallsHaveResults(t, dump)
 	ended := endedWell(t, dump, killed)
 	if work == owedQuestion && !workerAsked(t, dump) {
 		t.Error("the worker never asked its question")

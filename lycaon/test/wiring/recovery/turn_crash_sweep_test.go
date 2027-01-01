@@ -259,6 +259,27 @@ func crashNotes(t *testing.T, dump storeDump) map[string]string {
 	return notes
 }
 
+// checkCallsHaveResults holds a store to the rule that the model sees every call
+// that ended: its own call is left out of the history while it has no result.
+func checkCallsHaveResults(t *testing.T, dump storeDump) {
+	t.Helper()
+	type call struct{ session, id any }
+	shown := map[call]bool{}
+	withdrawn := map[any]bool{}
+	for _, msg := range rowsOf(t, dump, "messages") {
+		shown[call{msg["session_id"], msg["tool_result_call_id"]}] = true
+		withdrawn[msg["id"]] = msg["draft_status"] == string(wire.DraftStatusWithdrawn) || msg["draft_status"] == string(wire.DraftStatusRejected)
+	}
+	for _, receipt := range rowsOf(t, dump, "invocation_receipts") {
+		if receipt["status"] == string(wire.InvocationStatusRunning) || withdrawn[receipt["assistant_message_id"]] {
+			continue
+		}
+		if !shown[call{receipt["session_id"], receipt["tool_call_id"]}] {
+			t.Errorf("the %v call %v is %v and has no result", receipt["tool_name"], receipt["tool_call_id"], receipt["status"])
+		}
+	}
+}
+
 // checkCrashRun holds a crashed store to P1 against the uninterrupted reference.
 func checkCrashRun(t *testing.T, run, reference crashRun) {
 	t.Helper()
@@ -295,6 +316,8 @@ func checkCrashRun(t *testing.T, run, reference crashRun) {
 			t.Errorf("%d committed events left unsettled after boot", queued)
 		}
 	}
+	checkCallsHaveResults(t, run.boot1)
+	checkCallsHaveResults(t, run.boot2)
 	notes := crashNotes(t, run.crashed)
 	for i, dump := range []storeDump{run.boot1, run.boot2} {
 		if persisted := crashNotes(t, dump); !maps.Equal(notes, persisted) {
