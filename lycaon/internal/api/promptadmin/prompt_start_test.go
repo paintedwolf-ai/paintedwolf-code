@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/taskgroup"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -22,7 +21,7 @@ type damagedAttachments struct {
 	prompt string
 }
 
-func (d damagedAttachments) ListOperationPromptAttachmentRetentions(ctx context.Context, operationID string) ([]db.ListOperationPromptAttachmentRetentionsRow, error) {
+func (d damagedAttachments) ListOperationPromptAttachmentRetentions(ctx context.Context, operationID string) ([]store.PromptAttachmentRetention, error) {
 	if operationID == d.prompt {
 		return nil, errors.New("damaged")
 	}
