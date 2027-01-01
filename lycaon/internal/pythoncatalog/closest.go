@@ -43,9 +43,10 @@ func helpOffers(manifest ImageManifest) []helpOffer {
 	return out
 }
 
-// closestHelp returns what shares the most telling words with a query that
-// nothing matches whole. An offer counts when the query names it or shares at
-// least two telling words with it.
+// closestHelp returns what shares the most words with a query that nothing
+// matches whole. An offer counts when the query names it, or shares at least
+// two words with it of which one is telling: in a small image even the subject
+// of a query can be common.
 func closestHelp(manifest ImageManifest, query string) ([]DistributionRecord, []CapabilityExample) {
 	offers := helpOffers(manifest)
 	words := make([]map[string]struct{}, len(offers))
@@ -57,28 +58,26 @@ func closestHelp(manifest ImageManifest, query string) ([]DistributionRecord, []
 			held[word]++
 		}
 	}
-	telling := textrank.AnalyzeQuery(query, false, true)
-	telling = slices.DeleteFunc(telling, func(word string) bool {
-		return held[word] == 0 || float64(held[word]) > commonWordShare*float64(len(offers))
-	})
+	known := slices.DeleteFunc(textrank.AnalyzeQuery(query, false, true), func(word string) bool { return held[word] == 0 })
 	docs := make([][]textrank.Field, len(offers))
 	for i, offer := range offers {
 		docs[i] = []textrank.Field{{Text: offer.text, Weight: 1}}
 	}
-	scores := textrank.FieldScores(strings.Join(telling, " "), docs, textrank.Options{Stem: true, K1: textrank.DefaultK1, B: textrank.DefaultB})
+	scores := textrank.FieldScores(strings.Join(known, " "), docs, textrank.Options{Stem: true, K1: textrank.DefaultK1, B: textrank.DefaultB})
 	named := strings.FieldsFunc(strings.ToLower(query), func(r rune) bool { return strings.ContainsRune(" \t\n,;:!?()[]{}\"'`", r) })
 	var order []int
 	for _, i := range textrank.StableOrderByScore(scores) {
-		shared := 0
-		for _, word := range telling {
+		shared, telling := 0, false
+		for _, word := range known {
 			if _, ok := words[i][word]; ok {
 				shared++
+				telling = telling || float64(held[word]) <= commonWordShare*float64(len(offers))
 			}
 		}
 		byName := slices.ContainsFunc(offers[i].names, func(name string) bool {
 			return name != "" && slices.Contains(named, strings.ToLower(name))
 		})
-		if byName || shared >= minSharedWords {
+		if byName || telling && shared >= minSharedWords {
 			order = append(order, i)
 		}
 	}
