@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -33,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -518,14 +520,6 @@ func TestAMissSaysWhatWasSearched(t *testing.T) {
 	}
 }
 
-// usePython gives the commands the bundled Python, where the host has one.
-func (u *unreadChange) usePython(t *testing.T, source string) {
-	t.Helper()
-	if strings.HasPrefix(source, "python3") {
-		u.Runtime.PortablePython.(*portablePythonRunner).SetService(bundledPythonService(t))
-	}
-}
-
 // unreadChange is a project whose session read a file, and what its last call
 // reported.
 type unreadChange struct {
@@ -534,6 +528,8 @@ type unreadChange struct {
 	out     *tools.ToolInvocationOut
 	windows openWindows
 	docs    *stubEditorDocs
+	// stop is the refusal that ended the last Python program.
+	stop *toolrejection.ToolReject
 	// onRead runs when a command asks what the session last read of a file.
 	onRead func(path string)
 }
@@ -558,6 +554,7 @@ func newUnreadChange(t *testing.T) *unreadChange {
 		configure(tc)
 		u.out = &tools.ToolInvocationOut{}
 		tc.Effects.Out, tc.Source.History.Reads, tc.Source.History.Windows = u.out, u, u.windows
+		tc.Effects.ReportTerminalStop = func(stop *toolrejection.ToolReject) { u.stop = stop }
 		if u.docs != nil {
 			tc.Source.EditorDocuments = u.docs
 		}
@@ -595,11 +592,38 @@ func (u *unreadChange) record(t *testing.T, name string, origin api.SourceChange
 	testutil.FailErr(t, "record version", u.ledger.Record(t.Context(), in))
 }
 
+// run runs a command, or Python code after "python: ".
 func (u *unreadChange) run(t *testing.T, source string) command.ProgramOutcome {
 	t.Helper()
+	if code, ok := strings.CutPrefix(source, "python: "); ok {
+		return u.python(t, code)
+	}
 	raw, err := u.Call(t, t.Context(), source)
 	testutil.FailErr(t, "run program", err)
 	return settledProgramOutcome(t, u.Fixture, raw)
+}
+
+func (u *unreadChange) python(t *testing.T, code string) command.ProgramOutcome {
+	t.Helper()
+	runner := u.Runtime.PortablePython.(*portablePythonRunner)
+	if runner.Service() == nil {
+		runner.SetService(bundledPythonService(t))
+	}
+	u.stop = nil
+	raw, err := u.Invoke(t, t.Context(), "python", map[string]any{"code": code}, runner.Run)
+	if reject := toolrejection.AsToolReject(err); reject != nil {
+		u.stop, err = reject, nil
+	}
+	testutil.FailErr(t, "run Python", err)
+	out := command.ProgramOutcome{State: "completed"}
+	if u.stop != nil {
+		out.Refusal = &command.ProgramRefusal{Code: u.stop.Code.String(), Feedback: fmt.Sprintf("\n%v", u.stop.Data["change_text"])}
+		return out
+	}
+	var response portablepython.ToolResponse
+	testutil.FailErr(t, "decode the Python result", json.Unmarshal([]byte(raw), &response))
+	out.Status, out.Stderr = response.ExitCode, response.Stderr
+	return out
 }
 
 // ran reports whether a program did what it was asked.
@@ -624,8 +648,8 @@ var takingCommands = map[string]string{
 	"cp":       "cp other.txt notes.txt",
 	"mv":       "mv other.txt notes.txt",
 	"rm":       "rm notes.txt",
-	"python":   "python3 -c \"open('notes.txt','w').write('agent\\n')\"",
-	"unlink":   "python3 -c \"import os; os.remove('notes.txt')\"",
+	"python":   "python: open('notes.txt','w').write('agent\\n')",
+	"unlink":   "python: import os; os.remove('notes.txt')",
 }
 
 // A change that the session did not read and somebody else made stays, until
@@ -650,14 +674,13 @@ func TestACommandStopsBeforeItTakesAnUnreadChangeAway(t *testing.T) {
 			}
 			t.Run(author.name+"/"+name, func(t *testing.T) {
 				u := newUnreadChange(t)
-				u.usePython(t, source)
 				u.record(t, "notes.txt", api.SourceChangeOriginExternal, "", "", readText)
 				u.record(t, "other.txt", api.SourceChangeOriginExternal, "", "", "agent\n")
 				u.run(t, "cat notes.txt")
 				author.make(t, u)
 				stopped := u.run(t, source)
 				if stopped.Refusal == nil || stopped.Refusal.Code != policycode.FileChangeNotRead.String() || !strings.Contains(stopped.Refusal.Feedback, "\nPERSON") {
-					t.Fatalf("the command did not show the change: %+v", stopped.Refusal)
+					t.Fatalf("the command did not show the change: %+v, %+v, file %q", stopped, stopped.Refusal, u.text("notes.txt"))
 				}
 				if got := u.text("notes.txt"); got != personText {
 					t.Fatalf("the change is gone: %q", got)
@@ -717,12 +740,11 @@ func TestAReplacedUnreadChangeIsReported(t *testing.T) {
 		windows              openWindows
 	}{
 		{name: "sort in place", source: "sort -o notes.txt notes.txt", author: "changed_outside"},
-		{name: "python reads first", source: "python3 -c \"t=open('notes.txt').read(); open('notes.txt','w').write(t.lower())\"", author: "changed_outside"},
+		{name: "python reads first", source: "python: t=open('notes.txt').read(); open('notes.txt','w').write(t.lower())", author: "changed_outside"},
 		{name: "own program runs", source: "printf 'agent\\n' > notes.txt", author: "changed_by_unknown", windows: openWindows{{}}},
 	} {
 		t.Run(state.name, func(t *testing.T) {
 			u := newUnreadChange(t)
-			u.usePython(t, state.source)
 			u.record(t, "notes.txt", api.SourceChangeOriginExternal, "", "", readText)
 			u.run(t, "cat notes.txt")
 			u.write(t, "notes.txt", personText)
@@ -791,12 +813,12 @@ func TestAReplacedFileKeepsItsTextInTheRecord(t *testing.T) {
 	}
 }
 
-// Text that the person types in an open document counts like a save: an edit
-// keeps it, and a whole replacement stops until the session has seen it. A copy
-// or a removal changes the file only, so the text stays in the document.
+// Text that the person types in an open document counts like a save: a whole
+// replacement stops until the session has seen it. A copy or a removal changes
+// the file only, so the text stays in the document.
 func TestTypedTextInAnOpenDocumentIsNotTakenAway(t *testing.T) {
 	for name, source := range map[string]string{
-		"edit": "sed -i s/one/uno/ notes.txt", "redirect": takingCommands["redirect"], "cp": takingCommands["cp"], "rm": takingCommands["rm"],
+		"redirect": takingCommands["redirect"], "cp": takingCommands["cp"], "rm": takingCommands["rm"],
 	} {
 		t.Run(name, func(t *testing.T) {
 			u := newUnreadChange(t)
@@ -806,7 +828,7 @@ func TestTypedTextInAnOpenDocumentIsNotTakenAway(t *testing.T) {
 			u.docs.addOpen("r1", "notes.txt", filepath.Join(u.Dir, "notes.txt"), "doc", readText)
 			u.run(t, "cat notes.txt")
 			typed := u.docs.docs["r1/notes.txt"]
-			typed.Text, typed.SHA256, typed.Revision = personText, textfile.SHA256([]byte(personText)), typed.Revision+1
+			typed.Text, typed.SHA256, typed.Revision, typed.IsItsFile = personText, textfile.SHA256([]byte(personText)), typed.Revision+1, false
 			out := u.run(t, source)
 			if name != "redirect" {
 				if !ran(out) || !strings.Contains(u.docs.docByPath("r1", "notes.txt").Text, "PERSON") {

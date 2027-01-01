@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/hostprocess"
@@ -163,7 +164,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		return "", err
 	}
 	req.Env = env
-	tracked, finishSources, err := p.programs.TrackSources(ctx, "python", tc)
+	tracked, finishSources, err := p.programs.TrackSources(evidence.WithProgramReads(ctx), "python", tc)
 	if err != nil {
 		return "", err
 	}

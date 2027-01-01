@@ -104,7 +104,7 @@ func CheckReplaced(ctx context.Context, tc tools.ToolContext, files ...Replaced)
 	if len(others) > 0 {
 		data["other_unread_files"] = others
 	}
-	return nil, &toolrejection.ToolReject{Code: policycode.FileChangeNotRead, Data: data, BeforeEffect: true, NoFallback: true, Shown: shown}
+	return nil, &toolrejection.ChangeRefused{Err: &toolrejection.ToolReject{Code: policycode.FileChangeNotRead, Data: data, BeforeEffect: true, NoFallback: true, Shown: shown}}
 }
 
 // ReportReplaced records that the changes are gone from their files, and where
