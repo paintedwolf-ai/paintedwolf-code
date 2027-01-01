@@ -4,7 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -330,18 +330,12 @@ func TestMergeServiceCheckpointExactBaseConflictSurface(t *testing.T) {
 	if len(previewOut.Conflicts) != 2 {
 		t.Fatalf("preview Conflicts = %+v, want 2 conflicts", previewOut.Conflicts)
 	}
-	var sawAmbiguous, sawThreeWay bool
-	for _, c := range previewOut.Conflicts {
-		joined := strings.Join(c.Summary, " ")
-		if strings.Contains(joined, string(checkpoint.ConflictAmbiguousBase)) {
-			sawAmbiguous = true
+	for _, cause := range []checkpoint.ConflictCause{checkpoint.CauseSeveralBases, checkpoint.CauseEditsOverlap} {
+		want, err := PromoteConflict{why: []conflictWhy{{Cause: cause}}}.whyText(ctx)
+		testutil.FailErr(t, "word cause", err)
+		if !slices.ContainsFunc(previewOut.Conflicts, func(c api.WorkerMergeConflict) bool { return slices.Equal(c.Summary, want) }) {
+			t.Fatalf("no conflict names %s: %+v", cause, previewOut.Conflicts)
 		}
-		if strings.Contains(joined, string(checkpoint.ConflictContentOverlap)) {
-			sawThreeWay = true
-		}
-	}
-	if !sawAmbiguous || !sawThreeWay {
-		t.Fatalf("expected ConflictAmbiguousBase and ConflictContentOverlap in summaries, got %+v", previewOut.Conflicts)
 	}
 }
 

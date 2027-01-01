@@ -291,12 +291,17 @@ func (r *Reader) Content(ctx context.Context, path string) (string, bool, error)
 	if err != nil || !exists || f.Deleted {
 		return "", exists && !f.Deleted, err
 	}
+	text, err := r.text(ctx, path, f)
+	return text, true, err
+}
+
+func (r *Reader) text(ctx context.Context, path string, f File) (string, error) {
 	body, err := r.Body(ctx, path, f)
 	if err != nil {
-		return "", true, err
+		return "", err
 	}
 	text, _, err := textfile.Decode(body, textfile.LimitsForRaw(MaxContentBytes))
-	return text, true, err
+	return text, err
 }
 
 // Body reads the recorded bytes of a file, text or not. An opaque one has none.
