@@ -12,8 +12,7 @@ Worker dispatch allowlist ({{ surface_id }}); else `DISALLOWED_AGENT`.
 {% for a in spawn_agents %}
 - **`{{ a.id }}`** — {{ a.description }}{% if a.surface_variable %} ({% if a.can_edit %}edits inline{% else %}routes product writes via workers{% endif %}{% if a.runs_programs %}; runs installed programs{% elif a.can_command %}; runs built-in programs only{% endif %} on this surface){% else %} ({% if a.runs_programs %}runs installed programs{% elif a.can_command %}runs built-in programs only{% else %}no command{% endif %}{% if not a.reads_project %}; cannot read project files{% endif %}){% endif %}
 {% endfor %}
-{% for group in reach_groups %}{% if forloop.First %}Workers reach you with:
-{% endif %}- {% for id in group.agent_ids %}**`{{ id }}`**{% if not forloop.Last %}, {% endif %}{% endfor %}
+{% for group in reach_groups %}- {% for id in group.agent_ids %}**`{{ id }}`**{% if not forloop.Last %}, {% endif %}{% endfor %} can reach you with
   {% for check_in in group.check_ins %}{% include "partials/coordinator-reach-tool.md" %}{% if not forloop.Last %}, {% endif %}{% endfor %}
 {% endfor %}
 
