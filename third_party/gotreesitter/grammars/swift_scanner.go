@@ -584,10 +584,9 @@ func swtIsLegalCustomOperator(charIdx int, firstChar rune, curChar rune) bool {
 	}
 }
 
-// swtEndsOperand reports whether an operator before ch belongs to the operand on
-// its left.
+// swtEndsOperand reports whether ch can be the last character of an operand.
 func swtEndsOperand(ch rune) bool {
-	return ch == 0 || unicode.IsSpace(ch) || strings.ContainsRune(")]},:;>{", ch)
+	return ch != 0 && !unicode.IsSpace(ch) && !strings.ContainsRune("([{,;:", ch)
 }
 
 // ---------- eat_operators ----------
@@ -619,13 +618,17 @@ func swtEatOperators(
 		firstChar = lexer.Lookahead()
 	}
 	lastExaminedChar := firstChar
+	if firstChar == '?' && priorChar == 0 && swtEndsOperand(lexer.Previous()) {
+		// Directly behind an operand each ? is a postfix of its own, as in
+		// Int??.self. The operator ?? has a space before it.
+		return false, 0
+	}
 
 	strIdx := 0
 	if priorChar != 0 {
 		strIdx = 1
 	}
 	fullMatch := -1
-	optionals := firstChar == '?' && priorChar == 0 && !unicode.IsSpace(lexer.Previous())
 
 	for {
 		la := lexer.Lookahead()
@@ -723,18 +726,12 @@ func swtEatOperators(
 		}
 
 		lastExaminedChar = la
-		optionals = optionals && la == '?'
 		lexer.Advance(false)
 		strIdx++
 
 		if encountered == 0 && !swtIsLegalCustomOperator(strIdx, firstChar, lexer.Lookahead()) {
 			break
 		}
-	}
-
-	if optionals && swtEndsOperand(lexer.Lookahead()) {
-		// Int?? is an optional of an optional; a ?? b and a??b are operators.
-		return false, 0
 	}
 
 	if fullMatch != -1 {

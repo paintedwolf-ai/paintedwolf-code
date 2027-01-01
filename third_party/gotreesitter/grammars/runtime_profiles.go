@@ -436,7 +436,7 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// A name before a dot reads as a type or a value. Both readings stay valid,
 	// so without a shared graph head they double from one statement to the next.
 	"swift": {
-		blobSHA256:                    mustRuntimeProfileSHA256("bf1be79711ac6cb512c4418f0d2adb4c5d5b0422e3acda11b42bdd3026c04242"),
+		blobSHA256:                    mustRuntimeProfileSHA256("6e3efab01d4177985247e366df05dfbb8f9c523d0e2c85c816932aad9e7d0874"),
 		externalScannerFullParseRetry: gotreesitter.ExternalScannerFullParseRetrySkipRepeat,
 		fullParseGSSConvergence:       true,
 		fullParseAcceptedErrorRetryProfile: gotreesitter.FullParseAcceptedErrorRetryProfile{

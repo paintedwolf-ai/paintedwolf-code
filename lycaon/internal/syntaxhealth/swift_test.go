@@ -89,6 +89,14 @@ func TestSwiftExpressionGrouping(t *testing.T) {
 		{"for i in 0..<n { f(i) }", "call_expression", []string{"f(i)"}},
 		{"struct A { }\n/* b */\nstruct C { }", "class_declaration", []string{"struct A { }", "struct C { }"}},
 		{"var a: B<C<Int>>?\nvar d: Int??", "optional_type", []string{"B<C<Int>>?", "Int??"}},
+		{"let r = a ?? b?[0]", "call_expression", []string{"b?[0]"}},
+		{"let r = a + b?.c", "navigation_expression", []string{"b?.c"}},
+		{"let r = Int??.self", "navigation_expression", []string{"Int??.self"}},
+		{"let r = f() { didSetFlag = true }", "lambda_literal", []string{"{ didSetFlag = true }"}},
+		{"var r = f() { /* a */ @B(c) didSet { } }", "willset_didset_block", []string{"{ /* a */ @B(c) didSet { } }"}},
+		{"repeat { } while a && b { c }", "call_expression", []string{"b { c }"}},
+		{"let r = unsafe (a) + unsafe -b", "unsafe_expression", []string{"unsafe (a) + unsafe -b", "unsafe -b"}},
+		{"let r = unsafe(a) + copy (b)", "call_expression", []string{"unsafe(a)", "copy (b)"}},
 	} {
 		t.Run(strings.ReplaceAll(test.source, "/", "|"), func(t *testing.T) {
 			src := []byte(test.source + "\n")

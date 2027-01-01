@@ -812,11 +812,14 @@ func SwiftGrammar() *Grammar {
 				Sym("assignment"),
 				Sym("value_parameter_pack"),
 				Sym("value_pack_expansion"),
-				Seq(
-					Sym("_expression"),
-					Alias(
-						Sym("_immediate_quest"),
-						"?", false,
+				// Optional chaining belongs to the last operand: a + b?.c.
+				PrecLeft(15,
+					Seq(
+						Sym("_expression"),
+						Alias(
+							Sym("_immediate_quest"),
+							"?", false,
+						),
 					),
 				),
 			),
