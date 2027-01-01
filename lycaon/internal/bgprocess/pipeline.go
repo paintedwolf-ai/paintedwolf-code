@@ -162,7 +162,6 @@ func (r *Registry) launchAdmittedPipeline(ctx, runCtx context.Context, proc *Pro
 		r.sweeper.onJobStarted() //nolint:contextcheck // The sweeper loop outlives this call and holds its own context.
 	}
 
-	r.Output.watchRefusals(context.WithoutCancel(ctx), proc)
 	go r.waitProcess(context.WithoutCancel(ctx), proc, req.Stages)
 	return proc.Handle, nil
 }
