@@ -162,7 +162,6 @@ var generatedDTOs = map[string]any{
 	"CommandProgramNode":                    api.CommandProgramNode{},
 	"CommandProgramOutputLimit":             api.CommandProgramOutputLimit{},
 	"CommandProgramOutputWindow":            api.CommandProgramOutputWindow{},
-	"CommandProgramProgressReceipt":         api.CommandProgramProgressReceipt{},
 	"CommandProgramReceipt":                 api.CommandProgramReceipt{},
 	"CommandProgramReceiptPage":             api.CommandProgramReceiptPage{},
 	"CommandReceiptDocumentPage":            api.CommandReceiptDocumentPage{},

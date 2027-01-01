@@ -113,6 +113,7 @@ func registerBackgroundRunners(b *serveBuilder, app *ServeApp) {
 		byName["source-blob-gc"] = registration{run: func(ctx context.Context) error {
 			return b.storage.SourceLedger.Retention.RunBlobGC(ctx, sourceledger.BlobGCInterval, sourceledger.BlobGCRetry)
 		}}
+		byName["interrupted-outside-folders"] = registration{run: b.storage.SourceLedger.Commands.RecordInterruptedFolders, mode: runnerBackgroundOnce}
 	}
 	if b.storage.Database != nil && b.storage.Directory != "" {
 		byName["content-blob-gc"] = registration{run: func(ctx context.Context) error {

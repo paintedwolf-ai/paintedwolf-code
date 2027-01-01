@@ -3,6 +3,8 @@ package recordcommitstest
 import (
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recordcommits"
@@ -52,6 +54,30 @@ func (r Row) Request(t testing.TB) recordrelations.WriteRequest {
 	}
 	t.Fatalf("no relation declares %s", r.Operation)
 	return recordrelations.WriteRequest{}
+}
+
+// Authorize decides on the row as the database does before it stages a
+// statement's row, for an actor whose profile grants the operation.
+func (r Row) Authorize(t testing.TB, actor recordrelations.Topology) error {
+	t.Helper()
+	request := r.Request(t)
+	relations := recordrelations.All()
+	i := slices.IndexFunc(relations, func(rel recordrelations.Relation) bool { return rel.Name == request.Relation })
+	attempt := recordrelations.WriteAttempt{
+		Form: recordrelations.WriteFormInsert, Columns: slices.Sorted(maps.Keys(r.Values)),
+		Values: request.Values, TargetRow: request.Values,
+		Context: recordrelations.WriteContextForegroundSQLite, Mode: recordrelations.WriteModeNormal,
+	}
+	switch request.Op {
+	case recordrelations.RequestUpdate:
+		attempt.Form, attempt.Before, attempt.TargetRow = recordrelations.WriteFormUpdate, r.Before, r.Before
+	case recordrelations.RequestDelete:
+		attempt.Form, attempt.Before, attempt.TargetRow = recordrelations.WriteFormDelete, r.Before, r.Before
+	}
+	reach := recordrelations.Reach{
+		Kinds: recordrelations.AllKinds(), WriteOperations: map[string]bool{r.Operation: true}, Topology: actor,
+	}
+	return reach.AuthorizeWrite(relations[i], attempt).Refusal
 }
 
 // Write commits the rows as one statement of the call and returns their

@@ -170,19 +170,20 @@ func TestDuplicateDemandDuringRepairIncompleteWatcherAndReread(t *testing.T) {
 	snap1, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: unwatched}}, Unwatched: true})
 	testutil.FailErr(t, "unwatched first ensure", err)
 	after1 := store.Metrics()
-	if after1.ConfirmRuns <= before.ConfirmRuns {
-		t.Fatalf("incomplete watcher skipped confirmation: before=%+v after=%+v", before, after1)
+	if after1.Surveys <= before.Surveys {
+		t.Fatalf("an unwatched root was not read: before=%+v after=%+v", before, after1)
 	}
 
-	// Equal snapshot IDs without watcher coverage still require survey + confirmation.
+	// Without a watch every request reads the tree again. Whether one walk proves
+	// it depends on the age of the files.
 	snap2, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: unwatched}}, Unwatched: true})
 	testutil.FailErr(t, "unwatched second ensure", err)
 	if snap2.ID != snap1.ID {
 		t.Fatalf("snapshot ID changed on unchanged tree: %s vs %s", snap1.ID, snap2.ID)
 	}
 	after2 := store.Metrics()
-	if after2.Surveys <= after1.Surveys || after2.ConfirmRuns <= after1.ConfirmRuns {
-		t.Fatalf("incomplete watcher reused covered head without reconfirmation: %+v -> %+v", after1, after2)
+	if after2.Surveys <= after1.Surveys {
+		t.Fatalf("an unwatched root was answered without reading it: %+v -> %+v", after1, after2)
 	}
 
 	// Under complete coverage, VerifyMetadata reuses covered manifest (0 surveys, 0 content reads),
@@ -219,15 +220,13 @@ func TestDuplicateDemandDuringRepairIncompleteWatcherAndReread(t *testing.T) {
 		reasons = append(reasons, ev.Reason)
 		phases = append(phases, ev.Phase)
 	}
-	for _, want := range []SurveyReason{SurveyIncompleteWatcher, SurveyNoCoveredHead, SurveyExplicitVerifyContent} {
+	for _, want := range []SurveyReason{SurveyUnwatched, SurveyNoCoveredHead, SurveyExplicitVerifyContent} {
 		if !slices.Contains(reasons, want) {
 			t.Fatalf("observed reasons %v missing %q", reasons, want)
 		}
 	}
-	for _, want := range []SurveyPhase{SurveyPhaseInitial, SurveyPhaseConfirm} {
-		if !slices.Contains(phases, want) {
-			t.Fatalf("observed phases %v missing %q", phases, want)
-		}
+	if !slices.Contains(phases, SurveyPhaseInitial) {
+		t.Fatalf("observed phases %v missing %q", phases, SurveyPhaseInitial)
 	}
 }
 
