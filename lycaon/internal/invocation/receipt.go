@@ -79,11 +79,11 @@ type Recorder interface {
 	InterruptedCallRan(ctx context.Context, receiptID string) (*bool, error)
 }
 
-// ProjectionRecoveryRecorder finds settled receipts whose transcript
-// projection is missing without enumerating sessions or transcript history.
+// ProjectionRecoveryRecorder finds the sessions with settled receipts whose
+// transcript projection is missing.
 type ProjectionRecoveryRecorder interface {
-	Recorder
-	ListSettledWithoutResult(context.Context) ([]UnansweredReceipt, error)
+	SessionProjectionRecoveryRecorder
+	ListSessionsWithoutResults(ctx context.Context, after string, limit int) ([]string, error)
 }
 
 // SessionInterrupter closes in-flight receipts for one stopped session.
@@ -330,24 +330,13 @@ func (r *SQLRecorder) ListSessionPage(ctx context.Context, sessionID string, cur
 	}, nil
 }
 
-// ListSettledWithoutResult returns one bounded repair page across sessions.
-func (r *SQLRecorder) ListSettledWithoutResult(ctx context.Context) ([]UnansweredReceipt, error) {
+// ListSessionsWithoutResults returns one page of the sessions after the given one
+// that hold a settled receipt without its result.
+func (r *SQLRecorder) ListSessionsWithoutResults(ctx context.Context, after string, limit int) ([]string, error) {
 	if r == nil || r.queries == nil {
 		return nil, fmt.Errorf("invocation recorder is not configured")
 	}
-	rows, err := r.queries.ListSettledInvocationReceiptsWithoutResult(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]UnansweredReceipt, 0, len(rows))
-	for _, row := range rows {
-		receipt, convertErr := receiptFromRow(row)
-		if convertErr != nil {
-			return nil, convertErr
-		}
-		out = append(out, UnansweredReceipt{SessionID: row.SessionID, AssistantMessageID: row.AssistantMessageID.String, Receipt: *receipt})
-	}
-	return out, nil
+	return r.queries.ListSessionsWithUnansweredReceipts(ctx, db.ListSessionsWithUnansweredReceiptsParams{After: after, PageSize: int64(limit)})
 }
 
 // ListSettledWithoutResultForSession returns one bounded repair page for one session.

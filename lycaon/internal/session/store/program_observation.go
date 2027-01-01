@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -581,25 +581,13 @@ func (ev *sqlEvidence) recoverFileWrites(ctx context.Context, sessionID, program
 // RecoverDirectWrites runs before new calls can start. Direct calls have no
 // retained command output to release, only the journal of possible writes.
 func (ev *sqlEvidence) RecoverDirectWrites(ctx context.Context) error {
-	var after string
-	for {
-		keys, err := ev.core.queries.ListInterruptedDirectWrites(ctx, db.ListInterruptedDirectWritesParams{
-			AfterID: after, BatchSize: 64,
-		})
-		if err != nil || len(keys) == 0 {
+	return bootrecovery.EachPage(ctx, "saved file", func(ctx context.Context, after string) ([]db.ListInterruptedDirectWritesRow, error) {
+		return ev.core.queries.ListInterruptedDirectWrites(ctx, db.ListInterruptedDirectWritesParams{AfterID: after, BatchSize: 64})
+	}, func(key db.ListInterruptedDirectWritesRow) string { return key.WriteID }, func(ctx context.Context, key db.ListInterruptedDirectWritesRow) error {
+		rows, err := ev.core.queries.ListProgramPublicationFallbacks(ctx, db.ListProgramPublicationFallbacksParams(key))
+		if err != nil {
 			return err
 		}
-		for _, key := range keys {
-			after = key.WriteID
-			rows, err := ev.core.queries.ListProgramPublicationFallbacks(ctx, db.ListProgramPublicationFallbacksParams(key))
-			if err != nil {
-				slog.WarnContext(ctx, "direct write origin recovery remains pending", "session_id", key.SessionID, "write_id", key.WriteID, "error", err)
-				continue
-			}
-			if err := ev.recoverFileWrites(ctx, key.SessionID, key.WriteID, rows); err != nil {
-				slog.WarnContext(ctx, "direct write origin recovery remains pending", "session_id", key.SessionID, "write_id", key.WriteID, "error", err)
-				continue
-			}
-		}
-	}
+		return ev.recoverFileWrites(ctx, key.SessionID, key.WriteID, rows)
+	})
 }

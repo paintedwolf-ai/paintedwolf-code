@@ -29,6 +29,8 @@ const (
 	UnsavedOutside UnsavedReason = "outside"
 	// UnsavedCached names a folder of dependencies, caches or build output with such repositories.
 	UnsavedCached UnsavedReason = "cached"
+	// UnsavedNotFollowed is Git data behind a link, or behind a .git file where the view has none below .git.
+	UnsavedNotFollowed UnsavedReason = "not_followed"
 	// UnsavedDetached is a linked worktree whose HEAD is on no branch.
 	UnsavedDetached UnsavedReason = "detached"
 	// UnsavedUnreadable is a repository that is damaged or lacks objects.
@@ -82,6 +84,9 @@ func (r *MadeRepository) leaveOut(ctx context.Context, err error) error {
 		return err
 	}
 	r.Unsaved = UnsavedUnreadable
+	if errors.Is(err, errNotFollowed) {
+		r.Unsaved = UnsavedNotFollowed
+	}
 	return nil
 }
 
@@ -254,6 +259,12 @@ func (r *madeReader) read(ctx context.Context, rel string) (*MadeRepository, err
 	head, err := made.repo.head()
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
+			if pointer && r.source.Open != nil {
+				err = errNotFollowed
+			}
+			if pointer {
+				return made, r.giveUp(ctx, made, err)
+			}
 			made.Close()
 			return nil, nil
 		}
@@ -325,6 +336,9 @@ func (r *madeReader) pointer(dotGit string) (string, bool, error) {
 		entry, file := r.held[dotGit]
 		if !file || entry.Kind == layeredfs.EntryDirectory {
 			return dotGit, false, nil
+		}
+		if entry.Kind == layeredfs.EntrySymlink {
+			return "", false, errNotFollowed
 		}
 		if entry.Kind != layeredfs.EntryRegular {
 			return "", false, ErrUnauthorizedGitTarget
@@ -431,10 +445,13 @@ func (r *madeReader) takeObjects(ctx context.Context, staged *checkRepo, gitDir 
 	})
 }
 
-// stage copies the held files below gitDir that wanted names. Links are left out.
+// stage copies the held files below gitDir that wanted names. A link among them is not followed.
 func (r *madeReader) stage(ctx context.Context, gitDir string, staged *checkRepo, wanted func(name string) bool) error {
 	for rel, entry := range r.held {
 		name, below := strings.CutPrefix(rel, gitDir+"/")
+		if below && entry.Kind == layeredfs.EntrySymlink && (wanted(name) || wanted(name+"/")) {
+			return fmt.Errorf("read %s: %w", rel, errNotFollowed)
+		}
 		if !below || entry.Kind != layeredfs.EntryRegular || !wanted(name) {
 			continue
 		}

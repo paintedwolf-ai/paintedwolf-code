@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -47,22 +48,25 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue *SQLQueue, views Work
 	if err != nil {
 		return err
 	}
+	settled := bootrecovery.Items{Kind: "worker"}
 	active := make(map[string]string)
 	for _, row := range rows {
 		if api.WorkerStatus(row.Status).IsTerminal() {
 			continue
 		}
 		name := workspace.BranchName(row.WorkspaceRelpath.String)
-		if name == "" || active[name] != "" {
-			return fmt.Errorf("worker folder %q has no unique active job", name)
+		if _, taken := active[name]; name == "" || taken {
+			// Which job the folder belongs to is unknown, so its report settles none.
+			active[name] = ""
+			settled.Fail(row.ID, fmt.Errorf("worker folder %q has no unique active job", name))
+			continue
 		}
 		active[name] = row.ID
 	}
 	reports, err := views.RecoverWorkerViews(ctx)
 	if err != nil {
-		return err
+		return errors.Join(settled.Err(), err)
 	}
-	var errs []error
 	for _, report := range reports {
 		if report.Reason == recovery.ReasonVolumeUnavailable {
 			continue
@@ -77,19 +81,21 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue *SQLQueue, views Work
 		task, ok, err := queue.store.readTask(ctx, id)
 		if err != nil {
 			if stopped, stopErr := stopByHost(ctx, queue, id); !stopped || stopErr != nil {
-				errs = append(errs, fmt.Errorf("recover job %s in worker view %s: %w", id, report.WorkerID, errors.Join(err, stopErr)))
+				settled.Fail(id, fmt.Errorf("read the job of worker folder %s: %w", report.WorkerID, errors.Join(err, stopErr)))
 			}
 			continue
 		}
 		if !ok || task.Status.IsTerminal() || workspace.BranchName(task.WorkspaceRoot) != report.WorkerID {
-			errs = append(errs, fmt.Errorf("worker %s changed during recovery", id))
+			settled.Fail(id, errors.New("the job changed during recovery"))
 			continue
 		}
-		if err := settleRecoveredTask(ctx, queue, queue.Branches, task, report); err != nil {
-			errs = append(errs, fmt.Errorf("recover worker %s view: %w", report.WorkerID, err))
+		if err := settled.Settle(ctx, id, func(ctx context.Context) error {
+			return settleRecoveredTask(ctx, queue, queue.Branches, task, report)
+		}); err != nil {
+			return errors.Join(settled.Err(), err)
 		}
 	}
-	return errors.Join(errs...)
+	return settled.Err()
 }
 
 func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches WorkerBranches, task *api.WorkerTask, report recovery.WorkerRuntimeReport) error {

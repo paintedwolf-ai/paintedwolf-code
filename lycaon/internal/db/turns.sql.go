@@ -553,52 +553,6 @@ func (q *Queries) LinkWorkerTurn(ctx context.Context, arg LinkWorkerTurnParams) 
 	return err
 }
 
-const listPendingModelOutputs = `-- name: ListPendingModelOutputs :many
-SELECT output.id, output.turn_attempt_id, output.session_id, output.project_id, output.iteration, output.scripted, output.message_id, output.provider_id, output.model, output.content_blob_sha256, output.finish_reason, output.created_at, output.settled_at
-FROM model_outputs output
-LEFT JOIN model_output_projections projection ON projection.model_output_id = output.id
-WHERE projection.model_output_id IS NULL
-ORDER BY output.settled_at, output.id
-LIMIT 256
-`
-
-func (q *Queries) ListPendingModelOutputs(ctx context.Context) ([]ModelOutputs, error) {
-	rows, err := q.db.QueryContext(ctx, listPendingModelOutputs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ModelOutputs
-	for rows.Next() {
-		var i ModelOutputs
-		if err := rows.Scan(
-			&i.ID,
-			&i.TurnAttemptID,
-			&i.SessionID,
-			&i.ProjectID,
-			&i.Iteration,
-			&i.Scripted,
-			&i.MessageID,
-			&i.ProviderID,
-			&i.Model,
-			&i.ContentBlobSha256,
-			&i.FinishReason,
-			&i.CreatedAt,
-			&i.SettledAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listPendingModelOutputsForSession = `-- name: ListPendingModelOutputsForSession :many
 SELECT output.id, output.turn_attempt_id, output.session_id, output.project_id, output.iteration, output.scripted, output.message_id, output.provider_id, output.model, output.content_blob_sha256, output.finish_reason, output.created_at, output.settled_at
 FROM model_outputs output
@@ -790,6 +744,43 @@ func (q *Queries) ListSessionModelOutputs(ctx context.Context, sessionID string)
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionsWithPendingModelOutputs = `-- name: ListSessionsWithPendingModelOutputs :many
+SELECT DISTINCT output.session_id
+FROM model_outputs output
+LEFT JOIN model_output_projections projection ON projection.model_output_id = output.id
+WHERE output.session_id > ?1 AND projection.model_output_id IS NULL
+ORDER BY output.session_id
+LIMIT ?2
+`
+
+type ListSessionsWithPendingModelOutputsParams struct {
+	After    string `json:"after"`
+	PageSize int64  `json:"page_size"`
+}
+
+func (q *Queries) ListSessionsWithPendingModelOutputs(ctx context.Context, arg ListSessionsWithPendingModelOutputsParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionsWithPendingModelOutputs, arg.After, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var session_id string
+		if err := rows.Scan(&session_id); err != nil {
+			return nil, err
+		}
+		items = append(items, session_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

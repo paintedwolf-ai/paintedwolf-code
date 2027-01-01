@@ -86,6 +86,9 @@ facts:
   - name: on_worker_branch
     type: bool
     states: The workspace is on an isolated worker branch.
+  - name: worker_start_limits
+    type: "[]map[string]any"
+    states: Bounded fields of a worker's start, each with its most entries or characters.
   - name: plan_research_depths
     type: "[]map[string]any"
     states: Research depths a plan may declare, each with its id and when to choose it.

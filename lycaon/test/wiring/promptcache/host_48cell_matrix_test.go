@@ -486,50 +486,6 @@ func extractAnthropicPairedToolResultContent(raw []byte, expectedToolName string
 	return "", false
 }
 
-func resolveAnthropicWorkerBriefFromUserMessages(raw []byte) (jobID, filePath, anchor string, err error) {
-	var wire struct {
-		Messages []struct {
-			Role    string `json:"role"`
-			Content []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"messages"`
-	}
-	if uErr := json.Unmarshal(raw, &wire); uErr != nil {
-		return "", "", "", fmt.Errorf("decode anthropic worker wire: %w", uErr)
-	}
-	var userBuf strings.Builder
-	for _, m := range wire.Messages {
-		if m.Role != "user" {
-			continue
-		}
-		for _, b := range m.Content {
-			if b.Type == "text" {
-				userBuf.WriteString(b.Text)
-				userBuf.WriteByte('\n')
-			}
-		}
-	}
-	userText := userBuf.String()
-	type spec struct{ jobID, filePath, anchor, briefGoal string }
-	candidates := []spec{
-		{"worker_a", "worker_a.go", "WorkerAnchorA", "Inspect worker_a.go and report WorkerAnchorA."},
-		{"worker_b", "worker_b.go", "WorkerAnchorB", "Inspect worker_b.go and report WorkerAnchorB."},
-		{"worker_c", "worker_c.go", "WorkerAnchorC", "Inspect worker_c.go and report WorkerAnchorC."},
-	}
-	var matched []spec
-	for _, c := range candidates {
-		if strings.Contains(userText, c.briefGoal) {
-			matched = append(matched, c)
-		}
-	}
-	if len(matched) != 1 {
-		return "", "", "", fmt.Errorf("ambiguous or missing anthropic worker brief (matched=%d)", len(matched))
-	}
-	return matched[0].jobID, matched[0].filePath, matched[0].anchor, nil
-}
-
 func countCompletionsByRole(attempts []ObservedWireAttempt) HostWorkloadCompletionCounts {
 	var out HostWorkloadCompletionCounts
 	for _, a := range attempts {
@@ -1266,13 +1222,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 					writeResp(w, raw, fmt.Sprintf("msg_wf_%d", stepIdx), res, nil, "H48 worker fanout complete.")
 				}
 			case modelcall.ProducerWorker:
-				var jobID, filePath, anchor string
-				var bErr error
-				if routeKind == "direct_claude" {
-					jobID, filePath, anchor, bErr = resolveAnthropicWorkerBriefFromUserMessages(raw)
-				} else {
-					jobID, filePath, anchor, bErr = resolveWorkerBriefFromUserMessages(raw)
-				}
+				jobID, filePath, anchor, bErr := resolveWorkerBrief(raw)
 				if bErr != nil {
 					http.Error(w, bErr.Error(), http.StatusBadRequest)
 					return
@@ -1462,6 +1412,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 			err := testutil.Receive(t, cellID+" drain pending worker jobs", drained)
 			testutil.FailErr(t, cellID+" drain pending worker jobs", err)
 		}
+		wiring.FailOnFruitlessWorker(t, h, ctx, sess.ProjectID)
 		awaitSessionSettled(t, ctx, h, sess.ID, "H48 worker fanout complete", nil)
 		// After a host wake turn settles cleanly, OnTurnComplete parks in
 		// awaiting-user sleep (SleepMoverUser) and sets SessionStatusIdle.
