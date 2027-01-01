@@ -184,6 +184,24 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 	return nil
 }
 
+// PathsDifferingFrom lists the paths at or below path whose worktree or index
+// entry differs from source. Both names of a renamed file are listed.
+func PathsDifferingFrom(ctx context.Context, dir, source, path string) ([]string, error) {
+	if err := validateGitRef(source, "restore source"); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, side := range [][]string{nil, {"--cached"}} {
+		args := append([]string{"--literal-pathspecs", "diff", "--name-only", "--no-renames", "-z"}, side...)
+		paths, err := gitPaths(ctx, dir, append(args, source, "--", path)...)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, paths...)
+	}
+	return out, nil
+}
+
 // RevParse resolves refs to SHAs (peeled for annotated tags).
 func (m *gitBranchManager) RevParse(ctx context.Context, projectDir string, refs []string) ([]GitRefEntry, error) {
 	dir, err := repositoryProjectDir(projectDir)
