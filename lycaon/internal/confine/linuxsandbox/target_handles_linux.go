@@ -25,8 +25,8 @@ type processHandles struct {
 	pidfd int
 	// unstarted reports that the process had run no program of its own.
 	unstarted bool
-	mu    sync.Mutex
-	mem   *os.File
+	mu        sync.Mutex
+	mem       *os.File
 	// users counts calls holding the handles; an evicted entry closes when
 	// the last one ends.
 	users   int
