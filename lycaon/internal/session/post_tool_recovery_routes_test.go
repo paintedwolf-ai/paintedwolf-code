@@ -554,6 +554,7 @@ func TestAnsweredPathsReachTheAgentBesideItsOtherObservations(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			raised := guidance.ToolResultFacts{}.WithFeedback(policycode.SnapshotProgramRunning, map[string]any{
 				"snapshot_program_running": true, "snapshot_written": false, "env_var": "APP_SNAPSHOT", "path": "/scratch/snapshot.png",
+				"live_command_handles": []string{"cmd-1"},
 			}, nil)
 			raised.Confine = confinetest.Judged(confine.Observation{
 				Applied: true, FailedStages: []string{"build"}, Reviews: tc.reviews,
