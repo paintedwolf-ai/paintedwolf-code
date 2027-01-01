@@ -1,4 +1,4 @@
-# Host `task()` roster for implement-default sessions (no custom workflow allowlist).
+# Worker roster for implement-default sessions (no custom workflow allowlist).
 # The implement workflow's agents must include every allowed_agents entry.
 # parallel_task caps on implement phases must match max_*_task_workers below.
 
