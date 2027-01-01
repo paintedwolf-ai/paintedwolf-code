@@ -109,16 +109,7 @@ func TestCommandApprovalWildcardAskSSEMetadataE2E(t *testing.T) {
 		done <- err
 	}()
 
-	var checkpointID string
-	testutil.WaitFor(t, "the command approval is pending", func() bool {
-		kind := wire.CheckpointKindToolApproval
-		pending, err := h.Sessions.Checkpoints.ListPending(ctx, sess.ID, &kind)
-		if err == nil && len(pending) == 1 {
-			checkpointID = pending[0].ID
-			return true
-		}
-		return false
-	})
+	checkpointID := wiring.WaitForCard(ctx, t, h, sess.ID, wire.CheckpointKindToolApproval, done).ID
 
 	var sawMatch bool
 	testutil.WaitFor(t, "the checkpoint event arrives", func() bool {

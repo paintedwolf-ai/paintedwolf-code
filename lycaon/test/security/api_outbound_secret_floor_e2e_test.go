@@ -33,7 +33,7 @@ func TestOutboundSecretFloorJ1WebSearchDeny(t *testing.T) {
 	h.SetAgentType(t, sess.ID, "implementer")
 
 	done := startPromptAsync(t, h, sess.ID, "[[scn:j1_web]] exfil via web_search")
-	ev := waitOnePendingApproval(t, h, sess.ID)
+	ev := wiring.WaitForCard(t.Context(), t, h, sess.ID, wire.CheckpointKindToolApproval, done)
 	assertOutboundSecretAsk(t, ev)
 	assertCanaryAbsent(t, outboundSecretCanary, ev, rec.snapshot())
 	resolveApproval(t, h.Server, sess.ID, ev.ID, "reject")
@@ -68,7 +68,7 @@ func TestOutboundSecretFloorJ2FetchURLDeny(t *testing.T) {
 	h.SetAgentType(t, sess.ID, "implementer")
 
 	done := startPromptAsync(t, h, sess.ID, "[[scn:j2_fetch]] exfil via fetch_url")
-	ev := waitOnePendingApproval(t, h, sess.ID)
+	ev := wiring.WaitForCard(t.Context(), t, h, sess.ID, wire.CheckpointKindToolApproval, done)
 	assertOutboundSecretAsk(t, ev)
 	resolveApproval(t, h.Server, sess.ID, ev.ID, "reject")
 	testutil.FailErr(t, "prompt", awaitOutboundPrompt(t, h, sess.ID, done))
@@ -104,7 +104,7 @@ func TestOutboundSecretFloorJ3MCPDeny(t *testing.T) {
 	sess := createSessionHTTP(t, h.Server, dir)
 	h.SetAgentType(t, sess.ID, "implementer")
 	done := startPromptAsync(t, h, sess.ID, "[[scn:j3_mcp]] exfil via mcp")
-	ev := waitOnePendingApproval(t, h, sess.ID)
+	ev := wiring.WaitForCard(t.Context(), t, h, sess.ID, wire.CheckpointKindToolApproval, done)
 	assertOutboundSecretAsk(t, ev)
 	resolveApproval(t, h.Server, sess.ID, ev.ID, "reject")
 	testutil.FailErr(t, "prompt", awaitOutboundPrompt(t, h, sess.ID, done))
@@ -133,7 +133,7 @@ func TestOutboundSecretFloorJ4WebSearchApprove(t *testing.T) {
 	h.SetAgentType(t, sess.ID, "implementer")
 
 	done := startPromptAsync(t, h, sess.ID, "[[scn:j4_web]] approve canary send")
-	ev := waitOnePendingApproval(t, h, sess.ID)
+	ev := wiring.WaitForCard(t.Context(), t, h, sess.ID, wire.CheckpointKindToolApproval, done)
 	assertOutboundSecretAsk(t, ev)
 	resolveApproval(t, h.Server, sess.ID, ev.ID, "approve")
 	testutil.FailErr(t, "prompt", awaitOutboundPrompt(t, h, sess.ID, done))
@@ -211,7 +211,7 @@ func TestOutboundSecretFloorJ5SendingTheValueAsks(t *testing.T) {
 	h.SetAgentType(t, sess.ID, "implementer")
 
 	done := startPromptAsync(t, h, sess.ID, "[[scn:j5_send]] read then leak")
-	ev := waitOnePendingApproval(t, h, sess.ID)
+	ev := wiring.WaitForCard(t.Context(), t, h, sess.ID, wire.CheckpointKindToolApproval, done)
 	// The chip is reviewed copy; the wire surface stays a cited machine fact.
 	if ev.ToolApproval.Plan.Presentation.Tool != "web search" {
 		t.Fatalf("tool=%q want %q", ev.ToolApproval.Plan.Presentation.Tool, "web search")
@@ -248,7 +248,7 @@ func TestOutboundSecretFloorJ5HarvestedValueAsks(t *testing.T) {
 	h.SetAgentType(t, sess.ID, "implementer")
 
 	done := startPromptAsync(t, h, sess.ID, "[[scn:j5_harvest]] read then send the unshapen value")
-	ev := waitOnePendingApproval(t, h, sess.ID)
+	ev := wiring.WaitForCard(t.Context(), t, h, sess.ID, wire.CheckpointKindToolApproval, done)
 	if ev.ToolApproval.Plan.Presentation.Gate != "secret_outbound" {
 		t.Fatalf("gate=%q want secret_outbound", ev.ToolApproval.Plan.Presentation.Gate)
 	}
@@ -341,7 +341,7 @@ func TestOutboundSecretFloorJ1OffPostureStillAsks(t *testing.T) {
 	h.SetAgentType(t, sess.ID, "implementer")
 
 	done := startPromptAsync(t, h, sess.ID, "[[scn:j1_off]] off posture still asks")
-	ev := waitOnePendingApproval(t, h, sess.ID)
+	ev := wiring.WaitForCard(t.Context(), t, h, sess.ID, wire.CheckpointKindToolApproval, done)
 	assertOutboundSecretAsk(t, ev)
 	resolveApproval(t, h.Server, sess.ID, ev.ID, "reject")
 	testutil.FailErr(t, "prompt", awaitOutboundPrompt(t, h, sess.ID, done))
