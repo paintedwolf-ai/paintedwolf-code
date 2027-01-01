@@ -489,6 +489,57 @@ func TestADetectedCommandIsAskedOnce(t *testing.T) {
 	}
 }
 
+// An answered detection holds for the command its card showed. The next command
+// of the script that matches the same detection is asked about as well, unless
+// that card showed it too.
+func TestADetectionIsAnsweredForTheCommandsItsCardShows(t *testing.T) {
+	p := newProgramHost(t)
+	for _, tc := range []struct {
+		name, command string
+		// together is whether one card shows both commands.
+		together bool
+	}{
+		{"shown together", "find earlier -name '*.txt' -delete; find later -name '*.txt' -delete", true},
+		{"each when it is reached", `find "$(cat 1.name)" -name '*.txt' -delete; find "$(cat 2.name)" -name '*.txt' -delete`, false},
+		{"another program", `find "$(cat 1.name)" -name '*.txt' -delete; rm -rf "$(cat 2.name)"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := p.program(t, tc.command, "")
+			s.add(t, map[string]string{"1.name": "earlier", "2.name": "later", "earlier/a.txt": plainText, "earlier/b.txt": plainText, "later/a.txt": plainText, "later/b.txt": plainText})
+			has := func(rel string) bool {
+				_, err := os.Lstat(filepath.Join(s.dir, rel))
+				return err == nil
+			}
+			c, together, later := ruledCall{s, func() error { return s.prompt(t.Context()) }}, 0, 0
+			testutil.FailErr(t, "run", <-c.cards(t, func(card wire.CheckpointEvent) bool {
+				raw, err := json.Marshal(card.ToolApproval)
+				testutil.FailErr(t, "encode the card", err)
+				if !has("later/a.txt") || !has("later/b.txt") {
+					t.Errorf("the later folder changed before this card: %s", raw)
+				}
+				namesEarlier, namesLater := strings.Contains(string(raw), "earlier"), strings.Contains(string(raw), "later")
+				if namesEarlier && namesLater {
+					together++
+				} else if namesLater {
+					later++
+				}
+				c.answer(t, card, namesEarlier || !namesLater)
+				return true
+			}))
+			if has("earlier/a.txt") || has("earlier/b.txt") {
+				t.Errorf("the approved command left its files: %s", c.result(t))
+			}
+			if tc.together {
+				if together != 1 || later != 0 || has("later/a.txt") || has("later/b.txt") {
+					t.Errorf("%d cards for both and %d for the later command: %s", together, later, c.result(t))
+				}
+			} else if together != 0 || later != 1 || !has("later/a.txt") || !has("later/b.txt") {
+				t.Errorf("%d cards for both and %d for the later command, which was declined: %s", together, later, c.result(t))
+			}
+		})
+	}
+}
+
 // replacement is a patch that gives the only line of a file the new text.
 func replacement(name, text string) string {
 	return fmt.Sprintf("--- a/%[1]s\n+++ b/%[1]s\n@@ -1 +1 @@\n-%[2]s\n+%[3]s\n", name, text, newText)

@@ -613,8 +613,12 @@ func (review *CurrentActionReview) coversReasons(result *ApprovalResult) bool {
 // coversCommand reports whether only rules about the command itself ask, and it
 // was answered. They concern no file, so the answer holds for each one a stage
 // changes; a rule about a program holds for the files its card showed. A
-// detection that names files is about those files.
+// detection that names files is about those files, and an answered one is only in
+// the review of the stage that its card showed.
 func (review *CurrentActionReview) coversCommand(result *ApprovalResult) bool {
+	if len(result.MatchedRules) == 0 && slices.Contains(result.Decision.Gates(), api.GateUserRule) {
+		return false
+	}
 	return !slices.ContainsFunc(result.Decision.Gates(), func(asks api.ApprovalGate) bool {
 		return asks != api.GateUserRule && asks != api.GateAuthorityMisuse
 	}) && !slices.ContainsFunc(result.Decision.Cited, func(fact gate.Fact) bool {
