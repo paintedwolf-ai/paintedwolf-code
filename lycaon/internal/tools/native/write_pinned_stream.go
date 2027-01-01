@@ -3,7 +3,6 @@ package native
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -30,27 +29,17 @@ func (t *WriteTool) applyPinnedStream(ctx context.Context, input WriteInput, tc 
 	if err := admitSources(); err != nil {
 		return WriteResult{}, err
 	}
-	if review != nil {
-		beforeSummary := revisionBinarySummary(current)
-		afterSummary := fmt.Sprintf("Binary or large stream (%d bytes)", input.SourceBytes)
-		if input.Append && current.Mode != toolcontract.AbsentRevision {
-			afterSummary = fmt.Sprintf("Append stream (%d bytes, total %d bytes)", input.SourceBytes, current.ContentBytes+input.SourceBytes)
-		}
-		if err := review.ApproveBinary(ctx, beforeSummary, afterSummary, tc); err != nil {
-			return WriteResult{}, err
-		}
-	}
 	var digest string
 	resultBytes := input.SourceBytes
 	var commitErr error
 	if input.Append && current.Mode != toolcontract.AbsentRevision {
-		landed, err := landPinnedAppend(ctx, tc, resolved, input.Destination, input.Source, input.SourceBytes, admitSources)
+		landed, err := landPinnedAppend(ctx, tc, resolved, input.Destination, input.Source, input.SourceBytes, admitSources, reviewBytes(review, tc))
 		if err != nil && !landed.committed {
 			return WriteResult{}, err
 		}
 		digest, resultBytes, commitErr = landed.publishedSHA256, int64(landed.bytes), err
 	} else {
-		result, err := applyAgentStream(ctx, tc, agentStreamRequest{Target: resolvedMutationTarget(resolved), Source: io.LimitReader(input.Source, input.SourceBytes+1), Mode: newEntryMode(input.Mode),
+		result, err := applyAgentStream(ctx, tc, agentStreamRequest{ReviewContent: reviewBytes(review, tc), Target: resolvedMutationTarget(resolved), Source: io.LimitReader(input.Source, input.SourceBytes+1), Mode: newEntryMode(input.Mode),
 			BeforeCommit: func(current fseffect.Target, staged fseffect.Result) error {
 				if staged.Bytes != input.SourceBytes {
 					return errors.New("exact write stream length changed")
@@ -68,12 +57,4 @@ func (t *WriteTool) applyPinnedStream(ctx context.Context, input WriteInput, tc 
 	afterSuccessfulMutationResolved(ctx, tc, resolved)
 	return WriteResult{Path: resolved.DisplayPath, Appended: input.Append, InputBytes: int(input.SourceBytes), ResultBytes: int(resultBytes),
 		Accepted: true, Saved: true, PublishedSHA256: digest}, commitErr
-}
-
-func revisionBinarySummary(current toolcontract.ExecutionRevision) *string {
-	if current.Mode == toolcontract.AbsentRevision {
-		return nil
-	}
-	summary := fmt.Sprintf("Existing content (%d bytes, sha256 %s)", current.ContentBytes, current.DiskSHA256)
-	return &summary
 }

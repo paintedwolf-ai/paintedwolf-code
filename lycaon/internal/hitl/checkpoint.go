@@ -19,8 +19,16 @@ type ContentApplyPayload struct {
 	Target     ContentReviewTarget
 	// Workflow names the workflow whose review asks, if one does.
 	Workflow string
-	// WholeOnly forbids partial hunk approval, as for removals and binary changes.
-	WholeOnly bool
+	// Uncompared replaces Before and After for content without a comparison.
+	Uncompared *UncomparedContent
+}
+
+// UncomparedContent is a change that a person decides as a whole. The hashes
+// identify its exact bytes; an empty BeforeSHA256 creates the file.
+type UncomparedContent struct {
+	api.ContentApplyUncompared
+	BeforeSHA256 string `json:"before_sha256,omitempty"`
+	AfterSHA256  string `json:"after_sha256"`
 }
 
 // ContentApplyResolve captures human resolution for content_apply.

@@ -238,12 +238,15 @@ func contentApplyFromPayload(row StoredCheckpoint) *api.ContentApplyPayload {
 		hunks[i].Before = observability.RedactCaptureText(hunks[i].Before)
 		hunks[i].After = observability.RedactCaptureText(hunks[i].After)
 	}
+	var uncompared *api.ContentApplyUncompared
+	if plan.Uncompared != nil {
+		uncompared = &plan.Uncompared.ContentApplyUncompared
+	}
 	return &api.ContentApplyPayload{
 		Tool: observability.RedactCaptureText(plan.Tool), ToolCallID: plan.ToolCallID,
 		Path: observability.RedactCaptureText(plan.Path), Before: before,
-		After: observability.RedactCaptureText(plan.After), Hunks: hunks,
-		Workflow:  stringField(row.Payload, contentApplyWorkflowKey),
-		WholeOnly: plan.WholeOnly,
+		After: observability.RedactCaptureText(plan.After), Hunks: hunks, Uncompared: uncompared,
+		Workflow: stringField(row.Payload, contentApplyWorkflowKey),
 	}
 }
 

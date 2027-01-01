@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -30,8 +31,9 @@ type WriteTool struct {
 // file change is chosen. A nil ContentReview means no review is needed.
 type ContentReview interface {
 	ApproveText(ctx context.Context, before *string, after string, tctx tools.ToolContext) (string, error)
-	ApproveRemoval(ctx context.Context, before *string, tctx tools.ToolContext) error
-	ApproveBinary(ctx context.Context, beforeSummary *string, afterSummary string, tctx tools.ToolContext) error
+	// ApproveWhole asks about a change whose content has no comparison, and
+	// returns an error unless exactly those bytes may land.
+	ApproveWhole(ctx context.Context, change hitl.UncomparedContent, tctx tools.ToolContext) error
 }
 
 // ContentApplyGate decides once whether a proposed file change requires review
