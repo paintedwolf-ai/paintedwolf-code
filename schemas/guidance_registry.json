@@ -539,6 +539,11 @@
       "emit": "guard:command_composition_redirect",
       "summary": "{% if paintedwolf.command %}{{ paintedwolf.command }}{% else %}This command{% endif %} cannot use {% if paintedwolf.word %}{{ paintedwolf.word }}{% else %}the supplied option{% endif %}{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %}."
     },
+    "COMMAND_OUTPUT_LEFT_OPEN": {
+      "category": "informational",
+      "emit": "guard:command_output_left_open",
+      "summary": "A program that the command started without the sandbox is still running and has the command output open. What it writes there from now on is not kept."
+    },
     "COMMAND_OUTPUT_NO_LIVE_JOB": {
       "category": "recoverable",
       "emit": "guard:tool",
@@ -614,7 +619,7 @@
     "COMMAND_SETTLED_PROCESSES": {
       "category": "informational",
       "emit": "guard:command_settled_processes",
-      "summary": "Processes left running when the command exited and stopped with it: {{ paintedwolf.settled_processes }}."
+      "summary": "The host ended {% if paintedwolf.settled_programs %}programs that the command had left running: {{ paintedwolf.settled_programs }}. Processes ended: {{ paintedwolf.settled_processes }}.{% else %}processes that the command had left running. Processes ended: {{ paintedwolf.settled_processes }}.{% endif %}"
     },
     "COMMAND_SYNTAX_INVALID": {
       "branch_instruction": "{% if paintedwolf.diagnostic_top_level %}Resubmit the complete corrected command.{% else %}Inspect completed and uncertain operations before submitting the remaining work.{% endif %}",
@@ -704,10 +709,9 @@
       "summary": "Repeated ungrounded completion claims — evidence required before continuing"
     },
     "COORDINATOR_HOST_TURN_REQUIRES_WAIT": {
-      "branch_instruction": "Actionable work → account, instruct, or dispatch; active or parked rounds → wait; settled work on a synthesis surface → final answer",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "A host cycle turn ([host:loop-wake], or a turn the host opened to report a worker finished) ended with assistant prose and no tool calls"
+      "summary": "This response would end the turn with prose and no tool call, and the host held it back."
     },
     "COORDINATOR_INVESTIGATE_DENIED_PATH": {
       "branch_instruction": "Use the named escape for this path class — do not retry the same write",
@@ -1182,7 +1186,7 @@
       "branch_instruction": "Keep the current repository state until the precondition is resolved.",
       "category": "recoverable",
       "emit": "guard:git_operation_precondition",
-      "summary": "{% if paintedwolf.git_view_unavailable %}The worker could not open its private Git repository.{% else %}{% if paintedwolf.git_view_sync_failed %}Git may already have made changes, but the worker’s folder could not be synchronized.{% else %}{% if paintedwolf.git_command_failed %}The host could not complete the Git command.{% else %}{% if paintedwolf.git_addressed_session_required %}This Git operation requires the user-addressed session.{% else %}{% if paintedwolf.git_ignored_files_in_the_way %}This would replace files that only this folder holds. Nothing was changed.{% else %}{% if paintedwolf.git_linked_storage_missing %}This repository’s Git storage links to another Git directory that is missing or not a Git directory, so nothing was done.{% else %}{% if paintedwolf.git_storage_link_not_followed %}This repository’s Git storage contains a link that is not followed, so nothing was done. The cause names the link, then any parts that would have to link to the same Git directory as it does.{% else %}{% if paintedwolf.git_marks_of_another_bisect %}This checkout holds marks of a bisect that was not started here. A new bisect would overwrite them, so nothing was done.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
+      "summary": "{% if paintedwolf.git_view_unavailable %}The worker could not open its private Git repository.{% else %}{% if paintedwolf.git_view_sync_failed %}Git may already have made changes, but the worker’s folder could not be synchronized.{% else %}{% if paintedwolf.git_command_failed %}The host could not complete the Git command.{% else %}{% if paintedwolf.git_ignored_files_in_the_way %}This would replace files that only this folder holds. Nothing was changed.{% else %}{% if paintedwolf.git_linked_storage_missing %}This repository’s Git storage links to another Git directory that is missing or not a Git directory, so nothing was done.{% else %}{% if paintedwolf.git_storage_link_not_followed %}This repository’s Git storage contains a link that is not followed, so nothing was done. The cause names the link, then any parts that would have to link to the same Git directory as it does.{% else %}{% if paintedwolf.git_marks_of_another_bisect %}This checkout holds marks of a bisect that was not started here. A new bisect would overwrite them, so nothing was done.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
     },
     "GIT_PATH_DENIED": {
       "branch_instruction": "Branch on Code; fix args and retry once",
@@ -1444,7 +1448,7 @@
       "branch_instruction": "Branch on Code INSTRUCT_WORKER_RECOVERING; do not retry the same call",
       "category": "recoverable",
       "emit": "guard:instruct_worker",
-      "summary": "The worker's workspace needs recovery first."
+      "summary": "{% if paintedwolf.worker_result_unreadable %}{% if paintedwolf.unaccounted_handles %}Worker `{{ paintedwolf.worker }}` has results that cannot be read: {{ paintedwolf.unaccounted_handles }}.{% else %}The saved record of the latest round of worker `{{ paintedwolf.worker }}` cannot be read.{% endif %}{% else %}{% if paintedwolf.worker_instructions_unreadable %}The saved instructions of worker `{{ paintedwolf.worker }}` cannot be read.{% else %}The workspace of worker `{{ paintedwolf.worker }}` needs recovery first.{% endif %}{% endif %}"
     },
     "INSTRUCT_WORKER_STALE_ROUND": {
       "branch_instruction": "Wait for a fresh roster before retrying.",
@@ -1920,13 +1924,13 @@
       "branch_instruction": "Do not make the changes again or land them another way unless the user asks for it.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "The result is still pending for folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}."
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}The result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} is still pending for folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}."
     },
     "OVERLAY_PROMOTE_TARGET_UNAVAILABLE": {
       "branch_instruction": "Do not make the changes again or land them another way unless the user asks for it.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "The result is still pending for folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}."
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}The result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} is still pending for folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}."
     },
     "OVERLAY_REBASE_CONFLICT": {
       "branch_instruction": "Branch on Code; resolve every conflicting path, instruct the child worker, or reject the child before promoting",
@@ -2067,7 +2071,7 @@
       "branch_instruction": "Repeating unchanged pending rows does not resolve this rejection. Do not mark unfinished rows `\"done\"` to clear it. For a concrete blocker or authorized scope change, update only the work you will not pursue to `state: \"na\"` and report the limitation.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "This tool-free response would end the turn with {{ paintedwolf.progress_open_items }} progress {% if paintedwolf.progress_has_one_open_item %}step{% else %}steps{% endif %} still pending."
+      "summary": "This tool-free response would end the turn with {{ paintedwolf.progress_open_items }} progress {% if paintedwolf.progress_has_one_open_item %}step{% else %}steps{% endif %} still pending{% if paintedwolf.progress_open_labels %}: {{ paintedwolf.progress_open_labels }}{% if paintedwolf.progress_open_omitted %} and {{ paintedwolf.progress_open_omitted }} more{% endif %}{% endif %}."
     },
     "PROGRESS_PENDING_AFTER_OPTIONAL": {
       "branch_instruction": "{% if paintedwolf.can_update_progress %}Branch on Code; place `\"pending\"` rows before `\"optional\"` rows and retry `update_progress`{% else %}Branch on Code; place `\"pending\"` rows before `\"optional\"` rows{% endif %}",
@@ -2094,16 +2098,16 @@
       "summary": "{% if paintedwolf.changed_ids %}Prepared update_progress targeted rows whose labels changed since preparation: {{ paintedwolf.changed_ids }}.{% else %}Prepared update_progress ran after the progress plan was replaced or cleared.{% endif %}"
     },
     "PROGRESS_SYNTHESIS_RECONCILE_ONLY": {
-      "branch_instruction": "Reconcile existing rows in place with `update` (`state` set to `\"done\"` or `\"na\"` only), then deliver the final report",
+      "branch_instruction": "Close existing rows in place with `update` (`state` set to `\"done\"` or `\"na\"` only), then deliver the final report",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "You called **`update_progress`** on **`{{ paintedwolf.surface }}`**, but the call attempted `replace`, `add`, `remove`, row relabeling, or reopening a finished row."
+      "summary": "This is the report turn, and the call would {% if paintedwolf.plan_item_added %}add the row \"{{ paintedwolf.label }}\"{% else %}{% if paintedwolf.plan_item_removed %}remove the row \"{{ paintedwolf.label }}\"{% else %}{% if paintedwolf.plan_item_moved %}move the row \"{{ paintedwolf.label }}\"{% else %}{% if paintedwolf.plan_item_relabeled %}change the label of the row \"{{ paintedwolf.label }}\"{% else %}{% if paintedwolf.plan_item_reopened %}set the row \"{{ paintedwolf.label }}\" to a state other than `\"done\"` or `\"na\"`{% else %}{% if paintedwolf.plan_check_changed %}change the check of the row \"{{ paintedwolf.label }}\" without closing that row{% else %}do more than close rows{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}."
     },
     "PROGRESS_TOO_MANY_ROWS": {
       "branch_instruction": "Branch on Code; group related sub-steps within {{ paintedwolf.max_rows }} rows and retry update_progress",
       "category": "recoverable",
       "emit": "guard:update_progress",
-      "summary": "update_progress produced {{ paintedwolf.row_count }} rows; the limit is {{ paintedwolf.max_rows }}."
+      "summary": "update_progress produced {{ paintedwolf.row_count }} rows that are not `state: \"na\"`; the limit is {{ paintedwolf.max_rows }}."
     },
     "PROJECT_HAS_NO_ROOTS": {
       "branch_instruction": "Chat, web research, and plan-read tools remain available until a folder is attached",
@@ -2474,10 +2478,10 @@
       "summary": "The direct network capability request was invalid for this tool or action."
     },
     "SANDBOX_EXECUTION_AUTHORIZATION_CHANGED": {
-      "branch_instruction": "Branch on Code; re-request the capability for the current action.",
+      "branch_instruction": "Call the tool again with the programs that have not run.",
       "category": "recoverable",
       "emit": "guard:execution_capability",
-      "summary": "An execution authorization was no longer valid at spawn."
+      "summary": "A program was not started because no approval covered its start."
     },
     "SANDBOX_EXECUTION_BOUNDARY_UNAVAILABLE": {
       "branch_instruction": "Branch on Code; use native process tools or explicitly request host_execution for the command.",
@@ -2972,10 +2976,10 @@
       "summary": "The expected snapshot{% if paintedwolf.path %} at {{ paintedwolf.path }}{% endif %} was unavailable after the command completed."
     },
     "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT": {
-      "branch_instruction": "Once a current check has settled as failed or unverifiable, or no verification execution tool is available, report the limitation directly without repeating unchanged failures. This ends the turn without passing or advancing the workflow gate. {{ paintedwolf.cap }} settled attempts is a recovery ceiling, not a quota.",
+      "branch_instruction": "Once a current check has settled as failed or unverifiable, or no verification execution tool is available, report the limitation directly without repeating unchanged failures. This ends the turn without passing or advancing the workflow gate.{% if paintedwolf.cap %} {{ paintedwolf.cap }} settled attempts is a recovery ceiling, not a quota.{% endif %}",
       "category": "recoverable",
       "emit": "guard:source_evidence",
-      "summary": "An explicit workflow check is unresolved for revision {{ paintedwolf.source_revision }}."
+      "summary": "An explicit workflow check is unresolved{% if paintedwolf.source_revision %} for revision {{ paintedwolf.source_revision }}{% endif %}."
     },
     "SOURCE_HISTORY_MODE_INVALID": {
       "branch_instruction": "Branch on Code; pick one of the six modes",
@@ -3695,7 +3699,7 @@
       "branch_instruction": "Use a separate worker for a different workspace.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "The worker did not start a new round{% if paintedwolf.base_overlay_id %} on result `{{ paintedwolf.base_overlay_id }}`{% endif %}."
+      "summary": "{% if paintedwolf.worker %}Worker `{{ paintedwolf.worker }}`{% else %}The worker{% endif %} did not start a new round{% if paintedwolf.base_overlay_id %} on result `{{ paintedwolf.base_overlay_id }}`{% endif %}{% if paintedwolf.requested_path %} in `{{ paintedwolf.requested_path }}`{% endif %}."
     },
     "WORKER_MESSAGE_TOO_LARGE": {
       "branch_instruction": "On WORKER_MESSAGE_TOO_LARGE, shorten `{{ paintedwolf.rejection_field }}` to at most {{ paintedwolf.cap }} UTF-8 bytes{% if paintedwolf.can_write %}, or put longer content in a file or artifact reference{% endif %}.",
@@ -3711,7 +3715,7 @@
     },
     "WORKER_PROGRAMS_LEFT_RUNNING": {
       "category": "recoverable",
-      "summary": "A program this worker started may still be running, because the host could not stop it. The worker's folder is kept until that program has ended."
+      "summary": "A program this worker started may still be running. The worker's folder is kept until that program has ended."
     },
     "WORKER_REPORT_REQUIRED": {
       "branch_instruction": "Reuse completed work and its evidence.",

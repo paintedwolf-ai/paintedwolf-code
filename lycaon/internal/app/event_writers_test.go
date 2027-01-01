@@ -7,6 +7,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,8 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scan"
@@ -202,6 +205,47 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 		t.Fatal("scan did not complete")
 	}
 	replaceScan(t, scans)
+
+	runEveryCheckTransition(t, store)
+}
+
+// runEveryCheckTransition plans items whose checks pass, fail, are refused and
+// are looked at by hand, and one item without a check.
+func runEveryCheckTransition(t *testing.T, store *db.Store) {
+	t.Helper()
+	ctx := t.Context()
+	plans := progress.NewSQLStore(store)
+	tree := progress.VerificationArtifact{Kind: progress.VerificationArtifactSourceTree, Identity: "root", Version: "v1"}
+	exit := progress.VerificationPredicate{Kind: progress.VerificationPredicateExitStatus, Selector: "unit", Expected: "0"}
+	suite := progress.VerificationPredicate{Kind: progress.VerificationPredicateSuite, Selector: "unit", Expected: "pass"}
+	declared, err := plans.Apply(ctx, "coord-1", progress.Mutation{Replace: []progress.RowSpec{
+		{Label: "passes", Objective: &progress.ObjectiveSpec{Artifact: tree, Predicate: exit}},
+		{Label: "fails", Objective: &progress.ObjectiveSpec{Artifact: tree, Predicate: suite}},
+		{Label: "is refused", Objective: &progress.ObjectiveSpec{Artifact: tree, Predicate: exit}},
+		{Label: "is looked at", Objective: &progress.ObjectiveSpec{Artifact: tree, Predicate: exit}},
+		{Label: "has no check"},
+	}}, progress.ApplyOptions{TurnID: "turn-1"})
+	testutil.FailErr(t, "declare checks", err)
+	for i, observed := range []progress.VerificationObservation{
+		{Method: progress.VerificationMethodChildExit, Selector: "unit", Observed: "0", Executed: true},
+		{Method: progress.VerificationMethodTestSuite, Selector: "unit", Observed: "fail", Count: 3, Executed: true},
+		{Method: progress.VerificationMethodChildExit, Selector: "unit", RefusalCode: "CAPABILITY_REFUSED"},
+		{Method: progress.VerificationMethodManualInspection, InspectionNote: "The page shows the total"},
+	} {
+		check := declared.Snapshot.Rows[i].Verification
+		id := strconv.Itoa(i + 1)
+		run := invocation.ProgramObjectiveBinding{
+			ProgramID: "program-" + id, SessionID: "coord-1", RootSessionID: "coord-1", ToolCallID: "call-" + id, ToolName: "command",
+			RunDisposition: api.VerificationRunDispositionExact, CheckID: check.CheckID, Objective: check.Objective, AdmittedAt: time.Now().UTC(),
+		}
+		testutil.FailErr(t, "start a run", invocation.NewSQLRecorder(store).VerificationBindings().RecordProgramObjective(ctx, run))
+		observed.CheckID, observed.ReceiptID, observed.Objective = check.CheckID, "receipt-"+id, check.Objective
+		_, err = plans.Apply(ctx, "coord-1", progress.Mutation{}, progress.ApplyOptions{
+			CurrentArtifact: tree, Observation: &observed,
+			Run: &progress.RunEnd{Start: run.RunStart(), ExecutionState: api.VerificationExecutionStateExecuted, ExitCode: new(0)},
+		})
+		testutil.FailErr(t, "record the end of a run", err)
+	}
 }
 
 // replaceScan asks for a scan and replaces it before it runs.
@@ -291,10 +335,7 @@ func TestScanDetailsCountOnlyRecordedFindings(t *testing.T) {
 
 // reservedValues says what a vocabulary value that no transition reaches is for.
 var reservedValues = map[string]string{
-	string(questionledgers.OutcomeLost):   "a process whose exit was never observed",
-	string(questionledgers.OutcomeNotRun): "a stage or check that was skipped",
-	string(questionledgers.ReqUnknown):    "a requirement whose source could not be read",
-	string(questionledgers.ReqBlocked):    "a requirement that cannot be met without a decision",
+	string(questionledgers.OutcomeLost): "a process whose exit was never observed",
 }
 
 func TestEveryOutcomeAndRequirementStateIsReachedOrReserved(t *testing.T) {
@@ -345,6 +386,7 @@ func questionColumns(t *testing.T, readers *recordrelations.Readers) map[string]
 		if !slices.Contains([]recordrelations.Name{
 			recordrelations.Tasks, recordrelations.Events, recordrelations.Requirements,
 			recordrelations.WorkerDetails, recordrelations.ScanDetails, recordrelations.DecisionDetails,
+			recordrelations.VerificationDetails,
 		}, rel.Name) {
 			continue
 		}

@@ -90,6 +90,27 @@ func TestBuildWorkerCompletionProofReadsStatedCommandVerdict(t *testing.T) {
 	}
 }
 
+// A check that passed while it was a tool of its own still counts in a saved chat.
+func TestACheckSavedByTheRetiredToolStillPasses(t *testing.T) {
+	for name, args := range map[string]map[string]any{
+		"the project's own check": {},
+		"a stated check":          {"command": "go test ./..."},
+	} {
+		declared := "go test ./..."
+		proof := workercompletion.BuildWorkerCompletionProof(t.Context(), []api.Message{{
+			Role: api.MessageRoleTool,
+			ToolResult: &api.ToolResult{ToolArgs: args, Invocation: &api.InvocationReceipt{
+				ID: "receipt", Tool: "verify", Status: api.InvocationStatusCompleted, SourceVerdict: api.SourceVerdictPassed,
+				SourceRevision: "rev", SourceRootDigest: "root",
+			}},
+		}}, workercompletion.SourceRevision{Revision: "rev", RootDigest: "root"})
+		proof.Changed, proof.DeclaredCommand = &api.ChangedPathSummary{Files: 1}, &declared
+		if status, _, refs := workercompletion.SourceEvidenceView(proof); status != workercompletion.EvidenceStatusSatisfied || !slices.Equal(refs, []string{"receipt"}) {
+			t.Errorf("%s: %s with %v", name, status, refs)
+		}
+	}
+}
+
 func TestBuildWorkerCompletionProofChangedPathsRequireBaseline(t *testing.T) {
 	msgs := []api.Message{
 		{

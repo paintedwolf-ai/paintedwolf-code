@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -520,6 +521,24 @@ func relationRefusals() ([]databaseStopCase, error) {
 				refused.tools = []string{"task", "worker_cancel"}
 			}
 			cases = append(cases, refused)
+		}
+	}
+	// The plan refuses for reasons of its own.
+	planReasons, err := enumvalues.Of[progress.WriteRefusalReason]()
+	if err != nil {
+		return nil, err
+	}
+	for _, reason := range planReasons {
+		name := recordrelations.Plan
+		if reason == progress.WriteCheckInvalid {
+			name = recordrelations.PlanChecks
+		}
+		for _, row := range []string{"", "7"} {
+			invalid := &recordrelations.RequestInvalidError{Table: string(name), Reason: string(reason), RowID: row, Accepts: []string{"`INSERT`", "`UPDATE (label, state, position)`"}}
+			if _, err := refusalFact(invalid); err != nil {
+				return nil, err
+			}
+			cases = append(cases, databaseStopCase{kind: shell.PlanInvalid, relation: string(name), refusal: invalid})
 		}
 	}
 	return cases, nil

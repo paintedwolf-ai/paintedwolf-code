@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolreach"
 
@@ -537,60 +538,22 @@ func TestTemporaryAndOtherWriteRefusalsShareRecovery(t *testing.T) {
 	}
 }
 
-func TestCommandSettledProcessesGuidanceSelectsOnlyAboveZero(t *testing.T) {
+func TestEndedProgramsAreToldWithAndWithoutASandbox(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
 	sess := &api.Session{ID: "chat-settled"}
-	baseOutput := `{"status":0}`
-
-	zeroOut, zeroFacts := mgr.ToolPolicy.AfterTool(
-		t.Context(), sess, "command", map[string]any{"command": "run"}, baseOutput, 0,
-		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, SettledProcesses: 0}},
-	)
-	zeroOut += zeroFacts.HostNote
-	if zeroFacts.HasCode(policycode.CommandSettledProcesses) {
-		t.Fatalf("count 0 selected COMMAND_SETTLED_PROCESSES: %+v", zeroFacts)
+	for _, sandboxed := range []bool{false, true} {
+		for _, count := range []int{0, 1, 2} {
+			settled := confine.Settled{}
+			if count > 0 {
+				settled = confine.Settled{Ended: osprocess.Ended{Count: count}, Sandboxed: sandboxed, Unsandboxed: !sandboxed, AtStop: true}
+			}
+			_, facts := mgr.ToolPolicy.AfterTool(
+				t.Context(), sess, "command", map[string]any{"command": "run"}, `{"status":0}`, 0,
+				guidance.ToolResultFacts{Confine: confine.Observation{Applied: sandboxed, Settled: settled}},
+			)
+			if told := facts.HasCode(policycode.CommandSettledProcesses); told != (count > 0) || told != (facts.HostNote != "") || !facts.Succeeded() {
+				t.Errorf("sandboxed %t, %d ended: %+v", sandboxed, count, facts)
+			}
+		}
 	}
-	if zeroOut != baseOutput {
-		t.Fatalf("count 0 altered output: %q", zeroOut)
-	}
-
-	oneOut, oneFacts := mgr.ToolPolicy.AfterTool(
-		t.Context(), sess, "command", map[string]any{"command": "run"}, baseOutput, 0,
-		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, SettledProcesses: 1}},
-	)
-	oneOut += oneFacts.HostNote
-	if !oneFacts.HasCode(policycode.CommandSettledProcesses) || !oneFacts.Succeeded() {
-		t.Fatalf("count 1 did not select COMMAND_SETTLED_PROCESSES while preserving outcome: %+v", oneFacts)
-	}
-	if oneOut == baseOutput {
-		t.Fatal("count 1 rendered no guidance")
-	}
-
-	twoOut, twoFacts := mgr.ToolPolicy.AfterTool(
-		t.Context(), sess, "command", map[string]any{"command": "run"}, baseOutput, 0,
-		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, SettledProcesses: 2}},
-	)
-	twoOut += twoFacts.HostNote
-	if !twoFacts.HasCode(policycode.CommandSettledProcesses) || !twoFacts.Succeeded() {
-		t.Fatalf("count 2 did not select COMMAND_SETTLED_PROCESSES while preserving outcome: %+v", twoFacts)
-	}
-
-	runningOut, runningFacts := mgr.ToolPolicy.AfterTool(
-		t.Context(), sess, "command_output", map[string]any{"handle": "cmd-1"}, `{"running":true}`, 0,
-		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, Running: true, SettledProcesses: 0}},
-	)
-	runningOut += runningFacts.HostNote
-	if runningFacts.HasCode(policycode.CommandSettledProcesses) || runningOut != `{"running":true}` {
-		t.Fatalf("running background job selected COMMAND_SETTLED_PROCESSES: %+v", runningFacts)
-	}
-
-	unconfinedOut, unconfinedFacts := mgr.ToolPolicy.AfterTool(
-		t.Context(), sess, "command", map[string]any{"command": "run"}, baseOutput, 0,
-		guidance.ToolResultFacts{Confine: confine.Observation{Applied: false, SettledProcesses: 1}},
-	)
-	unconfinedOut += unconfinedFacts.HostNote
-	if unconfinedFacts.HasCode(policycode.CommandSettledProcesses) || unconfinedOut != baseOutput {
-		t.Fatalf("unconfined observation selected COMMAND_SETTLED_PROCESSES: %+v", unconfinedFacts)
-	}
-	t.Logf("RENDER_COUNT_0:\n%s\nRENDER_COUNT_1:\n%s\nRENDER_COUNT_2:\n%s", zeroOut, oneOut, twoOut)
 }

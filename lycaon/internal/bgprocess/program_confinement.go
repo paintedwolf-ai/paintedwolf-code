@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 // ProgramStage is the confinement of one external process a program job
@@ -102,6 +103,8 @@ type JobConfinement struct {
 	spawn    confine.SpawnFacts
 	stages   *programStages
 	settled  *confine.Observation
+	// outputOpen is exec.PipelineResult.OutputLeftOpen of a job that has ended.
+	outputOpen bool
 }
 
 // SpawnConfinement is the confinement of a job that spawned its own processes.
@@ -161,13 +164,14 @@ func (c JobConfinement) GitTransports() []confine.GitTransportObservation {
 }
 
 // RefusalContext is what the job observed that attributes a denial.
-func (c JobConfinement) RefusalContext(running bool, reason TerminationReason, settledProcesses int) confine.RefusalContext {
+func (c JobConfinement) RefusalContext(running bool, reason TerminationReason, settledProcesses osprocess.Ended) confine.RefusalContext {
 	return confine.RefusalContext{
 		MediatedNetwork:        c.Network(),
 		RemotePackageExecution: c.Report.RemotePackageExecution,
 		Running:                running,
 		TerminationReason:      string(reason),
 		SettledProcesses:       settledProcesses,
+		OutputLeftOpen:         c.outputOpen,
 		Refusals:               c.Refusals(),
 		GitTransports:          c.GitTransports(),
 	}
@@ -184,7 +188,9 @@ func (c JobConfinement) MergedObservation(stamped confine.Observation) confine.O
 // confinementLocked captures proc's confinement. Callers hold the table lock.
 func (proc *Process) confinementLocked() JobConfinement {
 	if proc.kind != processKindProgram {
-		return SpawnConfinement(proc.boundary, proc.facts)
+		spawned := SpawnConfinement(proc.boundary, proc.facts)
+		spawned.outputOpen = proc.outputLeftOpen
+		return spawned
 	}
 	stages := &programStages{
 		settled:    proc.program.settled,

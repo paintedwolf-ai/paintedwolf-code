@@ -22,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
@@ -55,6 +54,8 @@ type pipelineCheckpointMgr struct {
 	decline     bool
 	// once answers for the shown action alone, without a grant for the chat.
 	once bool
+	// answer picks how far the yes to one card reaches.
+	answer func(plan *hitl.ApprovalPlan) hitl.ApprovalOptionRung
 	// whileOpen runs between a card's request and its answer.
 	whileOpen func()
 }
@@ -99,8 +100,12 @@ func (m *pipelineCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID s
 	req := m.requests[idx]
 	var chosen hitl.ApprovalOption
 	found := false
+	rung := hitl.ApprovalRungChat
+	if m.answer != nil {
+		rung = m.answer(plan)
+	}
 	for _, opt := range plan.Options {
-		if !m.once && !opt.Disabled && opt.DecisionAction == hitl.ApprovalOptionApprove && opt.Rung == hitl.ApprovalRungChat {
+		if !m.once && !opt.Disabled && opt.DecisionAction == hitl.ApprovalOptionApprove && opt.Rung == rung {
 			chosen, found = opt, true
 			break
 		}
@@ -118,7 +123,9 @@ func (m *pipelineCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID s
 	}
 	for _, delta := range chosen.Authority {
 		if delta.Kind == hitl.AuthorityGrant && m.gate != nil && delta.Grant != nil {
-			_, _ = m.gate.ApplyGrant(*delta.Grant)
+			grant := *delta.Grant
+			grant.GrantedByPersonID = "person"
+			_, _ = m.gate.ApplyGrant(grant)
 		}
 	}
 	_ = req
@@ -942,13 +949,6 @@ func TestAnAnswerDoesNotCoverACommandAnotherRuleAsksAbout(t *testing.T) {
 	}
 }
 
-// taskRecords is a record service whose requests stand for the task tool.
-type taskRecords struct{ recordcommits.Service }
-
-func (taskRecords) Act(recordrelations.WriteRequest) (string, map[string]any, error) {
-	return "task", map[string]any{}, nil
-}
-
 // An answer about the whole command holds for the records its stages write. A
 // rule about the record's own tool asks for the write.
 func TestWholeCommandAnswerHoldsForRecordWrites(t *testing.T) {
@@ -973,12 +973,6 @@ func TestWholeCommandAnswerHoldsForRecordWrites(t *testing.T) {
 				RecordWriteOperations: recordcommitstest.Operations(),
 			}})
 			bench := recordcommitstest.New(t, af.Session)
-			bench.Serve = func(service string, base recordcommits.Service) recordcommits.Service {
-				if service == recordcommitstest.Findings {
-					return taskRecords{base}
-				}
-				return base
-			}
 			bench.Open()
 			af.Runtime.Executor.Records.SetWrites(toolexecution.RecordWrites{
 				Store: bench.Store, Relations: recordcommitstest.Relations(), Profiles: boundary,
@@ -998,7 +992,7 @@ func TestWholeCommandAnswerHoldsForRecordWrites(t *testing.T) {
 						// The program's own context writes, as its database commands do.
 						writes := bench.Store.Begin(af.Session, call.Identity.ToolCallID, af.Session)
 						proposal, err := writes.Propose(ctx, "row", []recordrelations.WriteRequest{{
-							Relation: recordrelations.SharedFindings, Service: recordcommitstest.Findings, Operation: "shared_findings.insert", Op: recordrelations.RequestInsert,
+							Relation: recordrelations.SharedFindings, Service: recordcommitstest.Findings, Operation: "shared_findings.insert", Tool: "task", Op: recordrelations.RequestInsert,
 							Columns: []string{"summary"}, Values: map[string]any{"finding_id": "row", "summary": "row"}, ID: "row", Settles: recordrelations.SettleCommit,
 						}}, call.Host.RecordRequests.Admission())
 						if err == nil {

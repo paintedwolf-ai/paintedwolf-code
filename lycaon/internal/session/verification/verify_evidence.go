@@ -430,6 +430,12 @@ func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, h
 		attempts++
 		revision, _ := rec.Artifacts["source_revision"].(string)
 		rootDigest, _ := rec.Artifacts["source_root_digest"].(string)
+		cwd, _ := rec.Artifacts["cwd"].(string)
+		if revision == "" && rec.GateVerdict != string(evidence.GateVerdictPassed) {
+			// What it ran on is not known, so an earlier result no longer stands.
+			delete(latest, commandsurface.CheckKey(cmd, cwd))
+			continue
+		}
 		if currentRevision == "" || currentRootDigest == "" || revision != currentRevision || rootDigest != currentRootDigest {
 			continue
 		}
@@ -443,7 +449,6 @@ func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, h
 		if m.checkStaleByObservation(ctx, sess, root, checkID) {
 			continue
 		}
-		cwd, _ := rec.Artifacts["cwd"].(string)
 		latest[commandsurface.CheckKey(cmd, cwd)] = sourceGateOutcome{
 			passed:   rec.GateVerdict == string(evidence.GateVerdictPassed),
 			checkID:  checkID,

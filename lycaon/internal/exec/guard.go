@@ -63,16 +63,24 @@ type runGuard interface {
 	// so the command must come from exec.CommandContext — os/exec rejects a
 	// Cancel hook on a context-free command at Start.
 	configure(*exec.Cmd)
+	// start starts a configured command with the output that its guard needs.
+	start(*exec.Cmd) error
 	// onStarted takes over a started command and hands its process to record, if
 	// there is one. release hands over what a stop has left running.
 	onStarted(cmd *exec.Cmd, record func(osprocess.Incarnation) error) error
 	// wait snapshots surviving session members before reaping the leader. After a
 	// stop it first gives them the rest of TerminateGrace and ends what remains.
+	// Once a command that leaves its programs running has ended by itself, nothing
+	// below signals them any more.
 	// Its error is the command's own outcome; release tells what a stop left.
 	wait(*exec.Cmd) error
-	// settledProcesses reports how many processes the host ended when the
-	// launch settled after the command's own process exited.
-	settledProcesses() int
+	// settledProcesses reports the programs that the command had left running and
+	// that the host ended: those a sandboxed command left at its end, and those
+	// whose starter was gone when an unsandboxed command was stopped.
+	settledProcesses() osprocess.Ended
+	// leftRunning reports that the command ended by itself and what it started goes
+	// on, and whether that still has the command's output open.
+	leftRunning() (left, outputOpen bool)
 	// servedPID is the supervisor's PID in its execution namespace once the
 	// launch is confirmed, or 0 for an unsupervised command.
 	servedPID() int

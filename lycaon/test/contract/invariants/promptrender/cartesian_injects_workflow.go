@@ -475,6 +475,9 @@ func runWorkerInjectRenders(
 			}
 		}
 
+		if firstOfReader[idx] {
+			runReservationNoticeRenders(s, wr, sum)
+		}
 		if err := renderWorkerAssignmentAndPreamble(ctx, s, injRenderer, wr, firstOfReader[idx], sum); err != nil {
 			return err
 		}
@@ -505,6 +508,7 @@ func workerLegContexts() []inject.WorkerLegContext {
 			ReservedPaths: []inject.ReservedPath{
 				{Path: "pkg/a.go", Worker: "peer-a", LegLabel: "slice-a"},
 				{Path: "pkg/b.go"},
+				{Path: "pkg/parser", Worker: "peer-b"},
 			},
 			LayoutTopLevel: []string{"cmd/", "internal/"},
 			ReviewHandle:   "rev-1",

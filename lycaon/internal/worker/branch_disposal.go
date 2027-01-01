@@ -344,6 +344,9 @@ func (d branchDisposal) amendRemovedWorkspaceChangesTx(ctx context.Context, tx *
 		}); err != nil {
 			return err
 		}
+		if err := d.store.releaseReservationsTx(ctx, tx, id); err != nil {
+			return err
+		}
 		if err := d.store.emitJobTx(ctx, tx, id); err != nil {
 			return err
 		}

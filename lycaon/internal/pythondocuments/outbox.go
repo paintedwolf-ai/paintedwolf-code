@@ -286,7 +286,7 @@ func (a *OverlayAdapter) SnapshotMutations() []StagedFileMutation {
 		switch {
 		case m.replaces != nil && m.replaces.host != nil:
 			baseRev, _ = a.pins.pinnedBase(*m.replaces.host)
-		case m.entry != nil && m.entry.host != nil && (m.op != pythonruntime.WorkspaceMove || m.op == opSetTimes):
+		case m.entry != nil && m.entry.host != nil && m.op != pythonruntime.WorkspaceMove:
 			baseRev, _ = a.pins.pinnedBase(*m.entry.host)
 		default:
 			// Nothing stands there when its turn comes, also when the pin still

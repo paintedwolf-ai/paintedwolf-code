@@ -40,6 +40,7 @@ import (
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
+	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 	"github.com/lycaon/lycaon/test/contract/invariants/promptrender"
 )
 
@@ -378,21 +379,6 @@ func TestReviewSurfacePromptLoopSystemCuesREV02(t *testing.T) {
 			},
 		},
 		{
-			code: policycode.ProgressOpenBeforeCloseout.String(),
-			prepare: func(gc *oar.GuardContext) {
-				gc.Workers.WorkersIdle = true
-				gc.Progress.ProgressOpenItems = 2
-			},
-		},
-		{
-			code: policycode.CoordinatorHostTurnRequiresWait.String(),
-			prepare: func(gc *oar.GuardContext) {
-				gc.Session.IsHostCycleTurn = true
-				gc.Session.LastAssistant = "done"
-				gc.Workers.WorkersIdle = false
-			},
-		},
-		{
 			code: policycode.CoordinatorCriteriaUnmet.String(),
 			prepare: func(gc *oar.GuardContext) {
 				gc.Workers.WorkersIdle = true
@@ -408,7 +394,19 @@ func TestReviewSurfacePromptLoopSystemCuesREV02(t *testing.T) {
 			},
 		},
 	}
-	for _, tc := range closeoutCases {
+	holds, err := oarproducers.CloseoutHolds()
+	if err != nil {
+		t.Fatalf("CloseoutHolds: %v", err)
+	}
+	for _, hold := range holds {
+		closeoutCases = append(closeoutCases, struct {
+			code    string
+			prepare func(*oar.GuardContext)
+		}{hold.Code.String(), hold.Observe})
+	}
+	// Each state has a text of its own.
+	explained := map[string]int{}
+	for i, tc := range closeoutCases {
 		gc := oar.NewGuardContext()
 		gc.Reach = auth.Reach
 		tc.prepare(gc)
@@ -423,6 +421,10 @@ func TestReviewSurfacePromptLoopSystemCuesREV02(t *testing.T) {
 		if refusal.Code().String() != tc.code {
 			t.Fatalf("RenderResult(%s) matched unexpected code %q", tc.code, refusal.Code().String())
 		}
+		if same, found := explained[refusal.Body]; found {
+			t.Errorf("closeout cases %d and %d (%s) are refused with one text: %s", same, i, tc.code, refusal.Body)
+		}
+		explained[refusal.Body] = i
 		notice := strings.TrimSpace(refusal.Copy["message"])
 		if notice == "" {
 			t.Fatalf("RenderResult(%s) produced empty refusal.Copy[\"message\"]", tc.code)

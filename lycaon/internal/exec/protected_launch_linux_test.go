@@ -18,6 +18,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/launchbroker"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -350,7 +351,7 @@ func TestBrokerRelayDistinguishesProcess125FromMissingDelivery(t *testing.T) {
 			_ = unix.Close(pair[1])
 			read, write, err := os.Pipe()
 			testutil.FailErr(t, "supervisor reports", err)
-			reportEnd(json.NewEncoder(write), nil)
+			reportEnd(json.NewEncoder(write), osprocess.Ended{}, nil)
 			code := relayEvents(client, make(chan os.Signal), write)
 			testutil.FailErr(t, "close reports", write.Close())
 			start := supervisorStart{read: read}
@@ -374,7 +375,7 @@ func TestBrokerRelayDistinguishesProcess125FromMissingDelivery(t *testing.T) {
 			read, write, err := os.Pipe()
 			testutil.FailErr(t, "supervisor reports", err)
 			enc := json.NewEncoder(write)
-			reportEnd(enc, nil)
+			reportEnd(enc, osprocess.Ended{}, nil)
 			testutil.FailErr(t, "encode receipt", enc.Encode(supervisorLastReport{Delivery: &tc.receipt}))
 			testutil.FailErr(t, "close reports", write.Close())
 			start := supervisorStart{read: read}
@@ -403,7 +404,8 @@ func TestARelayedSupervisorThatNeverReportedIsAnIncompleteStop(t *testing.T) {
 			raw, err := newRunGuard(ProcessPriorityNormal)
 			testutil.FailErr(t, "newRunGuard", err)
 			guard, end := raw.(*unixGuard), supervisorStart{read: read}.takeEnd(relay, json.NewDecoder(read))
-			guard.supervised, guard.supervisorEnd = true, end.err
+			guard.supervised = true
+			guard.supervisorEnd = func(state *os.ProcessState) (osprocess.Ended, error) { return end.ended, end.err(state) }
 
 			mirror := exec.Command("sh", "-c", script)
 			testutil.FailErr(t, "start the relay's exit", mirror.Start())
