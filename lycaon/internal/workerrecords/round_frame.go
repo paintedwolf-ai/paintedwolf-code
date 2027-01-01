@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"unicode/utf8"
 
@@ -35,11 +36,15 @@ const (
 // task charter, the instructions the round received, and on a later round
 // how its workspace was prepared and what became of its last changes.
 type RoundFrame struct {
-	WorkerID            string
-	Ordinal             int64
-	JobID               string
-	StartedBy           api.WorkerRoundStartedBy
-	Charter             api.WorkerTaskCharter
+	WorkerID  string
+	Ordinal   int64
+	JobID     string
+	StartedBy api.WorkerRoundStartedBy
+	Charter   api.WorkerTaskCharter
+	// BriefDoneIn is the earlier round that completed the charter; zero while
+	// the charter is still the task. The instructions are then the task, and a
+	// round the host continued keeps those of the round before it.
+	BriefDoneIn         int64
 	Instructions        []Message
 	InstructionsOmitted int
 	// Workspace is retained, refreshed, reset or restarted; empty on a first round.
@@ -251,13 +256,10 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 		ResultsAhead:     w.ResultsAhead,
 		UnhandledResults: unhandled,
 	}
-	rows, err := s.q.ListWorkerRoundOpeningMessages(ctx, db.ListWorkerRoundOpeningMessagesParams{
-		WorkerID: w.ID, Round: current.Ordinal,
-	})
+	frame.BriefDoneIn, frame.Instructions, frame.InstructionsOmitted, err = s.roundTask(ctx, w.ID, w.Charter.Goal, current.Ordinal)
 	if err != nil {
 		return RoundFrame{}, false, err
 	}
-	frame.Instructions, frame.InstructionsOmitted = boundRoundInstructions(rows)
 	if err := attachReplyMetadata(ctx, s.q, w.ID, frame.Instructions); err != nil {
 		return RoundFrame{}, false, err
 	}
@@ -295,8 +297,51 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 }
 
 // frameInstructionsHeaderBytes is the framing prefix rendered ahead of a round
-// frame's instruction list ("Instructions this round:\n").
-const frameInstructionsHeaderBytes = len("Instructions this round:\n")
+// frame's instruction list ("Instructions:\n").
+const frameInstructionsHeaderBytes = len("Instructions:\n")
+
+// roundTask reads what a round works on: the round that completed its brief,
+// zero while the brief still holds, and its instructions.
+func (s *Store) roundTask(ctx context.Context, workerID, goal string, ordinal int64) (doneIn int64, kept []Message, omitted int, err error) {
+	done, err := s.q.GetLatestCompleteWorkerRoundBefore(ctx, db.GetLatestCompleteWorkerRoundBeforeParams{WorkerID: workerID, BeforeOrdinal: ordinal})
+	if err != nil && !db.IsNoRows(err) {
+		return 0, nil, 0, err
+	}
+	if err == nil && goal != "" && done.Brief == goal {
+		rows, err := s.q.ListCurrentWorkerInstructions(ctx, db.ListCurrentWorkerInstructionsParams{WorkerID: workerID, AfterRound: done.Ordinal, Round: ordinal})
+		if err != nil {
+			return 0, nil, 0, err
+		}
+		if kept, omitted = boundRoundInstructions(rows); len(kept) > 0 {
+			return done.Ordinal, kept, omitted, nil
+		}
+	}
+	rows, err := s.q.ListWorkerRoundOpeningMessages(ctx, db.ListWorkerRoundOpeningMessagesParams{WorkerID: workerID, Round: ordinal})
+	if err != nil {
+		return 0, nil, 0, err
+	}
+	kept, omitted = boundRoundInstructions(rows)
+	return 0, kept, omitted, nil
+}
+
+// RoundRequest is what the round of jobID was asked to do: its brief, or the
+// current instructions once an earlier round completed the brief.
+func (s *Store) RoundRequest(ctx context.Context, jobID string) (string, bool, error) {
+	round, ok, err := s.RoundByJob(ctx, jobID)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	brief := strings.TrimSpace(round.Brief)
+	doneIn, instructions, _, err := s.roundTask(ctx, round.WorkerID, round.Brief, round.Ordinal)
+	if err != nil || doneIn == 0 {
+		return brief, brief != "", err
+	}
+	bodies := make([]string, len(instructions))
+	for i, m := range instructions {
+		bodies[i] = m.Body
+	}
+	return strings.Join(bodies, "\n\n"), true, nil
+}
 
 // boundRoundInstructions keeps instructions within count and byte limits,
 // prioritizing the newest instruction, then the first, then others from new

@@ -412,8 +412,11 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 }
 
 // instructRefusalCode names the state an instruction cannot reach.
-func instructRefusalCode(state api.WorkerState) (policycode.Code, bool) {
-	switch state {
+func instructRefusalCode(view workerstate.View) (policycode.Code, bool) {
+	if recordDamaged(view) {
+		return policycode.InstructWorkerRecovering, true
+	}
+	switch view.State {
 	case api.WorkerStateAsking:
 		return policycode.InstructWorkerAsking, true
 	case api.WorkerStateWaiting:
@@ -427,6 +430,12 @@ func instructRefusalCode(state api.WorkerState) (policycode.Code, bool) {
 	case api.WorkerStateWorking, api.WorkerStateDelivered, api.WorkerStateIdle, api.WorkerStateFailed:
 	}
 	return policycode.Code{}, false
+}
+
+// recordDamaged reports a working round that takes no instruction because its
+// record cannot be read.
+func recordDamaged(view workerstate.View) bool {
+	return view.State == api.WorkerStateWorking && !view.Admits(workerstate.OpInstruct)
 }
 
 var agentChangeCodes = map[workerstate.AgentChange]policycode.Code{
@@ -492,10 +501,11 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 		if refusal.View.State == api.WorkerStateWaiting {
 			data["worker_run_paused"] = refusal.View.Reason == workerstate.ReasonRunPaused
 		}
-		if refusal.View.State == api.WorkerStateRecovering {
+		if refusal.View.State == api.WorkerStateRecovering || recordDamaged(refusal.View) {
 			data["worker_workspace_unreadable"] = refusal.Recovery == workerstate.RecordUnavailable
 			data["worker_instructions_unreadable"] = refusal.View.Reason == workerstate.ReasonUnreadable
 			data["worker_result_unreadable"] = refusal.View.Reason == workerstate.ReasonResultUnread
+			data["worker_round_unreadable"] = refusal.View.Reason == workerstate.ReasonRoundUnread
 			data["unaccounted_handles"] = refusal.ClearableResults
 			data["worker_cancels_round"] = refusal.View.Admits(workerstate.OpCancel)
 		}
@@ -511,7 +521,7 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 		if code, ok := agentChangeCodes[refusal.AgentChange]; ok {
 			return &toolrejection.ToolReject{Code: code, Data: data}
 		}
-		if code, ok := instructRefusalCode(refusal.View.State); ok {
+		if code, ok := instructRefusalCode(refusal.View); ok {
 			return &toolrejection.ToolReject{Code: code, Data: data}
 		}
 	}

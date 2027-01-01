@@ -244,6 +244,31 @@ JOIN worker_messages m ON m.worker_id = o.worker_id AND m.seq = o.seq
 WHERE o.worker_id = sqlc.arg(worker_id) AND o.round = sqlc.arg(round)
 ORDER BY m.seq;
 
+-- name: GetLatestCompleteWorkerRoundBefore :one
+-- The latest earlier round whose worker reported its task complete.
+SELECT r.ordinal, r.brief FROM worker_rounds r JOIN worker_results res ON res.worker_job_id = r.job_id
+WHERE r.worker_id = sqlc.arg(worker_id) AND r.ordinal < sqlc.arg(before_ordinal)
+  AND r.settled_at IS NOT NULL AND res.status = 'complete'
+  AND json_extract(NULLIF(res.result_json, ''), '$.completion_report.leg_status') = 'complete'
+ORDER BY r.ordinal DESC LIMIT 1;
+
+-- name: ListCurrentWorkerInstructions :many
+-- What a round works on once its brief is done: everything asked since the
+-- latest round that an instruction started, which a continued round keeps.
+SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
+       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
+FROM worker_messages m
+WHERE m.worker_id = sqlc.arg(worker_id) AND m.recipient_role = 'worker'
+  AND EXISTS (SELECT 1 FROM worker_rounds r
+              WHERE r.worker_id = m.worker_id AND r.ordinal > sqlc.arg(after_round) AND r.ordinal <= sqlc.arg(round)
+                AND r.ordinal >= COALESCE((SELECT MAX(s.ordinal) FROM worker_rounds s
+                                           WHERE s.worker_id = m.worker_id AND s.started_by = 'instruction'
+                                             AND s.ordinal <= sqlc.arg(round)), 0)
+                AND ((m.round_ordinal = r.ordinal AND r.ordinal < sqlc.arg(round))
+                  OR EXISTS (SELECT 1 FROM worker_round_openings o
+                             WHERE o.worker_id = m.worker_id AND o.seq = m.seq AND o.round = r.ordinal)))
+ORDER BY m.seq;
+
 -- name: HasUnreadRoundInstruction :one
 -- Whether the round a job runs holds an instruction that came after its prompt and that no request to
 -- its worker has carried.

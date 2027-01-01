@@ -1037,6 +1037,7 @@ var (
 	KeyWorkerInstructionsUnreadable             = NewFactKey[bool]("paintedwolf.worker_instructions_unreadable", oarcore.TypeBool)
 	KeyWorkerLeg                                = NewFactKey[bool]("paintedwolf.worker_leg", oarcore.TypeBool)
 	KeyWorkerResultUnreadable                   = NewFactKey[bool]("paintedwolf.worker_result_unreadable", oarcore.TypeBool)
+	KeyWorkerRoundUnreadable                    = NewFactKey[bool]("paintedwolf.worker_round_unreadable", oarcore.TypeBool)
 	KeyWorkerRunPaused                          = NewFactKey[bool]("paintedwolf.worker_run_paused", oarcore.TypeBool)
 	KeyWorkerSpawnBlocked                       = NewFactKey[bool]("paintedwolf.worker_spawn_blocked", oarcore.TypeBool)
 	KeyWorkerSummaryPresent                     = NewFactKey[bool]("paintedwolf.worker_summary_present", oarcore.TypeBool)

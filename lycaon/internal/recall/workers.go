@@ -9,6 +9,12 @@ import (
 	"github.com/lycaon/lycaon/internal/search"
 )
 
+// UnknownWorker is a name a query asked for, and the filter that asked for it.
+type UnknownWorker struct {
+	Field string `json:"field"`
+	Name  string `json:"name"`
+}
+
 // maxNamedWorkers bounds the names an answer about an unknown worker offers.
 const maxNamedWorkers = 20
 
@@ -16,11 +22,11 @@ const scopeWorkersFrom = " FROM workers w JOIN sessions s ON s.id = w.session_id
 
 // unknownWorkers lists the names the query asks for that neither a worker nor a
 // workflow leg of the scope has.
-func (s *Service) unknownWorkers(ctx context.Context, scope Scope, interp search.SearchInterpretation) ([]string, error) {
-	var unknown []string
+func (s *Service) unknownWorkers(ctx context.Context, scope Scope, interp search.SearchInterpretation) ([]UnknownWorker, error) {
+	var unknown []UnknownWorker
 	for _, f := range interp.Filters {
 		field, name := strings.ToLower(strings.TrimSpace(f.Field)), strings.TrimSpace(f.Value)
-		if f.Negated || name == "" || field != "worker" && field != "leg" || slices.Contains(unknown, name) {
+		if f.Negated || name == "" || field != "worker" && field != "leg" || slices.Contains(unknown, UnknownWorker{Field: field, Name: name}) {
 			continue
 		}
 		where, args := workersIn(scope)
@@ -36,7 +42,7 @@ func (s *Service) unknownWorkers(ctx context.Context, scope Scope, interp search
 			return nil, fmt.Errorf("recall: look up worker: %w", err)
 		}
 		if !known {
-			unknown = append(unknown, name)
+			unknown = append(unknown, UnknownWorker{Field: field, Name: name})
 		}
 	}
 	return unknown, nil

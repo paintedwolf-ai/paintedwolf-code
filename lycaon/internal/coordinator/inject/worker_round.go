@@ -3,6 +3,7 @@ package inject
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -15,9 +16,12 @@ import (
 // it: the charter and the round's instructions stay put after their
 // delivery and through compaction, until the round delivers.
 type WorkerRoundFrame struct {
-	Ordinal             int64
-	StartedBy           string
-	Charter             api.WorkerTaskCharter
+	Ordinal   int64
+	StartedBy string
+	Charter   api.WorkerTaskCharter
+	// BriefDoneIn is the earlier round that completed the charter; zero while
+	// the charter is still the task.
+	BriefDoneIn         int64
 	Instructions        []WorkerMessageLine
 	InstructionsOmitted int
 	// Workspace and PriorChange describe a later round's starting point.
@@ -79,7 +83,7 @@ func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRendere
 		}
 	}
 	header, err := anchor.RenderInform(ctx, anchor.InjectWorkerRound, anchor.MatchContext{Surface: "worker", SessionID: sessionID}, renderer, map[string]any{
-		"round": frame.Ordinal, "started_by": frame.StartedBy, "has_brief": brief != "", "instruction_count": len(frame.Instructions),
+		"round": frame.Ordinal, "started_by": frame.StartedBy, "has_brief": brief != "", "brief_done_in": frame.BriefDoneIn, "instruction_count": len(frame.Instructions),
 		"instructions_omitted": frame.InstructionsOmitted,
 		"workspace":            frame.Workspace, "prior_change": frame.PriorChange, "start_rejected": frame.StartRejected, "earlier_results": frame.EarlierResults,
 		"results_ahead": resultsAhead, "unhandled_results": unhandled,
@@ -98,7 +102,11 @@ func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRendere
 		data = append(data, "Brief:\n"+brief)
 	}
 	if len(frame.Instructions) > 0 {
-		data = append(data, "Instructions this round:\n"+workerMessageData(frame.Instructions, false))
+		data = append(data, "Instructions:\n"+workerMessageData(frame.Instructions, false))
+	}
+	if frame.BriefDoneIn > 0 {
+		// The task comes first; a completed brief is history.
+		slices.Reverse(data)
 	}
 	return WorkerMessagesBlock{Header: header, Messages: strings.Join(data, "\n\n")}, nil
 }

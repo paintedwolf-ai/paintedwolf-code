@@ -15,18 +15,23 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// callHold is why the calls of a batch did not start, beyond an earlier call that
-// ended the cycle.
-type callHold struct {
-	unread  bool // the workflow of the session was unread
-	stopped bool // the run had stopped before the batch
-}
+// notRunCause is what kept the rest of a batch from starting.
+type notRunCause string
 
-// settleUnattemptedCalls records calls that a batch left unstarted.
+const (
+	// notRunBoundary is an earlier call that ended the cycle, or a host pause.
+	notRunBoundary           notRunCause = ""
+	notRunWorkflowUnread     notRunCause = "workflow_unread"
+	// notRunStopped is a run that had ended before the batch.
+	notRunStopped            notRunCause = "run_stopped"
+	notRunInstructionWaiting notRunCause = "instruction_waiting"
+)
+
+// settleUnattemptedCalls records the calls of a batch that never started.
 func (l *toolBatch) settleUnattemptedCalls(
 	ctx context.Context, sess *api.Session, sessionID, assistantID string,
 	history []api.Message, calls []api.ToolCall, turnTools []string,
-	lastToolTS *time.Time, st *promptLoopTurnState, hold callHold,
+	lastToolTS *time.Time, st *promptLoopTurnState, cause notRunCause,
 ) ([]api.Message, []string, error) {
 	settled := make(map[string]bool)
 	for _, msg := range history {
@@ -38,7 +43,10 @@ func (l *toolBatch) settleUnattemptedCalls(
 		if settled[call.ID] {
 			continue
 		}
-		reject := l.Tools.toolReject(policycode.ToolBatchNotRun, map[string]any{"tool": call.Name, "workflow_unread": hold.unread, "run_stopped": hold.stopped})
+		reject := l.Tools.toolReject(policycode.ToolBatchNotRun, map[string]any{
+			"tool": call.Name, "workflow_unread": cause == notRunWorkflowUnread,
+			"run_stopped": cause == notRunStopped, "instruction_waiting": cause == notRunInstructionWaiting,
+		})
 		msg := l.Tools.toolRejectMessage(call.Name, call.ID, assistantID, call.Args, reject)
 		var err error
 		history, err = l.persistClassifiedToolOutcome(ctx, sessionID, sess, history,

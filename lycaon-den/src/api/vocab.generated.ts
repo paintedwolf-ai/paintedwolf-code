@@ -3263,6 +3263,7 @@ export const WORKER_STATE_REASON = {
   RECOVERY_REQUIRED: "recovery_required",
   INSTRUCTIONS_UNREADABLE: "instructions_unreadable",
   RESULT_UNREADABLE: "result_unreadable",
+  ROUND_UNREADABLE: "round_unreadable",
   WITHDRAWN: "withdrawn",
   SESSION_UNUSABLE: "session_unusable",
 } as const satisfies Record<string, WorkerStateReason>;

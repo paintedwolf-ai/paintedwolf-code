@@ -282,15 +282,12 @@ func (m *Summaries) completeWorkerSummary(
 		}
 		occurrenceID = fmt.Sprintf("decision:attempt:%d", draft.input.Attempt)
 	}
-	var opts []workerresults.ProjectOption
-	if m.dataDir != "" && draft.parent != nil && m.limits != nil {
-		if maxChars, err := m.limits.WorkerSummaryMaxChars(ctx, draft.parent); err == nil && maxChars > 0 {
-			if hostDataDir := project.HostDataDir(m.dataDir, draft.parent.ProjectID); hostDataDir != "" {
-				opts = append(opts, workerresults.WithReportBudget(maxChars, hostDataDir))
-			}
-		}
+	maxChars, err := m.limits.WorkerSummaryMaxChars(ctx, draft.parent)
+	if err != nil {
+		return "", err
 	}
-	if err := m.cards.ProjectOccurrence(ctx, parentID, draft.input.JobID, occurrenceID, ws, opts...); err != nil {
+	budget := workerresults.WithReportBudget(maxChars, project.HostDataDir(m.dataDir, draft.parent.ProjectID))
+	if err := m.cards.ProjectOccurrence(ctx, parentID, draft.input.JobID, occurrenceID, ws, budget); err != nil {
 		return "", err
 	}
 	if err := MergeWorkerUntrustedIntoParent(ctx, m.sessionStore, m.transcriptStore, m.evidenceStore, parentID, draft.input.ChildSessionID); err != nil {

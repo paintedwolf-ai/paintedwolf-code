@@ -415,9 +415,10 @@ func TestAWorkersNameFindsItsRowsOrIsSaidToBeUnknown(t *testing.T) {
 			t.Errorf("%s: %s with %d rows, want %d", query, got.Resolution, len(got.Hits), want)
 		}
 	}
-	for query, unknown := range map[string][]string{
+	for query, unknown := range map[string][]recall.UnknownWorker{
 		"leg:surveyor absent": nil, "leg:review absent": nil, "absent NOT leg:scout": nil,
-		"leg:scout": {"scout"}, "worker:scout finding": {"scout"}, "worker:review": {"review"}, "leg:scout OR worker:audit": {"scout", "audit"},
+		"leg:scout": {{Field: "leg", Name: "scout"}}, "worker:scout finding": {{Field: "worker", Name: "scout"}}, "worker:review": {{Field: "worker", Name: "review"}},
+		"leg:scout OR worker:audit": {{Field: "leg", Name: "scout"}, {Field: "worker", Name: "audit"}},
 	} {
 		got := f.answer(t, coordinator(), query, recall.WidenDefault)
 		want := recall.ResolutionNoMatchInScope

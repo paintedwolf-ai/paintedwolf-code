@@ -231,7 +231,10 @@ type ControlDeps struct {
 	ParkBlockedLiveCommands     func(ctx context.Context, sessionID string) bool
 	AssertRunnable              func(ctx context.Context, sessionID string) error
 	WorkerGracefulCancelPending func(ctx context.Context, sess *api.Session) (reason string, pending bool, err error)
-	ReconcileCoordinatorBatch   func(ctx context.Context, sessionID string)
+	// WorkerInstructionWaiting reports an instruction to the running round of
+	// workerJobID that no request to its worker has carried.
+	WorkerInstructionWaiting  func(ctx context.Context, workerJobID string) (bool, error)
+	ReconcileCoordinatorBatch func(ctx context.Context, sessionID string)
 }
 
 type InboxDeps struct {

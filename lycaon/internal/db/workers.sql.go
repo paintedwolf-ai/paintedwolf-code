@@ -439,6 +439,32 @@ func (q *Queries) GetLandedChangeJobID(ctx context.Context, id string) (string, 
 	return worker_job_id, err
 }
 
+const getLatestCompleteWorkerRoundBefore = `-- name: GetLatestCompleteWorkerRoundBefore :one
+SELECT r.ordinal, r.brief FROM worker_rounds r JOIN worker_results res ON res.worker_job_id = r.job_id
+WHERE r.worker_id = ?1 AND r.ordinal < ?2
+  AND r.settled_at IS NOT NULL AND res.status = 'complete'
+  AND json_extract(NULLIF(res.result_json, ''), '$.completion_report.leg_status') = 'complete'
+ORDER BY r.ordinal DESC LIMIT 1
+`
+
+type GetLatestCompleteWorkerRoundBeforeParams struct {
+	WorkerID      string `json:"worker_id"`
+	BeforeOrdinal int64  `json:"before_ordinal"`
+}
+
+type GetLatestCompleteWorkerRoundBeforeRow struct {
+	Ordinal int64  `json:"ordinal"`
+	Brief   string `json:"brief"`
+}
+
+// The latest earlier round whose worker reported its task complete.
+func (q *Queries) GetLatestCompleteWorkerRoundBefore(ctx context.Context, arg GetLatestCompleteWorkerRoundBeforeParams) (GetLatestCompleteWorkerRoundBeforeRow, error) {
+	row := q.db.QueryRowContext(ctx, getLatestCompleteWorkerRoundBefore, arg.WorkerID, arg.BeforeOrdinal)
+	var i GetLatestCompleteWorkerRoundBeforeRow
+	err := row.Scan(&i.Ordinal, &i.Brief)
+	return i, err
+}
+
 const getLatestSettledChangedWorkerRoundBefore = `-- name: GetLatestSettledChangedWorkerRoundBefore :one
 SELECT r.changed, r.file_result,
        r.ordinal, r.job_id, r.checkpoint_id, r.legacy_folder_holders,
@@ -1683,6 +1709,66 @@ func (q *Queries) LatestJobInWorkerPreparation(ctx context.Context, arg LatestJo
 	var job_id string
 	err := row.Scan(&job_id)
 	return job_id, err
+}
+
+const listCurrentWorkerInstructions = `-- name: ListCurrentWorkerInstructions :many
+SELECT m.id, m.worker_id, m.seq, m.sender_role, m.sender_id, m.recipient_role, m.round_ordinal,
+       m.body, m.artifact_ref, m.needs_reply, m.operation_id, m.created_at
+FROM worker_messages m
+WHERE m.worker_id = ?1 AND m.recipient_role = 'worker'
+  AND EXISTS (SELECT 1 FROM worker_rounds r
+              WHERE r.worker_id = m.worker_id AND r.ordinal > ?2 AND r.ordinal <= ?3
+                AND r.ordinal >= COALESCE((SELECT MAX(s.ordinal) FROM worker_rounds s
+                                           WHERE s.worker_id = m.worker_id AND s.started_by = 'instruction'
+                                             AND s.ordinal <= ?3), 0)
+                AND ((m.round_ordinal = r.ordinal AND r.ordinal < ?3)
+                  OR EXISTS (SELECT 1 FROM worker_round_openings o
+                             WHERE o.worker_id = m.worker_id AND o.seq = m.seq AND o.round = r.ordinal)))
+ORDER BY m.seq
+`
+
+type ListCurrentWorkerInstructionsParams struct {
+	WorkerID   string `json:"worker_id"`
+	AfterRound int64  `json:"after_round"`
+	Round      int64  `json:"round"`
+}
+
+// What a round works on once its brief is done: everything asked since the
+// latest round that an instruction started, which a continued round keeps.
+func (q *Queries) ListCurrentWorkerInstructions(ctx context.Context, arg ListCurrentWorkerInstructionsParams) ([]WorkerMessages, error) {
+	rows, err := q.db.QueryContext(ctx, listCurrentWorkerInstructions, arg.WorkerID, arg.AfterRound, arg.Round)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WorkerMessages
+	for rows.Next() {
+		var i WorkerMessages
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkerID,
+			&i.Seq,
+			&i.SenderRole,
+			&i.SenderID,
+			&i.RecipientRole,
+			&i.RoundOrdinal,
+			&i.Body,
+			&i.ArtifactRef,
+			&i.NeedsReply,
+			&i.OperationID,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listOutstandingWorkerMessages = `-- name: ListOutstandingWorkerMessages :many

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/app/configuration"
@@ -165,10 +164,5 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 func (r *Runtime) lookupWorkerBrief(ctx context.Context, jobID string) (string, bool, error) {
 	readCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	round, ok, err := r.Records.RoundByJob(readCtx, jobID)
-	if err != nil || !ok {
-		return "", false, err
-	}
-	brief := strings.TrimSpace(round.Brief)
-	return brief, brief != "", nil
+	return r.Records.RoundRequest(readCtx, jobID)
 }

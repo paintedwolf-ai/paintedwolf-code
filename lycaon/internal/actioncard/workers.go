@@ -215,10 +215,11 @@ func workerSummaryPreview(ws *api.WorkerSummaryMeta) *api.ActionPreview {
 		return nil
 	}
 	doc, ok := workercompletionxml.Unmarshal(ws.Envelope)
-	if !ok || (strings.TrimSpace(doc.State) == "" && strings.TrimSpace(doc.AgentType) == "") || strings.TrimSpace(string(doc.Summary)) == "" {
+	if !ok || (strings.TrimSpace(doc.State) == "" && strings.TrimSpace(doc.AgentType) == "") {
 		return nil
 	}
-	rawLines := strings.Split(strings.ReplaceAll(strings.TrimSpace(string(doc.Summary)), "\r\n", "\n"), "\n")
+	said := strings.TrimSpace(string(doc.Summary) + "\n" + string(doc.PolicyNotice))
+	rawLines := strings.Split(strings.ReplaceAll(said, "\r\n", "\n"), "\n")
 	var nonEmpty []string
 	for _, line := range rawLines {
 		trimmed := strings.TrimSpace(line)

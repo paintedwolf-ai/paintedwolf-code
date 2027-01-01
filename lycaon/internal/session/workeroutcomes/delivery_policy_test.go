@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -45,6 +46,17 @@ func TestProf10WorkerFinalizationGatesSuccessfulAndFailedEnvelopes(t *testing.T)
 				body := workercompletion.FormatWorkerCompletionEnvelope(delivery.Envelope)
 				if !strings.Contains(body, "DELIVERY_POLICY") {
 					t.Fatalf("policy feedback missing: %s", body)
+				}
+				var hostPart, workerPart string
+				for _, part := range workercompletion.FormatWorkerModelParts(delivery.Envelope, workercompletion.ReportSpill{}, time.Now()) {
+					if part.Origin == api.MessageOriginHost {
+						hostPart += part.Content
+					} else {
+						workerPart += part.Content
+					}
+				}
+				if !strings.Contains(hostPart, "DELIVERY_POLICY") || strings.Contains(workerPart, "DELIVERY_POLICY") || effect == "block" && workerPart != "" {
+					t.Fatalf("the policy's sentence is not the host's alone:\nhost: %s\nworker: %s", hostPart, workerPart)
 				}
 				if effect == "block" {
 					if !delivery.Blocked || strings.Contains(body, "original-secret") || delivery.Envelope.State != "partial" || len(delivery.Envelope.Proof.ChangedPaths) != 0 {

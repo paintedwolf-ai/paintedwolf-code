@@ -19,7 +19,10 @@ import (
 // ReportSpill records a worker report spilled to host data storage because it
 // exceeded the coordinator's per-report context budget.
 type ReportSpill struct {
-	Path       string
+	Path string
+	// NotKept is the host's sentence on a report over the budget that no file
+	// holds. Such a report is shown whole.
+	NotKept    string
 	TotalRunes int
 	TotalLines int
 	MaxChars   int
@@ -34,7 +37,7 @@ func FormatWorkerReportBody(env WorkerCompletionEnvelope) string {
 	}
 	state := string(status)
 	summary := strings.TrimSpace(env.Summary)
-	if summary == "" {
+	if summary == "" && env.PolicyNotice == "" {
 		summary = defaultWorkerCompletionSummary(state, env.AgentType)
 	}
 	taskResult := parentTaskResult(summary, env.Body, !env.Report.Empty())
@@ -125,14 +128,15 @@ func FormatWorkerModelParts(env WorkerCompletionEnvelope, spill ReportSpill, ret
 		return nil
 	}
 	hostDoc := workercompletionxml.Doc{
-		Worker:      strings.TrimSpace(env.Worker),
-		AgentType:   strings.TrimSpace(env.AgentType),
-		State:       string(status),
-		MergeStatus: strings.TrimSpace(env.MergeStatus),
-		HintCode:    strings.TrimSpace(env.HintCode),
-		NextRound:   env.NextRound,
-		NextRefused: strings.TrimSpace(env.NextRefused),
-		ProofJSON:   workercompletionxml.Text(marshalEnvelopeJSON(ParentProofFrom(env.Proof))),
+		Worker:       strings.TrimSpace(env.Worker),
+		AgentType:    strings.TrimSpace(env.AgentType),
+		State:        string(status),
+		MergeStatus:  strings.TrimSpace(env.MergeStatus),
+		HintCode:     strings.TrimSpace(env.HintCode),
+		NextRound:    env.NextRound,
+		NextRefused:  strings.TrimSpace(env.NextRefused),
+		PolicyNotice: workercompletionxml.Text(strings.TrimSpace(env.PolicyNotice)),
+		ProofJSON:    workercompletionxml.Text(marshalEnvelopeJSON(ParentProofFrom(env.Proof))),
 	}
 	hostBytes, err := xml.MarshalIndent(hostDoc, "", "  ")
 	if err != nil {
@@ -157,6 +161,8 @@ func FormatWorkerModelParts(env WorkerCompletionEnvelope, spill ReportSpill, ret
 			shownLines, totalLines, shownRunes, totalRunes, spill.Path,
 		))
 		hostText += "\n\n" + banner
+	} else if spill.NotKept != "" {
+		hostText += "\n\n" + spill.NotKept
 	}
 
 	parts := []api.MessageContentPart{{

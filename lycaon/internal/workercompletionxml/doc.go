@@ -10,19 +10,21 @@ import (
 // coordinator reads it, so it names the worker; the job and child session are
 // host identity carried by the message's worker summary.
 type Doc struct {
-	XMLName             xml.Name `xml:"task"`
-	Worker              string   `xml:"worker,attr,omitempty"`
-	AgentType           string   `xml:"agent_type,attr,omitempty"`
-	State               string   `xml:"state,attr"`
-	MergeStatus         string   `xml:"merge_status,attr,omitempty"`
-	HintCode            string   `xml:"hint_code,attr,omitempty"`
-	NextRound           int      `xml:"next_round,attr,omitempty"`
-	NextRefused         string   `xml:"next_refused,attr,omitempty"`
-	Summary             Text     `xml:"summary"`
-	TaskResult          Text     `xml:"task_result,omitempty"`
-	ProofJSON           Text     `xml:"proof_json,omitempty"`
-	ReportJSON          Text     `xml:"report_json,omitempty"`
-	DecisionRequestJSON Text     `xml:"decision_request_json,omitempty"`
+	XMLName     xml.Name `xml:"task"`
+	Worker      string   `xml:"worker,attr,omitempty"`
+	AgentType   string   `xml:"agent_type,attr,omitempty"`
+	State       string   `xml:"state,attr"`
+	MergeStatus string   `xml:"merge_status,attr,omitempty"`
+	HintCode    string   `xml:"hint_code,attr,omitempty"`
+	NextRound   int      `xml:"next_round,attr,omitempty"`
+	NextRefused string   `xml:"next_refused,attr,omitempty"`
+	// PolicyNotice is the host's sentence on a report that a delivery policy held back or warned about.
+	PolicyNotice        Text `xml:"policy_notice,omitempty"`
+	Summary             Text `xml:"summary"`
+	TaskResult          Text `xml:"task_result,omitempty"`
+	ProofJSON           Text `xml:"proof_json,omitempty"`
+	ReportJSON          Text `xml:"report_json,omitempty"`
+	DecisionRequestJSON Text `xml:"decision_request_json,omitempty"`
 }
 
 // Text is element text that the coordinator reads as it was written: quotes,
