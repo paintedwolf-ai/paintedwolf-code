@@ -57,20 +57,8 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	if sess, err = m.sessionStore.Get(ctx, id); err != nil {
 		return nil, err
 	}
-	ctx, err = m.Workspace.WithOverlays(ctx, sess)
-	if err != nil {
+	if ctx, err = m.withTurnSettings(ctx, sess); err != nil {
 		return nil, err
-	}
-	if m.llmSvc != nil && m.llmSvc.Policy != nil {
-		overlayRoots, err := m.Workspace.SettingsRoots(ctx, sess)
-		if err != nil {
-			return nil, err
-		}
-		policy, policyErr := m.llmSvc.Policy.GetForProjectRoots(overlayRoots)
-		if policyErr != nil {
-			return nil, policyErr
-		}
-		ctx = llm.WithThinkingPolicy(ctx, policy)
 	}
 
 	// A user prompt can only continue a turn that is already running. When the
@@ -216,6 +204,26 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	}
 	promptFailed = false
 	return execution.Response, nil
+}
+
+// withTurnSettings adds the settings overlays and the thinking policy of the session's folders.
+func (m *Service) withTurnSettings(ctx context.Context, sess *api.Session) (context.Context, error) {
+	ctx, err := m.Workspace.WithOverlays(ctx, sess)
+	if err != nil {
+		return nil, err
+	}
+	if m.llmSvc != nil && m.llmSvc.Policy != nil {
+		overlayRoots, err := m.Workspace.SettingsRoots(ctx, sess)
+		if err != nil {
+			return nil, err
+		}
+		policy, policyErr := m.llmSvc.Policy.GetForProjectRoots(overlayRoots)
+		if policyErr != nil {
+			return nil, policyErr
+		}
+		ctx = llm.WithThinkingPolicy(ctx, policy)
+	}
+	return ctx, nil
 }
 
 // writeOwedNotices keeps no turn from its work: what fails stays owed.
