@@ -59,3 +59,26 @@ func TestAMissingNameIsReported(t *testing.T) {
 		})
 	}
 }
+
+// TestALostBracketIsReported covers recoveries that put the open pieces of a
+// declaration down at the top level, where they must not pass for valid text.
+func TestALostBracketIsReported(t *testing.T) {
+	for _, tc := range []struct{ name, language, source string }{
+		{"class left open", "cpp", "int z;\nclass A {\n public:\n  A() : n_(0) {\n  int n() const { return n_; }\n private:\n  int n_;\n};\n"},
+		{"missing semicolon", "cpp", "int z;\nint x\nint y;\n"},
+		{"block left open", "perl", "sub f {\n  my $x = shift;\n  if ($x) {\n    return 1;\n}\nsub g { return 2; }\n"},
+		{"brace too many", "swift", "struct A {}\n}\nlet x = 1\n"},
+		{"brace at the end", "java", "class A {}\n}\n"},
+	} {
+		t.Run(tc.language+" "+tc.name, func(t *testing.T) {
+			report := Analyze(t.Context(), tc.language, "", []byte(tc.source), tsparse.Validation)
+			if report.Status != StatusBroken || len(report.Diagnostics) == 0 {
+				t.Fatalf("%q is not reported: %+v", tc.source, report)
+			}
+		})
+	}
+	report := Analyze(t.Context(), "cpp", "", []byte("int z;\nAPI void f() {}\n"), tsparse.Validation)
+	if report.Status != StatusClean {
+		t.Fatalf("a macro before a declaration is called a fault: %+v", report)
+	}
+}

@@ -103,6 +103,12 @@ The Dockerfile scanner ends a heredoc only at a line that is exactly its word,
 after tabs alone for `<<-`, as Docker does, and needs a word after `<<`. The
 original scanner ends it at any line that starts with the word.
 
+No recovery drops its fault. When a C++ or Perl declaration breaks off, the pieces
+put down at the top level are checked against the table; only a macro before a
+declaration is left out of that check. A root keeps an error behind its last
+statement, and no pass replaces a broken Swift declaration by a second parse of
+its text.
+
 A missing token that is hidden stays in the tree when it is all its parent has: in
 Kotlin `val x = }` was read without a fault before. Beside other children it is a
 separator that only the grammar asks for, and is left out.
