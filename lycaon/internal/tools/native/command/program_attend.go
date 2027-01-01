@@ -204,6 +204,7 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		case <-ending.done:
 			waiting = false
 		case <-ready:
+			e.stages.Look(callCtx)
 			if callCtx.Err() == nil && e.stages.ListensEverywhere() {
 				return r.handOver(callCtx, e, ending, startedAt)
 			}

@@ -180,7 +180,7 @@ func (e *evaluation) resumeParts(ctx context.Context, root *frame, plan commands
 	switch {
 	case len(command) > maximumResumeBytes:
 		return nil, false, ResumeGapLength
-	case toolcontract.SecretReferenceTokenPattern.MatchString(command):
+	case HoldsSecretMark(command) || toolcontract.SecretReferenceTokenPattern.MatchString(command):
 		return nil, false, ResumeGapWithheld
 	}
 	parsed, err := commandsurface.ParseAdmitted(ctx, e.ports.Memory, []byte(command), commandsurface.ParseOptions{SourceName: e.programName})
