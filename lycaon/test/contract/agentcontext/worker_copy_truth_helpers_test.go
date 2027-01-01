@@ -151,7 +151,8 @@ var workerToolOps = map[string]workerstate.Operation{
 var volatilePromptVars = map[string]bool{
 	"workers": true, "workers_omitted": true, "workers_asking": true,
 	"workers_delivered": true, "workers_failed": true, "workers_idle": true,
-	"delivered_takes_instruction": true, "failed_takes_instruction": true,
+	"delivered_nothing_to_land": true, "failed_workers_to_send_on": true,
+	"workers_to_correct_changes": true, "workers_to_correct_findings": true,
 	"write_workers_to_return_to": true, "read_workers_to_return_to": true,
 	"worker_result": true, "worker_digest": true, "last_worker_decision_request": true,
 	"message_count": true, "has_needs_reply": true, "round_instructions": true,
