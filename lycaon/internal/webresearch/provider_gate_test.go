@@ -3,12 +3,13 @@ package webresearch
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/credentialstore"
 	"path/filepath"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/credentialstore"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/webindex"

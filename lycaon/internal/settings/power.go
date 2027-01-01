@@ -3,8 +3,9 @@ package settings
 import (
 	"fmt"
 
-	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
 // PowerStore stores the device power preference.

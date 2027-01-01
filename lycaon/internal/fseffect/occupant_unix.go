@@ -10,8 +10,9 @@ import (
 	"io"
 	"os"
 
-	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // ReplaceChild puts the prepared entry staged at name, where the caller last saw

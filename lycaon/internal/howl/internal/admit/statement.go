@@ -12,11 +12,12 @@ import (
 	"strings"
 	"sync"
 
+	"modernc.org/sqlite"
+
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"modernc.org/sqlite"
 )
 
 type Object struct{ DB, Name string }
