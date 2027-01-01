@@ -15,6 +15,14 @@ record_write_operations:
   - plan_checks.insert
   - result_acknowledgements.insert
   - scan_requests.insert
+  - fanout_legs.insert
+  - phase_exits.insert
+  - verdicts.insert
+  - verdicts.repair
+  - workflow_compositions.insert
+  - workflow_saves.insert
+  - workflow_proposals.insert
+  - blueprint_plans.insert
 merge_reconcile_writes: true
 tools:
   recall: sticky

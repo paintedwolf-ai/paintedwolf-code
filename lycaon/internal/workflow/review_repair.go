@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -34,43 +35,44 @@ type reviewPublication interface {
 }
 
 // RecordRefused counts a verdict that was not accepted. It pauses the run once
-// the repair of its review does not converge.
-func (m *ReviewRepairs) RecordRefused(ctx context.Context, refused workflowreview.RefusedVerdict) error {
+// the repair of its review does not converge. It returns the id under which the
+// verdict stays open.
+func (m *ReviewRepairs) RecordRefused(ctx context.Context, refused workflowreview.RefusedVerdict) (string, error) {
 	if refused.ResponseID == "" || refused.AttemptID == "" {
-		return fmt.Errorf("review repair requires durable attempt and response identities")
+		return "", fmt.Errorf("review repair requires durable attempt and response identities")
 	}
 	unlock := m.Vars.Lock(refused.RunID)
 	defer unlock()
 	run, err := m.Runs.Get(ctx, refused.RunID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if run.Status != api.WorkflowRunStatusRunning || run.CurrentPhase != refused.Phase {
-		return nil
+		return "", nil
 	}
 	manifest, err := m.Resolver.ForRun(ctx, run)
 	if err != nil {
-		return err
+		return "", err
 	}
 	phase, err := manifest.CurrentPhase(run)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if phase.ReviewLoop == nil {
-		return nil
+		return "", nil
 	}
 	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	rows, err := runstate.ReadReviewRepairs(vars)
 	if err != nil {
-		return err
+		return "", err
 	}
 	response, feedback := refused.ResponseID, []api.ToolFeedback{refused.Feedback}
 	for _, prior := range rows {
 		if slices.ContainsFunc(prior.Responses, func(r runstate.ReviewRepairResponse) bool { return r.ID == response }) && (prior.Phase != run.CurrentPhase || prior.State != runstate.ReviewRepairRepairing) {
-			return nil
+			return "", nil
 		}
 	}
 	now := time.Now().UTC()
@@ -79,9 +81,9 @@ func (m *ReviewRepairs) RecordRefused(ctx context.Context, refused workflowrevie
 	}
 	episode := &rows[len(rows)-1]
 	if !episode.ObserveResponse(response, refused.AttemptID, runstate.ReviewIssueFingerprint(feedback)) {
-		return nil
+		return episode.OpenVerdict(), nil
 	}
-	episode.CandidateMessageID, episode.Candidate = "", refused.Submission
+	episode.CandidateMessageID, episode.Candidate = "", repairable(*phase.ReviewLoop, refused.Submission)
 	episode.Diagnostics = feedback
 	episode.UpdatedAt = now
 	blocked := episode.Repeated >= runstate.ReviewRepairMaxRepeated || len(episode.Responses) >= runstate.ReviewRepairMaxAttempts
@@ -105,10 +107,28 @@ func (m *ReviewRepairs) RecordRefused(ctx context.Context, refused workflowrevie
 	vars = maps.Clone(vars)
 	vars[runstate.ReviewRepairsKey] = rows
 	if err := m.Journal.Commit(ctx, run, "review_repair", struct{ AttemptID string }{refused.AttemptID}, vars, boundary, "", runstate.WorkerMutation{HoldPending: blocked}, nil); err != nil {
-		return err
+		return "", err
 	}
 	m.Publication.PublishSession(ctx, run)
-	return nil
+	return episode.OpenVerdict(), nil
+}
+
+// repairable is the verdict as its open row shows it. The list of set-asides is
+// there even when the verdict had none, so that one statement adds to it.
+func repairable(rl workflowdef.ReviewLoopDef, submission map[string]any) map[string]any {
+	verdict, ok := submission["verdict"].(map[string]any)
+	if !ok {
+		return submission
+	}
+	verdict = maps.Clone(verdict)
+	for field, kind := range rl.VerdictSchema {
+		if _, given := verdict[field]; !given && strings.TrimSpace(kind) == workflowdef.VerdictSetAsidesType {
+			verdict[field] = []any{}
+		}
+	}
+	out := maps.Clone(submission)
+	out["verdict"] = verdict
+	return out
 }
 
 // CaptureSnapshot retains the inputs shared by review assignments and refusal accounting.

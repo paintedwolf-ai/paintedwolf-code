@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolschema"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/validation"
-	"github.com/lycaon/lycaon/internal/workflow/verdictcall"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/wirespec"
 )
@@ -46,19 +45,18 @@ func loadCoverageTestFixtures(t *testing.T) (*toolschema.Config, map[string]any)
 
 func TestCoverageToolSchemaMatchesWireAndRejectsDecoderIncompatibleDrift(t *testing.T) {
 	cfg, wire := loadCoverageTestFixtures(t)
-	for _, toolName := range []string{"submit_verdict", "complete_leg"} {
-		meta, ok := cfg.ToolMeta(toolName)
-		if !ok {
-			t.Fatalf("%s schema missing", toolName)
-		}
-		if violations := compareCoverageToolSchemas(toolName, meta.ArgsSchema, wire); len(violations) > 0 {
-			t.Fatalf("%s clean schema failed: %v", toolName, violations)
+	completeMeta, ok := cfg.ToolMeta("complete_leg")
+	if !ok {
+		t.Fatal("complete_leg schema missing")
+	}
+	for name, args := range map[string]map[string]any{"complete_leg": completeMeta.ArgsSchema, verdictColumn: nil} {
+		if violations := compareCoverageToolSchemas(name, args, wire); len(violations) > 0 {
+			t.Fatalf("%s clean schema failed: %v", name, violations)
 		}
 	}
 
 	// Drift 1: CoverageReview.revision changed to integer. Tool schema admits
 	// numeric revision, actual decoders reject it, and shape check catches it.
-	completeMeta, _ := cfg.ToolMeta("complete_leg")
 	driftedRevision := jsonvalue.CloneMap(completeMeta.ArgsSchema)
 	schemaChild(schemaChild(driftedRevision, "coverage_review"), "revision")["type"] = "integer"
 	revArgs := map[string]any{
@@ -181,17 +179,6 @@ func TestCoverageToolSchemaMissingOptionalAndNarrowingControls(t *testing.T) {
 	schemaChild(assessment, "cited_evidence")["maxItems"] = 4
 	if violations := compareCoverageToolSchemas("complete_leg", narrowed, wire); len(violations) > 0 {
 		t.Fatalf("legitimate narrowing should pass, got: %v", violations)
-	}
-
-	// Submit verdict composed schema also passes clean check.
-	submitMeta, _ := cfg.ToolMeta("submit_verdict")
-	if _, err := verdictcall.Compose(submitMeta.ArgsSchema, workflowdef.ReviewLoopDef{
-		VerdictSchema: map[string]string{"verdict": "ACCEPTED", "coverage": workflowdef.VerdictCoverageType},
-	}, nil); err != nil {
-		t.Fatalf("compose submit_verdict failed: %v", err)
-	}
-	if violations := compareCoverageToolSchemas("submit_verdict", submitMeta.ArgsSchema, wire); len(violations) > 0 {
-		t.Fatalf("submit_verdict clean schema failed: %v", violations)
 	}
 }
 

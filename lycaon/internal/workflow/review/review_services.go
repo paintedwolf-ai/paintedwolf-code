@@ -48,8 +48,9 @@ type Verdicts struct {
 	VerdictGrounding        func(context.Context, string, []api.CitationGroundingCitedEvidence, []string, []string) (guidance.VerdictGroundingEval, error)
 	OnGateEvidencePersisted func(context.Context, string, string, evidence.Record)
 	OnReviewLoopHeld        ReviewLoopHeldHook
-	// OnVerdictRefused counts a verdict that the coordinator can repair.
-	OnVerdictRefused          func(context.Context, RefusedVerdict) error
+	// OnVerdictRefused counts a verdict that the coordinator can repair, and names
+	// the row in which it stays open.
+	OnVerdictRefused          func(context.Context, RefusedVerdict) (open string, err error)
 	WorkerJobsSettled         func(ctx context.Context, sessionID string, jobs []string) (bool, error)
 	OnVerdictWorkersAccounted func(ctx context.Context, sessionID, toolCallID string, jobIDs []string) error
 }

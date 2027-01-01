@@ -13,6 +13,8 @@ import (
 const (
 	maxCoverageSchemaDepth = 8
 	wireSchemaRefPrefix    = "#/components/schemas/"
+	// verdictColumn stands for the shape of a verdict, which no tool carries.
+	verdictColumn = "verdicts.verdict"
 )
 
 // compareCoverageToolSchemas verifies that a tool's coverage_review schema
@@ -60,8 +62,12 @@ func compareCoverageToolSchemas(toolName string, rawArgsSchema map[string]any, w
 }
 
 func extractCoverageReviewSchema(toolName string, rawArgsSchema map[string]any) (map[string]any, []string) {
-	if toolName == "submit_verdict" {
-		composed, err := verdictcall.Compose(rawArgsSchema, workflowdef.ReviewLoopDef{
+	if toolName == verdictColumn {
+		catalog, err := verdictcall.Shipped()
+		if err != nil {
+			return nil, []string{fmt.Sprintf("%s: load verdict members: %v", toolName, err)}
+		}
+		verdict, err := catalog.Compose(workflowdef.ReviewLoopDef{
 			VerdictSchema: map[string]string{
 				"verdict":  "ACCEPTED|REVISE",
 				"coverage": workflowdef.VerdictCoverageType,
@@ -70,7 +76,6 @@ func extractCoverageReviewSchema(toolName string, rawArgsSchema map[string]any) 
 		if err != nil {
 			return nil, []string{fmt.Sprintf("%s: compose verdict schema: %v", toolName, err)}
 		}
-		verdict := schemaChild(composed, "verdict")
 		review := schemaChild(verdict, "coverage")
 		if review == nil {
 			return nil, []string{fmt.Sprintf("%s: composed verdict schema missing coverage_review member", toolName)}

@@ -24,6 +24,11 @@ type CoordinatorVerdict struct {
 	Phase string
 	// OperationID identifies the verdict in the run's records.
 	OperationID string
+	// AttemptID identifies this writing of it. A repaired verdict keeps its
+	// operation and has an attempt for each repair.
+	AttemptID string
+	// Repairs is the open verdict that this one corrects, if any.
+	Repairs string
 	// ResponseID is the call the verdict came with. Refused verdicts of one call
 	// are one attempt to repair.
 	ResponseID string
@@ -75,11 +80,15 @@ func (m *Verdicts) DecideCoordinatorVerdict(ctx context.Context, q CoordinatorVe
 	}
 	if m.OnVerdictRefused != nil && runstate.RepairableVerdictCodes([]string{rejection.Code.String()}) {
 		refused := RefusedVerdict{
-			RunID: q.RunID, Phase: q.Phase, ResponseID: q.ResponseID, AttemptID: q.OperationID, Submission: q.Submission,
+			RunID: q.RunID, Phase: q.Phase, ResponseID: q.ResponseID, AttemptID: q.AttemptID, Submission: q.Submission,
 			Feedback: api.ToolFeedback{Code: rejection.Code.String(), Details: rejection.Data},
 		}
-		if err := m.OnVerdictRefused(ctx, refused); err != nil {
+		open, err := m.OnVerdictRefused(ctx, refused)
+		if err != nil {
 			return nil, err
+		}
+		if open != "" {
+			rejection.Data["open_verdict"] = open
 		}
 	}
 	return nil, rejection
@@ -107,6 +116,15 @@ func (m *Verdicts) decideCoordinatorVerdict(ctx context.Context, q CoordinatorVe
 	}
 	if def.ReviewLoop == nil {
 		return nil, refuse(policycode.SubmitVerdictUnavailable, map[string]any{"reason": "phase_has_no_review_loop"})
+	}
+	if q.Repairs != "" {
+		open, err := m.stillOpen(ctx, run, q.Repairs)
+		if err != nil {
+			return nil, err
+		}
+		if !open {
+			return nil, refuse(policycode.SubmitVerdictUnavailable, map[string]any{"reason": "verdict_not_open"})
+		}
 	}
 	rl := *def.ReviewLoop
 	outline := verdictOutline(rl, manifest.ReportBrief())
@@ -164,6 +182,16 @@ func (m *Verdicts) decideCoordinatorVerdict(ctx context.Context, q CoordinatorVe
 		})
 	}
 	return decided, nil
+}
+
+// stillOpen reports whether the run still has this refused verdict to repair.
+func (m *Verdicts) stillOpen(ctx context.Context, run *api.WorkflowRun, id string) (bool, error) {
+	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)
+	if err != nil {
+		return false, err
+	}
+	repair, err := runstate.CurrentReviewRepair(vars, run.CurrentPhase)
+	return repair.OpenVerdict() == id, err
 }
 
 // Result states what the verdict did.

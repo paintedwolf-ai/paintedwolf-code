@@ -2584,18 +2584,23 @@ host_facts:
  - name: paintedwolf.earlier_results
    type: list<string>
    diagnostic: true
- - name: paintedwolf.unaccounted_group_ids
+ - name: paintedwolf.unaccounted_examples
    type: list<string>
    diagnostic: true
  - name: paintedwolf.unaccounted_omitted
    type: int
    diagnostic: true
- - name: paintedwolf.unaccounted_groups_omitted
-   type: int
-   diagnostic: true
  - name: paintedwolf.regressed_group_ids
    type: list<string>
    diagnostic: true
+ - name: paintedwolf.regressed_omitted
+   type: int
+   diagnostic: true
+ - name: paintedwolf.open_verdict
+   type: string
+   diagnostic: true
+ - name: paintedwolf.verdict_kept_open
+   type: string
  - name: paintedwolf.cited_handle_ranges
    type: string
    diagnostic: true

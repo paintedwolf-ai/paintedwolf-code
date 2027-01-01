@@ -678,6 +678,14 @@ func (s appWorkflowRunSource) Verdicts(ctx context.Context, runID string) ([]run
 	return s.verdicts.ReadVerdictReceipts(ctx, runID)
 }
 
+func (s appWorkflowRunSource) Refused(ctx context.Context, run *api.WorkflowRun) (*runstate.ReviewRepair, error) {
+	vars, err := s.store.GetScaffoldVars(ctx, run.ID)
+	if err != nil {
+		return nil, err
+	}
+	return runstate.CurrentReviewRepair(vars, run.CurrentPhase)
+}
+
 func (s appWorkflowRunSource) Runs(ctx context.Context, sessionID string) ([]api.WorkflowRun, error) {
 	if s.store == nil || strings.TrimSpace(sessionID) == "" {
 		return nil, nil

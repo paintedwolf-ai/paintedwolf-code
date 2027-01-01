@@ -32,7 +32,8 @@ func (d Deps) readFanoutLegs(ctx context.Context, _ recordrelations.Request) ([]
 	return out, nil, nil
 }
 
-// readVerdicts returns the verdicts of the session's latest run.
+// readVerdicts returns the verdicts of the session's latest run, and the one that
+// was refused and waits for its repair.
 func (d Deps) readVerdicts(ctx context.Context, _ recordrelations.Request) ([]recordrelations.VerdictsRow, []recordrelations.Incomplete, error) {
 	run, err := d.WorkflowRuns.Latest(ctx, d.effectiveRootSession())
 	if err != nil || run == nil {
@@ -49,6 +50,17 @@ func (d Deps) readVerdicts(ctx context.Context, _ recordrelations.Request) ([]re
 			CitedEvidence: jsonPtr(r.Submission.Cited), CitedUrls: jsonPtr(r.Submission.CitedURLs),
 			Outcome: strPtr(verdictOutcome(r)), Attempt: int64Ptr(int64(r.Outcome.Attempt)), RowUntrusted: true,
 		}
+	}
+	refused, err := d.WorkflowRuns.Refused(ctx, run)
+	if err != nil {
+		return nil, nil, err
+	}
+	if id := refused.OpenVerdict(); id != "" {
+		out = append(out, recordrelations.VerdictsRow{
+			Id: id, RunId: run.ID, PhaseId: refused.Phase, Verdict: cmp.Or(deref(jsonPtr(refused.Candidate["verdict"])), "{}"),
+			CitedEvidence: jsonPtr(refused.Candidate["cited_evidence"]), CitedUrls: jsonPtr(refused.Candidate["cited_urls"]),
+			Outcome: strPtr("open"), RowUntrusted: true,
+		})
 	}
 	return out, nil, nil
 }

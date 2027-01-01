@@ -27,6 +27,8 @@ const (
 	PlanLeg     = "fanout_legs.insert"
 	LeavePhase  = "phase_exits.insert"
 	GiveVerdict = "verdicts.insert"
+	// RepairVerdict corrects a part of a verdict that was refused.
+	RepairVerdict = "verdicts.repair"
 )
 
 // Service applies writes to fanout_legs, phase_exits and verdicts. One commit is
@@ -123,7 +125,7 @@ func noRun(r recordrelations.WriteRequest) error {
 	switch r.Operation {
 	case PlanLeg:
 		code = policycode.WorkflowFanoutUnavailable
-	case GiveVerdict:
+	case GiveVerdict, RepairVerdict:
 		code = policycode.SubmitVerdictUnavailable
 	}
 	return &recordrelations.RequestRefusedError{Relation: r.Relation, Position: r.Position, Code: code, Data: data}
@@ -196,11 +198,15 @@ func (s *Service) Enter(ctx context.Context, c recordcommits.Commit, requests []
 		if err == nil {
 			release = decided.exit.Release
 		}
-	case GiveVerdict:
-		decided.verdict, err = s.Verdicts.DecideCoordinatorVerdict(ctx, review.CoordinatorVerdict{
+	case GiveVerdict, RepairVerdict:
+		q := review.CoordinatorVerdict{
 			SessionID: c.SessionID, RunID: rows[0].RunID, Phase: rows[0].Phase,
-			OperationID: rowID(first), ResponseID: c.ToolCallID, Submission: rows[0].Verdict,
-		})
+			OperationID: rowID(first), AttemptID: rowID(first), ResponseID: c.ToolCallID, Submission: rows[0].Verdict,
+		}
+		if first.Operation == RepairVerdict {
+			q.Repairs, q.AttemptID = q.OperationID, fmt.Sprintf("%s:%s:%d", q.OperationID, c.OperationID, c.Position)
+		}
+		decided.verdict, err = s.Verdicts.DecideCoordinatorVerdict(ctx, q)
 		if err == nil {
 			release = decided.verdict.Release
 		}
@@ -359,6 +365,9 @@ func (s *Service) Committed(ctx context.Context, c recordcommits.Commit, _ []rec
 
 func rowID(r recordrelations.WriteRequest) string {
 	id, _ := r.ID.(string)
+	if r.Op == recordrelations.RequestUpdate {
+		id, _ = r.Before["id"].(string)
+	}
 	return id
 }
 

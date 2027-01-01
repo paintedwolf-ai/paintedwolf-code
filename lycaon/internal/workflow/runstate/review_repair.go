@@ -62,6 +62,15 @@ type ReviewRepair struct {
 	Responses          []ReviewRepairResponse `json:"responses"`
 }
 
+// OpenVerdict is the id of the row in which the last refused verdict waits for
+// its repair, or empty.
+func (r *ReviewRepair) OpenVerdict() string {
+	if r == nil || r.State != ReviewRepairRepairing || r.Candidate == nil {
+		return ""
+	}
+	return r.ID
+}
+
 // ReviewSnapshot freezes the evidence used by an incomplete report at pause.
 // Its candidate remains explicitly separate from accepted verdict records.
 type ReviewSnapshot struct {
