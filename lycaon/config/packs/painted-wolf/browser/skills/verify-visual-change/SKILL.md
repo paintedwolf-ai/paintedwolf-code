@@ -20,4 +20,4 @@ For a native GUI, the program itself must draw its snapshot: its code reads `APP
 7. If a static capture has critical asset failures, switch to the project's running server. If live capture is unavailable, use `render_view` only as a clearly-labelled fallback and report runtime behavior as unverified. For standalone image files (.svg, raster), mockups, or visual handles, inspect them directly with `view_image`.
 8. Stop a background project server with its process handle when the task is complete. Present user-facing producer artifact ids with `[artifact:<uuid>]` in your final answer; never embed them as Markdown image URLs.
 
-See [page evidence](references/page-evidence.md) and [native app evidence](references/native-app-evidence.md) for capture binding, evidence distinctions, and framework patterns. A screenshot alone does not prove behavior.
+See [page evidence](references/page-evidence.md), [motion evidence](references/motion-evidence.md), and [native app evidence](references/native-app-evidence.md) for capture binding, evidence distinctions, filmstrips and timelines, and framework patterns. A screenshot alone does not prove behavior.

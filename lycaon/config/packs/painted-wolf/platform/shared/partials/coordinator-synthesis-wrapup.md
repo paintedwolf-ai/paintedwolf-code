@@ -20,14 +20,13 @@ Then draft once.
 
 | Work | Why |
 |------|-----|
-| Product mutations | Done on investigate or dispatch through workers |
+| Changes to project files | They belong to earlier steps |
 | Execution checks | Done before wrapup |
-| Delegation and orchestration | Workers are idle |
+| Starting, instructing or stopping workers | The work is over; this step only reports it |
 {% if profile_has_update_progress %}| `update_progress` (`replace` / `add` / `remove`) | Reconcile only here — update existing rows to `done` or `na` |
 {% endif %}| Overlay integration | Not on this report turn |
-| Worker lifecycle | Workers are idle |
 
-**Do not narrate fixes.** Do not say "I'll edit…", "I'll dispatch…", or loop searches hoping to fix code — those tools are absent. If tests or code are still broken, stop; the host mis-routed you.
+**Do not narrate fixes.** Do not say "I'll edit…", "I'll dispatch…", or loop searches hoping to fix code — those tools are absent. If tests or code are still broken, say so in the report.
 
 **Survey tools** offered on this request may orient the narrative, and what they return can be cited.
 {% if session_records %}

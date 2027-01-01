@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -77,13 +78,24 @@ func newCompletionFixtureService(t *testing.T, f *completionFixture) *Service {
 	return New(database, f, f, f, f)
 }
 
+// startRun records the start of a command of the session and returns its attempt.
+func startRun(t *testing.T, service *Service, handle string) int {
+	t.Helper()
+	run, err := service.Runs.Start(t.Context(), processruns.Start{
+		Handle: handle, SessionID: "session", ProjectID: testdbseed.DefaultProjectID, Mode: "background", Backgrounded: true,
+		Command: "make", StartedAt: time.Now(),
+	})
+	testutil.FailErr(t, "record the start of "+handle, err)
+	return run.Attempt
+}
+
 func TestCommandSettlementRetainsReportAndWakesOnlySubscribedWait(t *testing.T) {
 	f := &completionFixture{waiting: true}
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	service := newCompletionFixtureService(t, f)
 	service.SetLoop(f, f)
 	now := time.Now()
-	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{SessionID: "session", Handle: "handle", OriginTool: "verify", RunID: "run", ToolCallID: "call", ExitCode: 1, FinishedAt: now, Tail: "failed check",
+	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{SessionID: "session", Handle: "handle", Attempt: startRun(t, service, "handle"), OriginTool: "verify", RunID: "run", ToolCallID: "call", ExitCode: 1, FinishedAt: now, Tail: "failed check",
 		ProgramStop: bgprocess.ProgramStop{Code: "COMMAND_OPTION_UNSUPPORTED", Feedback: "refusal details"}})
 	report, ok := service.Report("session", "handle")
 	t.Logf("completion report for manual render inspection:\n%s", report)
@@ -227,7 +239,7 @@ func TestACompletionIsReportedToASessionThatOutlivesIt(t *testing.T) {
 			ended := 0
 			service.SetCommandEnded(func(context.Context, string) { ended++ })
 			service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
-				SessionID: "session", ProjectID: "project", Handle: "handle", OriginTool: "command", TerminationReason: reason, FinishedAt: time.Now(),
+				SessionID: "session", ProjectID: "project", Handle: "handle", Attempt: startRun(t, service, "handle"), OriginTool: "command", TerminationReason: reason, FinishedAt: time.Now(),
 			})
 			_, reported := service.Report("session", "handle")
 			if reported != outlived || len(f.emitted)+len(f.wakes) != 0 {
@@ -243,7 +255,7 @@ func TestACompletionIsReportedToASessionThatOutlivesIt(t *testing.T) {
 func TestReportShowsTheInterruptionThenTheRefusalThenTheRemedy(t *testing.T) {
 	service := newCompletionFixtureService(t, &completionFixture{})
 	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
-		SessionID: "session", Handle: "h-refused", OriginTool: "command", ExitCode: 130,
+		SessionID: "session", Handle: "h-refused", Attempt: startRun(t, service, "h-refused"), OriginTool: "command", ExitCode: 130,
 		TerminationReason: bgprocess.TerminationStoppedByAgent, FinishedAt: time.Now(),
 		ProgramStop: bgprocess.ProgramStop{Code: "TOOL_OWNER_INTERRUPTED"},
 		Observation: confine.Observation{Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
@@ -283,6 +295,7 @@ func TestCommandCompletionDigestIncludesGitTransportAndEffectCertainty(t *testin
 	completion := bgprocess.Completion{
 		SessionID:         "session",
 		Handle:            "bg-git",
+		Attempt:           startRun(t, service, "bg-git"),
 		OriginTool:        "command",
 		RunID:             "run-git",
 		TerminationReason: bgprocess.TerminationExited,
@@ -365,6 +378,7 @@ func TestCommandCompletionReachesItsWatch(t *testing.T) {
 	service.HandleCommandCompletion(t.Context(), bgprocess.Completion{
 		SessionID:  "session",
 		Handle:     "cmd-watched",
+		Attempt:    startRun(t, service, "cmd-watched"),
 		OriginTool: "verify",
 		RunID:      "occ-watched",
 		ToolCallID: "call-1",

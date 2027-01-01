@@ -25,6 +25,7 @@ retired_codes:
   CHOWN_BULK_DENIED: {ui_visibility: benign, successors: [COMMAND_LIMIT_EXCEEDED]}
   CHOWN_RECURSIVE_DENIED: {ui_visibility: benign, successors: [COMMAND_OPTION_UNSUPPORTED]}
   CODE_REWRITE_PATTERN_TOO_BROAD: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  COMMAND_ARGV_CONFLICT: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
   COMMAND_OUTPUT_READ_UNAVAILABLE: {ui_visibility: benign, successors: [SESSION_OUTPUT_UNAVAILABLE]}
   COORDINATOR_CLOSEOUT_ENVELOPE_ONLY: {ui_visibility: benign, successors: [COORDINATOR_CLOSEOUT_NO_ANSWER]}
   COORDINATOR_DELEGATE_DISPATCH_USE_TASK: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
@@ -123,6 +124,7 @@ retired_codes:
   USE_STAT_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
   USE_WC_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
   USE_WRITE_NATIVE: {ui_visibility: benign, successors: [COMMAND_NATIVE_FORM_UNSUPPORTED]}
+  VERIFY_DECLARED_COMMAND_OVERRIDE: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   WORKER_BUDGET_DECLINE_NO_REQUEST: {ui_visibility: benign, successors: [WORKER_CANCEL_TERMINAL]}
   WORKER_BUDGET_DECLINE_SESSION_MISMATCH: {ui_visibility: benign, successors: [WORKER_CANCEL_SESSION_MISMATCH]}
   WORKER_BUDGET_EXHAUSTED: {ui_visibility: benign, successors: [WORKER_COMPLETION_REPORT_MISSING]}

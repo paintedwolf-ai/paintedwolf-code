@@ -84,34 +84,20 @@ func exerciseProbeReadWrite(srcDir, backingDir string, res *ProbeResult) error {
 	return nil
 }
 
-func executeCheckpointBarrier(
-	ctx context.Context,
-	adapterID AdapterID,
-	core *layeredfs.Core,
-	quiesceHook func(ctx context.Context, viewID string) error,
-	flushHook func(ctx context.Context, viewID string) error,
-) (BarrierReceipt, func() error, error) {
-	viewID := core.ViewID()
-	if quiesceHook != nil {
-		if err := quiesceHook(ctx, viewID); err != nil {
-			return BarrierReceipt{}, nil, &AdapterError{
-				AdapterID:  adapterID,
-				Op:         "checkpoint_barrier",
-				ReasonCode: ReasonBarrierFailed,
-				Diagnostic: fmt.Sprintf("quiesce writers failed: %v", err),
-				Cause:      err,
-			}
+// holdCopiedView captures the view's folder and then holds its Core.
+func holdCopiedView(ctx context.Context, core *layeredfs.Core, capture func(context.Context) error) (layeredfs.BarrierToken, func() error, error) {
+	fail := func(step string, err error) (layeredfs.BarrierToken, func() error, error) {
+		return layeredfs.BarrierToken{}, nil, &AdapterError{
+			AdapterID: AdapterEagerCopy, Op: "checkpoint_barrier", ReasonCode: ReasonBarrierFailed,
+			Diagnostic: fmt.Sprintf("%s failed: %v", step, err), Cause: err,
 		}
+	}
+	if err := capture(ctx); err != nil {
+		return fail("capture the folder", err)
 	}
 	token, err := core.BeginCheckpointBarrier(ctx)
 	if err != nil {
-		return BarrierReceipt{}, nil, &AdapterError{
-			AdapterID:  adapterID,
-			Op:         "checkpoint_barrier",
-			ReasonCode: ReasonBarrierFailed,
-			Diagnostic: fmt.Sprintf("begin core barrier failed: %v", err),
-			Cause:      err,
-		}
+		return fail("begin core barrier", err)
 	}
 	var releaseOnce sync.Once
 	var releaseErr error
@@ -120,32 +106,12 @@ func executeCheckpointBarrier(
 			releaseErr = core.EndCheckpointBarrier(token)
 			if errors.Is(releaseErr, layeredfs.ErrBarrierExpired) {
 				releaseErr = &AdapterError{
-					AdapterID: adapterID, Op: "checkpoint_barrier", ReasonCode: ReasonBarrierExpired,
+					AdapterID: AdapterEagerCopy, Op: "checkpoint_barrier", ReasonCode: ReasonBarrierExpired,
 					Diagnostic: fmt.Sprintf("the barrier held writes past %s and released them", core.BarrierHoldBound()), Cause: releaseErr,
 				}
 			}
 		})
 		return releaseErr
 	}
-	if flushHook != nil {
-		if fErr := flushHook(ctx, viewID); fErr != nil {
-			_ = releaseFn()
-			return BarrierReceipt{}, nil, &AdapterError{
-				AdapterID:  adapterID,
-				Op:         "checkpoint_barrier",
-				ReasonCode: ReasonBarrierFailed,
-				Diagnostic: fmt.Sprintf("flush client dirty data failed: %v", fErr),
-				Cause:      fErr,
-			}
-		}
-	}
-	return BarrierReceipt{
-		ViewID:                  viewID,
-		AdapterID:               adapterID,
-		Token:                   token,
-		WritersQuiesced:         true,
-		OperationsDrained:       true,
-		DirtyDataFlushed:        true,
-		WritableMappingsFlushed: true,
-	}, releaseFn, nil
+	return token, releaseFn, nil
 }

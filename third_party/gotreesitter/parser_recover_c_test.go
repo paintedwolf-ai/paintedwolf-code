@@ -1491,7 +1491,7 @@ func activateCompactPackedGSSVersionOrderForTest(parser *Parser, arena *nodeAren
 func TestCSelectReplacementParentEntryUsesExactCOrderWhenCertified(t *testing.T) {
 	arena := acquireNodeArena(arenaClassFull)
 	defer arena.Release()
-	parser := &Parser{language: &Language{CompactPackedGSSVersionOrderCertified: true}}
+	parser := &Parser{language: &Language{}}
 	activateCompactPackedGSSVersionOrderForTest(parser, arena)
 
 	existing := cExactCompareParent(t, parser, arena, 10,
@@ -1512,7 +1512,7 @@ func TestCSelectReplacementParentEntryUsesExactCOrderWhenCertified(t *testing.T)
 }
 
 func TestCSelectReplacementParentEntryRetainsExactEqualIncumbent(t *testing.T) {
-	parser := &Parser{language: &Language{CompactPackedGSSVersionOrderCertified: true}}
+	parser := &Parser{language: &Language{}}
 	activateCompactPackedGSSVersionOrderForTest(parser, nil)
 	existing := newStackEntryNode(1, &Node{
 		symbol:    7,
@@ -1533,7 +1533,7 @@ func TestCSelectReplacementParentEntryRetainsExactEqualIncumbent(t *testing.T) {
 }
 
 func TestCSelectReplacementParentEntryUsesLaterPositiveErrorCandidate(t *testing.T) {
-	parser := &Parser{language: &Language{CompactPackedGSSVersionOrderCertified: true}}
+	parser := &Parser{language: &Language{}}
 	existingNode := &Node{symbol: 7, flags: nodeFlagNamed}
 	existingNode.setMissing(true)
 	candidateNode := &Node{symbol: 7, flags: nodeFlagNamed}
@@ -1553,7 +1553,6 @@ func TestCSelectReplacementParentEntryUsesLaterPositiveErrorCandidate(t *testing
 
 func TestCAppendActionReductionVersionsStopsOnIncompleteExactSelection(t *testing.T) {
 	parser := newCRecoverySyntheticReduceParser()
-	parser.language.CompactPackedGSSVersionOrderCertified = true
 	arena := acquireNodeArena(arenaClassFull)
 	defer arena.Release()
 	activateCompactPackedGSSVersionOrderForTest(parser, arena)
@@ -1575,11 +1574,6 @@ func TestCAppendActionReductionVersionsStopsOnIncompleteExactSelection(t *testin
 		t.Fatalf("inactive certified selection = %d, want retain-existing", got)
 	}
 	parser.mergeScratch.packedGSSVersionOrderActive = true
-	parser.language.CompactPackedGSSVersionOrderCertified = false
-	if got := parser.cSelectReplacementParentEntry(arena, leftEntry, rightEntry); got != cParentEntryRetainExisting {
-		t.Fatalf("ordinary shapeless selection = %d, want retain-existing", got)
-	}
-	parser.language.CompactPackedGSSVersionOrderCertified = true
 
 	var scratch gssScratch
 	popTo := scratch.allocNode(stackEntry{state: 1}, nil, 1)
@@ -1831,13 +1825,12 @@ func (s *cActionCellTokenSource) Next() Token {
 
 func cActionCellIntegrationLanguage(actions []ParseAction) *Language {
 	return &Language{
-		Name:                                  "c_action_cell_integration",
-		SymbolCount:                           4,
-		TokenCount:                            2,
-		StateCount:                            5,
-		InitialState:                          1,
-		CompactPackedGSSVersionOrderCertified: true,
-		SymbolNames:                           []string{"end", "x", "low_root", "high_root"},
+		Name:         "c_action_cell_integration",
+		SymbolCount:  4,
+		TokenCount:   2,
+		StateCount:   5,
+		InitialState: 1,
+		SymbolNames:  []string{"end", "x", "low_root", "high_root"},
 		SymbolMetadata: []SymbolMetadata{
 			{Name: "end", Visible: false},
 			{Name: "x", Visible: true},
@@ -1933,13 +1926,12 @@ func TestCompactPackedGSSActionTransactionRecomputesRetryFragility(t *testing.T)
 
 func TestCompactPackedGSSActionTransactionRelexesAfterNoLookaheadReduction(t *testing.T) {
 	language := &Language{
-		Name:                                  "c_action_cell_no_lookahead",
-		SymbolCount:                           3,
-		TokenCount:                            2,
-		StateCount:                            4,
-		InitialState:                          1,
-		CompactPackedGSSVersionOrderCertified: true,
-		SymbolNames:                           []string{"end", "x", "root"},
+		Name:         "c_action_cell_no_lookahead",
+		SymbolCount:  3,
+		TokenCount:   2,
+		StateCount:   4,
+		InitialState: 1,
+		SymbolNames:  []string{"end", "x", "root"},
 		SymbolMetadata: []SymbolMetadata{
 			{Name: "end", Visible: false},
 			{Name: "x", Visible: true},

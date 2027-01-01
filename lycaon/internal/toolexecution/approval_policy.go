@@ -240,20 +240,14 @@ func ownerBoundPaths(tool string, native *toolcontract.BoundOperation) bool {
 	return native != nil && native.Definition().ReadOnlyFacts().Identity == tool
 }
 
-// commandStreamFiles reads redirection and stream-field paths from the plan.
-// A plan that does not parse cannot run; its explicit fields still name files.
+// commandStreamFiles reads redirection paths from the plan. A plan that does
+// not parse cannot run.
 func commandStreamFiles(args map[string]any) []string {
 	plan, err := commandsurface.ParsePlan(args)
-	if err == nil {
-		return append(plan.WritePaths(), plan.ReadPaths()...)
+	if err != nil {
+		return nil
 	}
-	var files []string
-	for _, key := range []string{"stdout_to", "stderr_to", "stdin_from"} {
-		if s, ok := args[key].(string); ok && strings.TrimSpace(s) != "" {
-			files = append(files, strings.TrimSpace(s))
-		}
-	}
-	return files
+	return append(plan.WritePaths(), plan.ReadPaths()...)
 }
 
 // proposedActionFromPolicy builds the gate input, stamping Contained from the

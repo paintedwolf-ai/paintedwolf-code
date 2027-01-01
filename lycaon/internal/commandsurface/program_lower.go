@@ -135,7 +135,12 @@ func (c *programCompiler) redirect(r *syntax.Redirect) ProgramRedirect {
 	if r.N != nil {
 		fd, _ = strconv.Atoi(r.N.Value)
 	}
-	out := ProgramRedirect{SyntaxLocation: c.location(r), Operator: r.Op.String(), Descriptor: fd, Target: c.word(r.Word)}
+	operator := r.Op
+	if operator == syntax.RdrClob {
+		// Without noclobber, which set refuses, >| is >.
+		operator = syntax.RdrOut
+	}
+	out := ProgramRedirect{SyntaxLocation: c.location(r), Operator: operator.String(), Descriptor: fd, Target: c.word(r.Word)}
 	if r.Hdoc != nil {
 		word := c.word(r.Hdoc)
 		out.HereDocument = &word

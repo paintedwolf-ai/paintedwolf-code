@@ -22,4 +22,4 @@ Implement within your brief and focus paths.{% if profile_command_external_exec 
 
 - Extract short numbered facts with URLs for your summary.
 
-{% if profile_has_complete_leg %}{% set finish_note = "`complete_leg` delivers and ends your round — finish edits and checks first." %}{% endif %}{% include "archetypes/implement_shell.md" %}
+{% include "archetypes/implement_shell.md" %}

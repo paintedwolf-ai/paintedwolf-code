@@ -157,6 +157,9 @@ func (f productFlow) scan(instr ssa.Instruction, declaring bool) {
 		} else if table := lookedUpIn(in.Key); table != nil && observes(in) {
 			for _, key := range tableValues(table) {
 				f.observations[key] = true
+				if strings.HasPrefix(key, factNamespace) {
+					f.providers[key] = true
+				}
 			}
 		}
 		if !declaring {

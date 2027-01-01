@@ -33,7 +33,7 @@ func TestAgentVocabularyRequiresStableSignaturesAndRetirementSuccessors(t *testi
 			if tc.missing {
 				delete(after, "new")
 			}
-			err := checkVocabulary("host fact", before, after, retired, nil)
+			err := checkVocabulary("host fact", before, after, retired, keepsReleasedFact, nil)
 			if tc.want == "" {
 				testutil.FailErr(t, "check fact lineage", err)
 			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -41,11 +41,50 @@ func TestAgentVocabularyRequiresStableSignaturesAndRetirementSuccessors(t *testi
 			}
 		})
 	}
-	if err := checkVocabulary("rejection code", map[string]codeSignature{}, map[string]codeSignature{}, map[string]retirementSuccessors{"OLD": {}}, nil); err == nil {
+	if err := checkVocabulary("rejection code", map[string]codeSignature{}, map[string]codeSignature{}, map[string]retirementSuccessors{"OLD": {}}, sameSignature, nil); err == nil {
 		t.Fatal("retirement without successor passed")
 	}
-	if err := checkVocabulary("rejection code", map[string]codeSignature{"EXAMPLE": {Category: "gate", Emit: "reject"}}, map[string]codeSignature{"EXAMPLE": {Category: "gate", Emit: "kick"}}, map[string]retirementSuccessors{}, nil); err == nil || !strings.Contains(err.Error(), "signature") {
-		t.Fatalf("changed rejection code meaning passed: %v", err)
+}
+
+func TestReleasedCodeKeepsItsChannelNotItsSource(t *testing.T) {
+	released := map[string]codeSignature{"EXAMPLE": {Category: "gate", Emit: "guard:first"}}
+	for name, tc := range map[string]struct {
+		current codeSignature
+		keeps   bool
+	}{
+		"another source":   {codeSignature{Category: "gate", Emit: "guard:second"}, true},
+		"another channel":  {codeSignature{Category: "gate", Emit: "rule:first"}, false},
+		"another category": {codeSignature{Category: "other", Emit: "guard:first"}, false},
+		"another severity": {codeSignature{Category: "gate", Severity: "high", Emit: "guard:first"}, false},
+	} {
+		err := checkVocabulary("rejection code", released, map[string]codeSignature{"EXAMPLE": tc.current}, nil, keepsReleasedCode, nil)
+		if (err == nil) != tc.keeps {
+			t.Errorf("%s: %v, want kept=%t", name, err, tc.keeps)
+		}
+	}
+}
+
+func TestReleasedFactKeepsItsTypeAndMeaning(t *testing.T) {
+	released := map[string]factSignature{
+		"described":   {Name: "described", Type: "bool", Observation: "released"},
+		"retyped":     {Name: "retyped", Type: "bool"},
+		"reworded":    {Name: "reworded", Type: "bool", Observation: "released"},
+		"undescribed": {Name: "undescribed", Type: "bool"},
+	}
+	current := map[string]factSignature{
+		"described":   released["described"],
+		"retyped":     {Name: "retyped", Type: "string", Observation: "added"},
+		"reworded":    {Name: "reworded", Type: "bool", Observation: "changed"},
+		"undescribed": {Name: "undescribed", Type: "bool", Observation: "added"},
+	}
+	err := checkVocabulary("host fact", released, current, nil, keepsReleasedFact, nil)
+	if err == nil {
+		t.Fatal("changed facts passed")
+	}
+	for name, changed := range map[string]bool{"described": false, "retyped": true, "reworded": true, "undescribed": false} {
+		if named := strings.Contains(err.Error(), "host fact "+name+" "); named != changed {
+			t.Errorf("fact %s named=%t, want %t: %v", name, named, changed, err)
+		}
 	}
 }
 
@@ -103,10 +142,10 @@ func TestRetirementCatalogIsClosedAndVersioned(t *testing.T) {
 func TestHostFactRetiresIntoThePortableVocabulary(t *testing.T) {
 	before := map[string]factSignature{"paintedwolf.gone": {Name: "paintedwolf.gone", Type: "int"}}
 	retired := map[string]retirementSuccessors{"paintedwolf.gone": {Names: []string{"same_code_reject_run"}}}
-	if err := checkVocabulary("host fact", before, map[string]factSignature{}, retired, oarcopy.IsPortableFact); err != nil {
+	if err := checkVocabulary("host fact", before, map[string]factSignature{}, retired, keepsReleasedFact, oarcopy.IsPortableFact); err != nil {
 		t.Fatalf("portable successor refused: %v", err)
 	}
-	if err := checkVocabulary("host fact", before, map[string]factSignature{}, retired, nil); err == nil {
+	if err := checkVocabulary("host fact", before, map[string]factSignature{}, retired, keepsReleasedFact, nil); err == nil {
 		t.Fatal("successor outside the vocabulary was accepted")
 	}
 }

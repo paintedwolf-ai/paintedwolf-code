@@ -20,23 +20,13 @@ func TestParsePlanCommand(t *testing.T) {
 
 func TestParsePlanPipeline(t *testing.T) {
 	stages, err := stagesOf(map[string]any{
-		"pipeline": []any{"echo hello", "wc -c"},
+		"command": "echo hello | wc -c",
 	})
 	if err != nil {
 		t.Fatalf("ParsePlan: %v", err)
 	}
 	if len(stages) != 2 {
 		t.Fatalf("stages = %d, want 2", len(stages))
-	}
-}
-
-func TestParsePlanMutuallyExclusive(t *testing.T) {
-	_, err := stagesOf(map[string]any{
-		"command":  "go version",
-		"pipeline": []any{"echo hi"},
-	})
-	if !errors.Is(err, commandsurface.ErrArgvConflict) {
-		t.Fatalf("err = %v want ErrArgvConflict", err)
 	}
 }
 
@@ -51,27 +41,6 @@ func TestParsePlanWhitespaceCommand(t *testing.T) {
 	_, err := stagesOf(map[string]any{"command": "   "})
 	if !errors.Is(err, commandsurface.ErrArgvRequired) {
 		t.Fatalf("err = %v want ErrArgvRequired", err)
-	}
-}
-
-func TestParsePlanEmptyPipeline(t *testing.T) {
-	_, err := stagesOf(map[string]any{"pipeline": []any{}})
-	if !errors.Is(err, commandsurface.ErrArgvRequired) {
-		t.Fatalf("err = %v want ErrArgvRequired", err)
-	}
-}
-
-func TestParsePlanPipelineShape(t *testing.T) {
-	_, err := stagesOf(map[string]any{"pipeline": "echo hi"})
-	if !errors.Is(err, commandsurface.ErrPipelineShape) {
-		t.Fatalf("err = %v want ErrPipelineShape", err)
-	}
-}
-
-func TestParsePlanPipelineEmptyElement(t *testing.T) {
-	_, err := stagesOf(map[string]any{"pipeline": []any{"echo hi", "  "}})
-	if !errors.Is(err, commandsurface.ErrPipelineShape) {
-		t.Fatalf("err = %v want ErrPipelineShape", err)
 	}
 }
 

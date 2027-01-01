@@ -31,6 +31,8 @@ type Sessions interface {
 }
 
 type Turns interface {
+	CloseAnsweredTurn(ctx context.Context, turn store.AnsweredTurn, answer api.Message) error
+	ListAnsweredTurns(ctx context.Context, sessionID string) ([]store.AnsweredTurn, error)
 	CheckpointTurn(ctx context.Context, turnID, attemptID string, phase store.TurnPhase, checkpointJSON string) error
 	SealTurnCloseout(ctx context.Context, commit store.TurnCloseoutCommit) error
 }

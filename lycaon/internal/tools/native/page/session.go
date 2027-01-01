@@ -249,9 +249,7 @@ func mapPageLifecycleReject(err error, id string, open []string) error {
 		code = policycode.PageNotRunning
 		reason = "not_running"
 	}
-	reject := &toolrejection.ToolReject{Code: code, Data: map[string]any{"id": id, "reason": reason}}
-	reject.SetOpenHandles(open)
-	return reject
+	return &toolrejection.ToolReject{Code: code, Data: toolrejection.WithOpenHandles(map[string]any{"id": id, "reason": reason}, open)}
 }
 
 // attachPageVisual makes a page result's raster or recording the tool's visual. A timeline
@@ -279,6 +277,20 @@ func mapBrowserReject(err error) error {
 		return &toolrejection.ToolReject{Code: rej.Code, Data: rej.Data}
 	}
 	return err
+}
+
+// notePendingNavigation says that the page was still loading another document when the
+// result was taken.
+func notePendingNavigation(tctx tools.ToolContext, evidence browser.PageEvidence) {
+	pending := evidence.PendingNavigation
+	if pending == nil || tctx.Effects.Out == nil {
+		return
+	}
+	tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		out.Facts = out.Facts.WithFeedback(policycode.PageNavigationPending, map[string]any{
+			"navigation_pending": true, "navigation_method": pending.Method, "navigation_url": pending.URL,
+		}, nil)
+	})
 }
 
 // recordedFailure carries a drive's rejection with any recording or completed

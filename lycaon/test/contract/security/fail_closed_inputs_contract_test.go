@@ -108,7 +108,7 @@ func TestApprovalFilesFollowDeclaredOperands(t *testing.T) {
 	if declared == 0 {
 		t.Fatal("no declared file operands")
 	}
-	streams := map[string]any{"command": "echo sample", "stdout_to": subject, "unknown": unknown}
+	streams := map[string]any{"command": "echo sample > '" + subject + "'", "unknown": unknown}
 	if got := toolexecution.ResolvedApprovalFiles("command", streams, tools.ToolContext{}); !slices.Equal(got, []string{subject}) {
 		t.Errorf("command stream review = %q", got)
 	}

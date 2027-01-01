@@ -185,8 +185,8 @@ func misplacedSecretReject(tool string, misplaced *secretcap.Misplacement) *tool
 		data["secret_after_open_line"] = true
 	default:
 		if _, alone := secretmatch.ParseReferenceToken(misplaced.Text); alone {
-			// The edit puts its text inside a line that it does not show here.
-			data["secret_line_edit"] = true
+			// The edit puts its text inside a line that it does not show here,
+			// so the refusal names no line.
 			break
 		}
 		data["secret_line"] = misplaced.Line

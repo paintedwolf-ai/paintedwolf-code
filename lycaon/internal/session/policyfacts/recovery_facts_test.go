@@ -101,6 +101,17 @@ func TestObserveConfineDropsAncestorMetadataReadGrant(t *testing.T) {
 
 // Every post-invoke refusal code carries the observed destination, so a guard
 // keyed on any of them can name it.
+func TestFailedStagesAreThoseOfAFinishedInvocation(t *testing.T) {
+	failed := []string{"devtool --probe"}
+	for _, running := range []bool{false, true} {
+		gc := &oar.GuardContext{}
+		ObserveConfine(gc, confine.Observation{Applied: true, Running: running, FailedStages: failed})
+		if got := gc.Execution.FailedStages; (len(got) == 0) != running {
+			t.Errorf("running=%t published failed stages %v", running, got)
+		}
+	}
+}
+
 func TestObserveConfinePublishesPostInvokeRefusalData(t *testing.T) {
 	gc := oar.NewGuardContext()
 	gc.Invocation.Tool = "command"

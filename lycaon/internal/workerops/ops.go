@@ -726,12 +726,8 @@ func recordStop(ctx context.Context, records *workerrecords.Store, actor workerr
 	} else if !withdraw && !snap.View.Admits(workerstate.OpCancel) {
 		return Stop{}, refusal(snap, workerstate.OpCancel)
 	}
-	request := records.RequestStop
-	if withdraw {
-		request = records.RequestWithdrawStop
-	}
 	out := Stop{Worker: snap.Worker.Name, Withdrawn: withdraw}
-	if out.JobID, err = request(ctx, actor, op, snap.Worker.ID, reason); err != nil {
+	if out.JobID, err = records.RequestStop(ctx, actor, op, snap.Worker.ID, reason, withdraw); err != nil {
 		return Stop{}, err
 	}
 	return out, nil

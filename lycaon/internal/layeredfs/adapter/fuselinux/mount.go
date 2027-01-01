@@ -207,8 +207,6 @@ func (a *Adapter) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 		mounts:          mounts,
 		denySourcePaths: denyPaths,
 		privateGitMgr:   gitMgr,
-		quiesceHook:     req.QuiesceHook,
-		flushHook:       req.FlushClientHook,
 	}
 	a.mu.Lock()
 	a.views[req.ViewID] = st

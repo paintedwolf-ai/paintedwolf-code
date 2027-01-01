@@ -286,6 +286,9 @@ func (v *BacktickVocab) populateCatalogAndEnvelopeIDs(eff *extpacks.EffectiveCat
 			}
 			for _, ph := range m.PhaseDefs {
 				v.catalogIDs[ph.ID] = true
+				if ph.CompleteWhen != "" {
+					v.catalogIDs[ph.CompleteWhen] = true
+				}
 				for _, g := range ph.Gates {
 					v.catalogIDs[g] = true
 				}

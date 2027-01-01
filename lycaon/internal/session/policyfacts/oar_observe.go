@@ -41,7 +41,9 @@ func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
 	gc.Execution.NetworkMode = obs.Network
 	gc.Execution.DenialSubject = obs.DenialSubject
 	gc.Execution.ConfineSignals = append([]string(nil), obs.Signals...)
-	gc.Execution.FailedStages = append([]string(nil), obs.FailedStages...)
+	if !obs.Running {
+		gc.Execution.FailedStages = append([]string(nil), obs.FailedStages...)
+	}
 	gc.Execution.CompletedStages = append([]string(nil), obs.SucceededStages...)
 	gc.Execution.ProcessRunning = obs.Running
 	observeRefusedPrograms(gc, obs)
@@ -465,6 +467,15 @@ func ObserveLeftOut(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
 		gc.Refusals.LeftOutRules = appendUnique(gc.Refusals.LeftOutRules, left.Rule)
 	}
 	gc.Refusals.LeftOutMore = raised.LeftOutMore
+}
+
+// ObservePageNavigationPending publishes the document a page was still loading
+// to post-tool policy.
+func ObservePageNavigationPending(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil || !raised.HasCode(policycode.PageNavigationPending) {
+		return
+	}
+	gc.PutRejectData(policycode.PageNavigationPending.String(), raised.FeedbackFor(policycode.PageNavigationPending).Details)
 }
 
 // ObserveGrepStoppedFiles publishes a program's stopped grep inputs to

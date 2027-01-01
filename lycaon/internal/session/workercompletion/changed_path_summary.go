@@ -409,7 +409,7 @@ func BoundReportFilesModified(paths []string, priorOmitted int) ([]string, int) 
 	if priorOmitted < 0 {
 		priorOmitted = 0
 	}
-	unique := normalizeReportPathList(paths, 0)
+	unique := normalizeReportPathList(paths)
 	if len(unique) == 0 {
 		return nil, priorOmitted
 	}

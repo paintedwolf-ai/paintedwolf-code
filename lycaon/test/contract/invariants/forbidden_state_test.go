@@ -107,4 +107,15 @@ func TestPermittedWritersRequireFreshLoad(t *testing.T) {
 		},
 	}
 	tc.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":Variables.stampLocked:load")
+
+	// The load may stand in the function that is handed the write.
+	tc.source = "package runstate\ntype Variables struct{}\nfunc (v Variables) Get() {}\nfunc (v Variables) UpdateVars() {}\nfunc (v Variables) stampLocked() { v.writeVarsLocked(func() { v.UpdateVars() }) }\nfunc (v Variables) writeVarsLocked(write func()) { $ }\n"
+	tc.good = "v.Get(); write()"
+	for name, bad := range map[string]string{"loader never loads": "write()", "loader loads too late": "write(); v.Get()"} {
+		t.Run(name, func(t *testing.T) {
+			handed := tc
+			handed.bad = bad
+			handed.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":Variables.stampLocked:load")
+		})
+	}
 }

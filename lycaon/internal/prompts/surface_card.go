@@ -8,8 +8,6 @@ import (
 
 var surfaceCardDispatchTools = toolcontract.ClassMembers(toolcontract.ClassStartsWorkerRound)
 
-const surfaceCardMaxEnumerated = 8
-
 // SurfaceCard is one surface's catalog row as the turn prompt reads it.
 type SurfaceCard struct {
 	Label string
@@ -24,19 +22,24 @@ type SurfaceCardVars struct {
 	Label         string
 	Rule          string
 	PublishesText bool
-	MayEdit       bool
-	MayRun        bool
-	MayDispatch   bool
-	// OnlyTools enumerates offered tools when no rule or capability summarizes them.
-	OnlyTools []string
+	// Writes is where the turn's tools may change files.
+	Writes      StepWrites
+	MayDispatch bool
 }
+
+// StepWrites is where a turn's tools may change files, as step_writes states it.
+type StepWrites string
+
+const (
+	StepWritesNone    StepWrites = ""
+	StepWritesNamed   StepWrites = "named"
+	StepWritesProject StepWrites = "project"
+)
 
 // SurfaceReach is what the host admits on a turn with its offered tools.
 type SurfaceReach struct {
 	// ChangesFiles says that an offered tool may change files.
 	ChangesFiles bool
-	// CommandRuns says that the offered commands may do more than read.
-	CommandRuns bool
 	// EveryPath says that the enforced write scope covers every project path.
 	EveryPath bool
 }
@@ -49,16 +52,13 @@ func CoordinatorSurfaceCardVars(card SurfaceCard, offered []string, reach Surfac
 		Rule:          strings.TrimSpace(card.Rule),
 		PublishesText: card.PublishesText,
 	}
-	offeredSet := toolNameSet(offered)
-	out.MayRun = reach.CommandRuns
-	out.MayEdit = reach.EveryPath && reach.ChangesFiles
-	out.MayDispatch = anyPresent(surfaceCardDispatchTools, offeredSet)
-
-	if !out.MayEdit && !out.MayRun && !out.MayDispatch && out.Rule == "" {
-		if names := presentNames(offered, offeredSet); len(names) > 0 && len(names) <= surfaceCardMaxEnumerated {
-			out.OnlyTools = names
-		}
+	switch {
+	case reach.ChangesFiles && reach.EveryPath:
+		out.Writes = StepWritesProject
+	case reach.ChangesFiles:
+		out.Writes = StepWritesNamed
 	}
+	out.MayDispatch = anyPresent(surfaceCardDispatchTools, toolNameSet(offered))
 	return out
 }
 
@@ -69,18 +69,4 @@ func anyPresent(names []string, set map[string]bool) bool {
 		}
 	}
 	return false
-}
-
-// presentNames returns offered names in roster order, minus the ambient tools
-// every surface carries.
-func presentNames(offered []string, set map[string]bool) []string {
-	out := make([]string, 0, len(offered))
-	for _, name := range offered {
-		name = strings.TrimSpace(name)
-		if name == "" || name == toolcontract.ToolRecall || !set[name] {
-			continue
-		}
-		out = append(out, name)
-	}
-	return out
 }

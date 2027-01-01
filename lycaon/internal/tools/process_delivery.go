@@ -19,7 +19,6 @@ func (c ToolContext) ProcessStageDelivery(args map[string]any, stages []exec.Sta
 		args = c.Effects.CanonicalArgs
 	}
 	env, _ := args["env"].(map[string]any)
-	stdin, _ := args["stdin"].(string)
 	fields := make([][]string, len(stages))
 	for i, stage := range stages {
 		fields[i] = append(fields[i], stage.CanonicalInputs...)
@@ -29,9 +28,6 @@ func (c ToolContext) ProcessStageDelivery(args map[string]any, stages []exec.Sta
 					fields[i] = append(fields[i], value)
 				}
 			}
-		}
-		if i == 0 && !stage.Streams.Stdin.Null && stage.Streams.Stdin.Path == "" {
-			fields[i] = append(fields[i], stdin)
 		}
 	}
 	return func(ctx context.Context, i int) (confine.ProcessDelivery, error) {
