@@ -156,8 +156,9 @@ webE2e("capture_page retains verified UI artifact provenance after build command
     await activateProject(page, project.id);
     await openSessionRow(page, sessionId);
 
-    const reloadedSpan = liveChatStage(page).getByTestId("activity-span-card").last();
-    await expandDisclosure(reloadedSpan);
+    const reloadedSpans = liveChatStage(page).getByTestId("activity-span-card");
+    await expect(reloadedSpans.last()).toBeVisible({ timeout: 30_000 });
+    for (const span of await reloadedSpans.all()) await expandDisclosure(span);
     await expect(liveChatStage(page).locator('[data-tool="capture_page"]').last()).toBeAttached({ timeout: 30_000 });
 
     const afterReloadArtifacts = await apiJson<ArtifactListResponse>(request, "GET", `/v1/projects/${project.id}/artifacts`);
