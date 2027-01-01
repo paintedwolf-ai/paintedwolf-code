@@ -108,8 +108,8 @@ type sessionLoads struct {
 	// offered is the order the tools offered beyond the floor joined the
 	// session's requests.
 	offered []string
-	// controls are the resource controls requests were offered since the cache
-	// was last cold.
+	// controls are the resource controls and worker tools requests were offered
+	// since the cache was last cold.
 	controls map[string]bool
 	// requested and used are what the chat has shown it needs; the engine
 	// reads them as state.
@@ -285,9 +285,10 @@ func (l *Ledger) StandingActivations(sessionID string) []ActivationRecord {
 	return out
 }
 
-// JoinControls adds the controls of live resources to those the chat's requests
-// were offered and returns all of them, sorted. A control stays when its
-// resource ends, until the prompt cache goes cold.
+// JoinControls adds the controls of live resources and the worker tools of
+// this step to those the chat's requests were offered and returns all of them,
+// sorted. A tool stays when its resource or its workers end, until the prompt
+// cache goes cold.
 func (l *Ledger) JoinControls(sessionID string, live []string) []string {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return live

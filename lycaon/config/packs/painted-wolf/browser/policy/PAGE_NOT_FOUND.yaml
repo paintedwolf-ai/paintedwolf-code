@@ -33,3 +33,10 @@ x-paintedwolf-scenarios:
       tool: page_act
       none_open: false
       open_handles: [page-3]
+  - id: several_open
+    vars:
+      id: missing-id
+      profile: implement
+      tool: page_act
+      none_open: false
+      open_handles: [page-3, page-4]

@@ -4,6 +4,7 @@ package command_test
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -75,6 +76,23 @@ func TestI15_HandleScopeIsolationAndUnrelatedJobUsability(t *testing.T) {
 		t.Fatalf("own live handle state = %+v, want running with nil exit_code", ownOut)
 	}
 
+	// A refused handle names the jobs running in its own session only.
+	refusedHandle := func(tctx tools.ToolContext, open ...string) {
+		t.Helper()
+		_, err := outTool.Run(ctx, map[string]any{"handle": "nonexistent"}, tctx)
+		rej := toolrejection.AsToolReject(err)
+		if rej == nil || rej.Data["none_open"] != (len(open) == 0) {
+			t.Fatalf("missing handle refusal = %+v (err=%v), want open %v", rej, err, open)
+		}
+		named, _ := rej.Data["open_handles"].([]string)
+		named = slices.Sorted(slices.Values(named))
+		if !slices.Equal(named, slices.Sorted(slices.Values(open))) {
+			t.Fatalf("named jobs = %v, want %v", named, open)
+		}
+	}
+	refusedHandle(tcA, hA1, hA2)
+	refusedHandle(tcB, hB1)
+
 	// Second session cannot read or stop hA1 (typed cross-session refusal).
 	if _, err := outTool.Run(ctx, map[string]any{"handle": hA1, "cursor": float64(0)}, tcB); err == nil {
 		t.Fatal("session B read session A handle")
@@ -94,6 +112,7 @@ func TestI15_HandleScopeIsolationAndUnrelatedJobUsability(t *testing.T) {
 	if !stopped {
 		t.Fatal("A1 Wait reported stopped=false")
 	}
+	refusedHandle(tcA, hA2)
 
 	// Unrelated job A2 and peer session job B1 stay running and usable.
 	for _, tc := range []struct {
@@ -122,6 +141,7 @@ func TestI15_HandleScopeIsolationAndUnrelatedJobUsability(t *testing.T) {
 	_, _, err = sharedReg.Lifecycle.Wait(ctx, fB.Session, hB1)
 	testutil.FailErr(t, "wait B1", err)
 
+	refusedHandle(tcA)
 	if _, err := outTool.Run(ctx, map[string]any{"handle": "nonexistent"}, tcA); err == nil {
 		t.Fatal("nonexistent handle succeeded")
 	} else if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.CommandOutputNoLiveJob {

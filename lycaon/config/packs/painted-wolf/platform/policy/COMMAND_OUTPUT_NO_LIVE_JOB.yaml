@@ -24,8 +24,10 @@ x-paintedwolf-scenarios:
       path: src/main.go
       profile: coordinator
       tool: command_output
+      none_open: true
   - id: kill
     vars:
       handle: command-1
       profile: coordinator
       tool: command
+      none_open: true

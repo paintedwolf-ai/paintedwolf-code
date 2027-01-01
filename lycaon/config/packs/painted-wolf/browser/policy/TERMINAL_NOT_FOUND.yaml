@@ -39,3 +39,11 @@ x-paintedwolf-scenarios:
       can_terminal_open: true
       none_open: false
       open_handles: [pty-2]
+  - id: several_open
+    vars:
+      id: missing-id
+      profile: implement
+      tool: terminal_send
+      can_terminal_open: true
+      none_open: false
+      open_handles: [pty-2, pty-5]

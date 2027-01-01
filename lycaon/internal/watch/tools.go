@@ -198,13 +198,13 @@ func executeWatchControlTool(ctx context.Context, deps ToolDeps, args map[string
 	case "inspect":
 		view, err := deps.Store.Inspect(ctx, owner, handle)
 		if err != nil {
-			return "", controlReject(ctx, deps.Store, owner, err)
+			return "", Reject(ctx, deps.Store, owner, err)
 		}
 		return encodeToolJSON(view)
 	case "cancel":
 		receipt, err := deps.Store.Cancel(ctx, owner, handle)
 		if err != nil {
-			return "", controlReject(ctx, deps.Store, owner, err)
+			return "", Reject(ctx, deps.Store, owner, err)
 		}
 		return encodeToolJSON(receipt)
 	default:
@@ -224,7 +224,7 @@ func executeWatchControlTool(ctx context.Context, deps ToolDeps, args map[string
 		}
 		updated, err := deps.Store.SetDelivery(ctx, owner, handle, mode)
 		if err != nil {
-			return "", controlReject(ctx, deps.Store, owner, err)
+			return "", Reject(ctx, deps.Store, owner, err)
 		}
 		return encodeToolJSON(map[string]any{"handle": handle, "delivery": updated})
 	}
@@ -232,7 +232,7 @@ func executeWatchControlTool(ctx context.Context, deps ToolDeps, args map[string
 
 // controlReject maps a control failure; an unknown handle also states which
 // watches the owner has open.
-func controlReject(ctx context.Context, store *Store, owner Owner, err error) error {
+func Reject(ctx context.Context, store *Store, owner Owner, err error) error {
 	var unknown *UnknownHandleError
 	if errors.As(err, &unknown) {
 		return unknownHandleReject(ctx, store, owner, unknown.Handle)
@@ -456,13 +456,6 @@ func mapToolReject(err error) error {
 		return &toolrejection.ToolReject{
 			Code: policycode.WatchCapacityReached,
 			Data: map[string]any{"watch_reclaimable_handles": handles, "reason": capErr.Error()},
-		}
-	}
-	var unknown *UnknownHandleError
-	if errors.As(err, &unknown) {
-		return &toolrejection.ToolReject{
-			Code: policycode.WatchHandleUnknown,
-			Data: map[string]any{"handle": unknown.Handle},
 		}
 	}
 	var termErr *TerminalError
