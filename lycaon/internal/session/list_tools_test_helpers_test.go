@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/rules"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -155,6 +157,14 @@ func newContextualToolsRuntime(t *testing.T, configRoot string) *toolhost.Runtim
 	runtime, err := toolhost.NewRuntime(toolhost.RuntimeConfig{ConfigRoot: configRoot, Catalog: effective})
 	testutil.FailErr(t, "toolhost.NewRuntime", err)
 	return runtime
+}
+
+// startsWorkers reports whether the chat's commands on a surface may start a
+// worker.
+func startsWorkers(t *testing.T, mgr *session.Host, sess *api.Session, profileID, surfaceID string) bool {
+	t.Helper()
+	table := mgr.Coordinator.Guards.ProgramTable(sandbox.WithSessionID(t.Context(), sess.ID), profileID, surfaceID)
+	return toolreach.Offered([]string{"command"}).WithProgramTable(table).WritesRecord("workers.insert")
 }
 
 func toolNames(metas []tools.ToolMeta) []string {

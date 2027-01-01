@@ -193,7 +193,7 @@ func TestListToolsForPromptSpecOffersWorkers(t *testing.T) {
 	ctx := context.Background()
 	listed, err := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
 	testutil.FailErr(t, "list tools", err)
-	if !hasTool(listed, "task") {
+	if !startsWorkers(t, fix.Mgr, fix.Sess, fix.ProfileID, "observe_plan") {
 		t.Fatalf("spec posture must offer research workers, got %v", toolNames(listed))
 	}
 	assertPromptCommand(t, listed)
@@ -208,24 +208,14 @@ func TestListToolsForPromptSpecOffersWorkers(t *testing.T) {
 	}
 }
 
-func TestListToolsForPromptBuildShowsDelegation(t *testing.T) {
-	fix := setupContextualToolsFixture(t, api.SessionPostureBuild)
-	ctx := context.Background()
-	listed, err := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
-	testutil.FailErr(t, "list tools", err)
-	if !hasTool(listed, "task") {
-		t.Fatal("expected task visible in build posture")
-	}
-}
-
 func TestListToolsForPromptCoordinatorCeiling(t *testing.T) {
 	fix := setupContextualToolsFixture(t, api.SessionPostureBuild)
 	ctx := context.Background()
 	listed, err := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.Sess, fix.ProfileID)
 	testutil.FailErr(t, "list tools", err)
 	assertPromptCommand(t, listed)
-	if !hasTool(listed, "task") {
-		t.Fatal("coordinator profile should list task")
+	if !startsWorkers(t, fix.Mgr, fix.Sess, fix.ProfileID, "implement_investigate") {
+		t.Fatal("the coordinator profile should start workers")
 	}
 	surface, err := fix.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{ProfileID: fix.ProfileID, SurfaceID: "implement_investigate"}, nil)
 	testutil.FailErr(t, "capture coordinator investigation surface", err)
