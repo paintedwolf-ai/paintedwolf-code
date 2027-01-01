@@ -135,6 +135,9 @@ func checkClaimBlock(
 		Subject: subject,
 		Text:    text,
 	})
+	if subject.Kind == toolvocabtest.SubjectKindSelfNow && auth.Reader.Valid() && !isAuthoringMetaDoc(label) {
+		viols = append(viols, offeredStatementViolations(text, auth.Reader)...)
+	}
 	var diags []toolvocabtest.BacktickSpan
 	if checkBackticks && s.Vocab != nil && !isAuthoringMetaDoc(label) {
 		diags = s.Vocab.CheckProse(label, text)

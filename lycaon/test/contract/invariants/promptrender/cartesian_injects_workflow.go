@@ -580,11 +580,30 @@ func workerLegContexts() []inject.WorkerLegContext {
 			ReviewHandle:   "rev-1",
 			ReviewWorker:   "impl-a",
 			ViewKind:       "materialized",
+			OtherWorkers:   inject.OtherWorkersOpen,
 		},
 		{
 			WorkspaceKind:     api.WorkerWorkspaceKindOwnFolder,
 			RequiresIsolation: true,
 			ViewKind:          "mounted",
+		},
+		{
+			WorkspaceKind:     api.WorkerWorkspaceKindOwnFolder,
+			RequiresIsolation: true,
+			ViewKind:          "mounted",
+			OtherWorkers:      inject.OtherWorkersOpen,
+		},
+		{
+			WorkspaceKind: api.WorkerWorkspaceKindProject,
+			ViewKind:      "mounted",
+			OtherWorkers:  inject.OtherWorkersOpen,
+			ReservedPaths: []inject.ReservedPath{{Path: "pkg/a.go", Worker: "peer-a"}},
+		},
+		{
+			WorkspaceKind:     api.WorkerWorkspaceKindOwnFolder,
+			RequiresIsolation: true,
+			ViewKind:          "mounted",
+			OtherWorkers:      inject.OtherWorkersUnread,
 		},
 		{
 			WorkspaceKind:       api.WorkerWorkspaceKindReviewedState,
