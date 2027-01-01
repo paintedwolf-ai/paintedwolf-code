@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net/url"
 	"path/filepath"
 	"strings"
 
@@ -160,37 +159,48 @@ func (r *ProgramRuntime) commitStreamSourceDeliveries(ctx context.Context, run *
 		source := lines[0].Mapping.Source
 		captured.largest[source] = max(captured.largest[source], deliveredBytes(lines))
 	}
+	var shown []evidence.ShownRecord
 	for _, lines := range deliveries {
 		if strings.HasPrefix(lines[0].Mapping.Source.SourceID, "record:") {
-			commitRecordDelivery(ctx, r.Recorder, admission, run, r.SourceObserver, programID, ref, responseID, lines, creditedRecords)
+			if row, credited := commitRecordDelivery(ctx, r.Recorder, admission, run, r.SourceObserver, programID, ref, responseID, lines, creditedRecords); credited {
+				shown = append(shown, row)
+			}
 			continue
 		}
 		commitSourceDelivery(ctx, r.Recorder, admission, run, r.SourceObserver, programID, ref, responseID, &captured, lines)
 	}
+	if r.RecordSources == nil || len(shown) == 0 {
+		return
+	}
+	// Without its locations the answer is still whole and citable.
+	if sources, err := r.RecordSources(ctx, run.tc, shown); err == nil {
+		run.tc.RecordSourceContext(sources)
+	}
 }
 
-func commitRecordDelivery(ctx context.Context, recorder *invocation.SQLRecorder, admission invocation.ProgramFeedbackAdmission, run *programRun, observer invocation.ProgramSourceObserver, programID, ref, responseID string, lines []evidence.DeliveredLine, credited map[string]bool) {
+// commitRecordDelivery credits one delivered record row, once in a stream.
+func commitRecordDelivery(ctx context.Context, recorder *invocation.SQLRecorder, admission invocation.ProgramFeedbackAdmission, run *programRun, observer invocation.ProgramSourceObserver, programID, ref, responseID string, lines []evidence.DeliveredLine, credited map[string]bool) (row evidence.ShownRecord, ok bool) {
 	first := lines[0].Mapping
-	relName, identity, ok := evidence.ParseRecordSourcePin(first.Source.SourceID)
-	if !ok {
-		return
+	relName, identity, named := evidence.ParseRecordSourcePin(first.Source.SourceID)
+	if !named {
+		return row, false
 	}
-	rel, ok := recordrelations.Lookup(relName)
-	if !ok || !rel.Evidence.Carried() {
-		return
+	rel, known := recordrelations.Lookup(relName)
+	if !known || !rel.Evidence.Carried() {
+		return row, false
 	}
 	if credited[first.Source.SourceID] {
-		return
+		return row, false
 	}
-	merged, delivered, ok := evidence.JoinRecordFragments(lines)
-	if !ok {
-		return
+	merged, delivered, whole := evidence.JoinRecordFragments(lines)
+	if !whole {
+		return row, false
 	}
 	last := lines[len(lines)-1].Mapping
 	deliveryID := fmt.Sprintf("%s:%d:%d", ref, first.OutputStartByte, last.OutputEndByte)
 	obs, err := evidence.ConfirmDeliveredRecord(relName, identity, string(rel.Evidence.Kind), first.Source, delivered, merged, responseID, deliveryID)
 	if err != nil {
-		return
+		return row, false
 	}
 	delivery := invocation.ProgramSourceDelivery{
 		SessionID:       run.tc.Identity.SessionID,
@@ -201,14 +211,20 @@ func commitRecordDelivery(ctx context.Context, recorder *invocation.SQLRecorder,
 		OutputEndByte:   last.OutputEndByte,
 	}
 	settlement, _ := recorder.CommitProgramSourceDelivery(ctx, delivery, observer, admission)
-	if strings.TrimSpace(settlement.SourceOwnerReference) != "" {
-		credited[first.Source.SourceID] = true
-		tagRecordDelivery(run, settlement.SourceOwnerReference, relName, identity)
-		if handle, err := url.PathUnescape(identity); err == nil && rel.Name == recordrelations.ProcessDetails {
-			// Only a row of an ended command holds content.
-			run.tc.Effects.Out.AddShownEnd(owedresults.KindProcess.End(handle))
-		}
+	if strings.TrimSpace(settlement.SourceOwnerReference) == "" {
+		return row, false
 	}
+	credited[first.Source.SourceID] = true
+	tagRecordDelivery(run, settlement.SourceOwnerReference, relName, identity)
+	row, err = evidence.NewShownRecord(relName, identity, delivered)
+	if err != nil {
+		return row, false
+	}
+	if rel.Name == recordrelations.ProcessDetails {
+		// Only a row of an ended command holds content.
+		run.tc.Effects.Out.AddShownEnd(owedresults.KindProcess.End(row.Identity[0]))
+	}
+	return row, true
 }
 
 func tagRecordDelivery(run *programRun, reference, relation, identity string) {

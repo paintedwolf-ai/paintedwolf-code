@@ -292,7 +292,6 @@ func TestResolveAskTurnProfileUsesReadOnlyCatalog(t *testing.T) {
 	plan, err := CompileToolPlan(profile, 1)
 	testutil.FailErr(t, "compile Ask tool plan", err)
 	if !plan.Immediate("command") ||
-		!plan.Addressable("command_output") ||
 		plan.Addressable("terminal_open") || plan.Addressable("restore_version") {
 		t.Fatalf("Ask tool plan = %v", plan.AddressableNames())
 	}

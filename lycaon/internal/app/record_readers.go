@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/hostos"
@@ -91,7 +92,19 @@ func (r recordReaders) bindTranscript(_ context.Context, tctx tools.ToolContext,
 	if r.boards == nil || r.boards.Recall == nil {
 		return
 	}
-	r.boards.Recall.BindRelations(readers, recall.RelationCaller{ProjectID: tctx.Identity.ProjectID, Topology: recordaccess.Topology(tctx)})
+	r.boards.Recall.BindRelations(readers, recallCaller(tctx))
+}
+
+// recordSources finds where the records that a result shows were observed.
+func (b *serveBuilder) recordSources(ctx context.Context, tctx tools.ToolContext, rows []evidence.ShownRecord) (*api.SourceContext, error) {
+	if b.boards == nil || b.boards.Recall == nil {
+		return nil, nil
+	}
+	return b.boards.Recall.SourcesShown(ctx, recallCaller(tctx), rows)
+}
+
+func recallCaller(tctx tools.ToolContext) recall.RelationCaller {
+	return recall.RelationCaller{ProjectID: tctx.Identity.ProjectID, Topology: recordaccess.Topology(tctx)}
 }
 
 // bindHost attaches the host as this invocation's approval lets it be seen.
