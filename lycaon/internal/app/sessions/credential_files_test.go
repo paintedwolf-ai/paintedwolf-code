@@ -213,6 +213,10 @@ func (r trackingResources) Track(_ string, _ int, fn func(context.Context) error
 	}
 }
 
+func (r trackingResources) TrackInput(name string, order int, release func(context.Context) error) {
+	r.Track(name, order, release)
+}
+
 // A stored secret is never recorded as something the model wrote, whichever
 // of the two services startup builds first.
 func TestStoredSecretIsNotModelAuthoredInEitherStartupOrder(t *testing.T) {

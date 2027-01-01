@@ -72,7 +72,7 @@ func (b *serveBuilder) wireRuntimeObservers() error {
 	b.sessions.Manager.SetEventPublisher(b.events.Publisher)
 	b.workerRuntime.Queue.SetEventPublisher(b.events.Publisher)
 	releaseObservers := observations.Bind(b.events.Publisher, b.boards.RepoProvider, b.providers.Service)
-	b.startup.resources.Track("runtime-observers", 22, releaseObservers)
+	b.startup.resources.TrackInput("runtime-observers", 22, releaseObservers)
 	return nil
 }
 
@@ -134,7 +134,7 @@ func (b *serveBuilder) wireServer() error {
 			},
 		},
 	})
-	b.startup.resources.Track("project-liveness", 85, func(context.Context) error {
+	b.startup.resources.TrackInput("project-liveness", 85, func(context.Context) error {
 		b.server.ProjectLiveness.Close()
 		return nil
 	})
@@ -207,7 +207,7 @@ func (b *serveBuilder) wireServer() error {
 		return nil
 	})
 	watch := b.server.Server.Sources.Watch
-	b.startup.resources.Track("api-source-watches", 22, func(ctx context.Context) error { watch.Stop(ctx); return watch.Wait(ctx) })
+	b.startup.resources.TrackInput("api-source-watches", 22, func(ctx context.Context) error { watch.Stop(ctx); return watch.Wait(ctx) })
 	return registerServerHooks(b, extensionJournal, readinessProbes)
 }
 

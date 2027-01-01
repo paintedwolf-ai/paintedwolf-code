@@ -16,6 +16,8 @@ import (
 // ResourceTracker tracks closers registered during runtime wiring.
 type ResourceTracker interface {
 	Track(name string, priority int, closeFn func(context.Context) error)
+	// TrackInput tracks an observer or a watch of something outside the engine.
+	TrackInput(name string, priority int, closeFn func(context.Context) error)
 }
 
 // Runtime holds the wired session manager, checkpoints, runtimes, and prompt engines.

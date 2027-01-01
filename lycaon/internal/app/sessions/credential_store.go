@@ -22,7 +22,7 @@ func (r *Runtime) wireCredentialFiles(ctx context.Context, deps CheckpointDepend
 	files := newCredentialFiles(deps.Security.Harvest, deps.Security.Fingerprinter, deps.Database, func() *secretcap.Service {
 		return deps.Security.Capabilities()
 	}, deps.Sessions.Evidence, deps.EventPublisher)
-	deps.Resources.Track("credential-file-index", 23, files.closeCredentialIndex)
+	deps.Resources.TrackInput("credential-file-index", 23, files.closeCredentialIndex)
 	r.Manager.ToolContext.CredentialFiles = files
 	deps.Security.CredentialFiles = files
 	return nil

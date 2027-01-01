@@ -89,7 +89,10 @@ const (
 // ShutdownBudget is this engine's worst-case ordered shutdown.
 const ShutdownBudget = serveDrainTimeout + resourceReleaseTimeout + db.StoreShutdownFloor
 
-// Close stops background work and releases managed resources.
+// Close stops background work and releases managed resources. When work does not
+// end in time, it names that work, disconnects what still brings the engine
+// events, and leaves open what the work may use, the store included. Closing
+// again releases the rest.
 func (a *ServeApp) Close() error {
 	if a == nil {
 		return nil
@@ -111,19 +114,27 @@ func (a *ServeApp) Close() error {
 	// Resource release has its own budget; rejoin API work if the serve drain expired.
 	releaseCtx, cancelRelease := context.WithTimeout(context.Background(), resourceReleaseTimeout)
 	defer cancelRelease()
-	if a.Server != nil {
-		if err := a.Server.WaitForBackground(releaseCtx); err != nil {
-			slog.Warn("background work did not reach a fixed point before resource release", "err", err)
-			return err
-		}
+	if err := a.release(releaseCtx); err != nil {
+		err = errors.Join(err, a.resources.disconnect(releaseCtx))
+		slog.Warn("the engine could not close; its store stays open", "err", err)
+		return err
 	}
-	// Store shutdown retains its reserved cleanup floor.
-	err := a.resources.Close(releaseCtx)
 	a.runners.profileWG.Wait()
-	if err == nil {
-		a.DB = nil
+	a.DB = nil
+	return nil
+}
+
+// release closes the resources once no runner and no background work can use
+// them. Store shutdown retains its reserved cleanup floor.
+func (a *ServeApp) release(ctx context.Context) error {
+	err := a.waitForRunners(ctx)
+	if a.Server != nil {
+		err = errors.Join(err, a.Server.WaitForBackground(ctx))
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return a.resources.Close(ctx)
 }
 
 // serveHTTP treats the descriptor listener's cancellation as normal shutdown.

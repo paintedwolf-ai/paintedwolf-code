@@ -39,7 +39,7 @@ func TestBuildRecoveryModeWhenAStagedRestoreCannotBeApplied(t *testing.T) {
 
 	app, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "Build recovery", err)
-	t.Cleanup(func() { _ = app.Close() })
+	closeApp(t, app)
 
 	body := getHealth(t, app.Server)
 	if body["status"] != "recovery" {
