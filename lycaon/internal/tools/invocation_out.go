@@ -609,10 +609,9 @@ func (o *ToolInvocationOut) NoteFilesChanged() {
 }
 
 // FilesChanged reports whether the call changed a file beyond the chat's scratch
-// folder. A promotion lands only in the project. FileEdits alone do not tell:
-// they can lie in the scratch folder.
+// folder. FileEdits alone do not tell: they can lie in the scratch folder.
 func (o *ToolInvocationOut) FilesChanged() (changed bool) {
-	o.WithLock(func(o *ToolInvocationOut) { changed = o.filesChanged || o.OverlayPromotion != nil })
+	o.WithLock(func(o *ToolInvocationOut) { changed = o.filesChanged })
 	return changed
 }
 

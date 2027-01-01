@@ -28,14 +28,18 @@ const (
 	UtilityTodayLineRef            = "utility/today-line"
 	UtilityCommandOutputOmittedRef = "utility/command-output-omitted"
 	UtilityWorkerReportNotKeptRef  = "utility/worker-report-not-kept"
+
+	// UtilityBackgroundOutputUncheckedRef ends output whose screening stopped at a limit.
+	UtilityBackgroundOutputUncheckedRef = "utility/background-output-unchecked"
 )
 
 // RenderCommandOutputOmitted renders the bounded command output notice against the
 // turn's frozen reach. A nextLine of zero means that the whole saved output is shown.
-func RenderCommandOutputOmitted(ctx context.Context, reach toolreach.Request, omittedLines, omittedSize, outputPath string, nextLine, endLine, totalLines int, totalBytes int64, complete, unchecked bool, readCommand string) (string, error) {
+func RenderCommandOutputOmitted(ctx context.Context, reach toolreach.Request, omittedLines, omittedSize, outputPath string, nextLine, endLine, totalLines int, totalBytes int64, complete, cut, unchecked bool, readCommand string) (string, error) {
 	data := map[string]any{
 		"omitted_lines":      omittedLines,
 		"complete":           complete,
+		"cut":                cut,
 		"unchecked":          unchecked,
 		"total_lines":        totalLines,
 		"total_bytes":        totalBytes,
