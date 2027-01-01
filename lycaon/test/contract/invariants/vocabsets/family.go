@@ -68,6 +68,8 @@ var vocabCopyExemptions = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: copyIdentity("lycaon-den/src/settings/extensions/extensions-tab.ts", "DEFAULT_TAB", "typed-record", "EventTopic", []string{"project", "settings"}), Reason: "The two extension surfaces index tab choices, independent of event delivery."},
 	{Call: "check", Finding: "violation", Key: copyIdentity("lycaon-den/src/settings/extensions/extensions-tab.ts", "lastTabBySurface", "typed-record", "EventTopic", []string{"project", "settings"}), Reason: "Per-surface tab choices are local state indexed by ExtensionsSurface."},
 	{Call: "check", Finding: "violation", Key: copyIdentity("lycaon-den/src/platform/windows/window-chrome-layout.ts", "WINDOW_CHROME_SIDES", "array", "BrowserButton", []string{"left", "right"}), Reason: "Desktop control placement is independent of mouse input."},
+	{Call: "check", Finding: "violation", Key: copyIdentity("lycaon/internal/worker/promote_conflict.go", "=declaredCauses/CauseBaseTooLarge", "slice", "EventTopic", []string{"project", "worker"}), Reason: "The sides of a file conflict that a cause can name are typed conflictSide values, independent of event delivery."},
+	{Call: "check", Finding: "violation", Key: copyIdentity("lycaon/internal/worker/promote_conflict.go", "=declaredCauses/CauseBaseTooLarge", "slice", "SourceWorkspaceKind", []string{"project", "worker"}), Reason: "The sides of a file conflict that a cause can name are typed conflictSide values, independent of where a source change was recorded."},
 }
 
 // duplicateSetExemptions lists concrete, justified exemptions for identical
