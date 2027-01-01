@@ -283,15 +283,18 @@ func TestRuleApprovalGateDenyWinsTieRegardlessOfOrder(t *testing.T) {
 			store, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "global.yaml"))
 			testutil.FailErr(t, "settings.NewApprovalStoreAt failed", err)
 			approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
-			res, err := approvalGate.Evaluate(context.Background(), hitl.ProposedAction{
-				Invocation: hitl.ActionInvocation{
-					Tool: "command",
-					Args: map[string]any{"command": "git push origin main"},
-				},
-			})
-			testutil.FailErr(t, "approvalGate.Evaluate failed", err)
-			if !res.Denied {
-				t.Fatalf("deny should win an equally specific tie: %+v", res)
+			for _, device := range []string{"without own settings", "with own settings"} {
+				res, err := approvalGate.Evaluate(context.Background(), hitl.ProposedAction{
+					Invocation: hitl.ActionInvocation{
+						Tool: "command",
+						Args: map[string]any{"command": "git push origin main"},
+					},
+				})
+				testutil.FailErr(t, "approvalGate.Evaluate failed", err)
+				if !res.Denied {
+					t.Fatalf("deny should win an equally specific tie %s: %+v", device, res)
+				}
+				testutil.FailErr(t, "save an unrelated rule", store.SetHostResourceRule(llm.SettingsScopeGlobal, "", "docker", settings.ApprovalEffectAsk))
 			}
 		})
 	}

@@ -80,6 +80,12 @@ func TestSocketStoreReleasesOwnersWithoutDiscardingRestartIntent(t *testing.T) {
 				testutil.FailErr(t, "revoke socket", err)
 			}
 			assertSocketBindingReleased(t, grant.Binding)
+			if end == "revoke" {
+				if rows := reopened.GlobalGrants(); len(rows) != 0 {
+					t.Fatal("a grant revoked elsewhere still counts")
+				}
+				return
+			}
 			if rows := reopened.GlobalGrants(); len(rows) != 1 || rows[0].Binding != grant.Binding || !rows[0].Unavailable {
 				t.Fatal("restart lost unavailable intent")
 			}

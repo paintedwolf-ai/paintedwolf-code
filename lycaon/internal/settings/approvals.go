@@ -242,17 +242,20 @@ func mergeProjectApprovalRules(base, projectRules []ApprovalRule) []ApprovalRule
 		}
 		valid = append(valid, r)
 	}
-	return mergeRulesWith(base, valid, func(existing, incoming ApprovalRule) ApprovalRule {
-		inRank, inOK := approvalEffectRank(incoming.Effect)
-		if !inOK {
-			return existing
-		}
-		exRank, exOK := approvalEffectRank(existing.Effect)
-		if !exOK || inRank > exRank {
-			return incoming
-		}
+	return mergeRulesWith(base, valid, stricterRule)
+}
+
+// stricterRule returns the more restrictive of two rules for one target.
+func stricterRule(existing, incoming ApprovalRule) ApprovalRule {
+	inRank, inOK := approvalEffectRank(incoming.Effect)
+	if !inOK {
 		return existing
-	})
+	}
+	exRank, exOK := approvalEffectRank(existing.Effect)
+	if !exOK || inRank > exRank {
+		return incoming
+	}
+	return existing
 }
 
 // approvalEffectRank orders declared policy effects from less to more restrictive.
@@ -268,16 +271,20 @@ func approvalEffectRank(e ApprovalEffect) (int, bool) {
 }
 
 // mergeRulesWith merges overlay onto base in base-first key order, calling resolve for
-// each key both layers set.
+// each key both layers set. Of two rules that base itself has for one key, the
+// stricter holds.
 func mergeRulesWith(base, overlay []ApprovalRule, resolve func(existing, incoming ApprovalRule) ApprovalRule) []ApprovalRule {
 	byKey := make(map[string]ApprovalRule, len(base)+len(overlay))
 	order := make([]string, 0, len(base)+len(overlay))
 	for _, r := range base {
 		k := ruleKey(r)
-		if _, ok := byKey[k]; !ok {
+		existing, ok := byKey[k]
+		if !ok {
 			order = append(order, k)
+			byKey[k] = r
+			continue
 		}
-		byKey[k] = r
+		byKey[k] = stricterRule(existing, r)
 	}
 	for _, r := range overlay {
 		k := ruleKey(r)

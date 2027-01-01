@@ -256,7 +256,7 @@ func checkCategoryReach(
 		testutil.FailErr(t, "open approvals", err)
 		defer store.Close()
 		testutil.FailErr(t, "save the grant", store.PutGlobal(ApprovalConfig{Grants: []ApprovalGrant{{
-			ID: grant.ID, Scope: grant.Scope, Category: ApprovalCategorySecretRedact,
+			ID: grant.ID, Scope: grant.Scope, Category: ApprovalCategorySecretRedact, Title: "Secret redaction",
 			Pattern:   secretmatch.FingerprintDigest([]secretmatch.SecretFingerprint{fp}),
 			ProjectID: grantProjectID, ExpiresAt: &future,
 			SecretFingerprints: []string{string(fp)},
