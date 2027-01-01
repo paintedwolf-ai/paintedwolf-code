@@ -397,8 +397,14 @@ func (w *walker) filter(bound projectpaths.BoundPath) (sandbox.ReadFilter, error
 	if err != nil {
 		return nil, err
 	}
-	w.filters[root] = scope.Filter
-	return scope.Filter, nil
+	filter := scope.Filter
+	// A walk for content decides about a held file when it would read it, after
+	// its own options; here it would report files that those pass over.
+	if files := sandbox.LeftOutFilesFrom(w.inv.ctx); files != nil && !files.NamesOnly() {
+		filter = scope.Profile
+	}
+	w.filters[root] = filter
+	return filter, nil
 }
 
 // identity names a followed directory for cycle detection.
