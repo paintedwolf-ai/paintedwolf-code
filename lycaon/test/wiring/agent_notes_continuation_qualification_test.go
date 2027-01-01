@@ -1378,8 +1378,9 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		t.Fatalf("incomplete reopened source reconciliation: sources=%d handles=%d files=%v", recordedSources, handleChecks, readFiles)
 	}
 
-	// The reopened eviction record renders at compact level with its newest
-	// facts and at most four recovery sources, each handle advertised once.
+	// The reopened eviction record renders at compact level with facts of its
+	// oldest and newest page and at most four recovery sources, each handle
+	// advertised once.
 	reopenedEvictView, ok, err := reopened.Store.Compaction.GetCompactionView(reopenCtx, evictSess.ID)
 	testutil.FailErr(t, "get eviction view after reopen", err)
 	if !ok || reopenedEvictView.Continuation == nil {
@@ -1393,14 +1394,10 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	if compactRec.Level != "compact" {
 		t.Fatalf("compact continuation level = %q, want compact", compactRec.Level)
 	}
-	newest2Facts := wantRetainedEvictFacts[len(wantRetainedEvictFacts)-2:]
-	for _, wantFact := range newest2Facts {
-		if !strings.Contains(compactRendered, wantFact) {
-			t.Fatalf("compact continuation missing newest tail fact %q:\n%s", wantFact, compactRendered)
+	for _, page := range []int{1, evictPages} {
+		if !strings.Contains(compactRendered, fmt.Sprintf("Eviction page %d fact", page)) {
+			t.Fatalf("compact continuation shows nothing of page %d:\n%s", page, compactRendered)
 		}
-	}
-	if strings.Contains(compactRendered, allEvictFacts[0]) || strings.Contains(compactRendered, wantRetainedEvictFacts[0]) {
-		t.Fatalf("compact continuation retained older fact:\n%s", compactRendered)
 	}
 	// Advertised sources are identified by the recorded handles they
 	// list; descriptions by the recorded command each source carries.
@@ -1434,6 +1431,16 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	compactSources := advertisedSources("compact", compactRendered)
 	if len(compactSources) == 0 || len(compactSources) > 4 {
 		t.Fatalf("compact continuation advertised %d sources, want 1..4:\n%s", len(compactSources), compactRendered)
+	}
+	// One fact leaves room for the descriptions.
+	compactRec.Summary.Facts = compactRec.Summary.Facts[:1]
+	compactRendered, err = compaction.RenderContinuation(recordsCtx, &compactRec, 0)
+	testutil.FailErr(t, "render compact continuation with one fact", err)
+	compactSources = advertisedSources("one-fact", compactRendered)
+	if compactRec.Level != "compact" || !slices.ContainsFunc(compactSources, func(src messageview.ContinuationSource) bool {
+		return src.Command != "" && strings.Contains(compactRendered, strconv.Quote(src.Command))
+	}) {
+		t.Fatalf("level %q describes no command:\n%s", compactRec.Level, compactRendered)
 	}
 	// One token short of the compact record forces description drops while the
 	// compact level still fits: oldest descriptions drop before any source does.

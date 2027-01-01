@@ -406,14 +406,14 @@ func TestSummaryTwoGenerationsRecomputePriorDispositionsAndCoverage(t *testing.T
 	testutil.FailErr(t, "marshal gen2Record", err)
 	var reloaded messageview.Continuation
 	testutil.FailErr(t, "unmarshal gen2Record", json.Unmarshal(raw, &reloaded))
-	var evictedM2 *messageview.ContinuationSource
+	var evicted *messageview.ContinuationSource
 	for i := range reloaded.Sources {
-		if reloaded.Sources[i].MessageID == "m2" {
-			evictedM2 = &reloaded.Sources[i]
+		if reloaded.Sources[i].MessageID == "m3" {
+			evicted = &reloaded.Sources[i]
 		}
 	}
-	if evictedM2 == nil || !evictedM2.SummaryEvicted {
-		t.Fatalf("reloaded m2 provenance lost SummaryEvicted: %+v", reloaded.Sources)
+	if evicted == nil || !evicted.SummaryEvicted {
+		t.Fatalf("reloaded m3 provenance lost SummaryEvicted: %+v", reloaded.Sources)
 	}
 	if slices.ContainsFunc(reloaded.Sources, messageview.ContinuationSource.IsPendingReference) {
 		t.Fatalf("evicted source falsely reported as pending: %+v", reloaded.Sources)
