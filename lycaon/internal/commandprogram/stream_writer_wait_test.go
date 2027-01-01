@@ -58,7 +58,7 @@ func TestConcurrentPipeWritersExposeSerializationWait(t *testing.T) {
 
 func TestCanceledPipeReadDoesNotPublishAWait(t *testing.T) {
 	_, root, observed := newWaitActivities(t)
-	restore := root.Deadline(root.Now().Add(time.Minute), "read -t 60")
+	restore := root.Deadline(endsAt(root.Now().Add(time.Minute)), "read -t 60")
 	defer restore()
 	budget, err := NewByteBudget("stream_bytes", 100)
 	testutil.FailErr(t, "pipe budget", err)

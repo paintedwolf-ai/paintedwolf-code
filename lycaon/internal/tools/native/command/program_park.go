@@ -51,6 +51,9 @@ type programPark struct {
 	parks chan *blockedWait
 	// wentOn hears that the program awaits something.
 	wentOn func()
+	// personWait is how long the program has waited on a person, which does
+	// not count as inline time.
+	personWait func(at time.Time) time.Duration
 
 	mu        sync.Mutex
 	blocked   *blockedWait
@@ -103,8 +106,11 @@ func (p *programPark) considerLocked(blocked *blockedWait) {
 		return
 	}
 	p.stopTimerLocked()
-	inline := p.started.Add(p.threshold)
 	now := p.clock.Now()
+	inline := p.started.Add(p.threshold)
+	if p.personWait != nil {
+		inline = inline.Add(p.personWait(now))
+	}
 	waitInline := inline
 	if later := now.Add(p.threshold); later.After(waitInline) {
 		waitInline = later
