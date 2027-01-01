@@ -2,13 +2,16 @@ package gitcmd
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestRestoreFolderFromSourceKeepsExactNames(t *testing.T) {
@@ -163,24 +166,53 @@ func TestRestoreBringsBackADeletedFolder(t *testing.T) {
 	}
 }
 
-// Git removes a file that stands where a restored folder belongs.
-func TestRestoreReviewsAnUntrackedFileInTheFoldersPlace(t *testing.T) {
+// Git removes a file or link that stands where a restored folder belongs.
+func TestRestoreReviewsWhatStandsInTheFoldersPlace(t *testing.T) {
 	t.Parallel()
-	for _, argv := range [][]string{{"restore", "sub"}, {"restore", "sub/b.txt"}, {"restore", "-s", "HEAD", "."}} {
-		t.Run(strings.Join(argv, " "), func(t *testing.T) {
+	const deleted, unlinked = string(api.SourceChangeOpDelete), "delete symbolic link"
+	for _, tc := range []struct {
+		name, ignored     string
+		argv              []string
+		back              string
+		operation, before string
+	}{
+		{name: "untracked", argv: []string{"restore", "sub"}, back: "sub/deep/c.txt", operation: deleted, before: "typed\n"},
+		{name: "one file", argv: []string{"restore", "sub/b.txt"}, back: "sub/b.txt", operation: deleted, before: "typed\n"},
+		{name: "everything", argv: []string{"restore", "-s", "HEAD", "."}, back: "sub/deep/c.txt", operation: deleted, before: "typed\n"},
+		{name: "ignored", ignored: "/sub\n", argv: []string{"restore", "sub"}, back: "sub/deep/c.txt", operation: deleted, before: "typed\n"},
+		{name: "link", argv: []string{"restore", "sub"}, back: "sub/deep/c.txt", operation: unlinked, before: "a.txt"},
+		{name: "folder below", argv: []string{"restore", "sub/deep"}, back: "sub/deep/c.txt", operation: deleted, before: "typed\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t)
 			h.git("reset", "-q", "--hard")
+			h.write("sub/deep/c.txt", "sea\n")
+			h.git("add", "-A")
+			h.git("commit", "-q", "-m", "two folders")
 			h.git("mv", "sub", "elsewhere")
-			h.write("sub", "typed\n")
+			if tc.operation == unlinked {
+				testutil.FailErr(t, "link", os.Symlink("a.txt", filepath.Join(h.root, "sub")))
+			} else {
+				h.write("sub", "typed\n")
+			}
 			h.git("reset", "-q")
-			reviewed := h.reviewed()
-			r := h.exec(append([]string{"git"}, argv...)...)
-			if r.err != nil || r.result.Status != 0 || h.read("sub/b.txt") != "bee\n" {
+			h.write(".gitignore", tc.ignored)
+			var shown []tools.FileChange
+			h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+				for _, change := range changes {
+					if change.Path == filepath.Join(h.root, "sub") {
+						shown = append(shown, change)
+					}
+				}
+				return nil
+			}
+			r := h.exec(append([]string{"git"}, tc.argv...)...)
+			if r.err != nil || r.result.Status != 0 || h.absent(tc.back) {
 				t.Fatalf("restore: %+v err=%v stderr=%q", r.result, r.err, r.stderr)
 			}
-			if !slices.Contains(*reviewed, ":sub") {
-				t.Fatalf("the file was lost without a review: %q", *reviewed)
+			if len(shown) != 1 || shown[0].Preview.Operation != tc.operation || shown[0].Preview.Before != tc.before {
+				t.Fatalf("shown in the folder's place: %+v", shown)
 			}
 		})
 	}
