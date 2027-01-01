@@ -70,7 +70,7 @@ func (p QuestionPreparer) Prepare(ctx context.Context, c recordcommits.Commit, r
 
 func questionRequest(r recordrelations.WriteRequest) (UserInputRequest, error) {
 	req := UserInputRequest{
-		Prompt: r.Text("prompt"), Purpose: r.Text("purpose"),
+		Prompt: r.Text("question"), Purpose: r.Text("purpose"),
 		ResponseType: api.FeedbackResponseType(r.Text("response_type")),
 	}
 	var err error
@@ -109,7 +109,7 @@ func (s *QuestionRows) Act(r recordrelations.WriteRequest) (recordcommits.Act, e
 	if err != nil {
 		return recordcommits.Act{}, err
 	}
-	args := map[string]any{"prompt": q.Prompt, "response_type": string(q.ResponseType)}
+	args := map[string]any{"question": q.Prompt, "response_type": string(q.ResponseType)}
 	if len(q.Options) > 0 {
 		args["options"] = q.Options
 	}

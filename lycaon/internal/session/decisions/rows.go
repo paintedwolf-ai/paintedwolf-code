@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -30,6 +31,8 @@ var (
 const (
 	requestAsked     = "asked"
 	requestUnchanged = "unchanged"
+
+	maxImages = 4
 )
 
 // RequestPreparer completes the questions of one tool call.
@@ -113,41 +116,26 @@ func attachment(r recordrelations.WriteRequest) (string, []string, error) {
 	shape := func(reason string) error {
 		return r.Refuse(policycode.RequestDecisionArtifactShape, map[string]any{"reason": reason})
 	}
-	parse := func(raw string) (string, error) {
-		id, err := uuid.Parse(strings.TrimSpace(raw))
-		if err != nil {
-			return "", shape("artifact IDs must be nonempty valid UUID strings")
-		}
-		return id.String(), nil
-	}
-	if r.Values["artifact_id"] != nil {
-		if r.Values["artifact_ids"] != nil {
-			return "", nil, shape("artifact_id and artifact_ids are mutually exclusive")
-		}
-		id, err := parse(r.Text("artifact_id"))
-		return id, nil, err
-	}
-	if r.Values["artifact_ids"] == nil {
-		return "", nil, nil
-	}
-	raw, err := r.Texts("artifact_ids")
+	raw, err := r.Texts("artifacts")
 	if err != nil {
-		return "", nil, shape("artifact_ids must be an array of UUID strings")
+		return "", nil, err
 	}
-	if len(raw) < 2 || len(raw) > 4 {
+	if len(raw) > maxImages {
 		return "", nil, r.Refuse(policycode.RequestDecisionArtifactArity, map[string]any{"count": len(raw)})
 	}
-	ids, seen := make([]string, 0, len(raw)), map[string]bool{}
+	ids := make([]string, 0, len(raw))
 	for _, value := range raw {
-		id, err := parse(value)
+		id, err := uuid.Parse(strings.TrimSpace(value))
 		if err != nil {
-			return "", nil, err
+			return "", nil, shape("uuid_required")
 		}
-		if seen[id] {
-			return "", nil, shape("artifact_ids must name distinct artifacts")
+		if slices.Contains(ids, id.String()) {
+			return "", nil, shape("distinct_required")
 		}
-		seen[id] = true
-		ids = append(ids, id)
+		ids = append(ids, id.String())
+	}
+	if len(ids) == 1 {
+		return ids[0], nil, nil
 	}
 	return "", ids, nil
 }
@@ -163,10 +151,9 @@ func (s *RequestRows) Act(r recordrelations.WriteRequest) (recordcommits.Act, er
 		args["options"] = d.Options
 	}
 	if d.ArtifactID != "" {
-		args["artifact_id"] = d.ArtifactID
-	}
-	if len(d.ArtifactIDs) > 0 {
-		args["artifact_ids"] = d.ArtifactIDs
+		args["artifacts"] = []string{d.ArtifactID}
+	} else if len(d.ArtifactIDs) > 0 {
+		args["artifacts"] = d.ArtifactIDs
 	}
 	return recordcommits.Act{Args: args}, nil
 }
