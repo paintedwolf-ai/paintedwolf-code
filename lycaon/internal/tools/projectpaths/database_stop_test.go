@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -76,6 +77,11 @@ func TestDatabaseStopNamesTheFiltersThatHelp(t *testing.T) {
 func TestEveryRefusedChangeIsExplained(t *testing.T) {
 	reasons, err := enumvalues.Of[recordrelations.WriteRefusalReason]()
 	testutil.FailErr(t, "declared reasons", err)
+	planReasons, err := enumvalues.Of[progress.WriteRefusalReason]()
+	testutil.FailErr(t, "declared reasons of the plan", err)
+	for _, reason := range planReasons {
+		reasons = append(reasons, recordrelations.WriteRefusalReason(reason))
+	}
 	for _, reason := range reasons {
 		if reason == recordrelations.ReasonHostOwnedColumn {
 			continue

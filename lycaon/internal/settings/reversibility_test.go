@@ -22,7 +22,7 @@ func TestClassifyTierUsesStructuredFacts(t *testing.T) {
 			name: "reversible edit in project",
 			action: hitl.ProposedAction{
 				Invocation: hitl.ActionInvocation{
-					Tool:  "edit",
+					Tool:  "write",
 					Files: []string{"/proj/src/a.go"},
 				},
 				Scope: hitl.ActionScope{
@@ -47,7 +47,7 @@ func TestClassifyTierUsesStructuredFacts(t *testing.T) {
 			name: "structured path escape",
 			action: hitl.ProposedAction{
 				Invocation: hitl.ActionInvocation{
-					Tool:  "edit",
+					Tool:  "write",
 					Files: []string{"/etc/hosts"},
 				},
 				Scope: hitl.ActionScope{
@@ -262,5 +262,16 @@ func TestAliasOfARootIsNotACrossing(t *testing.T) {
 	action.Invocation.Files = []string{filepath.Join(filepath.Dir(alias), "elsewhere.go")}
 	if !settings.PathEscapesWorkspace(action) {
 		t.Fatal("a sibling of the alias is still outside the root")
+	}
+}
+
+// A rule that a person saved for a path hold still finds an act that can be undone.
+func TestPathHoldsStayReversible(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"handoff_reserve", "handoff_release"} {
+		action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: name}}
+		if tier := settings.ClassifyTier(action); tier != settings.TierReversible {
+			t.Errorf("%s has tier %s", name, settings.TierLabel(tier))
+		}
 	}
 }

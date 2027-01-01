@@ -201,6 +201,7 @@ type discoveryWait struct {
 	stats              *searchStats
 	contribWake        chan struct{}
 	providerPending    *atomic.Int64
+	providerTurns      *turnWaits
 	providerSeedCancel context.CancelFunc
 	providerSeedStart  time.Time
 	providerGraceStart time.Time
@@ -232,6 +233,10 @@ func (w *discoveryWait) pause(ctx context.Context) bool {
 		return false
 	}
 	if w.providerPending.Load() > 0 {
+		if w.providerTurns.any() {
+			// A provider that waits for its turn is not slow.
+			w.providerSeedStart, w.providerGraceStart = time.Now(), time.Time{}
+		}
 		if w.seedWorkReady() {
 			if w.fr.hitCount() >= w.fr.maxResults {
 				w.cutProviderSeeds("budget_met")

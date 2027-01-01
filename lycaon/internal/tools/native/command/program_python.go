@@ -241,8 +241,9 @@ func runManagedPython(
 	if resp.FileRefusal != nil {
 		refused := refusedResult(resp.FileRefusal.Code)
 		refused.EffectCertainty = resp.certainty()
-		resp.FileRefusal.BeforeEffect = refused.EffectCertainty == toolcontract.EffectNone
-		return refused, resp.FileRefusal
+		reject := resp.FileRefusal.Clone()
+		reject.BeforeEffect = refused.EffectCertainty == toolcontract.EffectNone
+		return refused, reject
 	}
 	return toolcontract.ProducerResult{
 		Status:              resp.ExitCode,

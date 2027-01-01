@@ -49,13 +49,11 @@ func independentConfiguration() []invariants.Exemption {
 	add(platform+"policy/WORKER_MESSAGE_TOO_LARGE.yaml", "/selector/tools", "tool-names", "These are the two calls whose messages share one size limit. Another messaging tool states its own limit.", "instruct_worker", "message_coordinator")
 	const persona = root + "security-survey/agents/prompts/_persona-contract.yaml"
 	add(persona, "/agents/security-reviewer/delta/process/0/variants/0/tools", "tool-names", "The security reviewer can consult an existing scan when the scan tools are available.", "scan_query", "scan_summary")
-	add(persona, "/agents/security-reviewer/delta/process/1/variants/0/tools", "tool-names", "This process variant is conditional on access to both repository inspection tools.", "summarize", "survey_repo")
 	add(root+"scan-guidance/host/next-steps/SCAN_QUERY_ACCOUNTING_INACTIVE.yaml", "/mentions", "tool-names", "This next-step guidance specifically mentions scan_query and scan_summary, independent of the full registered tool catalog.", "scan_query", "scan_summary")
 	add(platform+"host/next-steps/PYTHON_PATH_OUTSIDE_FOLDERS.yaml", "/mentions", "evidence-kinds", "This next-step guidance names the command and read tools independently of host evidence kinds.", "command", "read")
 	add(root+"implement/agents/prompts/_persona-contract.yaml", "/agents/implementer/delta/process/2/variants/0/tools", "ApprovalSecretSurface", "This persona variant gates on web tool availability, independent of outbound secret-screening surfaces.", "fetch_url", "web_search")
 	add(root+"web-research/agents/prompts/_persona-contract.yaml", "/agents/web-researcher/delta/process/0/variants/0/tools", "ApprovalSecretSurface", "This persona variant gates on web tool availability, independent of outbound secret-screening surfaces.", "fetch_url", "web_search")
 	add(root+"web-research/host/next-steps/WEB_SEARCH_DISABLED.yaml", "/mentions", "ApprovalSecretSurface", "This next-step guidance names web tools, independent of outbound secret-screening surfaces.", "fetch_url", "web_search")
 	add(root+"security/host/detection-action-semantics.yaml", "/mappings/37/target_scopes", "GitRefKind", "Detection action semantics name remote rewrite target scopes independently of the git_refs relation kind vocabulary.", "branch", "tag")
-	add(platform+"tools/record-relations.yaml", "/relations/path_reservations/write/operations/1/released_tools", "tool-names", "This operation declares the two released v1.0.2 reservation-release tools it replaces, independent of the full registered tool catalog.", "handoff_release", "handoff_release_all")
 	return rows
 }

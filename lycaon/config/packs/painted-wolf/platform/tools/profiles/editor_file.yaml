@@ -6,8 +6,6 @@ description: >
 command_effects: [read_only, mutation]
 command_tokens: [session-owned-process-control]
 tools:
-  code_rewrite: sticky
-  summarize: sticky
   command: sticky
   python: sticky
   command_output: sticky
@@ -24,8 +22,6 @@ tools:
   secret_generate: sticky
   secret_list: sticky
   secret_revoke: sticky
-  held_result: true
-  held_stop: true
   watch: sticky
   watch_control: true
 wait_conditions: [process_done, watch_match, http_ready, port_ready]
@@ -47,7 +43,6 @@ deny_tools:
   - measure_page
   - plan_from_blueprint
   - state_*
-  - handoff_*
   - git_commit
   - git_restore
   - git_checkout
@@ -60,5 +55,4 @@ deny_tools:
   - move
   - mkdir
   - extract_archive
-  - survey_repo
   - mcp_*

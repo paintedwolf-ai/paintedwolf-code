@@ -79,7 +79,7 @@ func (m *Service) beforeTool(
 		return "", false, implState.WorkflowUnread
 	}
 	surfaceID := m.surface.PromptTurnSurfaceID(sess.ID)
-	progressState, currentProgress, err := m.progressPrerequisitesWithSnapshot(ctx, sess)
+	progressState, err := m.progressPrerequisitesOf(ctx, sess)
 	if err != nil {
 		return "", false, err
 	}
@@ -99,7 +99,6 @@ func (m *Service) beforeTool(
 		guard.ObserveProgressReconciliationBeforeDispatch(sess, progressState.OpenSteps, tool, closureBaseline, closureArmed, gc)
 		guard.ObserveCoordinatorBatchPhaseTool(sess, tool, implState, m.Batch.TurnGuard(sess.ID), gc)
 		guard.ObserveCoordinatorSynthesisWrapupTool(surfaceID, tool, tools.ToolOffered(ctx, tool), gc)
-		guard.ObserveProgressReconcileOnSynthesis(surfaceID, currentProgress, args, gc)
 		return workeradmission.ObserveTaskDispatch(ctx, guardDeps, sess, identity, gc)
 	}); skip || err != nil {
 		if reject != nil {
@@ -184,6 +183,9 @@ func (m *Service) BeforeFinish(
 			)
 			if !decision.Eligible && decision.BlockReason != workeroutcomes.EligibilityBlockOpenProgress {
 				gc.Session.IsHostCycleTurn = true
+			}
+			if !decision.Eligible {
+				gc.PutRejectData(policycode.CoordinatorHostTurnRequiresWait.String(), decision.RefusalFacts())
 			}
 			return nil
 		}); block {

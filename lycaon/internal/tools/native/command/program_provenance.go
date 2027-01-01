@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -69,6 +70,11 @@ type opProvenanceTracker struct {
 	// origins is external content the op has read from files, pipes, records, or
 	// the network; what it received from them may be in anything it writes.
 	origins evidence.ExternalContent
+	// unchecked are files whose origin is known from the record already loaded.
+	// recheck looks them up in the current one before anybody uses origins.
+	unchecked map[evidence.OriginFile]struct{}
+	recheck   func(files []evidence.OriginFile) evidence.ExternalContent
+	recheckMu sync.Mutex
 	// inPipe is the upstream pipe this op reads from, if any.
 	inPipe originPipeReader
 	// beforeOnce captures the pre-write custody snapshot once when the op
@@ -133,6 +139,28 @@ func (t *opProvenanceTracker) addOrigins(content evidence.ExternalContent) {
 	t.origins.Add(content)
 }
 
+func (t *opProvenanceTracker) addUnchecked(file evidence.OriginFile, recheck func(files []evidence.OriginFile) evidence.ExternalContent) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.unchecked == nil {
+		t.unchecked = map[evidence.OriginFile]struct{}{}
+	}
+	t.unchecked[file], t.recheck = struct{}{}, recheck
+}
+
+// recheckReads returns once every read so far is checked, also by another caller.
+func (t *opProvenanceTracker) recheckReads() {
+	t.recheckMu.Lock()
+	defer t.recheckMu.Unlock()
+	t.mu.Lock()
+	unchecked, recheck := t.unchecked, t.recheck
+	t.unchecked = nil
+	t.mu.Unlock()
+	if len(unchecked) > 0 {
+		t.addOrigins(recheck(slices.Collect(maps.Keys(unchecked))))
+	}
+}
+
 func (t *opProvenanceTracker) setInputPipe(p originPipeReader) {
 	if t == nil || p == nil {
 		return
@@ -149,6 +177,7 @@ func (t *opProvenanceTracker) contentOrigins() evidence.ExternalContent {
 	if t == nil {
 		return evidence.ExternalContent{}
 	}
+	t.recheckReads()
 	t.mu.Lock()
 	content := t.origins.Clone()
 	inPipe := t.inPipe
@@ -204,18 +233,32 @@ func (r *programRun) sessionAreas() [2]projectroot.SessionAreas {
 	return r.provenance.areas
 }
 
+// recordReadPath gives the operation the origin of a file it reads. A walk reads
+// many files, so the store is asked for newer records once for all of them, when
+// the origins are used.
 func (r *programRun) recordReadPath(ctx context.Context, tracker *opProvenanceTracker, file evidence.OriginFile) {
 	if r == nil || tracker == nil || !file.Named() {
 		return
 	}
-	content, err := r.lookupCustody(context.WithoutCancel(ctx), []evidence.OriginFile{file})
+	ctx = context.WithoutCancel(ctx)
+	stored, err := r.loadedCustody(ctx)
 	if err != nil {
-		// A read can still deliver its bytes. A write needs the prior
-		// record and refuses separately before it changes a file.
-		content = evidence.ExternalContent{Held: true}
+		tracker.addOrigins(unreadOrigin)
+		return
 	}
-	tracker.addOrigins(content)
+	tracker.addOrigins(r.provenance.origins.of(file, stored))
+	tracker.addUnchecked(file, func(files []evidence.OriginFile) evidence.ExternalContent {
+		content, err := r.lookupCustody(ctx, files)
+		if err != nil {
+			return unreadOrigin
+		}
+		return content
+	})
 }
+
+// unreadOrigin stands for a record that cannot be read. A read can still deliver
+// its bytes. A write needs the record and refuses by itself before it changes a file.
+var unreadOrigin = evidence.ExternalContent{Held: true}
 
 func (r *programRun) observeProvenanceFileRead(ctx context.Context, path string) {
 	if r == nil {

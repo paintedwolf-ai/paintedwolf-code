@@ -30,34 +30,13 @@ func TestBundledToolContractsAreClosed(t *testing.T) {
 	if err := cfg.ValidateToolContracts(); err != nil {
 		t.Fatalf("ValidateToolContracts: %v", err)
 	}
-	if cfg.TurnOrder["summarize"] != nativemanifest.TurnOrderLate ||
-		cfg.TurnOrder["wait"] != nativemanifest.TurnOrderTerminal {
+	if cfg.TurnOrder["wait"] != nativemanifest.TurnOrderTerminal {
 		t.Fatalf("turn_order = %+v", cfg.TurnOrder)
 	}
 	for _, tool := range []string{"fetch_url", "web_search"} {
-		if cfg.BatchPolicy[tool] != nativemanifest.BatchSameTool || cfg.BatchOptInArg[tool] != "parallel" || cfg.BatchConcurrencyLimit[tool] != 4 {
-			t.Fatalf("%s batch contract = policy %q opt-in %q cap %d", tool, cfg.BatchPolicy[tool], cfg.BatchOptInArg[tool], cfg.BatchConcurrencyLimit[tool])
+		if cfg.BatchPolicy[tool] != nativemanifest.BatchShared || cfg.BatchConcurrencyLimit[tool] != 4 {
+			t.Fatalf("%s batch contract = policy %q cap %d", tool, cfg.BatchPolicy[tool], cfg.BatchConcurrencyLimit[tool])
 		}
-	}
-	if got := cfg.BatchSerialWhenArg["fetch_url"]; got != "" {
-		t.Fatalf("fetch_url batch_serial_when_arg = %q want no write condition", got)
-	}
-	if cfg.BatchConcurrencyLimit["summarize"] != 4 {
-		t.Fatalf("summarize batch cap = %d want 4", cfg.BatchConcurrencyLimit["summarize"])
-	}
-}
-
-func TestValidateToolContractsRejectsIncompleteOptInBatch(t *testing.T) {
-	cfg := nativemanifest.Config{
-		ApprovalReversibility: map[string]string{"fetch_url": nativemanifest.TierRecoverable},
-		Owner:                 map[string]string{"fetch_url": "web_research"},
-		BatchPolicy:           map[string]string{"fetch_url": nativemanifest.BatchSameTool},
-		BatchOptInArg:         map[string]string{"fetch_url": "parallel"},
-		Lifecycle:             map[string]string{"fetch_url": nativemanifest.LifecycleEffectAttempt},
-		Families:              map[string][]string{"web": {"fetch_url"}},
-	}
-	if err := cfg.ValidateToolContracts(); err == nil || !strings.Contains(err.Error(), "missing batch_concurrency_limit") {
-		t.Fatalf("ValidateToolContracts error = %v", err)
 	}
 }
 
@@ -250,7 +229,7 @@ func TestCommandActivityIsDeclaredByOneManifest(t *testing.T) {
 
 func TestToolPropertiesValidation(t *testing.T) {
 	known := func(tool string) bool {
-		return tool == "read" || tool == "terminal_send" || tool == "python" || tool == "verify"
+		return tool == "read" || tool == "terminal_send" || tool == "python"
 	}
 	valid := nativemanifest.Config{
 		Properties: nativemanifest.ToolProperties{

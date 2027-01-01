@@ -136,7 +136,7 @@ func TestCoordinatorPromptVariablesStateAdmittedCommandEffects(t *testing.T) {
 					t.Errorf("mints[tui] = %v, want %v", got, vars["profile_has_terminal_capture"] == true)
 				}
 				if vars["profile_command_mutation"] == false && !slices.Contains(offered, "apply_patch") {
-					if mints["edit"] || mints["replace"] || mints["rewrite"] || mints["delete"] {
+					if mints["delete"] {
 						t.Errorf("read-only command surface claims mutating mints: %v", mints)
 					}
 				}

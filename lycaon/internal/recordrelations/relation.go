@@ -21,6 +21,33 @@ type StatementScope struct {
 	closed  bool
 	started time.Time
 	onClose []func()
+	values  map[any]any
+}
+
+// Once returns the statement's value for key, read on first use. Outside a
+// statement every call reads.
+func Once[T any](ctx context.Context, key any, read func(context.Context) (T, error)) (T, error) {
+	s := StatementScopeFrom(ctx)
+	if s == nil {
+		return read(ctx)
+	}
+	s.mu.Lock()
+	value, ok := s.values[key].(T)
+	s.mu.Unlock()
+	if ok {
+		return value, nil
+	}
+	value, err := read(ctx)
+	if err != nil {
+		return value, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.values == nil {
+		s.values = map[any]any{}
+	}
+	s.values[key] = value
+	return value, nil
 }
 
 // OnClose registers fn to run when the statement ends. If the statement has

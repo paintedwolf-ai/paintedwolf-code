@@ -140,16 +140,7 @@ func checkPublishedPaths(t *testing.T, view *adapter.PreparedView, store *checkp
 	eng, err := consumer.NewEngine(consumer.EngineConfig{PreparedView: view, CheckpointStore: store})
 	testutil.FailErr(t, "open checkpoint reader", err)
 	defer consumer.UnregisterEngine(eng)
-	for _, invalid := range []string{"../z", "/z", "d//x", "d/../z", "z\x00"} {
-		if _, _, _, ok := consumer.ResolveBranchEnginePath(view.PrimaryWorkPath, invalid); ok {
-			t.Fatalf("resolved unsafe path %q", invalid)
-		}
-	}
-	resolved, root, rel, ok := consumer.ResolveBranchEnginePath(view.PrimaryWorkPath, " z ")
-	if !ok || resolved != eng || root != "primary" || rel != " z " {
-		t.Fatalf("resolved spaced name as root %q, path %q, found %v", root, rel, ok)
-	}
-	q := layeredfs.QualifiedPath{RootID: root, Rel: rel}
+	q := layeredfs.QualifiedPath{RootID: "primary", Rel: " z "}
 	ev, err := eng.ReadCheckpointEntry(t.Context(), "published", q, false)
 	testutil.FailErr(t, "read spaced name", err)
 	if ev.Path != q || string(ev.Content) != "body: z " {

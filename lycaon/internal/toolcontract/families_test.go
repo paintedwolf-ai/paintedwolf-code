@@ -18,9 +18,9 @@ func TestExpandFamiliesGrantsCompanions(t *testing.T) {
 	}
 }
 
-// Every live resource's own controls form one family that its launcher stays
-// out of, so a launcher on a floor never drags controls onto it.
-func TestResourceControlsAreOneFamilyWithoutTheirLauncher(t *testing.T) {
+// Every live resource's own controls form one family, and each tool that starts
+// the resource brings all of them, so none joins when the resource does.
+func TestLaunchersBringTheControlsOfWhatTheyStart(t *testing.T) {
 	cfg, err := nativemanifest.Load()
 	testutil.FailErr(t, "load native manifest", err)
 	implied := map[string][]string{}
@@ -35,7 +35,6 @@ func TestResourceControlsAreOneFamilyWithoutTheirLauncher(t *testing.T) {
 		nativemanifest.ResourceFactCommandJobs: {CommandJobs: true},
 		nativemanifest.ResourceFactTerminals:   {Terminals: true},
 		nativemanifest.ResourceFactPages:       {Pages: true},
-		nativemanifest.ResourceFactHeldCalls:   {HeldCalls: true},
 		nativemanifest.ResourceFactWatches:     {Watches: true},
 	}
 	for fact, want := range controls {
@@ -51,45 +50,21 @@ func TestResourceControlsAreOneFamilyWithoutTheirLauncher(t *testing.T) {
 			}
 		}
 	}
-	for _, launcher := range []string{"command", "terminal_open", "page_open", "wait", "watch"} {
-		if got := toolcontract.ExpandFamilies([]string{launcher}); !slices.Equal(got, []string{launcher}) {
-			t.Fatalf("%s expands to %v", launcher, got)
-		}
-		if toolcontract.ResourceControl(launcher) {
-			t.Fatalf("%s is not a resource control", launcher)
-		}
-	}
-}
-
-func TestAppendImpliedAddsPageFamily(t *testing.T) {
-	got := toolcontract.AppendImplied([]string{"wait"}, toolcontract.ResourcePresence{Pages: true})
-	found := map[string]bool{}
-	for _, name := range got {
-		found[name] = true
-	}
-	for _, name := range []string{"wait", "page_act", "page_snapshot", "page_close"} {
-		if !found[name] {
-			t.Fatalf("implied pages missing %s: %v", name, got)
+	for fact, live := range presence {
+		for _, launcher := range cfg.ResourceLaunchers(fact) {
+			offered := toolcontract.ExpandFamilies([]string{launcher})
+			for _, control := range toolcontract.Implied(live) {
+				if !slices.Contains(offered, control) {
+					t.Errorf("%s starts %s and leaves out %s", launcher, fact, control)
+				}
+			}
+			if toolcontract.ResourceControl(launcher) {
+				t.Errorf("%s is not a resource control", launcher)
+			}
 		}
 	}
-	if found["page_open"] {
-		t.Fatalf("live pages must not imply page_open: %v", got)
-	}
-}
-
-func TestAppendImpliedAddsWaitForLiveCommand(t *testing.T) {
-	got := toolcontract.AppendImplied(nil, toolcontract.ResourcePresence{CommandJobs: true})
-	found := map[string]bool{}
-	for _, name := range got {
-		found[name] = true
-	}
-	for _, name := range []string{"command_output", "wait"} {
-		if !found[name] {
-			t.Fatalf("implied command controls missing %s: %v", name, got)
-		}
-	}
-	if found["command"] {
-		t.Fatalf("live command must not imply command launcher: %v", got)
+	if got := toolcontract.ExpandFamilies([]string{"wait"}); !slices.Equal(got, []string{"wait"}) {
+		t.Fatalf("wait starts nothing and expands to %v", got)
 	}
 }
 

@@ -15,7 +15,7 @@ what: '{{ tool }} found no file at {{ paintedwolf.path }}.'
 cause: The path resolved inside the read scope, but nothing exists there.
 why: Frames are drawn from the video's bytes; a missing file has none.
 fix: Use the attachment's recorded path, or locate the recording with an offered file search.
-instead: Branch on Code VIDEO_NOT_FOUND; correct the path
+instead: Correct the path
 x-paintedwolf-scenarios:
   - id: default
     vars:

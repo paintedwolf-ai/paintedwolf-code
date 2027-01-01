@@ -11,10 +11,10 @@ import (
 	"github.com/lycaon/lycaon/internal/spawn"
 )
 
-func TestObserveCoordinatorSynthesisWrapupTool_edit(t *testing.T) {
+func TestObserveCoordinatorSynthesisWrapupTool_write(t *testing.T) {
 	fmt := wrapupGuardFormatter(t)
 	text, block := formatObservationReject(t, fmt, func(gc *oar.GuardContext) {
-		ObserveCoordinatorSynthesisWrapupTool(spawn.SurfaceImplementSynthesis, "edit", false, gc)
+		ObserveCoordinatorSynthesisWrapupTool(spawn.SurfaceImplementSynthesis, "write", false, gc)
 	})
 	if !block || !strings.Contains(text, policycode.CoordinatorSynthesisWrapupOnly.String()) {
 		t.Fatalf("block=%v text=%q", block, text)
@@ -34,7 +34,7 @@ func TestObserveCoordinatorSynthesisWrapupTool_readAllowed(t *testing.T) {
 func TestObserveCoordinatorSynthesisWrapupTool_otherSurface(t *testing.T) {
 	fmt := wrapupGuardFormatter(t)
 	_, block := formatObservationReject(t, fmt, func(gc *oar.GuardContext) {
-		ObserveCoordinatorSynthesisWrapupTool("implement_dispatch", "edit", false, gc)
+		ObserveCoordinatorSynthesisWrapupTool("implement_dispatch", "write", false, gc)
 	})
 	if block {
 		t.Fatal("non-synthesis surface must not observe")

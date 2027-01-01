@@ -36,11 +36,7 @@ func (e ExecutionRevisions) observeFile(resolved projectpaths.Resolved, catalog 
 	return e.Literals.BeginRead(rootPath, entry, fspath.ObserveFile(info))
 }
 
-// scanFile learns during the required capture; replay verifies every block.
-func (e ExecutionRevisions) scanFile(ctx context.Context, resolved projectpaths.Resolved, file *os.File, info fs.FileInfo, proofs bool) (*verifiedSource, error) {
-	return e.scanFileAt(ctx, resolved, nil, file, info, proofs)
-}
-
+// scanFileAt learns during the required capture; replay verifies every block.
 func (e ExecutionRevisions) scanFileAt(ctx context.Context, resolved projectpaths.Resolved, catalog *CatalogObservation, file *os.File, info fs.FileInfo, proofs bool) (*verifiedSource, error) {
 	observation := e.observeFile(resolved, catalog, info)
 	defer observation.Close()

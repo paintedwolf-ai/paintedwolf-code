@@ -34,7 +34,6 @@ func TestSpecPlanGateRejectCodesSubset(t *testing.T) {
 	stubComplete := "---\ntitle: Ship it\nresearch_depth: light\n---\n## Goal\n\nx\n\n## Assumptions\n\nx\n\n## Plan implementation scope\n\n**Size:** s\n\n## Plan breaking changes\n\nnone\n\n## Approach\n\nship it\n"
 	scopeBreaking := stubComplete
 	expandPlan := scopeBreaking + "\n\n<!-- lycaon:tasks\n[{\"id\":\"t1\",\"title\":\"Ship\"}]\n-->"
-	expandApproved := expandPlan
 
 	stubMissingScope := strings.Replace(stubComplete, "\n## Plan implementation scope\n\n**Size:** s\n", "\n", 1)
 	stubMissingBreaking := strings.Replace(stubComplete, "\n## Plan breaking changes\n\nnone\n", "\n", 1)
@@ -48,13 +47,10 @@ func TestSpecPlanGateRejectCodesSubset(t *testing.T) {
 		{"state create stub invalid", toolcontract.ToolStateStart, nil, stubInvalid, nil, "", "SPEC_POSTURE_STATE_FORBIDDEN", "4"},
 		{"state create stub valid", toolcontract.ToolStateStart, nil, stubComplete, nil, "", "SPEC_POSTURE_STATE_FORBIDDEN", "4"},
 		{"implementer forbidden", "task", map[string]any{"agent_type": "implementer"}, expandPlan, nil, "", "SPEC_POSTURE_IMPLEMENT_FORBIDDEN", "4"},
-		{"handoff stub invalid", toolcontract.ToolHandoffReserve, nil, stubInvalid, nil, "", "SPEC_POSTURE_HANDOFF_FORBIDDEN", "4"},
-		{"handoff not ready", toolcontract.ToolHandoffReserve, nil, scopeBreaking, nil, "", "SPEC_POSTURE_HANDOFF_FORBIDDEN", "4"},
 		{"research phase skipped", "task", map[string]any{"agent_type": "repo-researcher"}, scopeBreaking, runstate.SetHostVar(nil, "phase_skipped.research", true), "", "SPEC_POSTURE_PHASE_SKIPPED", "2"},
 		{"stub required critic incomplete", "task", map[string]any{"agent_type": "plan-reviewer"}, "## Goal\n\nx\n", runstate.SetHostVar(nil, "phase_skipped.research", true), "", "SPEC_POSTURE_STUB_REQUIRED", "1"},
 		{"research required before critic", "task", map[string]any{"agent_type": "plan-reviewer"}, expandPlan, nil, "expand", "SPEC_POSTURE_RESEARCH_REQUIRED", "2"},
 		{"critic phase skipped", "task", map[string]any{"agent_type": "plan-reviewer"}, expandPlan, runstate.SetHostVar(runstate.SetHostVar(nil, "phase_skipped.review", true), "research_satisfied", true), "", "SPEC_POSTURE_PHASE_SKIPPED", "3"},
-		{"handoff not approved", toolcontract.ToolHandoffReserve, nil, expandApproved, nil, "approve", "SPEC_POSTURE_HANDOFF_FORBIDDEN", "4"},
 		{"critic scope required", "task", map[string]any{"agent_type": "plan-reviewer"}, stubMissingScope, nil, "", "SPEC_POSTURE_STUB_REQUIRED", "1"},
 		{"critic breaking required", "task", map[string]any{"agent_type": "plan-reviewer"}, stubMissingBreaking, nil, "", "SPEC_POSTURE_STUB_REQUIRED", "1"},
 		{"critic stub required", "task", map[string]any{"agent_type": "plan-reviewer"}, stubInvalid, nil, "", "SPEC_POSTURE_STUB_REQUIRED", "1"},

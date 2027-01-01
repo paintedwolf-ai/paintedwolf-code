@@ -21,7 +21,14 @@ func startConditionMonitor(ctx context.Context, loop *WaitSubscriptions, store *
 	if loop == nil || store == nil || (!hasActiveCondition(lease.Conditions) && !hasConditionKind(lease.Conditions, WaitTriggerProcessDone)) {
 		return
 	}
-	go monitorConditions(ctx, loop, store, lease)
+	ctx, finish, err := loop.Waits.timerWork.Begin(ctx)
+	if err != nil {
+		return
+	}
+	go func() {
+		defer finish()
+		monitorConditions(ctx, loop, store, lease)
+	}()
 }
 
 func hasActiveCondition(conditions []awaitstore.Condition) bool {

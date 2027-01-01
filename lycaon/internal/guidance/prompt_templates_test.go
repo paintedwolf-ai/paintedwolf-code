@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -71,53 +70,6 @@ func TestRenderUtilityPromptsAndSurveySeparation(t *testing.T) {
 		}
 		if _, err := RenderGuidance(context.Background(), ref, fixture); err == nil {
 			t.Fatalf("RenderGuidance accepted zero-tool utility template %q without RenderUtilityPrompt", ref)
-		}
-	}
-
-	for _, ref := range []string{
-		SurveyJQZoomRef,
-		SurveyGrepEmptyTextRef,
-		SurveyGrepEmptyStructuralRef,
-		SurveyGrepScopeDenseRef,
-	} {
-		out, err := RenderGuidance(context.Background(), ref, map[string]any{
-			"file_count": 12, "count": 8, "bytes": 4000,
-		})
-		testutil.FailErr(t, "RenderGuidance "+ref, err)
-		if strings.TrimSpace(out) == "" {
-			t.Fatalf("empty render for %q", ref)
-		}
-		if _, err := prompts.RenderUtilityPrompt(context.Background(), ref, nil); err == nil {
-			t.Fatalf("RenderUtilityPrompt accepted non-allowlisted ref %q", ref)
-		}
-	}
-
-	profiles, err := sandbox.LoadToolProfiles()
-	testutil.FailErr(t, "load tool profiles", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
-	}, prompts.TurnProjection{
-		ProfileID: "implement",
-		Declared:  true,
-	})
-	testutil.FailErr(t, "build reader", err)
-	gr := prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
-	for _, ref := range []string{
-		"survey/grep-specifics",
-		"survey/find-specifics",
-		"survey/read-specifics",
-		"survey/jq-specifics",
-	} {
-		if _, err := RenderGuidance(context.Background(), ref, nil); err == nil {
-			t.Fatalf("RenderGuidance accepted non-structural ref %q without Reader", ref)
-		}
-		out, err := gr.RenderWithReader(context.Background(), reader, ref, nil)
-		testutil.FailErr(t, "RenderWithReader "+ref, err)
-		if strings.TrimSpace(out) == "" {
-			t.Fatalf("empty render for %q", ref)
 		}
 	}
 }

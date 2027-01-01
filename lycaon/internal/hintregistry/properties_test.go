@@ -26,6 +26,8 @@ func expectedSandboxPostInvokeCodes() []string {
 		policycode.GitSshTransportSetupFailed.String(),
 		policycode.RemotePackageExecutionDestinationDenied.String(),
 		policycode.SandboxBoundaryRefused.String(),
+		policycode.SandboxRefusedProgramFailed.String(),
+		policycode.SandboxRefusedProgramStopped.String(),
 		policycode.SshAgentIdentitiesRequested.String(),
 		policycode.SshAgentUnavailable.String(),
 		policycode.SshHostKeyChanged.String(),

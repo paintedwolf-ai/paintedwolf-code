@@ -47,7 +47,7 @@ func newPipeSemanticsEnv(t *testing.T) *pipeSemanticsEnv {
 func newPipeSemanticsEnvWithClock(t *testing.T, clock commandprogram.Clock) *pipeSemanticsEnv {
 	t.Helper()
 	f := programtest.New(t, programtest.Options{})
-	for _, name := range []string{"grep", "delete", "move", "copy", "mkdir", "chmod", "chown", "extract_archive", "jq_edit"} {
+	for _, name := range []string{"grep", "delete", "move", "copy", "mkdir", "chmod", "chown", "extract_archive"} {
 		testutil.FailErr(t, "register "+name, f.Runtime.Registry.Register(name, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 			return "", errors.New("structured tool is not exercised")
 		}))
@@ -320,5 +320,34 @@ func TestPipeSemanticsIncrementalLineBufferedAndTerminalEnvironment(t *testing.T
 	testutil.FailErr(t, "git log and ls --color=auto", err)
 	if outcome = decodePipeOutcome(t, out); outcome.Status != 0 || outcome.Stdout != "initial commit\ninitial commit\ntracked.txt\n" || strings.Contains(outcome.Stdout, "\x1b") {
 		t.Fatalf("git log / ls output = %+v", outcome)
+	}
+}
+
+func TestAReaderAddsNothingToWhatAStoppedProducerSays(t *testing.T) {
+	e := newPipeSemanticsEnv(t)
+	testutil.FailErr(t, "write input", os.WriteFile(filepath.Join(e.Dir, "a.txt"), []byte("one\n"), 0o600))
+	said := func(source string) (stderr, all string) {
+		out, err := e.Call(t, t.Context(), source)
+		testutil.FailErr(t, "run "+source, err)
+		outcome := decodePipeOutcome(t, out)
+		if outcome.Refusal != nil {
+			return outcome.Stderr, outcome.Stderr + outcome.Refusal.Feedback
+		}
+		return outcome.Stderr, outcome.Stderr
+	}
+	for _, c := range []struct{ producer, reason string }{
+		{`{ cat a.txt; option=--no-such-option; grep "$option" one a.txt; }`, "no-such-option"},
+		{`option=--no-such-option; grep "$option" one a.txt`, "no-such-option"},
+		{`{ cat a.txt; cat /no-such-folder/b.txt; }`, "/no-such-folder/b.txt"},
+		{`{ cat a.txt; cat "${unset_name:?is needed}"; }`, "unset_name: is needed"},
+	} {
+		alone, _ := said(c.producer)
+		piped, all := said(c.producer + " | head -5")
+		if piped != alone {
+			t.Errorf("%s: stderr before a reader = %q, want %q", c.producer, piped, alone)
+		}
+		if !strings.Contains(all, c.reason) {
+			t.Errorf("%s: the result before a reader does not say why: %q", c.producer, all)
+		}
 	}
 }

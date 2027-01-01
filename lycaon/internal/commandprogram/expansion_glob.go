@@ -123,16 +123,21 @@ func (r *expansionRun) glob(ctx context.Context, pieces []expansionPiece) ([]str
 	return r.expander.match(ctx, r, pattern.String())
 }
 
-// match walks one pattern against the program's remaining glob budgets.
-// Walks are serialized so concurrent words cannot overdraw them.
+// match walks one pattern against the program's remaining glob budgets. A
+// refused place that a person can open asks, and a yes walks the pattern again.
 func (e *WordExpander) match(ctx context.Context, r *expansionRun, pattern string) ([]string, error) {
-	e.globMu.Lock()
-	budget := commandsurface.GlobBudget{Matches: int(e.limits.globMatches - e.globMatches), Visits: int(e.limits.visits - e.globVisits)}
-	remaining := budget
-	matches, err := commandsurface.MatchGlob(ctx, e.files, pattern, &budget)
-	e.globMatches += int64(remaining.Matches - budget.Matches)
-	e.globVisits += int64(remaining.Visits - budget.Visits)
-	e.globMu.Unlock()
+	files := e.files
+	matches, err := e.walk(ctx, files, pattern)
+	for commandsurface.IsGlobRefusal(err) {
+		reviewed, ok := files.(commandsurface.ReviewedGlobFiles)
+		if !ok {
+			break
+		}
+		if files, err = reviewed.Reviewed(ctx, err); err != nil {
+			break
+		}
+		matches, err = e.walk(ctx, files, pattern)
+	}
 	var exceeded *commandsurface.GlobBudgetError
 	if errors.As(err, &exceeded) {
 		id := "glob_matches"
@@ -152,4 +157,17 @@ func (e *WordExpander) match(ctx context.Context, r *expansionRun, pattern strin
 		return nil, err
 	}
 	return matches, nil
+}
+
+// walk matches one pattern. Walks are serialized so concurrent words cannot
+// overdraw the budgets, and no walk waits for a person while it holds them.
+func (e *WordExpander) walk(ctx context.Context, files commandsurface.GlobFiles, pattern string) ([]string, error) {
+	e.globMu.Lock()
+	defer e.globMu.Unlock()
+	budget := commandsurface.GlobBudget{Matches: int(e.limits.globMatches - e.globMatches), Visits: int(e.limits.visits - e.globVisits)}
+	remaining := budget
+	matches, err := commandsurface.MatchGlob(ctx, files, pattern, &budget)
+	e.globMatches += int64(remaining.Matches - budget.Matches)
+	e.globVisits += int64(remaining.Visits - budget.Visits)
+	return matches, err
 }

@@ -94,14 +94,13 @@ func TestLoopReloadRetainsPublishedMidTurnNoteForWaitGuard(t *testing.T) {
 	deps.Context.ImplementSessionState = func(context.Context, *api.Session) surface.ImplementSessionState {
 		return surface.ImplementSessionState{WorkersInFlight: dispatched}
 	}
-	deps.Tools.ReloadHistory = func(ctx context.Context, sessionID string, sess *api.Session, surfaceID string) ([]api.Message, error) {
+	deps.Tools.ReloadHistory = func(ctx context.Context, sessionID string, sess *api.Session) ([]api.Message, error) {
 		reloadedHistories++
 		stored, err := st.Transcript.GetMessages(ctx, sessionID)
 		if err != nil {
 			return nil, err
 		}
 		assembled, _ := promptassembly.Assemble(sess, stored, promptassembly.Config{
-			SurfaceID:        surfaceID,
 			CompactionConfig: compaction.DefaultCompactionConfig(),
 		})
 		return assembled, nil
@@ -242,13 +241,12 @@ func TestLoopReloadRefusesWaitAfterWithheldUpdate(t *testing.T) {
 	deps.Context.ImplementSessionState = func(context.Context, *api.Session) surface.ImplementSessionState {
 		return surface.ImplementSessionState{WorkersInFlight: dispatched}
 	}
-	deps.Tools.ReloadHistory = func(ctx context.Context, sessionID string, sess *api.Session, surfaceID string) ([]api.Message, error) {
+	deps.Tools.ReloadHistory = func(ctx context.Context, sessionID string, sess *api.Session) ([]api.Message, error) {
 		stored, err := st.Transcript.GetMessages(ctx, sessionID)
 		if err != nil {
 			return nil, err
 		}
 		assembled, _ := promptassembly.Assemble(sess, stored, promptassembly.Config{
-			SurfaceID:        surfaceID,
 			CompactionConfig: compaction.DefaultCompactionConfig(),
 		})
 		return assembled, nil

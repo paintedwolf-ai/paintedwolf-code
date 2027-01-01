@@ -67,7 +67,7 @@ func (e *AssemblyEngine) BuildKnownPrefix(ctx context.Context, sess *api.Session
 	if deps.Prompts == nil {
 		return nil, nil
 	}
-	cache := &SessionPromptCache{}
+	cache := e.cache.projection(sess.ID)
 	prompt, contextAssembler := newAssemblyDomains(deps, cache)
 	prompt.seedState(frame.SessionState)
 	turn := &TurnAssemblyScratch{projection: true}

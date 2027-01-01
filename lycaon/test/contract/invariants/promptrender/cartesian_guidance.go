@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -32,7 +33,7 @@ func runGuidanceAndUtilityRenders(
 	engine := s.Engine()
 	gr := prompts.NewGuidanceRenderer(engine)
 	ur := prompts.NewUtilityPromptRenderer(engine)
-	zeroAuth := zeroToolAuthority(cReps[0].auth)
+	zeroAuth := zeroToolAuthority(utilitySessionBaseAuthority(cReps))
 
 	// RenderWithReach templates across Coordinator and Worker Reach projections and narrowed recall schema.
 	reachAuths, err := collectDistinctReachAuthorities(s, cReps, wReps)
@@ -45,26 +46,6 @@ func runGuidanceAndUtilityRenders(
 		}
 	}
 
-	// RenderWithReader templates: survey/*-specifics and editor/*, once per
-	// distinct reader.
-	for _, idx := range distinctReaderIndexes(len(cReps), func(i int) prompts.Reader { return cReps[i].auth.Reader }) {
-		cr := cReps[idx]
-		for _, ref := range []string{"survey/grep-specifics", "survey/find-specifics", "survey/read-specifics", "survey/jq-specifics"} {
-			if !cr.auth.Reader.Held()["command"] {
-				continue
-			}
-			if ref == "survey/read-specifics" && !cr.auth.Reader.CanReachProgram("summarize") {
-				continue
-			}
-			out, err := gr.RenderWithReader(ctx, cr.auth.Reader, ref, nil)
-			if err != nil {
-				return err
-			}
-			sum.InjectAndGuidanceCount++
-			viols := checkClaimsOnce(s, ref+" ("+cr.state.ID+")", out, cr.auth, cr.state.SessionMode, cr.state.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
-			sum.Violations = append(sum.Violations, viols...)
-		}
-	}
 	if err := renderEditorActionPrompts(ctx, s, gr, wReps, sum); err != nil {
 		return err
 	}
@@ -325,7 +306,8 @@ func stockWorkerOverlay(reps []workerRep) (hoststate.PackOverlay, error) {
 // editorTurnReader prefixes the name of a reader that is an editor turn.
 const editorTurnReader = "editor-turn:"
 
-// stockEditorRep is the reader of an editor turn that runs on profileID.
+// stockEditorRep is the reader of an editor turn that runs on profileID, which
+// offers all its tools from the first request.
 func stockEditorRep(ctx context.Context, overlay hoststate.PackOverlay, profileID string) (workerRep, error) {
 	ws, err := hoststate.BuildWorkerState(ctx, overlay, hoststate.WorkerAgent{
 		ID:          profileID,
@@ -334,7 +316,7 @@ func stockEditorRep(ctx context.Context, overlay hoststate.PackOverlay, profileI
 		Posture:           api.SessionPostureBuild,
 		BranchView:        hoststate.BranchMainGit,
 		RootCount:         1,
-		Loading:           hoststate.WorkerLoadingAllLoaded,
+		Loading:           hoststate.WorkerLoadingStickyOnly,
 		ParentSessionMode: api.SessionModeAgent,
 		WebSearch:         true,
 	})
@@ -440,14 +422,6 @@ func renderStructuralGuidanceVariants(
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B3", "what": "What"}},
 		{"reject/spec-posture-block", map[string]any{"phase_required": true, "phase_name": "implement", "what": "W", "cause": "C", "why": "Y", "fix": "F", "instead": "I", "required": "R", "details": "D"}},
 		{"reject/spec-posture-block", map[string]any{}},
-		{"survey/grep-empty-structural", map[string]any{"files_parsed": 0}},
-		{"survey/grep-empty-structural", map[string]any{"files_parsed": 5}},
-		{"survey/grep-empty-text", map[string]any{"files_searched": 0}},
-		{"survey/grep-empty-text", map[string]any{"files_searched": 8, "operators": "||"}},
-		{"survey/grep-empty-text", map[string]any{"files_searched": 8}},
-		{"survey/grep-scope-dense", map[string]any{"file_count": 42, "count": 100}},
-		{"survey/grep-scope-dense", map[string]any{"file_count": 0, "count": 10}},
-		{"survey/jq-zoom", map[string]any{"bytes": 8000}},
 		{"utility/catalog-discovery", map[string]any{"total": 0, "has_more": false}},
 		{"utility/catalog-discovery", map[string]any{"total": 5, "has_more": true}},
 		{"utility/catalog-discovery", map[string]any{"total": 3, "has_more": false}},
@@ -458,6 +432,13 @@ func renderStructuralGuidanceVariants(
 		{"utility/source-remove-permanent", map[string]any{"files": 2, "recovery_known": true, "recovery_bytes": 50, "content_bytes": 100}},
 		{"utility/source-remove-permanent", map[string]any{"files": 2, "recovery_known": true, "recovery_bytes": 100, "content_bytes": 100}},
 	}
+	for _, receipt := range progressReceiptStates() {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{"enrich/progress-receipt", receipt.MessageFacts()})
+	}
+
 	for i, tc := range cases {
 		out, err := gr.Render(ctx, tc.ref, tc.data)
 		if err != nil {
@@ -582,6 +563,18 @@ func runGateFeedbackRenders(
 	return nil
 }
 
+// utilitySessionBaseAuthority picks a coordinator rep whose session can mint
+// read# handles so zero-tool utility prompts (compaction, curator) evaluate
+// historical transcript handles against a session that can produce them.
+func utilitySessionBaseAuthority(cReps []coordRep) hoststate.TurnAuthority {
+	for _, cr := range cReps {
+		if cr.auth.Reader.Mints()["read"] {
+			return cr.auth
+		}
+	}
+	return cReps[0].auth
+}
+
 func zeroToolAuthority(base hoststate.TurnAuthority) hoststate.TurnAuthority {
 	out := base
 	out.Metas = nil
@@ -591,5 +584,37 @@ func zeroToolAuthority(base hoststate.TurnAuthority) hoststate.TurnAuthority {
 	out.ProgramReach = nil
 	out.ProgramTable = nil
 	out.Reach = toolreach.Offered(nil)
+	return out
+}
+
+// progressReceiptStates crosses what a progress update can change with what it
+// can leave open.
+func progressReceiptStates() []progress.UpdateReceipt {
+	row := func(id, state string) progress.Row { return progress.Row{ID: id, State: state, Label: "Deliver " + id} }
+	rows := func(before ...progress.Row) []progress.Row { return before }
+	worker := func(n int) *progress.Reconciliation {
+		var left []progress.UnaccountedResult
+		for i := range n {
+			left = append(left, progress.UnaccountedResult{Handle: fmt.Sprintf("result-%d", i)})
+		}
+		return &progress.Reconciliation{Unaccounted: left}
+	}
+	var out []progress.UpdateReceipt
+	for _, open := range [][]progress.Row{nil, rows(row("p3", progress.ProgressStatePending)), rows(row("p3", progress.ProgressStatePending), row("p4", progress.ProgressStatePending))} {
+		for _, unaccounted := range []int{0, 1, 2} {
+			for _, acknowledged := range [][]string{nil, {"result-a"}, {"result-a", "result-b"}} {
+				for _, change := range []struct {
+					changed []progress.Row
+					removed []string
+				}{{}, {changed: rows(row("p1", progress.ProgressStateDone))}, {removed: []string{"p2"}}, {changed: rows(row("p1", progress.ProgressStateDone)), removed: []string{"p2"}}} {
+					out = append(out, progress.NewUpdateReceipt(progress.MutationResult{
+						Updated: len(change.changed)+len(change.removed) > 0, ChangedRows: change.changed, RemovedItemIDs: change.removed,
+						AcknowledgedResults: acknowledged,
+						Snapshot:            progress.Snapshot{Rows: open, Reconciliation: worker(unaccounted)},
+					}, nil))
+				}
+			}
+		}
+	}
 	return out
 }

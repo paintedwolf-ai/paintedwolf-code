@@ -67,7 +67,7 @@ func TestAWatchedFinishIsShownOnce(t *testing.T) {
 					if !watchFirst {
 						want = 0
 						inTx(func(tx *sql.Tx) error {
-							_, err := owedresults.CloseSourcesTx(ctx, tx, owner.SessionID, owedresults.ClosedByRead, "message",
+							_, err := owedresults.CloseSourcesTx(ctx, tx, owner.SessionID, "message",
 								map[owedresults.Kind][]string{kind: {source}})
 							return err
 						})

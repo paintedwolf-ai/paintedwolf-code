@@ -76,6 +76,7 @@ func (m *Machine) run(c *command, ends bool) (ending, bool, error) {
 		pattern = append(pattern[:0], pattern[i+1:]...)
 		m.space.pattern = pattern
 		m.stream.origin = recordOrigin{}
+		m.stream.first = min(m.stream.first+1, m.stream.line)
 		return endRestart, true, nil
 	case 'n', 'N':
 		ok, peekErr := m.stream.peek()
@@ -134,7 +135,7 @@ func (m *Machine) run(c *command, ends bool) (ending, bool, error) {
 	default:
 		switch c.name {
 		case 'g', 'G', 'x', 'z', 'y':
-			m.stream.origin = recordOrigin{}
+			m.stream.origin, m.stream.reworked = recordOrigin{}, true
 		}
 		err = m.space.edit(c, delimiter)
 	}
@@ -269,7 +270,7 @@ func (a *address) matches(m *Machine) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		match, err := regex.Find(m.ctx, m.space.pattern, 0)
+		match, err := m.find(&a.seen, regex, m.space.pattern, 0)
 		return match != nil, err
 	}
 	return false, nil

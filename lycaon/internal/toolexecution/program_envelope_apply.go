@@ -67,8 +67,8 @@ func (e *Executor) ApplyProgramProgress(
 	}
 	defer releaseObservation()
 	if tc.Turn.TurnSurfaceID != "" {
-		surfaceTools, err := surfaceCommandFormTools(tc.Turn.TurnSurfaceID)
-		if err != nil || (surfaceTools != nil && !surfaceTools["update_progress"]) {
+		listed, err := surfaceTools(tc.Turn.TurnSurfaceID)
+		if err != nil || (listed != nil && !listed["update_progress"]) {
 			return result, &toolrejection.ToolReject{
 				Code:         policycode.ToolNotOffered,
 				OwnerRef:     "progress",
@@ -154,7 +154,9 @@ func (e *Executor) ApplyProgramProgress(
 		return result, fmt.Errorf("progress root changed before owner application")
 	}
 	result.OwnerInvoked = true
-	result.Outcome, err = store.Apply(ctx, current.RootSessionID, mutation, progress.ApplyOptions{TurnID: tc.Turn.UserIntentID,
+	result.Outcome, err = store.Apply(ctx, current.RootSessionID, mutation, progress.ApplyOptions{
+		TurnID:      tc.Turn.UserIntentID,
+		ReportTurn:  progress.OnReportTurn(tc.Turn.TurnSurfaceID),
 		PrincipalID: current.RootSessionID,
 		Basis:       p.basis,
 		Reconciler:  reconciler,

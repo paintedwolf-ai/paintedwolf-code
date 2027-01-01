@@ -145,9 +145,6 @@ func TestStructuredPipelineReachesPipelineRules(t *testing.T) {
 		if _, ok := matchTool(t, source, "command", args); !ok {
 			t.Errorf("structured pipeline matched no bundled rule: %#v", args)
 		}
-		if _, ok := matchTool(t, source, "verify", args); !ok {
-			t.Errorf("structured verify pipeline matched no bundled rule: %#v", args)
-		}
 	}
 }
 

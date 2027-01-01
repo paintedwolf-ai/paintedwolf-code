@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
 
@@ -24,6 +25,9 @@ type SourceHistory struct {
 	Comparison SourceComparison
 	Git        SourceGitHistory
 	Authorship sourceledger.AuthorshipReader
+	// Reads is optional; without it no answer says whether a file changed since
+	// the session read it.
+	Reads DeliveredSourceReader
 	// Windows is optional; without it nothing waits for a window to settle.
 	Windows SourceWindowReader
 	// Tree is optional; without it a worker's overview says it could not compare
@@ -81,6 +85,11 @@ type SourceTreeReader interface {
 	TreePathChange(ctx context.Context, tree SourceTree, path string) (workspacebaseline.PathComparison, error)
 	// TreeMovesUnchanged names the moves whose live content is the baseline's.
 	TreeMovesUnchanged(ctx context.Context, tree SourceTree, moves []workspacebaseline.PathMove) (map[workspacebaseline.PathMove]bool, error)
+}
+
+// DeliveredSourceReader finds what a session last read of a file.
+type DeliveredSourceReader interface {
+	LastDeliveredSource(ctx context.Context, sessionID, rootID, path string) (toolcontract.SourcePin, bool, error)
 }
 
 // SourceWindowReader lists a session's command windows that have not settled.

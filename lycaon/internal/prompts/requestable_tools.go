@@ -51,8 +51,8 @@ func RequestableCapabilities(rows []RequestableToolView) []string {
 	return out
 }
 
-// requestableCapabilityIDs skips resource controls: they arrive with their live
-// resource, so requesting one ahead of it gains nothing.
+// requestableCapabilityIDs skips resource controls: they arrive with the
+// tool that starts their resource.
 func requestableCapabilityIDs(rows []RequestableToolView) map[string]bool {
 	present := make(map[string]bool, len(rows))
 	commandRole, command, terminal := false, false, false

@@ -10,7 +10,7 @@ const (
 // BoardForensicNotice warns consumers that forensic_workers is host-debug payload.
 const BoardForensicNotice = "Full worker job records including workspace baselines. Host-debug only."
 
-// BoardReservationEntry is one active handoff_reserve hold surfaced in pack_board text.
+// BoardReservationEntry is one active worker path hold surfaced in pack_board text.
 type BoardReservationEntry struct {
 	RootID   string `json:"root_id,omitempty"`
 	Path     string `json:"path"`

@@ -25,6 +25,7 @@ type FetchCacheEntry struct {
 	Body        string `json:"body"`
 	Ext         string `json:"ext"`
 	Markdown    bool   `json:"markdown,omitempty"`
+	Extent      string `json:"extent,omitempty"`
 }
 
 const (
@@ -32,7 +33,7 @@ const (
 	fetchCacheTTL = 24 * time.Hour
 	// fetchCacheMaxBytes caps total cache size; the oldest entries are evicted on
 	// write once the directory exceeds it.
-	fetchCacheMaxBytes = 64 << 20
+	fetchCacheMaxBytes = 256 << 20
 )
 
 // fetchCacheDir stores host-paged response bodies outside project trees.

@@ -18,11 +18,7 @@ func (m *Children) AcknowledgePhaseEntry(ctx context.Context, runID string, entr
 	if m == nil || m.Vars == nil || strings.TrimSpace(runID) == "" || entryID <= 0 {
 		return nil
 	}
-	_, _, err := m.Vars.StampForPhaseEntry(ctx, runID, entryID, phase, func(_ context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
-		updated, changed := runstate.ClearPhaseWakeOwed(vars, current, entryID, phase)
-		return updated, changed, nil
-	})
-	return err
+	return m.Vars.AcknowledgePhaseWake(ctx, runID, entryID, phase)
 }
 
 type entryDeliveryDecision struct {

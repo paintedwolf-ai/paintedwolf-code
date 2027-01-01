@@ -15,7 +15,7 @@ what: Artifact {{ paintedwolf.ref }} has unsupported preview type {{ paintedwolf
 cause: The artifact MIME type is not an interactive preview format.
 why: A decision card must show the artifact it asks the user to review.
 fix: 'Use an artifact UUID with a current interactive preview format: {{ paintedwolf.ask_artifact_formats }}. Preserve the content needed for the decision; a renamed MIME type does not convert the artifact.'
-instead: Branch on Code ASK_USER_ARTIFACT_UNSUPPORTED; pass a supported artifact UUID
+instead: Pass a supported artifact UUID
 x-paintedwolf-scenarios:
   - id: default
     vars:

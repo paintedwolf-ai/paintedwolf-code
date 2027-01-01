@@ -8,7 +8,7 @@ when: paintedwolf.operation == "extract_archive" && paintedwolf.rejection_code =
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:extract_archive
-message: extract_archive exceeds max_entries
+message: archive has too many entries
 what: Extraction stopped at the {{ paintedwolf.max_entries }}-entry limit before writing the next entry.
 cause: Entry count cap prevents huge directory fan-out during unpack.
 why: Bounded unpack limits work per call.

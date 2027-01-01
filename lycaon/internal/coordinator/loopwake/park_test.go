@@ -350,7 +350,7 @@ func TestParkedRefusalPromotionResolvesTheOriginalLease(t *testing.T) {
 	})
 	testutil.FailErr(t, "promote", err)
 	status, winner := f.lease(t, call.parked.LeaseID())
-	if status != "resolved" || winner.Kind != "program_done" || winner.Outcome != "refused" ||
+	if status != "resolved" || winner.Kind != "program_done" || winner.Outcome != awaitstore.OutcomeRunning ||
 		winner.Handle != "job" || winner.ProgramID != "program" || winner.Report != "refused command result" || !delivered {
 		t.Fatalf("promotion status %q winner %+v, delivered %v", status, winner, delivered)
 	}

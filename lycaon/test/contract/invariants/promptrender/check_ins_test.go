@@ -176,8 +176,7 @@ func TestAssignmentCheckInsFollowCatalog(t *testing.T) {
 		in := inject.WorkerTaskAssignmentInput{
 			Reader: wr.auth.Reader, SessionID: "wsess-check-ins", ProjectDir: ".", AgentType: wr.ws.AgentID,
 			WorkerName: "w-alpha", WorkerJobID: "job-1",
-			Charter: api.WorkerTaskCharter{Goal: "Complete the assigned slice.", DoneWhen: []string{"Verified"}},
-			Scope:   api.TaskScope{Mode: api.TaskScopeModeRead},
+			Scope: api.TaskScope{Mode: api.TaskScopeModeRead},
 		}
 		text, err := inject.RenderWorkerTaskAssignment(t.Context(), inj, in)
 		contractcheck.FailErr(t, "render worker-task-assignment "+wr.ws.ID, err)

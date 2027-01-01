@@ -16,6 +16,7 @@ func (tc *ToolContext) BeginInvocation() {
 	tc.Effects.Secrets = nil
 	tc.Files.ApprovedFileAccess = nil
 	tc.Files.PreparedFileAccess = nil
+	tc.Files.AnsweredPaths = nil
 	tc.Files.ExplicitWriteTargets = nil
 	tc.Files.StandingWriteRoots = nil
 	tc.Files.PolicyWriteGrants = nil
@@ -55,7 +56,7 @@ func (l *HostListing) Review(ctx context.Context, ask func(approved bool) (bool,
 
 // InheritExecutionApproval issues a child step of the same reviewed program
 // call its own one-use permit for the call's approved execution authority,
-// bound to the child's execution and the reviewed launch boundary.
+// bound to the child's execution and to what the person has answered for the call.
 func (tc *ToolContext) InheritExecutionApproval(parent ToolContext, executionID string) {
 	if !parent.HasExecutionApproval() {
 		return
@@ -67,7 +68,7 @@ func (tc *ToolContext) InheritExecutionApproval(parent ToolContext, executionID 
 	tc.Execution.CredentialStore = parent.Execution.CredentialStore
 	tc.Execution.HostExecution = parent.Execution.HostExecution
 	tc.Execution.executionPermit = &executionPermit{
-		session: reviewed.session, call: reviewed.call, action: executionID, boundary: reviewed.boundary,
+		session: reviewed.session, call: reviewed.call, action: executionID, launch: reviewed.launch,
 		processControl: reviewed.processControl, credentialStore: reviewed.credentialStore, hostExecution: reviewed.hostExecution,
 		stage: true,
 	}

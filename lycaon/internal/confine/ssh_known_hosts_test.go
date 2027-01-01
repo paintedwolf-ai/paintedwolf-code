@@ -169,13 +169,19 @@ func TestSSHRecoveryMergeStampAndMediatedKnownHostsFiles(t *testing.T) {
 			Cause: SSHFailureAgentRequired,
 		}},
 	}
+	failed.RefusedFailed = refusedProgram("ssh", "ssh git@example.com", failed.Refusals)
+	// Every refusal stays listed; only what the failed program was refused counts as its cause.
+	merged := func(o Observation) bool {
+		caused := o.RefusedFailed.Refusals().Refusals
+		return len(o.Refusals.Refusals) == 2 && len(caused) == 1 && caused[0].Target == "/sock"
+	}
 
 	m1 := succeeded.Merge(failed)
-	if len(m1.Refusals.Refusals) != 1 || m1.Refusals.Refusals[0].Target != "/sock" || len(m1.SSHRecoveries) != 2 {
+	if !merged(m1) || len(m1.SSHRecoveries) != 2 {
 		t.Fatalf("succeeded.Merge(failed) = %+v", m1)
 	}
 	m2 := failed.Merge(succeeded)
-	if len(m2.Refusals.Refusals) != 1 || m2.Refusals.Refusals[0].Target != "/sock" || len(m2.SucceededStages) != 1 {
+	if !merged(m2) || len(m2.SucceededStages) != 1 {
 		t.Fatalf("failed.Merge(succeeded) = %+v", m2)
 	}
 

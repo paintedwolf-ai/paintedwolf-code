@@ -13,7 +13,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -141,28 +140,8 @@ func bindObjectiveStep(callID, label, checker, selector string) scriptedTurnStep
 
 func listVerificationSettlements(t *testing.T, h *Harness, rootSessionID string) []invocation.VerificationSettlement {
 	t.Helper()
-	rows, err := h.DB.QueryContext(t.Context(), `
-		SELECT program_id, terminal_occurrence_id, session_id, root_session_id,
-		       turn_id, objective_id, tool_call_id, child_receipt_id,
-		       run_disposition, execution_state, observed_verdict, objective_decision,
-		       source_revision, source_root_digest, subject, detail_ref, refusal_code, display_name
-		FROM verification_settlements
-		WHERE root_session_id = ?
-		ORDER BY settled_at ASC, program_id ASC`, rootSessionID)
-	testutil.FailErr(t, "query verification_settlements", err)
-	defer func() { _ = rows.Close() }()
-	var out []invocation.VerificationSettlement
-	for rows.Next() {
-		var s invocation.VerificationSettlement
-		testutil.FailErr(t, "scan verification_settlements", rows.Scan(
-			&s.ProgramID, &s.TerminalOccurrenceID, &s.SessionID, &s.RootSessionID,
-			&s.TurnID, &s.ObjectiveID, &s.ToolCallID, &s.ChildReceiptID,
-			&s.RunDisposition, &s.ExecutionState, &s.ObservedVerdict, &s.ObjectiveDecision,
-			&s.SourceRevision, &s.SourceRootDigest, &s.Subject, &s.DetailRef, &s.RefusalCode, &s.DisplayName,
-		))
-		out = append(out, s)
-	}
-	testutil.FailErr(t, "rows err", rows.Err())
+	_, out, err := invocation.NewSQLRecorder(testdbfixture.OpenPath(t, h.DatabasePath())).VerificationBindings().ListCheckRuns(t.Context(), rootSessionID)
+	testutil.FailErr(t, "read verification settlements", err)
 	return out
 }
 
@@ -672,7 +651,6 @@ func TestVerificationProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *tes
 	writeFixtureScript(t, projDir, "watched_job.sh", "#!/bin/sh\necho 'watched output line'\nexit 2\n")
 
 	var sessionID string
-	var dupSettlement invocation.VerificationSettlement
 	var actualHandle string
 	var sawCommandOutput bool
 	t.Run("phase1", func(t *testing.T) {
@@ -782,7 +760,6 @@ func TestVerificationProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *tes
 		if len(afterWake) != 1 {
 			t.Fatalf("duplicate wake delivery on handle %q counted twice: %d", actualHandle, len(afterWake))
 		}
-		dupSettlement = before[0]
 
 		// Inline code `[verify: project]` stays literal in rendered content.
 		msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
@@ -798,18 +775,6 @@ func TestVerificationProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *tes
 	})
 
 	t.Run("phase2_reload", func(t *testing.T) {
-		// Verify duplicate settlement is idempotent on the durable SQLite store.
-		t.Run("idempotent_settlement_reopen", func(t *testing.T) {
-			rawDB := testdbfixture.OpenPath(t, filepath.Join(stateDir, "wiring-test.db"))
-			rec := invocation.NewSQLRecorder(rawDB).VerificationBindings()
-			dupSettlement.SettledAt = time.Now().UTC()
-			inserted, err := rec.RecordVerificationSettlement(t.Context(), dupSettlement)
-			testutil.FailErr(t, "record duplicate settlement", err)
-			if inserted {
-				t.Fatalf("duplicate watch/terminal settlement must be idempotent (inserted=false)")
-			}
-		})
-
 		h2 := BuildForTestAt(t, stateDir)
 		after := listVerificationSettlements(t, h2, sessionID)
 		if len(after) != 1 {
@@ -1147,14 +1112,14 @@ func TestVerificationOwnerWakeAndExternalLauncherFailure(t *testing.T) {
 				// Bind refusal-wake assertion strictly to non-standing-system wake messages
 				// (req.Messages[1:], never standing system prompt sys[0]) and structured
 				// commandRefusalDigest fields from processcontrol/wake.go:305:
-				// handle=<ownedHandle>, state=running, unshown_refusals=1 (and no exit_code=9).
+				// handle=<ownedHandle>, state=running and the refused socket (and no exit_code=9).
 				wantHandleField := "handle=" + ownedHandle
 				for i := 1; i < len(req.Messages); i++ {
 					content := req.Messages[i].Content
 					if ownedHandle != "" &&
 						strings.Contains(content, wantHandleField) &&
 						strings.Contains(content, "state=running") &&
-						strings.Contains(content, "unshown_refusals=1") &&
+						strings.Contains(content, "/tmp/owner-wake.sock") &&
 						!strings.Contains(content, "exit_code=9") {
 						sawRefusalWake = true
 						sawRefusalHandle = true
@@ -1191,14 +1156,14 @@ func TestVerificationOwnerWakeAndExternalLauncherFailure(t *testing.T) {
 				// Bind terminal-wake assertion strictly to non-standing-system wake messages
 				// (req.Messages[1:]) carrying structured CommandCompletionDigest / watch_match
 				// terminal fields for ownedHandle (exit_code=9 or termination=), distinct from
-				// refusal wake (no unshown_refusals=1).
+				// refusal wake (state=running).
 				wantHandleField := "handle=" + ownedHandle
 				for i := 1; i < len(req.Messages); i++ {
 					content := req.Messages[i].Content
 					if ownedHandle != "" &&
 						(strings.Contains(content, wantHandleField) || strings.Contains(content, ownedHandle)) &&
 						(strings.Contains(content, "exit_code=9") || strings.Contains(content, `"exit_code":9`) || strings.Contains(content, `"exit_code": 9`) || strings.Contains(content, "termination=")) &&
-						!strings.Contains(content, "unshown_refusals=1") {
+						!strings.Contains(content, "state=running") {
 						sawTerminalWaitWake = true
 					}
 				}
@@ -1250,22 +1215,18 @@ func TestVerificationOwnerWakeAndExternalLauncherFailure(t *testing.T) {
 		var leaseCount int
 		_ = h.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM wait_leases WHERE session_id = ? AND status = 'armed'`, sess.ID).Scan(&leaseCount)
 		refusalWaitParked = leaseCount == 1 && h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Waits.IsSleeping(sess.ID)
-		h.Sessions.Manager.Processes.Background.AttachProgramStage(t.Context(), sess.ID, ownedHandle, bgprocess.ProgramStage{
-			Boundary: confine.Boundary{Applied: true},
-			Lease: staticStageRefusalLease{refusals: confine.SandboxRefusals{
-				Witness: confine.WitnessKernel,
-				Refusals: []confine.SandboxRefusal{{
-					Operation: "network-bind", Target: "/tmp/owner-wake.sock", Count: 1, Recovery: confine.RecoverHostExecution,
-				}},
+		refusals := confine.SandboxRefusals{
+			Witness: confine.WitnessKernel,
+			Refusals: []confine.SandboxRefusal{{
+				Operation: "network-bind", Target: "/tmp/owner-wake.sock", Process: "helper", Count: 1, Recovery: confine.RecoverHostExecution,
 			}},
+		}
+		jobs := h.Sessions.Manager.Processes.Background
+		jobs.AttachProgramStage(sess.ID, ownedHandle, bgprocess.ProgramStage{Boundary: confine.Boundary{Applied: true}, Lease: &confine.ActionLease{}})(bgprocess.StageEnd{
+			Refusals: refusals,
+			Programs: confine.ProgramRefusals{Failed: confine.RefusedPrograms{{Program: "helper", Commands: []string{"helper --listen"}, Refusals: refusals}}},
 		})
-		h.Sessions.Manager.Processes.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{
-			SessionID:  sess.ID,
-			Handle:     ownedHandle,
-			OriginTool: "command",
-			Mode:       bgprocess.JobModeBackground,
-			StartedAt:  time.Now().UTC(),
-		})
+		jobs.ProgramWentOn(context.WithoutCancel(t.Context()), sess.ID, ownedHandle)
 	})
 
 	_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Run owned job and external render launcher.")
@@ -1349,13 +1310,3 @@ func TestVerificationOwnerWakeAndExternalLauncherFailure(t *testing.T) {
 	t.Logf("structured observations verified: handle=%q offeredWaitCond=%v refusalWaitParked=%v refusalWake=%v running->exited(9)=%v launcherStatus0=%v terminalRenderFail=%v",
 		ownedHandle, offeredWaitCond, refusalWaitParked, sawRefusalWake && sawRefusalHandle && sawWaitRefusalResult, sawRunningBeforeExit && sawExitedCode9, sawLauncherStatusZero, sawTerminalRenderFail)
 }
-
-type staticStageRefusalLease struct {
-	refusals confine.SandboxRefusals
-}
-
-func (l staticStageRefusalLease) Refusals() confine.SandboxRefusals { return l.refusals }
-func (staticStageRefusalLease) OnRefusal(func())                    {}
-func (staticStageRefusalLease) LineageID() string                   { return "" }
-func (staticStageRefusalLease) ObservedHosts() []confine.EgressHost { return nil }
-func (staticStageRefusalLease) HostsOmitted() int                   { return 0 }
