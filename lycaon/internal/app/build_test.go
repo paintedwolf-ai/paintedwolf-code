@@ -494,7 +494,6 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 			Source:   tools.InvocationSource{ActiveRootID: "r1", Roots: []projectroot.RootRef{{ID: "r1", Path: projectDir, IsPrimary: true}}},
 		},
 		"implementer",
-		wire.WorkerTaskCharter{Goal: "Fix auth"},
 		&wire.WorkerTask{ID: jobID, ChildSessionID: workerChild.ID, Prompt: "check middleware", Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite}},
 		nil,
 	)

@@ -463,6 +463,8 @@ type InvocationFiles struct {
 	ExplicitWriteTargets []ExplicitWriteTarget
 	// PathGrants holds active session and project path grants from the gate.
 	PathGrants []pathgrant.Path
+	// AnsweredPaths are the path grants among PathGrants that a person gave.
+	AnsweredPaths []pathgrant.Path
 	// PathGrantsSource queries live path grants for this invocation's session and project.
 	PathGrantsSource    func(session, project string) []pathgrant.Path `json:"-"`
 	PolicyWriteGrants   []confine.ProtectedPathGrant
@@ -492,8 +494,8 @@ type InvocationHost struct {
 	RootRecordReaders func(rootID, incarnation string) *recordrelations.Readers `json:"-"`
 	RecordRequests    *shell.RecordRequestHost                                  `json:"-"`
 	// BindRecordReadersForReach adds the relations whose rows depend on the
-	// reach of the connection that reads them.
-	BindRecordReadersForReach func(*recordrelations.Reach, *recordrelations.Readers) `json:"-"`
+	// reach of the connection that reads them, and on what that invocation can read.
+	BindRecordReadersForReach func(ToolContext, *recordrelations.Reach, *recordrelations.Readers) `json:"-"`
 	// HostDataDir contains readable project-scoped host data.
 	HostDataDir string
 	// SessionScratchDir contains writable session-scoped scratch data.
@@ -712,10 +714,6 @@ type PresenceReporter interface {
 	Approved()
 	// Landed names the document revisions the call's mutations produced.
 	Landed(documents []agentpresence.Document)
-	// Reserved records paths a worker reserved before drafting them.
-	Reserved(targets []agentpresence.Target)
-	// Released drops a worker's reservations; no targets releases them all.
-	Released(targets []agentpresence.Target)
 }
 
 // ActiveRootPath returns the on-disk path for the session's active workspace root.

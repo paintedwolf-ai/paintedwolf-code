@@ -15,7 +15,7 @@ what: The worker is closed.
 cause: It was withdrawn, or its session can no longer be used.
 why: A closed worker keeps its history but starts no new rounds.
 fix: '{{ paintedwolf.next_steps }}'
-instead: Branch on Code INSTRUCT_WORKER_CLOSED; do not retry the same call
+instead: Do not retry the same call
 x-paintedwolf-scenarios:
   - id: default
     vars:

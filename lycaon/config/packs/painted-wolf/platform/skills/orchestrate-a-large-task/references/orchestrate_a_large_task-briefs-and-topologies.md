@@ -6,7 +6,7 @@ The dispatch guidance below is coordinator-only: a worker applies the matching g
 
 | Situation | Dispatch shape | Stop condition |
 |---|---|---|
-| Unknown repository layout | Parallel bounded read scouts, then builders | Scouts identify assigned paths and the remaining decision |
+| Unknown repository layout | Parallel bounded read workers, then builders | The read workers identify assigned paths and the remaining decision |
 | Current external fact changes design | Research, coordinator synthesis, then builders | Each blocking claim has fetched evidence or is reported unknown |
 | Supplemental external question | Research beside independent builders | Builders have a safe default that does not depend on the answer |
 | Stable cross-component interface | One write worker per assigned component | Every shared invariant appears in each affected brief |
@@ -16,7 +16,7 @@ The dispatch guidance below is coordinator-only: a worker applies the matching g
 | Integrated change needs confidence | Parallel read-only review and verification workers | Findings are resolved or reported as remaining risk |
 | Complementary facts from different roles | Role set in one wave (e.g. web + repo research, research + implement){% if profile_has_record_finding %}; brief `record_finding` sharing{% endif %} | Each role's questions have grounded notes or explicit unknowns |
 
-Do not mix read scouts and write workers in one slice when the scouts are expected to discover write assignments. Do not parallelize stages whose outputs determine the next stage's interface or scope.
+Do not mix read and write workers in one slice when the read workers are expected to discover write assignments. Do not parallelize stages whose outputs determine the next stage's interface or scope.
 
 ## Sizing by shape
 

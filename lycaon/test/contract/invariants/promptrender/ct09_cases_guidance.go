@@ -424,7 +424,7 @@ func workerRender(text string, wr workerRep) guidanceRender {
 }
 
 func (e *guidanceCaseEnv) zeroAuth() hoststate.TurnAuthority {
-	return zeroToolAuthority(e.cReps[0].auth)
+	return zeroToolAuthority(utilitySessionBaseAuthority(e.cReps))
 }
 
 func (e *guidanceCaseEnv) unscopedRender(text string) guidanceRender {

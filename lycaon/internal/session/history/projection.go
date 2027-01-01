@@ -67,8 +67,8 @@ func (m *Service) projectSnapshotMode(ctx context.Context, sess *api.Session, re
 }
 
 // Fit assembles prompt history and schedules durable compaction.
-func (m *Service) Fit(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string) ([]api.Message, compaction.CompactionReport, error) {
-	assembled, report, err := m.Assemble(ctx, sess, history, surfaceID)
+func (m *Service) Fit(ctx context.Context, sess *api.Session, history []api.Message) ([]api.Message, compaction.CompactionReport, error) {
+	assembled, report, err := m.Assemble(ctx, sess, history)
 	if err != nil {
 		return nil, compaction.CompactionReport{}, err
 	}

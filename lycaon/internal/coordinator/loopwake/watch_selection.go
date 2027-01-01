@@ -9,8 +9,6 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -75,24 +73,6 @@ func watchHandlesFromConditions(conditions []awaitstore.Condition) []string {
 		}
 	}
 	return normalizeProcessHandles(handles)
-}
-
-func mapWatchReject(err error) error {
-	if err == nil {
-		return nil
-	}
-	var unknown *watch.UnknownHandleError
-	if errors.As(err, &unknown) {
-		return &toolrejection.ToolReject{Code: policycode.WatchHandleUnknown, Data: map[string]any{"handle": unknown.Handle}}
-	}
-	var invalid *watch.ValidationError
-	if errors.As(err, &invalid) {
-		return &toolrejection.ToolReject{
-			Code: invalid.Code,
-			Data: map[string]any{"field": invalid.Field, "reason": invalid.Message, "watch_invalid_fields": invalid.InvalidFields()},
-		}
-	}
-	return err
 }
 
 func evaluateDirectCondition(ctx context.Context, loop *WaitSubscriptions, sessionID string, request waitRequest, triggers []WaitTrigger) (*awaitstore.Condition, *awaitstore.ParentGenerationGuard, error) {
@@ -180,7 +160,7 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 			continue
 		}
 		if err != nil {
-			return "", waitReturnMeta{}, mapWatchReject(err)
+			return "", waitReturnMeta{}, watch.Reject(ctx, watchStore, owner, err)
 		}
 		break
 	}

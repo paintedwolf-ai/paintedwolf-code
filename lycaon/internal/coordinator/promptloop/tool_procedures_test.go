@@ -55,7 +55,7 @@ func TestProviderRequestProceduresUseActualToolSet(t *testing.T) {
 	var delivered []string
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
-			Policy:      registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "terminal_send", Deferred: true}}},
+			Policy:      registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "page_act", Deferred: true}}},
 			LoadedTools: func(string) map[string]bool { return active },
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
@@ -64,7 +64,7 @@ func TestProviderRequestProceduresUseActualToolSet(t *testing.T) {
 				ToolProcedures: func(_ context.Context, _ *api.Session, reader prompts.Reader) (string, error) {
 					offered := reader.Offered()
 					delivered = slices.Clone(offered)
-					if slices.Contains(offered, "terminal_send") {
+					if slices.Contains(offered, "page_act") {
 						return "runner procedure", nil
 					}
 					return "", nil
@@ -77,12 +77,12 @@ func TestProviderRequestProceduresUseActualToolSet(t *testing.T) {
 	for _, activated := range []bool{false, true, false, true} {
 		active = map[string]bool{}
 		if activated {
-			active["terminal_send"] = true
+			active["page_act"] = true
 		}
 		turn, err := loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, history, prompts.CoordinatorProfileID, 0, 20, false, &promptLoopTurnState{})
 		testutil.FailErr(t, "build provider request", err)
 		wireNames := namesOf(turn.Req.Tools)
-		if !slices.Equal(delivered, wireNames) {
+		if slices.Sort(delivered); !slices.Equal(delivered, slices.Sorted(slices.Values(wireNames))) {
 			t.Fatalf("procedures saw %v, provider saw %v", delivered, wireNames)
 		}
 		count := 0

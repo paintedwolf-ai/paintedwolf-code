@@ -21,7 +21,7 @@ import (
 type executionPermit struct {
 	mu                                             sync.Mutex
 	session, call, action                          string
-	boundary                                       string
+	launch                                         *reviewedLaunch
 	arguments                                      string
 	processControl, credentialStore, hostExecution bool
 	consumed                                       bool
@@ -46,14 +46,17 @@ func invocationMatchesReview(
 	tc ToolContext, args map[string]any, req confine.Request,
 	session, call, action, boundary, arguments string,
 ) bool {
+	return boundary == ExecutionBoundaryDigest(req) && invocationMatches(tc, args, session, call, action, arguments)
+}
+
+func invocationMatches(tc ToolContext, args map[string]any, session, call, action, arguments string) bool {
 	if arguments != executionArgumentsDigest(args) {
 		return false
 	}
 	if tc.Effects.CanonicalArgs != nil && arguments != executionArgumentsDigest(tc.Effects.CanonicalArgs) {
 		return false
 	}
-	return boundary == ExecutionBoundaryDigest(req) &&
-		session == tc.Identity.SessionID &&
+	return session == tc.Identity.SessionID &&
 		call == tc.Identity.ToolCallID &&
 		action == tc.Invocation.ID
 }
@@ -64,15 +67,16 @@ func (p *executionPermit) matchesLocked(tc ToolContext, args map[string]any, req
 	}
 	if p.stage {
 		if p.session != tc.Identity.SessionID || p.call != tc.Identity.ToolCallID ||
-			p.action != tc.Invocation.ID || p.boundary != ExecutionBoundaryDigest(req) {
+			p.action != tc.Invocation.ID {
 			return false
 		}
-	} else if !invocationMatchesReview(tc, args, req, p.session, p.call, p.action, p.boundary, p.arguments) {
+	} else if !invocationMatches(tc, args, p.session, p.call, p.action, p.arguments) {
 		return false
 	}
 	return p.hostExecution == req.HostExecution &&
 		p.processControl == req.ProcessControl &&
-		p.credentialStore == req.CredentialStore
+		p.credentialStore == req.CredentialStore &&
+		len(p.launch.exceeds(req, tc.answeredPaths())) == 0
 }
 
 func finalizeExecutionCapability(tc ToolContext, req confine.Request) *toolrejection.ToolReject {
@@ -279,9 +283,9 @@ func executionBoundarySet[T comparable](values []T) []T {
 	return slices.Compact(out)
 }
 
-// StampExecutionApproval binds reviewed authority to this call and launch boundary.
-func (tc *ToolContext) StampExecutionApproval(args map[string]any, reviewed hitl.ProposedAction) {
-	tc.Execution.executionPermit = &executionPermit{session: tc.Identity.SessionID, call: tc.Identity.ToolCallID, action: tc.Invocation.ID, processControl: tc.Execution.ProcessControl, credentialStore: tc.Execution.CredentialStore, hostExecution: tc.Execution.HostExecution, boundary: reviewed.Execution.ExecutionBoundaryDigest, arguments: executionArgumentsDigest(args)}
+// StampExecutionApproval binds reviewed authority to this call and to the boundary that was reviewed.
+func (tc *ToolContext) StampExecutionApproval(args map[string]any, reviewed confine.Request) {
+	tc.Execution.executionPermit = &executionPermit{session: tc.Identity.SessionID, call: tc.Identity.ToolCallID, action: tc.Invocation.ID, processControl: tc.Execution.ProcessControl, credentialStore: tc.Execution.CredentialStore, hostExecution: tc.Execution.HostExecution, launch: &reviewedLaunch{boundary: reviewed}, arguments: executionArgumentsDigest(args)}
 }
 
 // HasExecutionApproval reports whether this invocation reached capability review.

@@ -15,7 +15,7 @@ what: reply_to names no message in your history with the coordinator.
 cause: The number does not match a message you received.
 why: A reply links to an earlier message so the coordinator can follow the thread.
 fix: Use the number shown beside the coordinator message, or omit reply_to.
-instead: Branch on Code MESSAGE_COORDINATOR_REPLY_UNKNOWN; use the number shown beside the coordinator message, or omit reply_to
+instead: Use the number shown beside the coordinator message, or omit reply_to
 x-paintedwolf-scenarios:
   - id: default
     vars:

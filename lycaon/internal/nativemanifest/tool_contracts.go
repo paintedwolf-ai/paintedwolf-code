@@ -41,18 +41,6 @@ func (c Config) ValidateToolContracts() error {
 			faults = append(faults, tool+" batch_policy without approval_reversibility")
 		}
 	}
-	for tool, arg := range c.BatchOptInArg {
-		batch, ok := c.BatchPolicy[tool]
-		switch {
-		case !ok:
-			faults = append(faults, tool+" batch_opt_in_arg without batch_policy")
-		case batch != BatchSameTool:
-			faults = append(faults, tool+" batch_opt_in_arg requires same_tool batch_policy")
-		}
-		if strings.TrimSpace(arg) == "" {
-			faults = append(faults, tool+" has empty batch_opt_in_arg")
-		}
-	}
 	for tool, limit := range c.BatchConcurrencyLimit {
 		batch, ok := c.BatchPolicy[tool]
 		switch {
@@ -63,26 +51,6 @@ func (c Config) ValidateToolContracts() error {
 		}
 		if limit < 2 {
 			faults = append(faults, fmt.Sprintf("%s batch_concurrency_limit=%d", tool, limit))
-		}
-	}
-	for tool, arg := range c.BatchSerialWhenArg {
-		batch, ok := c.BatchPolicy[tool]
-		if !ok {
-			faults = append(faults, tool+" batch_serial_when_arg without batch_policy")
-		} else if batch != BatchSameTool {
-			faults = append(faults, tool+" batch_serial_when_arg requires same_tool batch_policy")
-		}
-		arg = strings.TrimSpace(arg)
-		if arg == "" {
-			faults = append(faults, tool+" has empty batch_serial_when_arg")
-		}
-		if arg == strings.TrimSpace(c.BatchOptInArg[tool]) {
-			faults = append(faults, fmt.Sprintf("%s batch_serial_when_arg equals opt-in arg %q", tool, arg))
-		}
-	}
-	for tool, batch := range c.BatchPolicy {
-		if batch == BatchSameTool && c.BatchConcurrencyLimit[tool] < 2 {
-			faults = append(faults, tool+" same_tool batch_policy missing batch_concurrency_limit")
 		}
 	}
 	for tool := range c.Lifecycle {
@@ -161,10 +129,6 @@ func (c Config) ToolContractRows() []ToolContractRow {
 	for _, tool := range c.SurveyNeutral {
 		neutral[strings.TrimSpace(tool)] = true
 	}
-	detach := make(map[string]bool, len(c.DetachAfterBudget))
-	for _, tool := range c.DetachAfterBudget {
-		detach[strings.TrimSpace(tool)] = true
-	}
 	bounded := make(map[string]bool, len(c.BoundedInProcess))
 	for _, tool := range c.BoundedInProcess {
 		bounded[strings.TrimSpace(tool)] = true
@@ -178,20 +142,17 @@ func (c Config) ToolContractRows() []ToolContractRow {
 			Owner:                 c.Owner[tool],
 			Reversibility:         tier,
 			Batch:                 c.BatchPolicy[tool],
-			BatchOptInArg:         strings.TrimSpace(c.BatchOptInArg[tool]),
 			BatchConcurrencyLimit: c.BatchConcurrencyLimit[tool],
-			BatchSerialWhenArg:    strings.TrimSpace(c.BatchSerialWhenArg[tool]),
 			TurnOrder:             c.TurnOrder[tool],
 			Lifecycle:             c.Lifecycle[tool],
 			AskAllowed:            slices.Contains(c.AskAllowed, tool),
 			Capabilities:          append([]string(nil), c.ExecutionCapabilities[tool]...),
 
-			ChunkablePayload:  chunkable[tool],
-			SurveyNeutral:     neutral[tool],
-			DetachAfterBudget: detach[tool],
-			SessionScope:      strings.TrimSpace(c.SessionScope[tool]),
-			SocketArg:         strings.TrimSpace(c.SocketArg[tool]),
-			BoundedInProcess:  bounded[tool],
+			ChunkablePayload: chunkable[tool],
+			SurveyNeutral:    neutral[tool],
+			SessionScope:     strings.TrimSpace(c.SessionScope[tool]),
+			SocketArg:        strings.TrimSpace(c.SocketArg[tool]),
+			BoundedInProcess: bounded[tool],
 
 			SecretReferenceSurface: strings.TrimSpace(c.SecretReferenceSurface[tool]),
 			SecretReferenceArgs:    append([]string(nil), c.SecretReferenceArgs[tool]...),
@@ -210,21 +171,16 @@ type ToolContractRow struct {
 	Owner         string
 	Reversibility string
 	Batch         string
-	BatchOptInArg string
 	// BatchConcurrencyLimit caps a concurrent run below the host ceiling.
 	BatchConcurrencyLimit int
-	// BatchSerialWhenArg disables sibling execution when this argument is present.
-	BatchSerialWhenArg string
-	TurnOrder          string
-	Lifecycle          string
-	AskAllowed         bool
-	Capabilities       []string
+	TurnOrder             string
+	Lifecycle             string
+	AskAllowed            bool
+	Capabilities          []string
 	// ChunkablePayload marks a tool whose arguments can be split across calls.
 	ChunkablePayload bool
 	// SurveyNeutral marks a bookkeeping tool that neither observes nor acts.
 	SurveyNeutral bool
-	// DetachAfterBudget marks a read-only tool whose call may outlive its foreground wait.
-	DetachAfterBudget bool
 	// SessionScope is the session shape this tool belongs to, empty for either.
 	SessionScope string
 	// SocketArg names the argument whose AF_UNIX socket the tool dials itself.
@@ -250,7 +206,7 @@ func (c Config) ValidateToolClasses(known func(string) bool) error {
 		if !snakeCaseName(class) {
 			return fmt.Errorf("tool_classes: class name %q is not snake_case", class)
 		}
-		if len(c.ToolClasses[class]) == 0 {
+		if len(c.ToolClasses[class]) == 0 && !c.hasRetiredMember(class) {
 			return fmt.Errorf("tool_classes: class %s lists no tools", class)
 		}
 		if err := validateToolList("tool_classes."+class, c.ToolClasses[class], known); err != nil {
@@ -258,6 +214,15 @@ func (c Config) ValidateToolClasses(known func(string) bool) error {
 		}
 	}
 	return c.validateExecutionReceipts()
+}
+
+func (c Config) hasRetiredMember(class string) bool {
+	for _, classes := range c.RetiredToolClasses {
+		if slices.Contains(classes, class) {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidateRetiredToolClasses requires each retired_tool_classes entry to name

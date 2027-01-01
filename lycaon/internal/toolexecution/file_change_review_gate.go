@@ -46,6 +46,8 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 			}
 			return nil
 		}
+		tc := tc
+		e.readPathGrants(&tc)
 		confReq := e.actionConfineRequest(ctx, tc)
 		action := hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{

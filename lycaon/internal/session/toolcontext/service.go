@@ -61,7 +61,7 @@ type Service struct {
 	repoProvider          repoinfo.Provider
 	recordReaderBinders   []func(context.Context, tools.ToolContext, *recordrelations.Readers)
 	rootRecordBinders     []RootRecordReaderBinder
-	recordReadersForReach func(*recordrelations.Reach, *recordrelations.Readers)
+	recordReadersForReach func(tools.ToolContext, *recordrelations.Reach, *recordrelations.Readers)
 	dataDir               string
 }
 
@@ -114,7 +114,7 @@ func (m *Service) AddRecordReaderBinder(fn func(context.Context, tools.ToolConte
 // SetRecordReadersForReach installs the binder of the relations whose rows
 // depend on the reach of the connection that reads them. It adds them to the readers the
 // other binders attached.
-func (m *Service) SetRecordReadersForReach(bind func(*recordrelations.Reach, *recordrelations.Readers)) {
+func (m *Service) SetRecordReadersForReach(bind func(tools.ToolContext, *recordrelations.Reach, *recordrelations.Readers)) {
 	m.recordReadersForReach = bind
 }
 

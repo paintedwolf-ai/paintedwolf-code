@@ -605,15 +605,6 @@
       "overlay": false
     },
     {
-      "id": "tool_is_handoff",
-      "layer": "core",
-      "domain": "—",
-      "status": "shipped",
-      "parameterized": false,
-      "kind": "predicate",
-      "overlay": false
-    },
-    {
       "id": "tool_is_scan_pack",
       "layer": "core",
       "domain": "—",

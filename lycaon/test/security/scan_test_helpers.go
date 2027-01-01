@@ -67,7 +67,7 @@ func commitSecurityLanding(t *testing.T, sqlDB db.Handle, projectDir, delegation
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: projectDir,
 		ParentSessionID: "sess-closeout",
 		DelegationID:    delegationID, AgentType: "implementer", ExecutionTarget: wire.ExecutionTargetLocal,
-		Status: wire.WorkerStatusComplete,
+		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite}, Status: wire.WorkerStatusComplete,
 	}))
 	branch := enginepaths.JobBranchDir(enginepaths.WorkerBranchesRootUnder(testbaseline.DataDir(t, sqlDB)), projectDir, jobID)
 	bound, err := workerStore.SetWorkerWorkspace(t.Context(), jobID, branch, testbaseline.Durable(t, "root", sqlDB, jobID, t.TempDir()))

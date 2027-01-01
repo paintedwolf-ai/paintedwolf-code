@@ -109,9 +109,10 @@ func runDatabaseRedirects(ctx context.Context, s *Stock, h *oarproducers.Harness
 // observeDatabaseRedirects delivers every redirect to one recipient, with
 // every combination of recovery facts when crossed.
 func observeDatabaseRedirects(ctx context.Context, s *Stock, h *oarproducers.Harness, cell oarproducers.AuthCell, crossed bool, widest toolrejection.DatabaseRecovery, sum *CartesianSummary) error {
+	recipient := cell.RefusalRecipient()
 	for _, redirect := range databaseRedirects() {
 		if !crossed {
-			if err := observeDatabaseRedirect(ctx, s, h, cell, redirect, widest, toolrejection.DatabaseVisibleCap+3, sum); err != nil {
+			if err := observeDatabaseRedirect(ctx, s, h, cell, recipient, redirect, widest, toolrejection.DatabaseVisibleCap+3, sum); err != nil {
 				return err
 			}
 			continue
@@ -124,7 +125,7 @@ func observeDatabaseRedirects(ctx context.Context, s *Stock, h *oarproducers.Har
 						pythons = append(pythons, true)
 					}
 					for _, python := range pythons {
-						if err := observeDatabaseRedirect(ctx, s, h, cell, redirect, databaseRecoveryFacts(count, save, writable, python), count, sum); err != nil {
+						if err := observeDatabaseRedirect(ctx, s, h, cell, recipient, redirect, databaseRecoveryFacts(count, save, writable, python), count, sum); err != nil {
 							return err
 						}
 					}
@@ -144,7 +145,7 @@ func databaseRecoveryClass(ctx context.Context, cell oarproducers.AuthCell, fact
 		cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", facts.Discovery, ".tables"), cell.Reach.ProgramInvocation(ctx, "ls", facts.Namespace), cell.IsBoundary)
 }
 
-func observeDatabaseRedirect(ctx context.Context, s *Stock, h *oarproducers.Harness, cell oarproducers.AuthCell, redirect databaseRedirect, facts toolrejection.DatabaseRecovery, visibleCount int, sum *CartesianSummary) error {
+func observeDatabaseRedirect(ctx context.Context, s *Stock, h *oarproducers.Harness, cell oarproducers.AuthCell, recipient oarproducers.RefusalRecipient, redirect databaseRedirect, facts toolrejection.DatabaseRecovery, visibleCount int, sum *CartesianSummary) error {
 	hidden := recordrelations.QuotedOperand("db", "hidden-label.db")
 	rejection := &toolrejection.ToolReject{Code: redirect.code, NoFallback: true, Data: map[string]any{"path": "@db/hidden-label.db", "database_discovery": hidden}}
 	if redirect.access != "" {
@@ -155,7 +156,8 @@ func observeDatabaseRedirect(ctx context.Context, s *Stock, h *oarproducers.Harn
 	if redirect.tool == "python" {
 		args = map[string]any{"code": "open('@db/hidden-label.db')"}
 	}
-	obs := h.ObserveRejectedTool(ctx, cell, redirect.tool, args, rejection)
+	rejectionID := fmt.Sprintf("database-redirect/%+v/%+v", redirect, facts)
+	obs := h.ObserveRejectedToolOnce(ctx, cell, recipient, rejectionID, redirect.tool, args, rejection)
 	label := fmt.Sprintf("database-redirect/%s/%s/save=%v/writable=%v/visible=%d/more=%d/python=%v/%s", redirect.code, redirect.access, facts.Save, facts.Writable, len(facts.Visible), facts.More, facts.Python, cell.Label)
 	if err := checkDatabaseRedirect(ctx, cell, redirect, facts, obs); err != nil {
 		return fmt.Errorf("%s: %w", label, err)

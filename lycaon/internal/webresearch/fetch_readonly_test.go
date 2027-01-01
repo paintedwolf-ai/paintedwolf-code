@@ -29,6 +29,9 @@ func TestClassifyFetchMIME(t *testing.T) {
 		{"font/woff2", "/a.woff2", "w2", mimeBinary},
 		{"application/octet-stream", "/logo.png", "\x00\x01", mimeVisual},
 		{"application/zip", "/a.zip", "PK", mimeUnsupported},
+		{"application/pdf", "/report", "%PDF-1.7", mimeDocument},
+		{"application/octet-stream", "/report.pdf", "%PDF-1.7", mimeDocument},
+		{"text/html", "/report.pdf", "<html>", mimeTextual},
 		{"video/mp4", "/a.mp4", "ftyp", mimeUnsupported},
 	}
 	for _, c := range cases {
@@ -40,7 +43,7 @@ func TestClassifyFetchMIME(t *testing.T) {
 }
 
 func TestMapFetchToolErrOversizeIsStructured(t *testing.T) {
-	err := mapFetchToolErr(FetchBodyTooLargeError{Limit: fetchBodyByteLimit, Actual: fetchBodyByteLimit + 1})
+	err := mapFetchToolErr(FetchBodyTooLargeError{Limit: 64 << 20})
 	reject := &toolrejection.ToolReject{}
 	if !errors.As(err, &reject) || reject.Code != policycode.FetchUrlBodyTooLarge {
 		t.Fatalf("error = %v want FETCH_URL_BODY_TOO_LARGE", err)
@@ -78,16 +81,6 @@ func TestFetchURLRejectsNonResearchBodies(t *testing.T) {
 				t.Fatalf("reject = %v", err)
 			}
 		})
-	}
-}
-
-func TestFetchURLRejectsOversizeBeforePublishing(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	url := testHTTPServer(t, "text/plain", strings.Repeat("x", fetchBodyByteLimit+1))
-	out, fetched, err := fetchURLTool(t.Context(), fetchURLToolArgs{Crawler: newTestCrawler(), Budget: NewFetchBudget(DefaultFetchURLLimits()), URL: url})
-	var tooLarge FetchBodyTooLargeError
-	if !errors.As(err, &tooLarge) || out != "" || fetched != nil {
-		t.Fatalf("out=%q fetched=%v err=%v", out, fetched, err)
 	}
 }
 

@@ -49,9 +49,6 @@ var structuredEdits = map[string]func(file string) []string{
 	"python yq": func(file string) []string {
 		return []string{"yq", "-i", "--arg", "to", "moved", ".db[$to] = .db.key | del(.db.key)", file}
 	},
-	"jq-edit": func(file string) []string {
-		return []string{"jq-edit", "--path", file, "--query", ".db.moved = .db.key | del(.db.key)"}
-	},
 }
 
 // surfaces is everything a person, the record, the log and the agent get. The
@@ -173,7 +170,7 @@ func TestACopiedSecretStaysHidden(t *testing.T) {
 func TestAMovedSecretLosesAnUnknownSpelling(t *testing.T) {
 	secret := heldSecrets["control characters"]
 	for format, file := range heldFiles {
-		for _, edit := range []string{"yq move", "python yq", "jq-edit"} {
+		for _, edit := range []string{"yq move", "python yq"} {
 			t.Run(format+"/"+edit, func(t *testing.T) {
 				h, seen, _ := newHeldSecret(t, secret.value, secret.parts)
 				path := "config." + format

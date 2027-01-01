@@ -6,4 +6,4 @@ when: 'true'
 invariants:
   trigger_class: assembly_inject
   fires_in:
-  - each provider request of a turn whose first loadable tool call fitted a skill the host did not read
+  - each provider request from a turn whose first loadable tool call fitted a skill the host did not read, or whose skill already stands in history

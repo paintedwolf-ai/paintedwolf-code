@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -24,6 +25,9 @@ type RecordWrites struct {
 	Store *recordcommits.Store
 	// Preparers make the preparer of a tool call, by service.
 	Preparers map[string]func(tools.ToolContext) recordcommits.Preparer
+	// Minters allocate the IDs of the relations whose service numbers its own
+	// rows. The others get a UUID.
+	Minters map[recordrelations.Name]func(ctx context.Context, sessionID string) (int64, error)
 	// Profiles says what the call's profile may write.
 	Profiles recordaccess.Profiles
 	// Current brings a tool call's context to the folders that its project has now.
@@ -44,7 +48,10 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 	}
 	host := &shell.RecordRequestHost{
 		Store: r.writes.Store, Relations: r.writes.Relations, SessionID: session, Principal: session, Mode: writeMode(tc),
-		IDMinter: func(context.Context, string, string) (any, error) {
+		IDMinter: func(ctx context.Context, relation, _ string) (any, error) {
+			if mint := r.writes.Minters[recordrelations.Name(relation)]; mint != nil {
+				return mint(ctx, session)
+			}
 			id, err := uuid.NewV7()
 			return id.String(), err
 		},
@@ -52,11 +59,36 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 			c := &recordCommit{r: r, tc: tc}
 			return recordcommits.Admission{Admit: c.admit, Approve: c.approve}
 		},
+		Applied: func(record recordcommits.Record) { notePlanProgress(tc.Effects.Out, record) },
 		OnOutcomeNotices: func(res recordcommits.CallOutcomeNoticesResult) {
 			attachOutcomeNotices(tc, res)
 		},
 	}
 	return host
+}
+
+// notePlanProgress states what a commit did for the plan, as update_progress
+// states it for its own call.
+func notePlanProgress(out *tools.ToolInvocationOut, record recordcommits.Record) {
+	if out == nil || record.CommitOutcome == nil {
+		return
+	}
+	for _, row := range record.CommitOutcome.Rows {
+		switch row.Relation {
+		case recordrelations.Plan, recordrelations.ResultAcknowledgements:
+		default:
+			continue
+		}
+		switch row.Outcome {
+		case string(progress.WriteCompleted):
+			out.MarkPlanItemCompleted()
+		case string(progress.WriteStateChanged), string(progress.WriteAccounted):
+		default:
+			continue
+		}
+		advanced := true
+		out.Facts.WorkflowAdvanced = &advanced
+	}
 }
 
 // attachOutcomeNotices records declared relation outcome notices collected at

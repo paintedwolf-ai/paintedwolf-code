@@ -57,7 +57,6 @@ var (
 	_ recordcommits.Service  = (*WorkerRows)(nil)
 	_ recordcommits.Gated    = (*WorkerRows)(nil)
 	_ recordcommits.Notified = (*WorkerRows)(nil)
-	_ recordcommits.Acting   = (*WorkerRows)(nil)
 	_ recordcommits.Preparer = WorkerRowPreparer{}
 )
 
@@ -126,7 +125,12 @@ func (p WorkerRowPreparer) prepare(ctx context.Context, c recordcommits.Commit, 
 		}
 		req.resultsAhead = &n
 	}
-	return p.Rows.starts.Prepare(ctx, req)
+	start, err := p.Rows.starts.Prepare(ctx, req)
+	if err == nil && start.taken != nil {
+		// A stored start keeps no view, and a commit that already ran is not prepared again.
+		return PreparedStart{}, nameTaken(start.New.Name, start.taken)
+	}
+	return start, err
 }
 
 // workerRowText preserves NULL as absence. A blob must never become an
@@ -214,30 +218,30 @@ func policyRefusal(err error) (policycode.Code, map[string]any) {
 	return policycode.Code{}, nil
 }
 
-// Act names the task or worker_cancel call that a request stands for. Changing
+// Act states the task or worker_cancel call that a request stands for. Changing
 // how far a worker runs ahead stands for neither.
-func (w *WorkerRows) Act(r recordrelations.WriteRequest) (string, map[string]any, error) {
+func (w *WorkerRows) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
 	switch r.Operation {
 	case insertWorkerRow:
 		args, err := startArgs(r)
 		if err != nil {
-			return "", nil, rowRefusal(r, err)
+			return recordcommits.Act{}, rowRefusal(r, err)
 		}
-		return toolcontract.ToolTask, args, nil
+		return recordcommits.Act{Args: args}, nil
 	case stopWorkerRow:
 		reason, err := workerRowText(r, "stop_reason")
 		if err != nil {
-			return "", nil, rowRefusal(r, err)
+			return recordcommits.Act{}, rowRefusal(r, err)
 		}
 		args := map[string]any{"worker": r.Before["name"]}
 		if reason != "" {
 			args["reason"] = reason
 		}
-		return toolcontract.ToolWorkerCancel, args, nil
+		return recordcommits.Act{Args: args}, nil
 	case setWorkerAhead:
-		return "", nil, nil
+		return recordcommits.Act{Unjudged: "no tool changes how far a worker runs ahead"}, nil
 	default:
-		return "", nil, unknownWorkerOperation(r)
+		return recordcommits.Act{}, unknownWorkerOperation(r)
 	}
 }
 

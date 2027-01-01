@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"sync"
 	"syscall"
 
@@ -116,15 +115,6 @@ var failureForms = map[string]string{
 // usage refuses a form the catalog admits syntactically but whose value is invalid.
 func (inv *invocation) usage(word, reason string) error {
 	return projectpaths.RefuseOperand(inv.name(), inv.spec.Argv, word, reason)
-}
-
-// pinOpened records the published revision of a file a domain owner opens.
-func (inv *invocation) pinOpened(resolved projectpaths.Resolved, file *os.File) error {
-	revision, ok, err := inv.owners.Revisions.PinOpened(inv.ctx, resolved, file)
-	if err != nil || !ok {
-		return err
-	}
-	return inv.recordPin(revision)
 }
 
 // platformUnavailable refuses metadata this platform cannot observe; it never

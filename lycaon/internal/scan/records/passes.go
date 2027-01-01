@@ -59,6 +59,14 @@ func (p *Provider) loadScopedPasses(ctx context.Context, view PassReadSession, s
 	return out, nil
 }
 
+// unreadableGap names a pass of which some stored value could not be read.
+func unreadableGap(item scanbase.PassWithScans) []recordrelations.Incomplete {
+	if item.Damaged == nil {
+		return nil
+	}
+	return []recordrelations.Incomplete{{Reason: recordrelations.ReasonUnreadable, Subject: item.Pass.PassID, Count: 1}}
+}
+
 func (p *Provider) readScanPasses(ctx context.Context, scope RootScope, _ recordrelations.Request) ([]recordrelations.ScanPassesRow, []recordrelations.Incomplete, error) {
 	var rows []recordrelations.ScanPassesRow
 	var gaps []recordrelations.Incomplete
@@ -71,6 +79,10 @@ func (p *Provider) readScanPasses(ctx context.Context, scope RootScope, _ record
 		var unrooted int64
 		for _, item := range passes {
 			pass := item.Pass
+			gaps = append(gaps, unreadableGap(item)...)
+			if item.Unread() {
+				continue
+			}
 			if !pass.HasFrozenRoots {
 				unrooted++
 			}
@@ -94,7 +106,8 @@ func (p *Provider) readScanPasses(ctx context.Context, scope RootScope, _ record
 // readScanCurrentAssessment returns the latest pass with complete = 1,
 // ordered started_at DESC, start_order DESC, pass_id DESC. It never assembles
 // an assessment from the newest scan_runs row of each root. Any newer pass
-// whose proofs are still owed is named as a settling gap.
+// whose proofs are still owed is named as a settling gap, and one that could
+// not be read as unreadable, since it may be the complete one.
 func (p *Provider) readScanCurrentAssessment(ctx context.Context, scope RootScope, _ recordrelations.Request) ([]recordrelations.ScanCurrentAssessmentRow, []recordrelations.Incomplete, error) {
 	var rows []recordrelations.ScanCurrentAssessmentRow
 	var gaps []recordrelations.Incomplete
@@ -105,6 +118,9 @@ func (p *Provider) readScanCurrentAssessment(ctx context.Context, scope RootScop
 		}
 		for _, item := range passes {
 			pass := item.Pass
+			if item.Unread() || pass.Complete {
+				gaps = append(gaps, unreadableGap(item)...)
+			}
 			if !pass.Complete {
 				if pass.ProofsOwed > 0 {
 					gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: pass.ProofsOwed})
@@ -136,8 +152,12 @@ func (p *Provider) readScanLatestAttempt(ctx context.Context, scope RootScope, _
 			return err
 		}
 		pass := passes[0].Pass
+		gaps = unreadableGap(passes[0])
+		if passes[0].Unread() {
+			return nil
+		}
 		if !pass.HasFrozenRoots {
-			gaps = unrecordedPassRoots(scope.RootID, 1)
+			gaps = append(gaps, unrecordedPassRoots(scope.RootID, 1)...)
 		}
 		if pass.ProofsOwed > 0 {
 			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: pass.ProofsOwed})
@@ -157,7 +177,8 @@ func (p *Provider) readScanLatestAttempt(ctx context.Context, scope RootScope, _
 // readScanStatus returns session-level pass status and the open findings of
 // each severity that the reader may see, authorized by session and project
 // authority independently of root mounting. A pass that lacks a scanner's
-// result has no counts, only NULL, and a gap that says why.
+// result, or whose stored values are damaged, has no counts, only NULL, and a
+// gap that says why.
 func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope, req recordrelations.Request) ([]recordrelations.ScanStatusRow, []recordrelations.Incomplete, error) {
 	if p.Passes == nil {
 		return nil, nil, nil
@@ -183,9 +204,11 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 			return err
 		}
 		passes := slices.DeleteFunc(allPasses, func(item scanbase.PassWithScans) bool {
-			return item.Pass.ProjectID != scope.ProjectID || len(item.Pass.RequiredRoots) == 0
+			return !item.Unread() && (item.Pass.ProjectID != scope.ProjectID || len(item.Pass.RequiredRoots) == 0)
 		})
 		current := slices.IndexFunc(passes, func(item scanbase.PassWithScans) bool { return item.Pass.Complete })
+		// An unread pass may have scanned any folder.
+		anyUnread := slices.ContainsFunc(passes, scanbase.PassWithScans.Unread)
 		var unrooted, unscanned int64
 		for _, folder := range scope.Folders {
 			ids, err := view.PassIDsWithoutRoots(ctx, folder.RootPath)
@@ -194,7 +217,7 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 			}
 			unrooted += int64(len(ids))
 			// A pass recorded without its roots may have scanned the folder.
-			if len(ids) == 0 && !inSomePass(folder, passes) {
+			if len(ids) == 0 && !anyUnread && !inSomePass(folder, passes) {
 				unscanned++
 			}
 		}
@@ -206,14 +229,24 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 			pass, scans := item.Pass, item.Scans
 			isCurrent, isLatest := boolInt64(i == current), boolInt64(i == 0)
 			if !wants(req, "pass_id", pass.PassID) || !wants(req, "current_assessment", isCurrent) || !wants(req, "latest_attempt", isLatest) {
+				if item.Unread() && wants(req, "pass_id", pass.PassID) && (current < 0 || i < current) {
+					gaps = append(gaps, unreadableGap(item)...)
+				}
 				if pass.ProofsOwed > 0 && (current < 0 || i < current) {
 					gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: pass.ProofsOwed})
 				}
 				continue
 			}
-			awaited, ended, err := missingResults(pass, scans)
-			if err != nil {
-				return err
+			gaps = append(gaps, unreadableGap(item)...)
+			if item.Unread() {
+				continue
+			}
+			var awaited, ended int64
+			// A scanner whose result could not be read is not a missing one.
+			if item.Damaged == nil {
+				if awaited, ended, err = missingResults(pass, scans); err != nil {
+					return err
+				}
 			}
 			awaited += pass.ProofsOwed
 			if awaited > 0 {
@@ -246,7 +279,7 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 					LatestAttempt:     isLatest,
 					Severity:          sev,
 				}
-				if awaited == 0 && ended == 0 && known {
+				if item.Damaged == nil && awaited == 0 && ended == 0 && known {
 					n := counts[sev]
 					row.OpenCount = &n
 				}

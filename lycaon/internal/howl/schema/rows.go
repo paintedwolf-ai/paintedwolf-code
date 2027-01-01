@@ -15,7 +15,7 @@ var domainCheck = regexp.MustCompile(`CHECK\(([a-z_]+) IN \((['a-z0-9_, ]+)\)\)`
 
 func (o *Object) constraints(ctx context.Context, c *sql.Conn) error {
 	matches := domainCheck.FindAllStringSubmatch(o.SQL, -1)
-	if len(matches) != strings.Count(strings.ToUpper(o.SQL), "CHECK") {
+	if len(matches) != strings.Count(strings.ToUpper(o.SQL), "CHECK(") {
 		return fmt.Errorf("unsupported check on %s", o.Name)
 	}
 	for _, m := range matches {

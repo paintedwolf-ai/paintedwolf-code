@@ -261,12 +261,3 @@ func literalFileCost(keyBytes, levels int, entry literalFileCacheEntry) int64 {
 	}
 	return int64(keyBytes + words*8 + 256 + 192*levels)
 }
-
-// CanPrune consults the same live-version proof used by paged search.
-func (c *LiteralSearch) CanPrune(rootPath string, req litprefilter.Requirement, entry Entry) bool {
-	if c == nil || c.cache == nil || req.Empty() || entry.IsDir {
-		return false
-	}
-	bloom, searchable, cached := c.cache.cachedBloom(rootPath, entry)
-	return cached && searchable && !bloom.admitsRequirement(req)
-}

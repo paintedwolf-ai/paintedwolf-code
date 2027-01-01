@@ -119,8 +119,8 @@ var producerFacts = map[string]bool{
 	"paintedwolf.principal": true, "paintedwolf.principal_roles": true, "paintedwolf.credential_decisions": true,
 	"paintedwolf.command_form": true, "paintedwolf.native_operation": true,
 	"paintedwolf.tool_is_task": true, "paintedwolf.tool_is_state": true, "paintedwolf.tool_is_delegation": true,
-	"paintedwolf.tool_is_handoff": true, "paintedwolf.tool_payload_chunkable": true, "paintedwolf.receiving_tool_summarize": true,
-	"paintedwolf.repeat_count": true, "paintedwolf.repeated_rejection_code": true, "paintedwolf.deferred_unactivated": true,
+	"paintedwolf.tool_payload_chunkable": true,
+	"paintedwolf.repeat_count":           true, "paintedwolf.repeated_rejection_code": true, "paintedwolf.deferred_unactivated": true,
 }
 
 // DoomFacts are published only by policyfacts: the repeat counts by
@@ -555,11 +555,18 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 				Values: []any{int32(0), int32(1)},
 			},
 			casegen.Knob{
+				Name: "python_outside_looks",
+				Facts: []string{
+					"paintedwolf.python_outside_looks",
+					"paintedwolf.python_outside_looks_display",
+				},
+				Values: []any{"", outsideLookShown, outsideLookWithheld}, Labels: []string{"none"},
+			},
+			casegen.Knob{
 				Name: "python_outside_read_route",
 				Facts: []string{
 					"paintedwolf.python_outside_read_route",
 					"paintedwolf.python_outside_route_command",
-					"paintedwolf.python_outside_route_read",
 				},
 				Values: p.outsideRoutes,
 			})
@@ -889,6 +896,7 @@ type occurrence struct {
 	args                  map[string]any
 	worktree              string
 	pythonOutsideAttempts int32
+	pythonOutsideLook     string
 	pythonOutsideRoute    oar.PythonOutsideReadRoute
 	referenceStream       string
 	checkUnverifiable     bool
@@ -998,6 +1006,8 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			o.worktree = v.(string)
 		case name == "python_outside_attempts":
 			o.pythonOutsideAttempts = v.(int32)
+		case name == "python_outside_looks":
+			o.pythonOutsideLook = v.(string)
 		case name == "python_outside_read_route":
 			o.pythonOutsideRoute = v.(oar.PythonOutsideReadRoute)
 		case name == "reference_stream":
@@ -1172,6 +1182,16 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 						PathID: sha256.Sum256([]byte("/etc/hosts")),
 					}},
 				},
+				FolderVars: []string{"repo"},
+			})
+		}
+		if o.pythonOutsideLook != "" {
+			look := pythonruntime.OutsidePathSample{Path: "/opt/data.csv", PathID: sha256.Sum256([]byte("/opt/data.csv"))}
+			if o.pythonOutsideLook == outsideLookWithheld {
+				look.Path, look.Withheld = "", true
+			}
+			facts = facts.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
+				Summary:    &pythonruntime.OutsidePathSummary{Looked: []pythonruntime.OutsidePathSample{look}},
 				FolderVars: []string{"repo"},
 			})
 		}

@@ -155,7 +155,7 @@ func TestCapabilityCompositionAdmitsProgramChildExecutionAndRefusesSiblingExecut
 	write.Request.ToolCallID, read.Request.ToolCallID = "", ""
 	write.Request.ProposedAction.Invocation.ActionID, read.Request.ProposedAction.Invocation.ActionID = "", ""
 	postRun := ProposedAction{
-		Invocation: ActionInvocation{Tool: "verify"},
+		Invocation: ActionInvocation{Tool: "command"},
 		Scope:      ActionScope{SessionID: "session", ProjectID: "project"},
 	}
 	if _, _, err := ComposeCapabilityApprovals(postRun, []*PreparedApproval{write, read}); err != nil {

@@ -53,13 +53,17 @@ type Row struct {
 	// Question is the pending decision a worker in asking waits on.
 	Question string
 	Result   *Result
+	// TakesInstruction reports that the worker's state admits an instruction.
+	TakesInstruction bool
 	// ResultOps are the operations admitted on Result from workerstate.DeriveResult.
 	ResultOps []workerstate.Operation
 	// EarlierUnresolvedCount counts earlier settled results with changes
 	// neither landed nor rejected.
 	EarlierUnresolvedCount int
-	Read                   Paths
-	Changed                Paths
+	// UnreadableResults are the results to acknowledge before the worker takes another round.
+	UnreadableResults []string
+	Read              Paths
+	Changed           Paths
 
 	asked    *api.WorkerDecisionRequest
 	askedJob string
@@ -296,6 +300,9 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 		StateLabel:     stateLabel(snap.View.State, snap.View.Reason),
 		WorkspaceLabel: workspaceLabel(wsState),
 		UpdatedAt:      latestActivityAt(snap),
+
+		TakesInstruction:  snap.View.Admits(workerstate.OpInstruct),
+		UnreadableResults: snap.ClearableResults(),
 	}
 	if hasLatest {
 		row.LatestJobID = latest.JobID
@@ -574,6 +581,8 @@ func (r Roster) Vars() []map[string]any {
 			"shelve_reason": row.ShelveReason,
 			"read":          row.Read.Shown, "read_omitted": row.Read.Omitted,
 			"changed": row.Changed.Shown, "changed_omitted": row.Changed.Omitted,
+			"takes_instruction": row.TakesInstruction, "has_conversation": row.ChildSessionID != "",
+			"awaits_acknowledgement": row.Reason == workerstate.ReasonUnaccounted,
 		}
 		if row.Result != nil {
 			m["result_handle"] = row.Result.Handle
@@ -585,6 +594,9 @@ func (r Roster) Vars() []map[string]any {
 				ops = append(ops, string(op))
 			}
 			m["result_ops"] = ops
+		}
+		if len(row.UnreadableResults) > 0 {
+			m["unreadable_results"] = row.UnreadableResults
 		}
 		if row.EarlierUnresolvedCount > 0 {
 			m["earlier_unresolved_count"] = row.EarlierUnresolvedCount

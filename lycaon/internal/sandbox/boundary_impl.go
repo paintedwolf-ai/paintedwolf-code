@@ -430,7 +430,7 @@ func canonicalizeWithMissingTail(full, relPath string) (string, error) {
 		if _, err := os.Lstat(existing); err == nil {
 			break
 		} else if !os.IsNotExist(err) {
-			return "", fmt.Errorf("symlink evaluation failed: %w", err)
+			return "", fmt.Errorf("resolve path: %w", err)
 		}
 		parent := filepath.Dir(existing)
 		if parent == existing {
@@ -439,7 +439,7 @@ func canonicalizeWithMissingTail(full, relPath string) (string, error) {
 		existing = parent
 	}
 	if _, err := os.Stat(existing); err != nil {
-		return "", fmt.Errorf("symlink evaluation failed: %w", err)
+		return "", fmt.Errorf("resolve path: %w", err)
 	}
 	resolved := fspath.CanonicalPath(full)
 	if resolved == "" {

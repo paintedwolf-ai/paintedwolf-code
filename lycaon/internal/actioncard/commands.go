@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -229,13 +228,12 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// submittedCommand is the command a call ran: its command argument, or the
-// program the host writes for a form tool.
+// submittedCommand is the command a call ran.
 func submittedCommand(result api.ToolResult) (string, bool) {
 	if command, ok := result.ToolArgs["command"].(string); ok && strings.TrimSpace(command) != "" {
 		return command, true
 	}
-	return toolreach.FormCommand(result.Tool, result.ToolArgs)
+	return "", false
 }
 
 // activityCommand is the text an activity ran. An activity of a compound

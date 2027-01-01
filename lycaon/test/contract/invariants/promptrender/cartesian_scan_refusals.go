@@ -75,9 +75,10 @@ func runScanRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cel
 	faultsOf := make([][]error, len(cells))
 	err := runCellSweeps(ctx, cells, sum, func(ctx context.Context, i int, cell oarproducers.AuthCell, part *CartesianSummary) error {
 		faultsOf[i] = make([]error, len(ways))
+		recipient := cell.RefusalRecipient()
 		for w, way := range ways {
 			if cell.Reach.Status(way.tool) == toolreach.Callable {
-				faultsOf[i][w] = deliverScanRefusal(ctx, s, h, cell, way.refusal, way.tool, part)
+				faultsOf[i][w] = deliverScanRefusal(ctx, s, h, cell, recipient, way.refusal, way.tool, part)
 			}
 		}
 		return nil
@@ -102,14 +103,14 @@ func runScanRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cel
 	return errors.Join(faults...)
 }
 
-func deliverScanRefusal(ctx context.Context, s *Stock, h *oarproducers.Harness, cell oarproducers.AuthCell, refusal scanRefusal, tool string, sum *CartesianSummary) error {
+func deliverScanRefusal(ctx context.Context, s *Stock, h *oarproducers.Harness, cell oarproducers.AuthCell, recipient oarproducers.RefusalRecipient, refusal scanRefusal, tool string, sum *CartesianSummary) error {
 	queried := tool == "command"
 	rejection := &toolrejection.ToolReject{Code: refusal.code, Data: refusal.data}
 	if queried {
 		cause := &scan.DrilldownReject{Code: refusal.code, Data: refusal.data}
 		rejection = projectpaths.DatabaseStop(shell.RecordsCoded, &shell.StatementError{Index: 1, Err: cause}, shell.Result{Status: 1})
 	}
-	obs := h.ObserveRejectedTool(ctx, cell, tool, nil, rejection)
+	obs := h.ObserveRejectedToolOnce(ctx, cell, recipient, fmt.Sprintf("scan/%s/%s", refusal.code, tool), tool, nil, rejection)
 	label := fmt.Sprintf("scan/%s/%s/%s", refusal.code, tool, cell.Label)
 	if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != refusal.code.String() || obs.Historical == "" {
 		return fmt.Errorf("%s: the refusal lost its text: %+v", label, obs)

@@ -95,6 +95,13 @@ var nextActionFlags = map[string]string{
 	"inspect_target":      "paintedwolf.purpose_inspect_target",
 }
 
+// deniedEffectFlags names each effect class a command was refused.
+var deniedEffectFlags = map[string]string{
+	string(toolcontract.CommandMutation):      "paintedwolf.denied_mutation",
+	string(toolcontract.CommandExternalExec):  "paintedwolf.denied_external_exec",
+	string(toolcontract.CommandNetworkEgress): "paintedwolf.denied_network_egress",
+}
+
 var toolPropertyFactNames = buildToolPropertyFactNames()
 
 func buildToolPropertyFactNames() map[string]bool {
@@ -179,6 +186,13 @@ func DiagnosticFactsFromData(data map[string]any) map[string]any {
 			out["paintedwolf.mcp_definition_changed"] = true
 		case "tool_removed":
 			out["paintedwolf.mcp_tool_removed"] = true
+		}
+	}
+	if classes, ok := data["class"].(string); ok {
+		for _, class := range strings.Split(classes, ", ") {
+			if flag, known := deniedEffectFlags[class]; known {
+				out[flag] = true
+			}
 		}
 	}
 	if kind, ok := data["kind"].(string); ok && kind == "redirect" {

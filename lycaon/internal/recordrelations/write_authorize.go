@@ -42,7 +42,13 @@ func WriteModeFor(ask bool) WriteMode {
 
 // admits reports whether op may be asked for at all in mode m.
 func (m WriteMode) admits(op WriteOperation) bool {
-	return m == WriteModeNormal || m == WriteModeAsk && op.Ask != AskNone
+	switch m {
+	case WriteModeNormal:
+		return true
+	case WriteModeAsk:
+		return op.Ask != AskNone
+	}
+	return false
 }
 
 // opens reports whether mode m leaves any operation of w to ask for.
@@ -75,6 +81,8 @@ const (
 	// A service refuses a changed worker that is gone, and a bound below zero.
 	ReasonWorkerNotFound      WriteRefusalReason = "worker_not_found"
 	ReasonInvalidResultsAhead WriteRefusalReason = "invalid_results_ahead"
+	// ReasonResultUnknown is a result that this session has no worker for.
+	ReasonResultUnknown WriteRefusalReason = "result_unknown"
 	// ReasonPathOutsideFolders is a path that names no file in a project folder.
 	ReasonPathOutsideFolders WriteRefusalReason = "path_outside_folders"
 )

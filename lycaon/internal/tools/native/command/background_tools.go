@@ -210,13 +210,19 @@ func observeBackgroundOutput(
 	return commandOutputResult{commandOutput: out, SettledProcesses: settledProcesses.Count, Network: network, Report: report.WithSandboxRefusals(refusals)}
 }
 
-// missingCommandHandleReject picks COMMAND_OUTPUT_NO_LIVE_JOB when nothing is running.
+// missingCommandHandleReject names the command jobs running in the session, or
+// says that there are none.
 func missingCommandHandleReject(reg *bgprocess.Registry, sessionID, handle string) error {
-	data := map[string]any{"handle": handle}
-	if reg == nil || !reg.HasRunning(sessionID) {
-		return &toolrejection.ToolReject{Code: policycode.CommandOutputNoLiveJob, Data: data}
+	var running []string
+	for _, job := range reg.ActiveJobs(sessionID) {
+		running = append(running, job.Handle)
 	}
-	return &toolrejection.ToolReject{Code: policycode.BackgroundHandleNotFound, Data: data}
+	reject := &toolrejection.ToolReject{Code: policycode.BackgroundHandleNotFound, Data: map[string]any{"handle": handle}}
+	if len(running) == 0 {
+		reject.Code = policycode.CommandOutputNoLiveJob
+	}
+	reject.SetOpenHandles(running)
+	return reject
 }
 
 func commandStartError(err error) error {

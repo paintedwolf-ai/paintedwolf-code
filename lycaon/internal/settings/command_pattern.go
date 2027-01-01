@@ -5,7 +5,9 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/argv"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // MatchCommandPattern reports whether command matches an authored deny/ask
@@ -127,12 +129,26 @@ func pipelineStageTexts(args map[string]any) []string {
 
 func commandUnitsForAction(action hitl.ProposedAction) []string {
 	if action.Invocation.BoundStages != nil {
-		return action.Invocation.BoundCommands()
+		return append(action.Invocation.BoundCommands(), startedCommands(action.Invocation)...)
 	}
 	if !IsCommandToolName(action.Invocation.Tool) {
 		return nil
 	}
 	return commandUnitsFromArgs(action.Invocation.Args)
+}
+
+// startedCommands are the commands that the programs of an external launch start.
+func startedCommands(invocation hitl.ActionInvocation) []string {
+	if !toolcontract.IsExternalLaunchForm(invocation.NativeCommand) {
+		return nil
+	}
+	var commands []string
+	for _, stage := range invocation.BoundStages {
+		for _, words := range commandprogram.InstalledCommands(stage.Argv).Started {
+			commands = append(commands, argv.JoinCommandLine(nil, words[0], words[1:]))
+		}
+	}
+	return commands
 }
 
 func commandTextForAction(action hitl.ProposedAction) string {

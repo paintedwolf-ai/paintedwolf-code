@@ -15,7 +15,7 @@ what: The worker is {{ paintedwolf.state }}, so there is nothing to stop.
 cause: Only a working, asking, waiting or planned worker has a round to stop or a start to withdraw.
 why: A worker between rounds holds no model slot and starts nothing on its own.
 fix: Leave it. A worker between rounds starts again only when instructed, and a closed one never does.
-instead: Branch on Code WORKER_CANCEL_NOT_RUNNING; do not retry
+instead: Do not retry
 x-paintedwolf-scenarios:
   - id: default
     vars:

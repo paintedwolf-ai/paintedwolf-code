@@ -752,7 +752,7 @@ func TestQueuedRefusalClearedBeforeDeliveryIsToldAtCommandEnd(t *testing.T) {
 
 	// Clearing the queue drops the undelivered notice without advancing the watermark.
 	mgr.Coordinator.Runtime.Kicks().ClearPending(sess.ID)
-	_, stopErr := bg.Lifecycle.Stop(sess.ID, handle, bgprocess.TerminationStoppedByAgent)
+	_, stopErr := bg.Lifecycle.Stop(sess.ID, handle, bgprocess.TerminationStoppedByUser)
 	testutil.FailErr(t, "stop program", stopErr)
 	testutil.WaitFor(t, "completion handled", func() bool { return completed.Load() >= 1 })
 
@@ -760,7 +760,7 @@ func TestQueuedRefusalClearedBeforeDeliveryIsToldAtCommandEnd(t *testing.T) {
 	msgs, err := sessionStore.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "get transcript", err)
 	for _, m := range msgs {
-		if strings.Contains(m.Content, "/tmp/cleared.sock") && strings.Contains(m.Content, "termination=stopped_by_agent") {
+		if strings.Contains(m.Content, "/tmp/cleared.sock") && strings.Contains(m.Content, "termination=stopped_by_user") {
 			return
 		}
 	}

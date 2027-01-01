@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -109,6 +108,8 @@ type SelectionSource interface {
 type SkillSource interface {
 	SkillPreload(sessionID string) *turnload.SkillPreload
 	SkillPointer(sessionID string) *turnload.SkillRank
+	// SkillTurn names the message that opened the turn the skill was given to.
+	SkillTurn(sessionID string) string
 }
 
 // AssemblyDeps wires prompt message assembly for coordinator and worker turns.
@@ -173,8 +174,6 @@ type AssemblyDeps struct {
 	WebSearchEnabled      func() bool
 	SynthesisEvidence     SynthesisEvidenceSource
 	CommandJobs           func(sessionID string) []bgprocess.JobSnapshot
-	// HeldCalls lists the session's tool calls held past their foreground wait.
-	HeldCalls func(sessionID string) []heldcall.Running
 	// TurnSourceBriefs returns each turn's source-change brief, keyed by the
 	// message that opened the turn.
 	TurnSourceBriefs func(ctx context.Context, sess *api.Session) map[string]inject.SourceChangeBrief

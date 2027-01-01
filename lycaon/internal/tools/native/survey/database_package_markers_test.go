@@ -109,7 +109,7 @@ func TestPythonPackageMarkersConsistentAcrossWideAndExactScans(t *testing.T) {
 			RejectSymlinkEscape: true,
 		}, []sandbox.ToolProfile{{
 			ID:        toolprofiles.DefaultToolProfileID,
-			Tools:     map[string]bool{"read": true, "survey_repo": true},
+			Tools:     map[string]bool{"read": true},
 			ReadGlobs: []string{"good/**", "bad/pkg/a.py"},
 		}})
 		tc := testfixture.Context(root)
@@ -248,7 +248,7 @@ func TestWithheldMarkerMatchesBetweenLiveAndComparisonBase(t *testing.T) {
 		RejectSymlinkEscape: true,
 	}, []sandbox.ToolProfile{{
 		ID:        toolprofiles.DefaultToolProfileID,
-		Tools:     map[string]bool{"read": true, "survey_repo": true},
+		Tools:     map[string]bool{"read": true},
 		ReadGlobs: []string{"src/pkg/core.py", ".git"},
 	}})
 	tc := testfixture.Context(root)

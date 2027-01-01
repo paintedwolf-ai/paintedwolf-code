@@ -14,13 +14,14 @@ type WorkerLegContext struct {
 	RequiresIsolation  bool
 	FailedLeaves       []string
 	Checklist          []string
-	LegTools           []string
-	ScanDigest         []string
-	HasPeerFindings    bool
-	SiblingNotesMore   bool
-	SiblingNotesAfter  int64
-	SiblingNotes       []SiblingNote
-	ReservedPaths      []ReservedPath
+	// LegTools are the offered tools; they decide whether scan results are shown.
+	LegTools          []string
+	ScanDigest        []string
+	HasPeerFindings   bool
+	SiblingNotesMore  bool
+	SiblingNotesAfter int64
+	SiblingNotes      []SiblingNote
+	ReservedPaths     []ReservedPath
 	// ReservedPathsUnread says that the siblings' holds could not be read.
 	ReservedPathsUnread bool
 	AgentsMDMessage     api.Message

@@ -27,10 +27,11 @@ import "syscall"
 // two processes of a boot share an ID.
 type KernelIdentity struct {
 	ID uint64
-	// StartedBy is the process that started this one, also once that has ended.
-	StartedBy uint64
-	// Version changes when the process runs another program.
+	// Version is as unique, and changes when the process runs another program.
 	Version uint32
+	// StartedBy was the Version of the process that started this one. The kernel's
+	// ID for the parent names whoever adopts the process, but this stays.
+	StartedBy uint32
 }
 
 // ReadKernelIdentity reads the identity of pid.
@@ -39,16 +40,17 @@ func ReadKernelIdentity(pid int) (KernelIdentity, error) {
 	if code := C.pw_identity_read(C.int(pid), &identity); code != 0 {
 		return KernelIdentity{}, syscall.Errno(code)
 	}
-	return KernelIdentity{ID: uint64(identity.unique_id), StartedBy: uint64(identity.parent_unique_id), Version: uint32(identity.version)}, nil
+	return KernelIdentity{ID: uint64(identity.unique_id), Version: uint32(identity.version), StartedBy: uint32(identity.parent_version)}, nil
 }
 
-// Origin returns the kernel's ID for inc and for the process that started it.
-func (inc Incarnation) Origin() (id, startedBy uint64, ok bool) {
+// Origin returns the kernel's number for the program that inc runs now and for the
+// one that started inc.
+func (inc Incarnation) Origin() (program, startedBy uint32, ok bool) {
 	identity, err := ReadKernelIdentity(inc.PID)
 	if err != nil {
 		return 0, 0, false
 	}
 	// Read after the identity, so a later process with this PID never matches.
 	start, ok := StartTime(inc.PID)
-	return identity.ID, identity.StartedBy, ok && start == inc.Start
+	return identity.Version, identity.StartedBy, ok && start == inc.Start
 }

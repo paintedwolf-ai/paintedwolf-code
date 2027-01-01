@@ -68,19 +68,11 @@ type AgentPromptSurface struct {
 	CommandExternalHidden bool
 }
 
-// AgentRejectCodeView describes a recoverable tool rejection.
-type AgentRejectCodeView struct {
-	Code              string
-	Emit              string
-	BranchInstruction string
-}
-
 type AgentToolSurfaceData struct {
 	ToolProfile string
 	Tools       []AgentToolArgView
 	Requestable []RequestableToolView
 	Skills      []AgentSkillView
-	RejectCodes []AgentRejectCodeView
 	WriteGlobs  []string
 	// CommandEffects bounds what command may do on this profile.
 	CommandEffects  toolcontract.CommandEffects
@@ -163,7 +155,7 @@ func hostResourceUseVars(resources []AgentHostResourceView) []map[string]any {
 // profile's deferred tools the session ledger has loaded; they are offered on
 // this call like sticky ones, and the rest list as requestable with the
 // description schemas holds for them.
-func LoadAgentToolSurface(toolProfileID string, visibleTools []string, hintCodes map[string]hintCodeRow, loaded map[string]bool, schemas *toolschema.Config, profiles []sandbox.ToolProfile) (AgentToolSurfaceData, error) {
+func LoadAgentToolSurface(toolProfileID string, visibleTools []string, loaded map[string]bool, schemas *toolschema.Config, profiles []sandbox.ToolProfile) (AgentToolSurfaceData, error) {
 	profileID := strings.TrimSpace(toolProfileID)
 	if profileID == "" {
 		return AgentToolSurfaceData{}, fmt.Errorf("tool profile id required")
@@ -207,7 +199,6 @@ func LoadAgentToolSurface(toolProfileID string, visibleTools []string, hintCodes
 		ToolProfile: profileID,
 		Tools:       toolViews,
 		Requestable: roster,
-		RejectCodes: recoverableRejectCodes(hintCodes, toolNames),
 		WriteGlobs:  append([]string(nil), profile.WriteGlobs...),
 		// Read-only profiles offer command for inspection only.
 		CommandEffects:  profile.CommandEffects,
@@ -230,63 +221,6 @@ func visibleToolNames(profile sandbox.ToolProfile, visible []string) []string {
 	}
 	sort.Strings(enabled)
 	return enabled
-}
-
-func recoverableRejectCodes(hints map[string]hintCodeRow, toolNames []string) []AgentRejectCodeView {
-	if len(hints) == 0 {
-		return nil
-	}
-	allowed := map[string]bool{"*": true}
-	for _, name := range toolNames {
-		allowed[name] = true
-	}
-	type row struct {
-		code string
-		view AgentRejectCodeView
-	}
-	var rows []row
-	for code, entry := range hints {
-		if entry.Category != "recoverable" {
-			continue
-		}
-		if !entry.Preventive {
-			continue
-		}
-		emit := strings.TrimSpace(entry.Emit)
-		if !hintAppliesToTools(entry.Tools, allowed) {
-			continue
-		}
-		branch := strings.TrimSpace(entry.Instead)
-		if branch == "" {
-			continue
-		}
-		// Runtime templates need invocation facts unavailable during preflight.
-		if strings.Contains(branch, "{{") || strings.Contains(branch, "{%") || strings.Contains(branch, "{#") {
-			continue
-		}
-		rows = append(rows, row{
-			code: code,
-			view: AgentRejectCodeView{Code: code, Emit: emit, BranchInstruction: branch},
-		})
-	}
-	sort.Slice(rows, func(i, j int) bool { return rows[i].code < rows[j].code })
-	out := make([]AgentRejectCodeView, len(rows))
-	for i, r := range rows {
-		out[i] = r.view
-	}
-	return out
-}
-
-func hintAppliesToTools(toolsList []string, allowed map[string]bool) bool {
-	if len(toolsList) == 0 {
-		return true
-	}
-	for _, t := range toolsList {
-		if t == "*" || allowed[t] {
-			return true
-		}
-	}
-	return false
 }
 
 func agentSkillViewsFromVars(into map[string]any) []AgentSkillView {
