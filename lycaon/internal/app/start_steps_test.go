@@ -1,8 +1,6 @@
 package app
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"strings"
 	"testing"
@@ -11,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -22,7 +21,7 @@ const longAgo = "2000-01-01T00:00:00Z"
 // openWork is what an ended engine left of one chat for one start step.
 type openWork struct {
 	// leave stores the open work of a chat. Every ID it makes up starts with the chat's.
-	leave func(t *testing.T, database db.ReadHandle, chat string)
+	leave func(t *testing.T, app *ServeApp, chat string)
 	// refuse is the write the damaged chat's record refuses, as a trigger event
 	// and its condition; ?chat stands for the chat's ID.
 	refuse, when string
@@ -34,39 +33,41 @@ type openWork struct {
 	alwaysReported bool
 }
 
-func insert(statement string) func(*testing.T, db.ReadHandle, string) {
-	return func(t *testing.T, database db.ReadHandle, chat string) {
+func insert(statement string) func(*testing.T, *ServeApp, string) {
+	return func(t *testing.T, app *ServeApp, chat string) {
 		t.Helper()
-		_, err := database.ExecContext(t.Context(), statement, chat, testdbseed.DefaultProjectID, longAgo)
+		_, err := app.DB.ExecContext(t.Context(), statement, chat, testdbseed.DefaultProjectID, longAgo)
 		testutil.FailErr(t, "leave open work of "+chat, err)
 	}
 }
 
-func inOrder(steps ...func(*testing.T, db.ReadHandle, string)) func(*testing.T, db.ReadHandle, string) {
-	return func(t *testing.T, database db.ReadHandle, chat string) {
+func inOrder(steps ...func(*testing.T, *ServeApp, string)) func(*testing.T, *ServeApp, string) {
+	return func(t *testing.T, app *ServeApp, chat string) {
 		t.Helper()
 		for _, step := range steps {
-			step(t, database, chat)
+			step(t, app, chat)
 		}
 	}
 }
 
-func workflowRun(t *testing.T, database db.ReadHandle, chat string) {
+func workflowRun(t *testing.T, app *ServeApp, chat string) {
 	t.Helper()
-	testdbseed.InsertWorkflowRun(t, database, chat+"-run", chat, testdbseed.DefaultProjectID)
+	testdbseed.InsertWorkflowRun(t, app.DB, chat+"-run", chat, testdbseed.DefaultProjectID)
 }
 
-func workerJob(t *testing.T, database db.ReadHandle, chat string) {
+func workerJob(t *testing.T, app *ServeApp, chat string) {
 	t.Helper()
-	testdbseed.InsertWorkerJob(t, database, chat+"-job", chat+"-worker")
+	testdbseed.InsertWorkerJob(t, app.DB, chat+"-job", chat+"-worker")
+	insert(`UPDATE sessions SET parent_session_id = ?1, root_session_id = ?1 WHERE id = ?1 || '-worker'`)(t, app, chat)
+	insert(`UPDATE worker_jobs SET parent_session_id = ?1 WHERE id = ?1 || '-job'`)(t, app, chat)
 }
 
-func answeredTurn(t *testing.T, database db.ReadHandle, chat string) {
+func answeredTurn(t *testing.T, app *ServeApp, chat string) {
 	t.Helper()
-	ctx, st := t.Context(), store.NewSQL(database)
+	ctx, st := t.Context(), app.Sessions.Store
 	turn, err := st.Turns.BeginTurn(ctx, store.TurnStart{
 		SessionID: chat, ProjectID: testdbseed.DefaultProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
-		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, database, chat, string(store.TurnOriginUser))},
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, app.DB, chat, string(store.TurnOriginUser))},
 	})
 	testutil.FailErr(t, "begin turn", err)
 	answer := api.Message{ID: chat + "-answer", Role: api.MessageRoleAssistant, Content: "Complete.", Visibility: api.MessageVisibilityInternal}
@@ -78,28 +79,24 @@ func answeredTurn(t *testing.T, database db.ReadHandle, chat string) {
 	testutil.FailErr(t, "store answer", err)
 }
 
-func unansweredCall(t *testing.T, database db.ReadHandle, chat string) {
+func unansweredCall(t *testing.T, app *ServeApp, chat string) {
 	t.Helper()
-	testutil.FailErr(t, "append call", store.NewSQL(database).Transcript.AppendMessages(t.Context(), chat, api.Message{
+	testutil.FailErr(t, "append call", app.Sessions.Store.Transcript.AppendMessages(t.Context(), chat, api.Message{
 		ID: chat + "-calls", Role: api.MessageRoleAssistant, Kind: api.MessageKindDraft, Content: "Reading.",
 		ToolCalls: []api.ToolCall{{ID: chat + "-call", Name: "command"}},
 	}))
 	insert(`INSERT INTO invocation_receipts (id, project_id, session_id, assistant_message_id, tool_call_id, tool_name,
 		contract_digest, args_digest, owner, lifecycle, reversibility, evidence_policy, recovery_policy, status, invoked, started_at, settled_at)
-		VALUES (?1 || '-receipt', ?2, ?1, ?1 || '-calls', ?1 || '-call', 'command', 'd', 'd', 'native', 'ephemeral_control', 'irreversible', 'control', 'none', 'interrupted', 1, ?3, ?3)`)(t, database, chat)
+		VALUES (?1 || '-receipt', ?2, ?1, ?1 || '-calls', ?1 || '-call', 'command', 'd', 'd', 'native', 'ephemeral_control', 'irreversible', 'control', 'none', 'interrupted', 1, ?3, ?3)`)(t, app, chat)
 }
 
-func interruptedSave(t *testing.T, database db.ReadHandle, chat string) {
+func interruptedSave(t *testing.T, app *ServeApp, chat string) {
 	t.Helper()
-	body := "{}"
-	sum := sha256.Sum256([]byte(body))
-	_, err := database.ExecContext(t.Context(), `INSERT INTO invocation_program_publication_fallbacks
-		(write_id, portion_index, session_id, chat_session_id, fallback_json, fallback_digest) VALUES (?1 || '-write', 0, ?1, ?1, ?2, ?3)`,
-		chat, body, hex.EncodeToString(sum[:]))
-	testutil.FailErr(t, "leave an interrupted save", err)
+	testutil.FailErr(t, "leave an interrupted save", app.Sessions.Store.Evidence.RecordProgramPublicationFallback(t.Context(),
+		evidence.ProgramProvenanceTarget{SessionID: chat, ChatSessionID: chat}, evidence.ProgramHTTPProvenance{DirectWriteID: chat + "-write", Tool: "python"}))
 }
 
-func savedCheckpoint(status string) func(*testing.T, db.ReadHandle, string) {
+func savedCheckpoint(status string) func(*testing.T, *ServeApp, string) {
 	return insert(`INSERT INTO checkpoints (id, session_id, project_id, kind, status, created_at)
 		VALUES (?1 || '-checkpoint', ?1, ?2, 'tool_approval', '` + status + `', ?3)`)
 }
@@ -127,9 +124,9 @@ var openWorkOfStep = map[string]openWork{
 	},
 	"record-commits": {
 		leave: insert(`INSERT INTO record_commits (session_id, operation_id, position, tool_call_id, principal, state, end_requests, holder, fence, created_at)
-			VALUES (?1, ?1 || '-operation', 1, 'call', 'agent', 'committed', '[]', 'ended engine', 1, ?3)`),
+			VALUES (?1, ?1 || '-operation', 1, 'call', 'agent', 'committed', '{}', 'ended engine', 1, ?3)`),
 		refuse: "UPDATE ON record_commits", when: "OLD.session_id = ?chat",
-		settled: `SELECT state = 'settled' FROM record_commits WHERE session_id = ?1`,
+		settled: `SELECT set_aside = 'requests_unreadable' FROM record_commits WHERE session_id = ?1`,
 	},
 	"python-changes": {
 		leave: insert(`INSERT INTO python_settlements (execution_id, session_id, tool_call_id, outcome, record_json)
@@ -248,7 +245,7 @@ func TestEveryStartStepSettlesTheChatsBesideADamagedOne(t *testing.T) {
 	for step, work := range openWorkOfStep {
 		for _, chat := range []string{damaged(step), healthy(step)} {
 			testdbseed.InsertSession(t, app.DB, chat, testdbseed.DefaultProjectID)
-			work.leave(t, app.DB, chat)
+			work.leave(t, app, chat)
 		}
 		if work.refuse == "" {
 			continue
