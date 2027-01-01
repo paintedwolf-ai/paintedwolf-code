@@ -13,11 +13,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// The built-in commands whose admission decides a download and a clone.
-const (
-	downloadCommand = "curl"
-	cloneCommand    = "git clone"
-)
+// downloadCommand is the built-in command whose admission decides a download.
+const downloadCommand = "curl"
 
 // SpawnAgentView is one worker row exposed to the coordinator.
 type SpawnAgentView struct {
@@ -32,10 +29,9 @@ type SpawnAgentView struct {
 	// RunsPrograms reports whether the agent may start installed programs, not
 	// only the built-in ones.
 	RunsPrograms bool
-	// Downloads and Clones report whether command admits a download and a clone
-	// of a repository.
+	// Downloads reports whether command admits a download. A clone of a
+	// repository needs RunsPrograms.
 	Downloads bool
-	Clones    bool
 	// ReadsProject reports whether the agent holds any tool that reads project files.
 	ReadsProject bool
 	// Delegates reports whether the agent may dispatch work.
@@ -159,7 +155,6 @@ func spawnAgentView(
 		CanCommand:   prof.Tools["command"],
 		RunsPrograms: command.externalExec,
 		Downloads:    toolcontract.CommandLanguageReachable(downloadCommand, held),
-		Clones:       toolcontract.CommandLanguageReachable(cloneCommand, held),
 		ReadsProject: len(orderedEnabledTools(surveyToolDisplayOrder, prof.Tools)) > 0,
 		CheckIns:     CheckIns(enabled),
 	}, nil
@@ -190,7 +185,6 @@ func surfaceVariableAgentView(agent agentdef.Profile, toolProfile string, surfac
 		CanCommand:      set["command"],
 		RunsPrograms:    commandEffectFlags(set["command"], surface.CommandEffects).externalExec,
 		Downloads:       toolcontract.CommandLanguageReachable(downloadCommand, held),
-		Clones:          toolcontract.CommandLanguageReachable(cloneCommand, held),
 		ReadsProject:    len(orderedEnabledTools(surveyToolDisplayOrder, set)) > 0,
 		Delegates:       set["task"] || set["instruct_worker"],
 		SurfaceVariable: true,
@@ -286,7 +280,6 @@ func spawnAgentTemplateVars(a SpawnAgentView) map[string]any {
 		"can_command":      a.CanCommand,
 		"runs_programs":    a.RunsPrograms,
 		"downloads":        a.Downloads,
-		"clones":           a.Clones,
 		"reads_project":    a.ReadsProject,
 		"delegates":        a.Delegates,
 		"surface_variable": a.SurfaceVariable,
