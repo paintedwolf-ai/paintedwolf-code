@@ -3,14 +3,11 @@ description: Implementer with write tools and deferred command
 command_effects: [read_only, mutation, external_exec, network_egress]
 command_tokens: [session-owned-process-control, await-host-condition, loopback-probe, register-subscription]
 record_write_operations:
+  - notes.insert
   - deliveries.insert
   - shared_findings.insert
   - decision_requests.insert
 tools:
-  inspect_source: sticky
-  recall: sticky
-  pack_board: sticky
-  message_coordinator: sticky
   restore_version: sticky
   command: true
   skills_read: sticky

@@ -1,9 +1,8 @@
 id: coordinator
-description: Coordinator without command or worker_cancel, keeping wait
+description: Coordinator without command
 command_effects: [read_only]
 record_write_operations: [fanout_legs.insert, phase_exits.insert]
-tools:
-  recall: sticky
+tools: {}
 deny_tools:
   - command
 read_scope: coordinator_product_read
