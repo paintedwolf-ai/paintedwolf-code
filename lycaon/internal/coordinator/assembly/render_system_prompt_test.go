@@ -161,7 +161,7 @@ func TestWorkerPromptRendersTheBriefLimitReportsAreCheckedAgainst(t *testing.T) 
 			sess := &api.Session{ID: agent + "-" + id, ParentSessionID: id, AgentType: agent, Posture: api.SessionPostureBuild, WorkspacePath: t.TempDir()}
 			reader, err := surface.workerTurnReader(t.Context(), sess, inject.CoordinatorTurnFrame{}, nil)
 			testutil.FailErr(t, "worker reader", err)
-			if !reader.Held()["complete_leg"] {
+			if writes, _ := reader.Facts()["can_write"].(map[string]bool); !writes["deliveries_insert"] {
 				continue
 			}
 			reporting++
@@ -178,7 +178,7 @@ func TestWorkerPromptRendersTheBriefLimitReportsAreCheckedAgainst(t *testing.T) 
 		}
 	}
 	if reporting == 0 {
-		t.Fatal("no worker agent holds complete_leg")
+		t.Fatal("no worker agent delivers a result")
 	}
 	if len(distinct) < 2 {
 		t.Fatalf("brief limits %v do not follow the receiving coordinator's window", distinct)

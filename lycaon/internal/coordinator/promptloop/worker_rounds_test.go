@@ -103,7 +103,7 @@ func refuseWorkerProse(h *attemptHarness) {
 		if !sess.IsWorkerChild() {
 			return nil, false
 		}
-		return guidance.NewRefusal(policycode.WorkerReportRequired, "Rejected: finish with complete_leg\n\nCode: WORKER_REPORT_REQUIRED\n"), true
+		return guidance.NewRefusal(policycode.WorkerReportRequired, "Rejected: deliver the result\n\nCode: WORKER_REPORT_REQUIRED\n"), true
 	}
 }
 

@@ -13,9 +13,6 @@ import (
 // coordinatorPromptlessAllowlist lists coordinator profile tools taught
 // outside coordinator prompt prose.
 var coordinatorPromptlessAllowlist = map[string]string{
-	"promote_overlay":   "taught by the overlay-promote partial on its surface",
-	"reject_overlay":    "taught by the overlay-promote partial on its surface",
-	"shelve_overlay":    "taught by the turn-state roster lines for delivered results",
 	"worker_history":    "taught by its schema; the roster carries each worker's bounded summary",
 	"restore_version":   "worker mutations via task(); coordinator plan surfaces only",
 	"task":              "delegation primitive; surfaced via leg-finished kick",

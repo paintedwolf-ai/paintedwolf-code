@@ -301,7 +301,7 @@ func (r *renderSuite) readOnlyProfilesNeverNameMutations(t *testing.T) {
 		}
 		for _, pid := range sortedKeys(readonly) {
 			profile := readonly[pid]
-			if !profile.Tools["complete_leg"] {
+			if !slices.Contains(profile.RecordWriteOperations, "deliveries.insert") {
 				continue
 			}
 			var reachable []string
