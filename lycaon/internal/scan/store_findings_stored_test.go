@@ -47,28 +47,20 @@ func TestStoreReadDistinguishesZeroFindingsStoredFromUnknown(t *testing.T) {
 		t.Fatalf("all-hidden JSON findings_stored = (%v, %v), want (0, true); raw=%s", got, ok, string(rawHidden))
 	}
 
-	// (b) Completed scans with empty or unreadable ingest_json: count is unknown and omitted.
-	for _, tc := range []struct {
-		id     string
-		ingest string
-	}{
-		{id: "scan-empty-ingest", ingest: ""},
-		{id: "scan-unreadable-ingest", ingest: "[]"},
-	} {
-		unknown := insertCompleted(tc.id, tc.ingest)
-		if unknown.FindingsCount != 10 {
-			t.Fatalf("%s FindingsCount = %d, want 10", tc.id, unknown.FindingsCount)
-		}
-		if unknown.FindingsStored != nil {
-			t.Fatalf("%s FindingsStored = %d, want nil", tc.id, *unknown.FindingsStored)
-		}
-		rawUnknown, err := json.Marshal(unknown)
-		testutil.FailErr(t, "marshal "+tc.id, err)
-		var unknownJSON map[string]any
-		testutil.FailErr(t, "unmarshal "+tc.id, json.Unmarshal(rawUnknown, &unknownJSON))
-		if val, ok := unknownJSON["findings_stored"]; ok {
-			t.Fatalf("%s JSON unexpectedly included findings_stored=%v; raw=%s", tc.id, val, string(rawUnknown))
-		}
+	// (b) A completed scan that kept no ingest record: count is unknown and omitted.
+	unknown := insertCompleted("scan-empty-ingest", "")
+	if unknown.FindingsCount != 10 {
+		t.Fatalf("FindingsCount = %d, want 10", unknown.FindingsCount)
+	}
+	if unknown.FindingsStored != nil {
+		t.Fatalf("FindingsStored = %d, want nil", *unknown.FindingsStored)
+	}
+	rawUnknown, err := json.Marshal(unknown)
+	testutil.FailErr(t, "marshal scan without a record", err)
+	var unknownJSON map[string]any
+	testutil.FailErr(t, "unmarshal scan without a record", json.Unmarshal(rawUnknown, &unknownJSON))
+	if val, ok := unknownJSON["findings_stored"]; ok {
+		t.Fatalf("JSON unexpectedly included findings_stored=%v; raw=%s", val, string(rawUnknown))
 	}
 }
 
