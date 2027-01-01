@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -51,7 +52,7 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 	opts.Paths = gitPaths
 	review := gitReview{tc: tctx, boundary: m.Boundary, tool: "git_restore"}
 	reviewed := false
-	opts.Changing = review.changing
+	opts.Approved = review.approved
 	opts.Review = func(ctx context.Context, files []git.RestoreFile) error {
 		reviewed = true
 		if err := review.review(ctx, files); err != nil {
@@ -163,9 +164,33 @@ func (m GitMutations) Commit(ctx context.Context, tc tools.ToolContext, request 
 			return "", git.CommitStaging{}, err
 		}
 	}
+	ctx, err = readForCommit(ctx, tc, cwd, staged)
+	if err != nil {
+		return "", git.CommitStaging{}, err
+	}
 	hash, err = m.Git.Commit(ctx, cwd, git.GitCommitOpts{Message: request.Message, Paths: staged, Amend: request.Amend,
 		IdentityName: request.IdentityName, IdentityEmail: request.IdentityEmail})
 	return hash, staging, err
+}
+
+// readForCommit asks about the files whose content goes into the commit, and
+// returns the context in which Git may read them. Git records only the target of
+// a link.
+func readForCommit(ctx context.Context, tc tools.ToolContext, root string, paths []string) (context.Context, error) {
+	if tc.Files.FileReadReview == nil || len(tc.Files.PathRules) == 0 {
+		return ctx, nil
+	}
+	var reads []string
+	for _, rel := range paths {
+		place := filepath.Join(root, filepath.FromSlash(rel))
+		if info, err := os.Lstat(place); err == nil && info.Mode().IsRegular() {
+			reads = append(reads, place)
+		}
+	}
+	if err := tc.ReviewFileReads(ctx, reads...); err != nil {
+		return ctx, err
+	}
+	return gitexec.Approved(ctx, reads, nil)
 }
 
 func assertGitCommitPath(

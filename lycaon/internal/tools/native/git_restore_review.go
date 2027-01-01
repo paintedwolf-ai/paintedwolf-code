@@ -34,12 +34,12 @@ func (r *gitReview) keepReservations(result git.OperationResult) {
 	}
 }
 
-// changing is ctx for the change that the gate let pass.
-func (r *gitReview) changing(ctx context.Context, places []string) (context.Context, error) {
+// approved is ctx for the change that the gate let pass.
+func (r *gitReview) approved(ctx context.Context, reads, writes []string) (context.Context, error) {
 	if r.tc.Files.FileChangeReview == nil {
 		return ctx, nil
 	}
-	return gitexec.Changing(ctx, places)
+	return gitexec.Approved(ctx, reads, writes)
 }
 
 func (r *gitReview) review(ctx context.Context, files []git.RestoreFile) error {
