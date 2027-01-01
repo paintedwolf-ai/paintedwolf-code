@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"maps"
 
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
@@ -29,7 +30,12 @@ func (b *serveBuilder) deliveryRowPreparer(tc tools.ToolContext) recordcommits.P
 		if reject := tools.ValidateCallArguments(workerdeliveries.InsertSchema, columns, meta.ArgsSchema, tools.ToolContext{}); reject != nil {
 			return nil, reject
 		}
-		return b.workerRuntime.CheckDelivery(ctx, columns, tc, b.workflows.Manager.Assignments.ValidateCoverageCompletion)
+		report := maps.Clone(columns)
+		if summary, given := report["summary"]; given {
+			delete(report, "summary")
+			report["brief"] = summary
+		}
+		return b.workerRuntime.CheckDelivery(ctx, report, tc, b.workflows.Manager.Assignments.ValidateCoverageCompletion)
 	}}
 }
 
