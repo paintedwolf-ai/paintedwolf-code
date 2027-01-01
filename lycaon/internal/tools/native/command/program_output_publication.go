@@ -105,10 +105,15 @@ func (p *programPublication) prepareOutput(ctx context.Context, destination comm
 		expected := digest
 		if text != nil {
 			effect.Arguments, effect.TextPlace = map[string]any{outputText: text.Text}, text.Place
+			// The secret's approval names and covers this one file.
+			review.PathTargets = []commandprogram.PathTarget{{Path: path, Write: true}}
 			arguments := review.Arguments()
-			arguments[outputText] = text.Text
 			var err error
-			if expected, err = p.argumentsDigest(ctx, arguments); err != nil {
+			if digest, err = p.argumentsDigest(ctx, arguments); err == nil {
+				arguments[outputText] = text.Text
+				expected, err = p.argumentsDigest(ctx, arguments)
+			}
+			if err != nil {
 				finalErr = p.children.settleAndNote(ctx, child, commandprogram.CallOutcome{Producer: ownerFailure(err)}.Settlement(false), err, nil)
 				return
 			}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -215,6 +216,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 		return result, err
 	}
 	defer releaseObservation()
+	tc.Invocation.SubmittedCommand = commandsurface.PrimaryCommandLine(observation.submitted, nil)
 	if err := checkLiveProgramProgress(ctx, progressFacts, bound); err != nil {
 		return result, err
 	}

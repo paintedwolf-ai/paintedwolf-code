@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -193,7 +194,8 @@ func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
 			reference := run.generatedReference(t, sess, secretcap.ScopeProject)
 			target := run.seed(t, form.file, form.before)
 			run.h.SeedDeliveredEditorReads(t, run.session, form.file)
-			run.script.Steps = []wiring.CitableStep{{Command: strings.Replace(form.command, "REFERENCE", reference, 1)}}
+			command := strings.Replace(form.command, "REFERENCE", reference, 1)
+			run.script.Steps = []wiring.CitableStep{{Command: command}}
 			done := make(chan error, 1)
 			go func() {
 				_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write the token")
@@ -224,14 +226,10 @@ func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
 			if strings.Contains(string(encoded), sinkSentinel) {
 				t.Fatal("card carries the value")
 			}
-			if !strings.Contains(string(encoded), reference) {
-				t.Fatalf("card does not show the reference: %s", encoded)
-			}
-			if !strings.Contains(string(encoded), target) && !strings.Contains(string(encoded), form.file) {
-				t.Fatalf("card does not name the write target: %s", encoded)
-			}
-			if form.name == "comparison" && !strings.Contains(string(encoded), "for g in guess") {
-				t.Fatalf("card does not show the loop: %s", encoded)
+			shown := card.ToolApproval.Plan.Presentation
+			if shown.Command != command || shown.Location == nil || !slices.Equal(shown.Location.SecretNames, []string{"sink token"}) ||
+				!strings.HasSuffix(shown.Location.Destination, form.file) {
+				t.Fatalf("card does not show the command, its secret and the file: %s", encoded)
 			}
 			owner := run.h.OwnerCtx(t, t.Context())
 			if approved {

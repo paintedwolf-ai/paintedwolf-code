@@ -41,9 +41,9 @@ func (e *Secrets) screenFileSecrets(
 		return nil
 	}
 
-	filePath := fileSecretPath(args)
 	finding := argvSecretFinding(secretmatch.SurfaceFile, tool, tc, known[0], known)
-	finding.DestinationID, finding.DestinationLabel = fileSecretDestination(filePath)
+	finding.DestinationID, finding.DestinationLabel = fileSecretDestination(fileSecretPath(args))
+	finding.CommandLine = e.secretMatcher.RedactString(ctx, tc.Invocation.SubmittedCommand)
 	finding.SecretNames = secretmatch.ManagedNames(known)
 	finding.RecipientsLocal = true
 
@@ -155,7 +155,7 @@ func managedFileWriteResolver(secrets *Secrets) tools.FileSecretWriteResolver {
 		screenTC := tc
 		screenTC.Effects.Secrets = resolution
 		screenTC.Invocation.Contract.SecretReferenceSurface = toolcontract.SecretSurfaceFile
-		screenArgs := map[string]any{"path": req.TargetDisplayPath}
+		screenArgs := map[string]any{"path": req.TargetAbsPath}
 		screenTC.Effects.CanonicalArgs = screenArgs
 		screenCtx := secretcap.WithResolution(ctx, resolution)
 		if err := secrets.screenFileSecrets(screenCtx, req.Command, screenArgs, screenTC); err != nil {

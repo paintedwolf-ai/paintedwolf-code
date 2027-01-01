@@ -854,7 +854,7 @@ func assertA13ApprovedPreviews(t *testing.T, h *a13Harness, envPath, yamlPath st
 	testutil.FailErr(t, "marshal sed approval reqs", err)
 	sedReqJSON := string(sedReqBytes)
 	sedScreen := hitl.PayloadAs[*hitl.SecretScreen](h.checkpoints.reqs[0].Payload)
-	if sedScreen == nil || !sedScreen.Managed || sedScreen.DestinationID != "file:app.env" || sedScreen.SourceTool != "sed" {
+	if sedScreen == nil || !sedScreen.Managed || !strings.HasPrefix(sedScreen.DestinationID, "file:/") || !strings.HasSuffix(sedScreen.DestinationID, "/app.env") || sedScreen.SourceTool != "sed" {
 		t.Fatalf("unexpected sed approval SecretScreen: %+v", sedScreen)
 	}
 	if !strings.Contains(sedReqJSON, "OLD_KEY") || !strings.Contains(sedReqJSON, "NEW_KEY") {
@@ -876,7 +876,7 @@ func assertA13ApprovedPreviews(t *testing.T, h *a13Harness, envPath, yamlPath st
 	testutil.FailErr(t, "marshal yq approval reqs", err)
 	yqReqJSON := string(yqReqBytes)
 	yqScreen := hitl.PayloadAs[*hitl.SecretScreen](h.checkpoints.reqs[0].Payload)
-	if yqScreen == nil || !yqScreen.Managed || yqScreen.DestinationID != "file:config.yaml" {
+	if yqScreen == nil || !yqScreen.Managed || !strings.HasPrefix(yqScreen.DestinationID, "file:/") || !strings.HasSuffix(yqScreen.DestinationID, "/config.yaml") {
 		t.Fatalf("unexpected yq approval SecretScreen: %+v", yqScreen)
 	}
 	if !strings.Contains(yqReqJSON, "OLD_KEY") || !strings.Contains(yqReqJSON, "NEW_KEY") {
