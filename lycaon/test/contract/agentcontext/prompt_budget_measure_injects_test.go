@@ -202,6 +202,8 @@ func measureCoordinatorInjectBlock(
 				Effects: 12,
 				// A non-working-set last row selects the longer elsewhere sentence.
 				WorkingSet: i < 15,
+				// Both kinds of rows, so both of their sentences are measured.
+				DuringYourCommand: i >= 18,
 			})
 		}
 		for i := 0; i < 10; i++ {

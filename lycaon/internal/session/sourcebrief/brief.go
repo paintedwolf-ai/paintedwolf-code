@@ -32,7 +32,7 @@ type Evidence interface {
 }
 
 type Roots interface {
-	Roots(context.Context, *api.Session) ([]projectroot.RootRef, error)
+	HistoryRoots(context.Context, *api.Session) ([]projectroot.RootRef, error)
 }
 
 type Service struct {
@@ -159,7 +159,7 @@ func (m *Service) Build(ctx context.Context, sess *api.Session) inject.SourceCha
 	if len(foreign) == 0 && len(own) == 0 && len(transitions) == 0 {
 		return inject.SourceChangeBrief{}
 	}
-	roots, err := m.roots.Roots(ctx, sess)
+	roots, err := m.roots.HistoryRoots(ctx, sess)
 	if err != nil {
 		return inject.SourceChangeBrief{}
 	}

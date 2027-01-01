@@ -395,7 +395,7 @@ func renderRemainingCoordInjectsForRep(
 				Truncated: true, OwnTruncated: true, OtherFiles: 5, OtherEffects: 9,
 				Files: []inject.SourceChangeFile{
 					{Handle: fileHandle, Path: "a.go", Actor: "agent", Detail: "w1", Op: "modify", At: "14:00 UTC", Effects: 3, WorkingSet: true},
-					{Path: "b.go", Actor: "user", Op: "create", At: "14:01 UTC", Effects: 1, WorkingSet: false, DuringYourCommand: true},
+					{Path: "b.go", Actor: "external", Op: "create", At: "14:01 UTC", Effects: 1, WorkingSet: false, DuringYourCommand: true},
 				},
 				Git: gitLines,
 			},
@@ -406,6 +406,9 @@ func renderRemainingCoordInjectsForRep(
 			{
 				OtherFiles: 2, OtherEffects: 2, OtherWorkingSet: true,
 				Files: []inject.SourceChangeFile{{Path: "seen.go", Actor: "user", Op: "modify", At: "14:00 UTC", Effects: 1, WorkingSet: true}},
+			},
+			{
+				Files: []inject.SourceChangeFile{{Handle: fileHandle, Path: "made.go", Actor: "external", Op: "create", At: "14:00 UTC", Effects: 2, DuringYourCommand: true}},
 			},
 		}
 		for _, br := range scBriefs {

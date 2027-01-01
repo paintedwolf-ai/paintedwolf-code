@@ -30,7 +30,8 @@ type SourceChangeFile struct {
 	// the field render through the unflagged branch.
 	WorkingSet bool `json:"working_set,omitempty"`
 	// DuringYourCommand marks a file only the session's own command windows
-	// touched. Rows with it follow every other row.
+	// touched. The ledger records that a window was open, not which program wrote,
+	// so the row names no actor. Rows with it follow every other row.
 	DuringYourCommand bool `json:"during_your_command,omitempty"`
 }
 
@@ -111,14 +112,16 @@ func RenderSourceChangesBlock(
 		return ""
 	}
 	citable := false
-	files := make([]map[string]any, 0, len(brief.Files))
+	files, commandFiles := make([]map[string]any, 0, len(brief.Files)), make([]map[string]any, 0, len(brief.Files))
 	for _, f := range brief.Files {
 		citable = citable || f.Handle != ""
-		files = append(files, map[string]any{
-			"handle": f.Handle, "path": f.Path, "actor": f.Actor, "detail": f.Detail,
-			"op": f.Op, "at": f.At, "effects": f.Effects, "working_set": f.WorkingSet,
-			"during_your_command": f.DuringYourCommand,
-		})
+		row := map[string]any{"handle": f.Handle, "path": f.Path, "op": f.Op, "at": f.At, "effects": f.Effects}
+		if f.DuringYourCommand {
+			commandFiles = append(commandFiles, row)
+			continue
+		}
+		row["actor"], row["detail"] = f.Actor, f.Detail
+		files = append(files, row)
 	}
 	git := make([]map[string]any, 0, len(brief.Git))
 	for _, g := range brief.Git {
@@ -132,7 +135,7 @@ func RenderSourceChangesBlock(
 	block, err := anchor.RenderInformWithReader(
 		ctx, anchor.InjectSourceChanges, anchor.MatchContext{Surface: "coordinator", SessionID: sessionID},
 		renderer, reader, map[string]any{
-			"files": files, "git": git, "other_files": brief.OtherFiles,
+			"files": files, "command_files": commandFiles, "git": git, "other_files": brief.OtherFiles,
 			"other_effects": brief.OtherEffects, "truncated": brief.Truncated, "own_truncated": brief.OwnTruncated,
 			"other_may_include_working_set": brief.OtherMayIncludeWorkingSet(),
 			"citable":                       citable,
