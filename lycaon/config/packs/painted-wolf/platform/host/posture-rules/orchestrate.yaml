@@ -4,7 +4,7 @@ rules:
   - id: orchestrate_posture_no_plan_writer
     when:
       posture_is: orchestrate
-      tool_names_agent: true
+      starts_worker: true
       agent_is_plan_writer: true
     then:
       deny:
@@ -14,7 +14,7 @@ rules:
   - id: orchestrate_posture_disallowed_agent
     when:
       posture_is: orchestrate
-      tool_names_agent: true
+      starts_worker: true
       disallowed_agent: true
     then:
       deny:
