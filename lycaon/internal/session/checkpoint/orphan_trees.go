@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/project"
 )
 
@@ -67,11 +68,11 @@ func setOrphansAside(ctx context.Context, stateRoot, root string, projects proje
 			return err
 		}
 		for _, name := range orphans {
-			next := filepath.Join(root, ".orphan-"+uuid.NewString())
-			if err := os.Rename(filepath.Join(root, name), next); err != nil {
+			next := ".orphan-" + uuid.NewString()
+			if err := fseffect.RenameNoReplace(root, name, next); err != nil {
 				return err
 			}
-			aside = append(aside, next)
+			aside = append(aside, filepath.Join(root, next))
 		}
 		return nil
 	})
