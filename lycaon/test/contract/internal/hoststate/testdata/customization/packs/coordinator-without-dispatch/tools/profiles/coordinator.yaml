@@ -6,7 +6,6 @@ record_write_operations:
   - user_questions.insert_secret
 tools:
   inspect_source: sticky
-  read_review: sticky
   plan_from_blueprint: sticky
   promote_overlay: sticky
   reject_overlay: sticky
@@ -22,10 +21,6 @@ tools:
   submit_verdict: sticky
   state_start: sticky
   restore_version: true
-  scan_pack: sticky
-  scan_summary: true
-  scan_query: true
-  scan_compare: true
   web_search: sticky
   command: sticky
   secret_generate: sticky

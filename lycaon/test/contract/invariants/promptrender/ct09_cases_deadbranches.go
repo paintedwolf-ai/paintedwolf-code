@@ -31,13 +31,6 @@ func deadBranchCases() []hoststate.CustomizationCase {
 		// Restores files and runs a mutating command without dispatch: a
 		// surface card that may edit and run commands.
 		ownCoordinatorProfile("coordinator-edit-and-run", investigateAllLoadedSeed()),
-		// Holds scan_pack without scan_summary on a vet surface: witnesses
-		// coordinator-surface-vet's else arm with scan_pack offered.
-		ownCoordinatorProfile("coordinator-scan-pack-only", vetAllLoadedSeed()),
-		// Loads scan_pack while scan_summary stays deferred on
-		// observe_investigate: witnesses coordinator-surface-vet's elif arm
-		// with scan_pack offered.
-		ownCoordinatorProfile("coordinator-scan-pack-first", vetPartlyLoadedSeed()),
 		{
 			ID: "project-without-read-workers", Project: deadBranchFixture("without-read-workers"),
 			Coordinator: func() ([]hoststate.CustomizationSeed, error) {
@@ -64,12 +57,6 @@ func deadBranchCases() []hoststate.CustomizationCase {
 			WorkerAgents: []string{"implementer"},
 			Workers:      []hoststate.WorkerSeed{overrideWorkerSeed(hoststate.WorkerLoadingStickyOnly, false)},
 		},
-		ownCoordinatorProfileWith("coordinator-secplan-a", func() ([]hoststate.CustomizationSeed, error) {
-			return securitySurveyPhaseSeeds("plan")
-		}),
-		ownCoordinatorProfileWith("coordinator-secplan-b", func() ([]hoststate.CustomizationSeed, error) {
-			return securitySurveyPhaseSeeds("plan")
-		}),
 		ownCoordinatorProfileWith("coordinator-secplan-c", func() ([]hoststate.CustomizationSeed, error) {
 			return securitySurveyPhaseSeeds("plan", "execute")
 		}),
@@ -153,16 +140,6 @@ func investigateAllLoadedSeed() hoststate.CustomizationSeed {
 
 func rootlessOrchestrateSeed() hoststate.CustomizationSeed {
 	return ambientSeed(api.SessionPostureOrchestrate, hoststate.WorkflowWorkersInFlight, hoststate.RootsNone, hoststate.LoadingFloorOnly)
-}
-
-func vetAllLoadedSeed() hoststate.CustomizationSeed {
-	return ambientSeed(api.SessionPostureVet, hoststate.WorkflowAmbientIdle, hoststate.RootsSingleGit, hoststate.LoadingAllLoaded)
-}
-
-func vetPartlyLoadedSeed() hoststate.CustomizationSeed {
-	s := ambientSeed(api.SessionPostureVet, hoststate.WorkflowAmbientIdle, hoststate.RootsSingleGit, hoststate.LoadingPartlyLoaded)
-	s.Loaded = []string{"scan_pack"}
-	return s
 }
 
 func deadBranchFixture(parts ...string) string {

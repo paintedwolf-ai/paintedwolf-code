@@ -15,7 +15,6 @@ tools:
   inspect_source: sticky
   recall: sticky
   pack_board: sticky
-  read_review: sticky
   task: true
   worker_cancel: sticky
   instruct_worker: sticky

@@ -42,9 +42,6 @@ func TestSelectSurfaceInvestigateDefersOperationalTools(t *testing.T) {
 	for _, name := range got {
 		found[name] = true
 	}
-	if !found["scan_pack"] {
-		t.Fatalf("deferred missing scan_pack: %v", got)
-	}
 	for _, name := range []string{"capture_page", "page_open", "page_act", "page_snapshot", "page_close"} {
 		if !found[name] {
 			t.Fatalf("deferred investigate tools missing %q: %v", name, got)
@@ -64,9 +61,6 @@ func TestSelectSurfaceInvestigateDefersOperationalTools(t *testing.T) {
 		if stickySet[name] {
 			t.Fatalf("sticky investigate schema includes deferred tool %q: %v", name, sticky)
 		}
-	}
-	if stickySet["scan_pack"] {
-		t.Fatalf("scan_pack should remain deferred: %v", sticky)
 	}
 }
 

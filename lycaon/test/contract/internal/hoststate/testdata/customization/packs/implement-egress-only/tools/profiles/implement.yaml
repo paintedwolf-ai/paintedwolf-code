@@ -5,11 +5,7 @@ command_tokens: [session-owned-process-control, await-host-condition, loopback-p
 record_write_operations:
   - decision_requests.insert
 tools:
-  scan_list: true
-  scan_summary: true
-  scan_query: true
   pack_board: sticky
-  read_review: sticky
   message_coordinator: sticky
   web_search: true
   fetch_url: true
