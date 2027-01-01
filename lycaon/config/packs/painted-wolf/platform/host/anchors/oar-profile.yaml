@@ -2331,9 +2331,6 @@ host_facts:
  - name: paintedwolf.max_in_flight
    type: string
    diagnostic: true
- - name: paintedwolf.max_len
-   type: string
-   diagnostic: true
  - name: paintedwolf.max_rows
    type: int
    diagnostic: true

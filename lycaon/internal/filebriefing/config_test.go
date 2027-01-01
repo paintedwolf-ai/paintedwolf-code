@@ -58,7 +58,7 @@ func TestBundledConfigDefinesInteractiveBounds(t *testing.T) {
 	if cfg.Generation.MaxOutputChars > maxGeneratedTextChars {
 		t.Fatalf("output characters = %d", cfg.Generation.MaxOutputChars)
 	}
-	if got := cfg.GenerationTimeout(); got <= 0 {
+	if got := cfg.Generation.TimeoutMS; got <= 0 {
 		t.Fatalf("generation timeout = %v", got)
 	}
 	if cfg.Retention.ProjectBytes >= cfg.Retention.DeviceBytes {

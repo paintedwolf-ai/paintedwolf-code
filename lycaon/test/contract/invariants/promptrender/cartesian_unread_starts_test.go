@@ -25,7 +25,7 @@ var unreadStarts = map[string]struct {
 }{
 	"arguments":            {[]string{"bash", "-c", `"$@"`, "_", "rg", "x"}, "bash"},
 	"variable":             {[]string{"/bin/sh", "-c", "$X y"}, "sh"},
-	"evaluated text":       {[]string{"zsh", "-c", `eval "$X"`}, "zsh"},
+	"evaluated text":       {[]string{"zsh", "-c", `eval "$X"`}, "eval"},
 	"file pattern":         {[]string{"bash", "-c", "/bin/r? x"}, "bash"},
 	"unfinished script":    {[]string{"bash", "-c", "if"}, "bash"},
 	"through another":      {[]string{"env", "bash", "-c", `"$X"`}, "bash"},

@@ -172,7 +172,7 @@ func (f *commandEndFixture) show(messageID string, ended awaitstore.Condition) e
 		return err
 	}
 	defer func() { _ = tx.Rollback() }() // does nothing after the commit
-	if _, err = owedresults.CloseSourcesTx(f.t.Context(), tx, "session", owedresults.ClosedByWait, messageID, loopwake.WaitShows(ended)); err != nil {
+	if _, err = owedresults.CloseSourcesTx(f.t.Context(), tx, "session", messageID, loopwake.WaitShows(ended)); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

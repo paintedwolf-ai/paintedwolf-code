@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/config"
 	"gopkg.in/yaml.v3"
@@ -136,8 +135,4 @@ func (c RetentionConfig) validate() error {
 		return fmt.Errorf("file briefing retention: project_bytes must not exceed device_bytes")
 	}
 	return nil
-}
-
-func (c Config) GenerationTimeout() time.Duration {
-	return time.Duration(c.Generation.TimeoutMS) * time.Millisecond
 }
