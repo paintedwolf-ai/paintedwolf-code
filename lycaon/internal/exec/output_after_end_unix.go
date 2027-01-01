@@ -85,12 +85,23 @@ func (k *keptOutput) started() {
 	}
 }
 
+// next is the writer into a next stage's pipe, or nil.
+func (r *outputReader) next() *consumerWriter {
+	if to, ok := r.to.(*consumerWriter); ok && to.pipe != nil {
+		return to
+	}
+	return nil
+}
+
 func (r *outputReader) copy() {
 	defer func() { _ = r.from.Close() }()
 	_, err := io.Copy(r.to, r)
-	cut := r.cut
+	onward := r.cut
+	if r.next() != nil && errors.Is(err, os.ErrDeadlineExceeded) {
+		onward, err = true, nil // nobody reads the next stage's pipe
+	}
 	r.copied <- err
-	if cut {
+	if onward {
 		_ = r.from.SetReadDeadline(time.Time{})
 		_, _ = io.Copy(io.Discard, r.from)
 	}
@@ -107,9 +118,18 @@ func (r *outputReader) Read(p []byte) (int, error) {
 // wait returns once the output has ended, or once the command has for the given
 // time, as exec.Cmd.Wait does with its WaitDelay. Like that one it returns only
 // after the last write to the command's writers: at the limit it ends the reading,
-// which a program can hold up, and then waits for what was read to be written.
+// which a program can hold up, and then waits for what was read to be written. Into
+// the pipe of a next stage that has ended too, a program can hold up the writing as
+// well, so that ends in the same way.
 func (k *keptOutput) wait(within time.Duration) error {
 	if within > 0 {
+		done := make(chan struct{})
+		defer close(done)
+		for _, reader := range k.readers {
+			if next := reader.next(); next != nil {
+				go next.limitWrites(within, done)
+			}
+		}
 		limit := time.AfterFunc(within, func() {
 			for _, reader := range k.readers {
 				_ = reader.from.SetReadDeadline(time.Now())
