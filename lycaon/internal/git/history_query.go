@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/gitexec"
 )
 
 // resolveCommit freezes a single revision and rejects ambiguous or non-commit objects.
