@@ -56,8 +56,9 @@ type supervision struct {
 // settle ends the tree once the primary finishes, unless that leaves it running, or
 // once the engine asks, without further delay on a kill request. Engine loss starts
 // the same grace as a stop. It returns the primary's outcome, the programs that the
-// command had left running and that are ended now, and what it could not end. Without an engine nobody hears of that, so it returns only once everything
-// has ended: until then the engine's companion sees the supervisor and keeps the
+// command had left running and that are ended now, and what it could not end.
+// Without an engine nobody hears of that, so it returns only once everything has
+// ended: until then the engine's companion sees the supervisor and keeps the
 // directories that its programs may use.
 func (s supervision) settle() (result error, ended osprocess.Ended, left error) {
 	// The primary is known without a look at the process table.
