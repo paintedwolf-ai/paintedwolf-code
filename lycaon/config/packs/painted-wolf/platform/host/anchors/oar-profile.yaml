@@ -250,7 +250,7 @@ host_facts:
    observation: Closed tokens observed at the confinement boundary (name_resolution_denied, write_denied, socks_proxy, proxy_door_unused, grant and deny outcomes); empty when none were observed.
  - name: paintedwolf.failed_stages
    type: list<string>
-   observation: Command lines of the invocation's stages that have failed so far; empty when none has or when the invocation spawned no process.
+   observation: Command lines of the finished invocation's failed stages; empty when all succeeded, while it runs, or when the invocation spawned no process.
  - name: paintedwolf.process_running
    type: bool
    observation: True when the invocation's process was still running when observed.
