@@ -9,7 +9,6 @@ tools:
   inspect_source: sticky
   recall: sticky
   pack_board: sticky
-  read_review: sticky
   message_coordinator: sticky
   restore_version: sticky
   command: true

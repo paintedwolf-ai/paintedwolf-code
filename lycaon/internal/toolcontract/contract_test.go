@@ -7,12 +7,12 @@ import (
 )
 
 func TestCompiledBatchContracts(t *testing.T) {
-	for _, name := range []string{"read", "grep", "find", "list_dir", "git_status", "scan_query"} {
+	for _, name := range []string{"read", "grep", "find", "list_dir", "git_status"} {
 		if !mustContract(t, name).Concurrent() {
 			t.Fatalf("%q should be concurrent", name)
 		}
 	}
-	for _, name := range []string{"write", "command", "task", "workflow_advance", "scan_pack"} {
+	for _, name := range []string{"write", "command", "task", "workflow_advance"} {
 		if mustContract(t, name).Concurrent() {
 			t.Fatalf("%q should be serial", name)
 		}
@@ -45,9 +45,6 @@ func TestCompiledOrderAndLifecycle(t *testing.T) {
 	}
 	if got := mustContract(t, "write").Lifecycle; got != toolcontract.LifecycleEffectAttempt {
 		t.Fatalf("write lifecycle = %v", got)
-	}
-	if got := mustContract(t, "scan_pack").Lifecycle; got != toolcontract.LifecycleDurableJob {
-		t.Fatalf("scan_pack lifecycle = %v", got)
 	}
 	if got := mustContract(t, "command").Lifecycle; got != toolcontract.LifecycleEffectAttempt {
 		t.Fatalf("command lifecycle = %v", got)

@@ -1,5 +1,5 @@
 id: coordinator
-description: Coordinator without scan tools or worker_cancel, keeping wait
+description: Coordinator without command or worker_cancel, keeping wait
 command_effects: [read_only]
 tools:
   recall: sticky
