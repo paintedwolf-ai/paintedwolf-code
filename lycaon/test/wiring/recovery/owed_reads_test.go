@@ -36,7 +36,8 @@ func TestAnEndAToolResultShowsStartsNoTurn(t *testing.T) {
 				h.Start(t)
 				session := startOwedWork(t, h, model)
 				var scanID string
-				testutil.FailErr(t, "read the scan", h.DB.QueryRowContext(t.Context(), `SELECT coalesce(min(id), '') FROM code_scans`).Scan(&scanID))
+				testutil.FailErr(t, "read the session's scan", h.DB.QueryRowContext(t.Context(),
+					`SELECT coalesce(min(scan_id), '') FROM session_scan_bindings WHERE session_id = ?`, session).Scan(&scanID))
 				model.read = &wire.ToolCall{ID: "read-end", Name: read.tool, Args: read.args(scanID)}
 				if ended {
 					model.work.Open()
