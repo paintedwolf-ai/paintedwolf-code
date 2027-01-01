@@ -311,6 +311,35 @@ func TestAPathRuleHoldsForEverySpellingAndProgram(t *testing.T) {
 	}
 }
 
+// A name counts from the project folder, for built-in commands and for programs.
+// The folder can have the name itself, which closes none of its files, while a
+// folder of that name in it is closed.
+func TestANameRuleCountsFromTheProjectFolder(t *testing.T) {
+	testutil.RequireConfinement(t, confine.Available())
+	p := newProgramHost(t)
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
+	for _, program := range []string{"cat", "/bin/cat"} {
+		for _, inside := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/%t", program, inside), func(t *testing.T) {
+				file, want := "open.txt", plainText
+				if inside {
+					file, want = "vault/key.txt", closedText
+				}
+				dir := filepath.Join(t.TempDir(), "vault")
+				testutil.FailErr(t, "make the project", os.Mkdir(dir, 0o755))
+				s := p.withClientAt(t, dir, programModel(map[string]any{"command": program + " " + file}), wire.CreateSessionRequest{}, pathRule("vault", "deny"))
+				s.h.SeedProgress(t, t.Context(), s.session)
+				s.add(t, map[string]string{"open.txt": plainText + "\n", "vault/key.txt": closedText + "\n"})
+				testutil.FailErr(t, "run", s.prompt(t.Context()))
+				if got := s.result(t); strings.Contains(got, want) == inside {
+					t.Errorf("reading %s gave %s", file, got)
+				}
+			})
+		}
+	}
+}
+
 // A command that takes several files, or a folder with a link in it, is settled
 // as a whole before it changes anything.
 func TestPathRulesSettleAWholeCommandBeforeItsFirstChange(t *testing.T) {
