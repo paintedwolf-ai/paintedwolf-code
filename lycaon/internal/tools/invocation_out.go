@@ -121,7 +121,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 			o.truncateSourceContext()
 		}
 	}
-	o.filesChanged = o.filesChanged || child.filesChanged
+	o.filesChanged = o.filesChanged || edits.filesChanged
 	if child.ChangedFiles.Incomplete {
 		o.ChangedFiles.Incomplete = true
 		o.truncateSourceContext()
@@ -207,7 +207,6 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.writtenSecrets = slices.Clone(o.writtenSecrets)
 	taken.ChangedFiles = o.ChangedFiles
 	o.ChangedFiles = ChangedFilesState{}
-	taken.filesChanged, o.filesChanged = o.filesChanged, false
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.RecordDeliveries, o.RecordDeliveries = o.RecordDeliveries, RecordDeliveries{}
@@ -225,6 +224,7 @@ func (o *ToolInvocationOut) moveEditsLocked(taken *ToolInvocationOut) {
 	taken.FileEdits, o.FileEdits = o.FileEdits, nil
 	taken.FileEditsOmitted, o.FileEditsOmitted = o.FileEditsOmitted, 0
 	taken.omittedFileEdits = o.omittedFileEdits.TakeCommitted()
+	taken.filesChanged, o.filesChanged = o.filesChanged, false
 	taken.SourceContext, o.SourceContext = o.SourceContext, nil
 	taken.sourceLocations, o.sourceLocations = o.sourceLocations, nil
 }
@@ -236,11 +236,11 @@ func (o *ToolInvocationOut) StoreEditsWith(ctx context.Context, store func(ctx c
 	run := func(ctx context.Context) {
 		edits := &ToolInvocationOut{}
 		o.WithLock(func(o *ToolInvocationOut) {
-			if len(o.FileEdits) > 0 || o.FileEditsOmitted != 0 {
+			if o.filesChanged || len(o.FileEdits) > 0 || o.FileEditsOmitted != 0 {
 				o.moveEditsLocked(edits)
 			}
 		})
-		if len(edits.FileEdits) > 0 || edits.FileEditsOmitted != 0 {
+		if edits.filesChanged || len(edits.FileEdits) > 0 || edits.FileEditsOmitted != 0 {
 			store(ctx, edits)
 		}
 	}

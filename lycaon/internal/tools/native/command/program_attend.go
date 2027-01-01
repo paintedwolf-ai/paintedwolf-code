@@ -428,7 +428,7 @@ func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink,
 	run.tc.StateSyntaxFindings(ctx)
 	raised := run.tc.Effects.Out.TakeFeedback()
 	late := run.tc.Effects.Out.TakeCommitted()
-	nothing := len(late.FileEdits) == 0 && late.FileEditsOmitted == 0 && late.SourceContext == nil && observed == nil
+	nothing := !late.FilesChanged() && len(late.FileEdits) == 0 && late.FileEditsOmitted == 0 && late.SourceContext == nil && observed == nil
 	if effects == nil || nothing {
 		return raised
 	}
@@ -447,7 +447,7 @@ func storeLateEdits(ctx context.Context, effects tools.ProgramEffectSink, run *p
 	}
 	run.tc.Effects.Out.StoreEditsWith(ctx, func(ctx context.Context, edits *tools.ToolInvocationOut) {
 		effects.AppendProgramEffects(ctx, run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, tools.ProgramEffects{
-			FileEdits: edits.FileEdits, Omitted: edits.FileEditsOmitted, OmittedEdits: edits.OmittedFileEdits(), SourceContext: edits.SourceContext,
+			FilesChanged: edits.FilesChanged(), FileEdits: edits.FileEdits, Omitted: edits.FileEditsOmitted, OmittedEdits: edits.OmittedFileEdits(), SourceContext: edits.SourceContext,
 		})
 	})
 }
