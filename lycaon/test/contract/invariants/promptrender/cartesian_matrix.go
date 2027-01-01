@@ -321,8 +321,6 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		fmt.Sprintf(coordinatorFloorOnly, "command"))
 	tracker.ExpectZeroTemplateBranch("agents/prompts/coordinator-surface-ask@L3:C651:elif", hoststate.ExpectedZeroTrue,
 		fmt.Sprintf(coordinatorFloorOnly, "source_history"))
-	tracker.ExpectZeroTemplateBranch("shared/partials/agent-tool-surface@L33:C4:if", hoststate.ExpectedZeroFalse,
-		"prompts.fillWorkerReaderFacts sets reject_codes from recoverableRejectCodes over the host's shipped hint catalog, which is never empty")
 	runnerReach := "native-tools.yaml: command accepts capability_request.socket_paths, " +
 		"and no runner tool reaches a turn without workspace roots (no_folder_allowlist omits them; internal/worker/task_tool.go WORKER_WORKSPACE_REQUIRED)"
 	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C627:if", hoststate.ExpectedZeroFalse, runnerReach)
@@ -344,11 +342,8 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	} {
 		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroFalse, stockLocalNetwork)
 	}
-	effectFlags := "prompts/reader_facts.go sets the profile_command_* effect flags only when command is offered, and native-edit-tool renders these lines " +
-		"and includes large-file-write-discipline only under profile_command_mutation"
-	for _, id := range []string{"shared/units/native-edit-tool@L5:C306:if", "shared/partials/large-file-write-discipline@L1:C64:if"} {
-		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroFalse, effectFlags)
-	}
+	tracker.ExpectZeroTemplateBranch("shared/partials/large-file-write-discipline@L1:C64:if", hoststate.ExpectedZeroFalse,
+		"prompts/reader_facts.go sets the profile_command_* effect flags only when command is offered, and native-edit-tool includes this partial only under profile_command_mutation")
 	commandRoots := "command reaches no turn without workspace roots: coordinator-surfaces.yaml no_folder_allowlist omits it, and internal/worker/task_tool.go refuses a rootless worker whose profile surveys with command (WORKER_WORKSPACE_REQUIRED)"
 	tracker.ExpectZeroTemplateBranch("shared/partials/command-search@L2:C15:if", hoststate.ExpectedZeroTrue,
 		"every stock profile that admits readtags also admits sqlite3, whose definitions table is the taught way to find a declaration")

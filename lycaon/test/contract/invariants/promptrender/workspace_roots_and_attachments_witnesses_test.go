@@ -335,7 +335,6 @@ func TestWorkerTaskAssignmentForwardedAttachmentsWitnesses(t *testing.T) {
 				WorkerName:  "w-attach",
 				AgentType:   tc.ws.AgentID,
 				HasGit:      tc.ws.HasGit,
-				Charter:     api.WorkerTaskCharter{Goal: "Inspect attachments and code", DoneWhen: []string{"Verified"}},
 				Scope:       api.TaskScope{Mode: tc.mode, Paths: []string{"internal/a/**"}},
 				Attachments: tc.atts,
 			}

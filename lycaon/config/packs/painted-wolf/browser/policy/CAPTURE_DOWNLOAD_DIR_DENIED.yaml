@@ -13,7 +13,7 @@ what: The host refused download_dir {{ paintedwolf.path }} as a destination for 
 cause: download_dir must be an existing folder in an attached project or an approved write root.
 why: A browser download persists only into a destination the user chose; without one, attachments are denied.
 fix: Ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} where attachments should be saved, then pass that existing folder as download_dir. Omit download_dir to keep downloads denied.
-instead: Branch on Code CAPTURE_DOWNLOAD_DIR_DENIED; ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} for a destination
+instead: Ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} for a destination
 x-paintedwolf-scenarios:
   - id: default
     vars:

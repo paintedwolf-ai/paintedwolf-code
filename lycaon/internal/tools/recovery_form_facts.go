@@ -63,12 +63,6 @@ func registerCommandFormRecoveryFacts(ctx context.Context, gc *oar.GuardContext,
 		}
 		return toolreach.Load(toolreach.ProgramTool).Text()
 	})
-	oar.RegisterRecoveryProvider(gc, oar.KeyUncompressedReaderCall, func(*oar.GuardContext) string {
-		if request.Status("read") == toolreach.Callable && request.AcceptsField("read", "path") {
-			return (toolreach.Call{Tool: "read", Partial: true}).Text()
-		}
-		return ""
-	})
 	oar.RegisterRecoveryProvider(gc, oar.KeyAdmittedProcessCapabilityFields, func(*oar.GuardContext) []string {
 		if !request.Known() || !cmdFieldAdmitted || !request.ProgramMode("external", "dispatch") {
 			return []string{}

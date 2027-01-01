@@ -13,7 +13,7 @@ what: 'The result cannot be written as {{ paintedwolf.format }} for {{ paintedwo
 cause: The program produced a value the document's format has no representation for, such as null in TOML or a top-level value that is not a table.
 why: The result is written in the source's own format; a value it cannot hold is refused rather than altered.
 fix: Adjust the program so the result fits the format, for example `del(.key)` instead of setting null in TOML.
-instead: Branch on Code; keep the result representable in the document's format
+instead: Keep the result representable in the document's format
 x-paintedwolf-scenarios:
   - id: default
     vars:

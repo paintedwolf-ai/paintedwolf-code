@@ -17,7 +17,6 @@ const (
 	srcCadence              = "internal/prompts/reader_facts.go:fillCoordinatorReaderFacts sets visual_review_cadence on_request"
 	srcWorkerReadScope      = "config/packs/painted-wolf/*/tools/profiles: no worker profile sets read_scope"
 	srcAskUser              = "config/packs/painted-wolf/*/tools/profiles: no worker profile admits ask_user"
-	srcRejectCodes          = "internal/prompts/reader_facts.go:fillWorkerReaderFacts recoverableRejectCodes over the shipped hint catalog"
 )
 
 var readerFactConstraints = map[string]map[string]string{
@@ -32,7 +31,6 @@ var readerFactConstraints = map[string]map[string]string{
 		"plan_research_depths":               srcPlanFields,
 		"plan_stub_headings":                 srcPlanFields,
 		"recall_may_widen":                   srcCoordinatorRole,
-		"reject_codes":                       srcWorkerOnlyFacts,
 		"runner_inline_wait_seconds":         srcRunnerTimings,
 		"runner_park_seconds":                srcRunnerTimings,
 		"tool_profile":                       srcCoordinatorRole,
@@ -57,7 +55,6 @@ var readerFactConstraints = map[string]map[string]string{
 		"read_globs":                 srcCoordinatorOnlyFacts,
 		"read_scope_set":             srcWorkerReadScope,
 		"recall_may_widen":           srcWorkerRole,
-		"reject_codes":               srcRejectCodes,
 		"runner_inline_wait_seconds": srcRunnerTimings,
 		"runner_park_seconds":        srcRunnerTimings,
 		"surface_card_label":         srcCoordinatorOnlyFacts,

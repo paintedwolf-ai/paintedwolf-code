@@ -15,7 +15,6 @@ what: Source version not found — {{ paintedwolf.detail }}.
 cause: The requested version id does not exist in this project's source ledger.
 why: Version lookups are scoped to the current project and validated against recorded history.
 fix: '{{ paintedwolf.next_steps }}'
-instead: 'Branch on Code.'
 x-paintedwolf-scenarios:
   - id: default
     vars:

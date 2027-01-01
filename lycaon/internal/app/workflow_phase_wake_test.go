@@ -426,10 +426,6 @@ func TestComposeWorkerAssignmentRendersNamedFollowUpAndWorkflowContext(t *testin
 		Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID},
 		Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: projectDir, IsPrimary: true}}},
 	}
-	brief := api.WorkerTaskCharter{
-		Goal:     "Challenge the authentication boundary claims",
-		DoneWhen: []string{"Every open claim has grounding evidence or a refutation"},
-	}
 	task := &api.WorkerTask{
 		ID:              "job-round-2",
 		ParentSessionID: sess.ID,
@@ -437,7 +433,7 @@ func TestComposeWorkerAssignmentRendersNamedFollowUpAndWorkflowContext(t *testin
 		Prompt:          "Re-verify token expiry handling in middleware",
 		Scope:           &api.TaskScope{Mode: api.TaskScopeModeRead},
 	}
-	rendered, err := composeWorkerTaskAssignment(ctx, builder.storage, builder.workflows, builder.scanning, builder.boards, builder.workerRuntime, declaredWorkerRequests{}, tctx, "skeptic", brief, task, nil)
+	rendered, err := composeWorkerTaskAssignment(ctx, builder.storage, builder.workflows, builder.scanning, builder.boards, builder.workerRuntime, declaredWorkerRequests{}, tctx, "skeptic", task, nil)
 	testutil.FailErr(t, "compose worker assignment", err)
 	if !strings.Contains(rendered, "challenger") || !strings.Contains(rendered, "Re-verify token expiry handling in middleware") {
 		t.Fatalf("rendered assignment missing worker name or round instructions: %q", rendered)

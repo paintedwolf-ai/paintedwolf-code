@@ -13,7 +13,7 @@ what: The URL {{ paintedwolf.navigation_url }} is not a loopback HTTP(S) target 
 cause: url mode only drives host-local apps; remote or LAN hosts are rejected.
 why: Capture must not open arbitrary network origins from the managed browser.
 fix: Use the app’s existing loopback URL, or project_dir for a static tree when supported by this tool. Do not move a remote target behind a proxy to bypass the origin boundary.
-instead: Branch on Code CAPTURE_URL_NOT_LOOPBACK; use loopback url or project_dir
+instead: Use loopback url or project_dir
 x-paintedwolf-scenarios:
   - id: default
     vars:

@@ -15,7 +15,7 @@ what: 'Worker {{ paintedwolf.worker }} already exists in this session{% if paint
 cause: Worker names are unique in their session and never change.
 why: A name addresses exactly one worker, so it cannot start a second.
 fix: '{% if paintedwolf.next_steps %}{{ paintedwolf.next_steps }} {% endif %}For separate work, choose another name or leave name out.'
-instead: Branch on Code TASK_WORKER_NAME_TAKEN; do not retry the same call
+instead: Do not retry the same call
 x-paintedwolf-scenarios:
   - id: default
     vars:

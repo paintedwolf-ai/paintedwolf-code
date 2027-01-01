@@ -15,7 +15,7 @@ what: 'The named result ({{ paintedwolf.result_change }}) of worker {{ paintedwo
 cause: '{% if paintedwolf.promotion_in_flight %}A promotion is already in flight on this result''s lineage.{% else %}{% if paintedwolf.later_round_unsettled %}An unsettled later round uses the worker''s workspace, so rejecting or shelving requires stopping the worker first; landed, rejected, or empty results admit no change operations, and an already-shelved result cannot be shelved again.{% else %}Preview, landing, and rejecting apply to open or shelved results; shelving applies to open results; landed, rejected, or empty results admit no change operations.{% endif %}{% endif %}'
 why: 'Each result''s admitted operations follow that result''s own change state and whether a later round or promotion is in flight.'
 fix: '{{ paintedwolf.next_steps }}'
-instead: 'Branch on Code RESULT_CHANGES_NOT_ADMITTED; follow the route for this operation and result change state.'
+instead: 'Follow the route for this operation and result change state.'
 x-paintedwolf-scenarios:
   - id: default
     vars:

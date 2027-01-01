@@ -20,7 +20,6 @@ func TestBuildWorkerLegInjectData(t *testing.T) {
 		WorkflowID:         "wf",
 		PhaseID:            "implement",
 		CompletionCriteria: []string{"tests pass"},
-		LegTools:           []string{"read"},
 		Checklist:          []string{"step one"},
 	})
 	if data.LegID != "leg-1" || len(data.Checklist) != 1 || data.Checklist[0].Index != 1 {
@@ -33,11 +32,10 @@ func TestRenderWorkerLegInject(t *testing.T) {
 	block, err := RenderWorkerLegInject(context.Background(), renderer, testWorkerReader(t), "sess-inject-test", WorkerLegContext{
 		LegID:     "leg-1",
 		PhaseID:   "implement",
-		LegTools:  []string{"read"},
 		Checklist: []string{"do work"},
 	})
 	testutil.FailErr(t, "RenderWorkerLegInject failed", err)
-	for _, want := range []string{WorkerLegInjectSentinel, "## Assignment", "leg-1", "phase_id: implement", "- read"} {
+	for _, want := range []string{WorkerLegInjectSentinel, "## Assignment", "leg-1", "phase_id: implement"} {
 		if !strings.Contains(block, want) {
 			t.Fatalf("missing %q in block = %q", want, block)
 		}
@@ -93,8 +91,7 @@ func TestRenderWorkerLegInjectWorkspaceKindMatrix(t *testing.T) {
 func TestRenderWorkerLegInjectSiblingNotes(t *testing.T) {
 	renderer := testInjectRenderer(t)
 	block, err := RenderWorkerLegInject(context.Background(), renderer, testWorkerReader(t), "sess-inject-test", WorkerLegContext{
-		LegID:    "leg-1",
-		LegTools: []string{"read"},
+		LegID: "leg-1",
 		SiblingNotes: []SiblingNote{
 			{Agent: "repo-researcher", Summary: "config in resolve.go:40", Ref: "resolve.go:40"},
 		},
@@ -111,7 +108,7 @@ func TestRenderWorkerLegInjectSiblingNotes(t *testing.T) {
 // when a sibling holds one.
 func TestRenderWorkerLegInjectReservedPaths(t *testing.T) {
 	hold := ReservedPath{Path: "reserved/sentinel-path.go", Worker: "sentinel-worker", LegLabel: "sentinel-leg-label"}
-	legCtx := WorkerLegContext{LegID: "leg-b", LegTools: []string{"read"}, Checklist: []string{"work"}, ReservedPaths: []ReservedPath{hold}}
+	legCtx := WorkerLegContext{LegID: "leg-b", Checklist: []string{"work"}, ReservedPaths: []ReservedPath{hold}}
 	data := BuildWorkerLegInjectData(legCtx)
 	if len(data.ReservedPaths) != 1 || data.ReservedPaths[0] != ReservedPathView(hold) {
 		t.Fatalf("reserved paths = %+v", data.ReservedPaths)

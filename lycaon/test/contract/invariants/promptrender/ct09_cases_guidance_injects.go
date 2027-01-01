@@ -411,7 +411,11 @@ func continuationRecordCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 			source := map[string]any{"tool": "command", "handles": []string(nil), "message_id": "m-3"}
 			switch knobValue[int](knobs, set, "source") {
 			case 1:
-				source = map[string]any{"tool": "command", "handles": []string{"read#1"}, "message_id": "m-1"}
+				handle := "read#1"
+				if mints := auth.Reader.Mints(); mints["web"] && !mints["read"] {
+					handle = "web#1"
+				}
+				source = map[string]any{"tool": "command", "handles": []string{handle}, "message_id": "m-1"}
 			case 2:
 				source = map[string]any{"tool": "", "handles": []string(nil), "message_id": "m-4"}
 			}
@@ -703,8 +707,8 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
 		indexKnob("mode", []string{"scope_mode", "scope_has_git", "linked_checkout", "view_kind"}, []string{"read", "write", "write-mounted"}),
 		indexKnob("coverage", []string{"coverage_assignment", "coverage_required"}, []string{"none", "required", "optional"}),
+		indexKnob("inventory", []string{"scan_inventory"}, []string{"none", "bound"}),
 		indexKnob("paths", []string{"file_orientations", "file.symbols_elided"}, []string{"none", "file"}),
-		indexKnob("charter", []string{"charter", "part.supplement"}, []string{"minimal", "full-supplement"}),
 		indexKnob("elisions", []string{"elisions", "note.list"}, []string{"none", "all"}),
 	}
 	return []guidanceCase{{
@@ -714,8 +718,7 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 			in := inject.WorkerTaskAssignmentInput{
 				Reader: wr.auth.Reader, SessionID: "wsess-assign", ProjectDir: ".", AgentType: wr.ws.AgentID,
 				WorkerName: "w-alpha", WorkerJobID: "job-1",
-				Charter: api.WorkerTaskCharter{Goal: "Complete the assigned slice.", DoneWhen: []string{"Verified"}},
-				Scope:   api.TaskScope{Mode: api.TaskScopeModeRead},
+				Scope: api.TaskScope{Mode: api.TaskScopeModeRead},
 			}
 			// A write leg goes to a mutation-capable worker; its overlay view is
 			// materialized by default or mounted.
@@ -731,15 +734,8 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 			if knobValue[int](knobs, set, "paths") == 1 {
 				in.Scope.Paths = []string{"overlay_skills.go"}
 			}
-			if knobValue[int](knobs, set, "charter") == 1 {
-				in.Charter = api.WorkerTaskCharter{
-					Goal: "Complete the assigned slice.", SharedContext: "Shared context.",
-					KnownFacts: []string{"Fact 1"}, Constraints: []string{"Stay in scope"},
-					DoneWhen: []string{"Verified"}, ContextRefs: []string{"AGENTS.md"},
-					Supplement: &api.WorkerTaskCharter{
-						Goal: "Extra focus.", DoneWhen: []string{"Edge cases covered"},
-					},
-				}
+			if knobValue[int](knobs, set, "inventory") == 1 {
+				in.ScanInventory = `{"scan_ids":["scan-1"],"next_offset":20}`
 			}
 			if knobValue[int](knobs, set, "elisions") == 1 {
 				over := func(n int, prefix string) []string {
@@ -812,9 +808,9 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 			kind := api.WorkerWorkspaceKind(knobValue[string](knobs, set, "workspace_kind"))
 			lc := inject.WorkerLegContext{
 				LegID: "leg-1", AgentType: wr.ws.AgentID, WorkflowID: "implement", PhaseID: "execute",
-				WorkspaceKind:     kind,
-				RequiresIsolation: kind == api.WorkerWorkspaceKindOwnFolder,
-				LegTools:          wr.auth.Offered, ViewKind: knobValue[string](knobs, set, "view"),
+				WorkspaceKind:       kind,
+				RequiresIsolation:   kind == api.WorkerWorkspaceKindOwnFolder,
+				ViewKind:            knobValue[string](knobs, set, "view"),
 				ReservedPathsUnread: knobValue[int](knobs, set, "holds") == 1,
 			}
 			if knobValue[int](knobs, set, "review") == 1 {
@@ -837,13 +833,6 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 				lc.CompletionCriteria = stringsOf("criterion")
 				lc.ScanDigest = stringsOf("finding")
 				lc.LayoutTopLevel = stringsOf("dir")
-				if len(wr.auth.Offered) > 0 {
-					tools := make([]string, over)
-					for i := range tools {
-						tools[i] = wr.auth.Offered[i%len(wr.auth.Offered)]
-					}
-					lc.LegTools = tools
-				}
 				lc.SiblingNotes = make([]inject.SiblingNote, over)
 				for i := range lc.SiblingNotes {
 					lc.SiblingNotes[i] = inject.SiblingNote{ID: int64(i + 1), Agent: "explorer", Summary: fmt.Sprintf("note %d", i)}
