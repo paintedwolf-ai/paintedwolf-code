@@ -86,7 +86,7 @@ func TestWindowStopsAtIntentAndCap_ACEXEC04(t *testing.T) {
 
 	polls := []api.Message{rejectedWrite("buried", "b.go")}
 	for i := range 2 * executionStateMaxRows {
-		polls = append(polls, receiptMessage(receiptSpec{batch: fmt.Sprintf("p%d", i), call: fmt.Sprintf("p%d", i), tool: "command_output", digest: "p"}))
+		polls = append(polls, receiptMessage(receiptSpec{batch: fmt.Sprintf("p%d", i), call: fmt.Sprintf("p%d", i), tool: "terminal_read", digest: "p"}))
 	}
 	canonical = newCanonicalRows(polls)
 	window, err = ReadExecutionStateWindow(t.Context(), canonical.read, "sess")

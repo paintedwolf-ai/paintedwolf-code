@@ -42,8 +42,6 @@ type CoordinatorKickRenderContext struct {
 	// Progress fields keep guidance behind the checklist latch.
 	ProgressOpenItems    int
 	ProgressClosureArmed bool
-	// CanResumeWait reports whether an unconsumed interrupted wait lease can be resumed.
-	CanResumeWait bool
 	// SuppressGroupAction omits the repeated group-level instruction on additional
 	// worker-finished notices delivered in the same wake.
 	SuppressGroupAction bool

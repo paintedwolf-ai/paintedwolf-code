@@ -26,10 +26,10 @@ type projectAgentPairing struct {
 }
 
 var projectAgentPairings = []projectAgentPairing{
-	// path-explorer's `elif profile_has_inspect_source` is false only without
-	// command and inspect_source.
+	// path-explorer's other arm of `command_runs_programs` needs a profile whose
+	// commands only reach the records.
 	{agent: "web-path-explorer", template: "agents/path-explorer.md", profile: "web_research"},
-	// security_scan_survey's else arm needs no scan tools and no request_tools.
+	// security_scan_survey's other arm needs commands that only reach the records.
 	{agent: "web-security-reviewer", template: "agents/security-reviewer.md", profile: "web_research"},
 	// validation-execution reaches a worker that delivers no result on the
 	// implement_shell include path only through a write profile without it.
