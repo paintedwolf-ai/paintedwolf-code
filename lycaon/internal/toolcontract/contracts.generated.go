@@ -486,6 +486,40 @@ var compiledResourceImplied = map[string][]string{
 	},
 }
 
+var compiledResourceLaunchers = map[string][]string{
+	"command_jobs": {
+		"command",
+		"python",
+	},
+	"held_calls": {
+		"summarize",
+		"survey_repo",
+		"find",
+		"grep",
+		"wc",
+		"list_dir",
+		"diff",
+		"git_status",
+		"git_diff",
+		"git_log",
+		"git_show",
+		"git_blame",
+		"git_compare",
+		"git_branches",
+		"git_ref",
+		"git_stash_list",
+	},
+	"pages": {
+		"page_open",
+	},
+	"terminals": {
+		"terminal_open",
+	},
+	"watches": {
+		"watch",
+	},
+}
+
 // Content mutations include host-produced tools without contract rows.
 var compiledMutatesContent = map[string]struct{}{
 	"code_rewrite":  {},
