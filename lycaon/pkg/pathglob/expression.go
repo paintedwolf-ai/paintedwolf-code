@@ -157,7 +157,7 @@ func asciiChoices(set [utf8.RuneSelf]bool) []string {
 			last++
 		}
 		if last > i {
-			out = append(out, "["+string(rune(i))+"-"+string(rune(last))+"]")
+			out = append(out, "["+string(rune(i))+"-"+string(rune(last))+"]") //nolint:gosec // The set has a bounded number of characters.
 		} else {
 			out = append(out, quoteExpression(string(rune(i))))
 		}

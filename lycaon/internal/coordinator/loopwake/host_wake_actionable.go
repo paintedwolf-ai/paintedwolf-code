@@ -156,7 +156,7 @@ func BuildHostWakeActionable(deps HostWakeActionableDeps) func(ctx context.Conte
 			}
 		}
 		if state.WorkersUnread != nil {
-			return api.WakeReasonLookupFailed, nil
+			return api.WakeReasonLookupFailed, nil //nolint:nilerr // The reason says that the workers could not be read.
 		}
 		if !HostWakeActionableFromHistory(msgs, state) {
 			return api.WakeReasonNonActionable, nil

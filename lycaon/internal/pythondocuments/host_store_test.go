@@ -757,10 +757,8 @@ func TestOverlayReadWriteCloseReleasesDescriptorsAndKeepsRevision(t *testing.T) 
 	if errno := cf.Close(); errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("Close(f01.txt): %v", errno)
 	}
-	overlay.mu.Lock()
-	muts := overlay.collectSurvivingMutationsLocked()
-	overlay.mu.Unlock()
-	if len(muts) != 1 || muts[0].target.RelPath != "f01.txt" {
+	muts := stagedChanges(t, overlay)
+	if len(muts) != 1 || muts[0].Target.RelPath != "f01.txt" {
 		t.Fatalf("changed file did not stay in overlay: muts=%+v", muts)
 	}
 }
@@ -803,8 +801,8 @@ func TestOverlayZeroByteWriteBehindEOFChangesNothing(t *testing.T) {
 	if errno := f.Close(); errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("Close: %v", errno)
 	}
+	muts := stagedChanges(t, overlay)
 	overlay.mu.Lock()
-	muts := overlay.collectSurvivingMutationsLocked()
 	openTexts := len(overlay.texts)
 	overlay.mu.Unlock()
 	if len(muts) != 0 || openTexts != 0 {

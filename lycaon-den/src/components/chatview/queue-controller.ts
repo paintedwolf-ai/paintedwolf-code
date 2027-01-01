@@ -267,9 +267,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
   const flushSessionItems = (sid: string, onlyItemId?: string): { removedTarget: boolean } => {
     const chat = memory.chats.get(sid);
     if (!chat) return { removedTarget: false };
-    const entries = onlyItemId !== undefined
-      ? (chat.items.has(onlyItemId) ? [[onlyItemId, chat.items.get(onlyItemId)!] as const] : [])
-      : [...chat.items.entries()];
+    const entries = [...chat.items].filter(([itemId]) => onlyItemId === undefined || itemId === onlyItemId);
     let removedTarget = false;
     for (const [itemId, rec] of entries) {
       if (!rec.desired) continue;

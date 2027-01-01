@@ -23,8 +23,7 @@ func ArgvShapeObservation(toolName string, err error) *toolrejection.ToolReject 
 	var budget *commandsurface.GlobBudgetError
 	switch {
 	case errors.Is(err, commandsurface.ErrArgvRequired):
-		switch toolName {
-		case toolcontract.ToolCommand:
+		if toolName == toolcontract.ToolCommand {
 			return toolrejection.RejectInvalidArguments(policycode.CommandArgvRequired, map[string]any{"tool": toolName})
 		}
 	case errors.As(err, &redirection):

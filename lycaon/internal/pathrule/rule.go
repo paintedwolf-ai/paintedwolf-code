@@ -137,10 +137,14 @@ func (c Compiled) ApprovedEntries(access Access) []string {
 
 // Opened reports an approval of access to path.
 func (c Compiled) Opened(path string, access Access) bool {
-	same := func(place string) bool {
-		place, path := norm.NFC.String(place), norm.NFC.String(path)
-		return place == path || fspath.NamesIgnoreCase && strings.ToLower(place) == strings.ToLower(path)
+	name := func(place string) string {
+		place = norm.NFC.String(place)
+		if fspath.NamesIgnoreCase {
+			return strings.ToLower(place)
+		}
+		return place
 	}
+	same := func(place string) bool { return name(place) == name(path) }
 	return slices.ContainsFunc(c.ApprovedEntries(access), same) || c.OpenedBelow(path, access)
 }
 

@@ -453,7 +453,7 @@ func (s *Source) linked(ctx context.Context, r *reach, u *unit, i int) ([]Declar
 		if err != nil {
 			return nil, err
 		}
-		defer s.cache.unpin(e)
+		defer s.cache.unpin(e) //nolint:gocritic // Every file stays until the references are resolved.
 		if err := s.chargeTo(ctx, &r.releases, a.request.estimate(e.data)); err != nil {
 			return nil, err
 		}

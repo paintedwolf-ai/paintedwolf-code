@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/pathrule"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // TestContainedProvenanceMatchesDefaultConfinement asserts the Contained value the
@@ -229,9 +230,7 @@ func TestAnApprovedNewFileOpensNothingBelowIt(t *testing.T) {
 			ApprovedAccess: []pathgrant.Path{{Path: place, Access: pathgrant.AccessWrite, Tree: tree}},
 		})
 		compiled, err := req.PathRules[0].Compile()
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "compile the opened path rule", err)
 		if compiled.Holds(place, pathrule.Write) || compiled.Holds(filepath.Join(place, "inside"), pathrule.Write) == tree {
 			t.Errorf("approved with its contents %t: %+v", tree, req.PathRules[0])
 		}

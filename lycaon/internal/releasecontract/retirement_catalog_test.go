@@ -96,6 +96,35 @@ func TestReleasedContentContractRetirementIsPermanent(t *testing.T) {
 	}
 }
 
+func TestReleasedRetirementFollowsItsRetiredSuccessors(t *testing.T) {
+	t.Parallel()
+	released := contractRelease(retirementCatalog("", `"old":["read","retired_note"]`), true)
+	for _, tc := range []struct {
+		name, entries, want string
+	}{
+		{name: "retired successor gives way to its own successor", entries: `"retired_note":["write"],"old":["read","write"]`},
+		{name: "successor is listed once", entries: `"retired_note":["read"],"old":["read"]`},
+		{name: "contract adds no name", entries: `"retired_note":` + noteSuccessor + `,"old":["read"]`},
+		{name: "retired successor still named", entries: `"retired_note":["write"],"old":["read","retired_note"]`, want: "changed its successors"},
+		{name: "live successor dropped", entries: `"retired_note":["write"],"old":["write"]`, want: "changed its successors"},
+		{name: "unrelated successor added", entries: `"retired_note":["read"],"old":["read","write"]`, want: "changed its successors"},
+		{name: "successors retired in a circle", entries: `"retired_note":["old"],"old":["retired_note"]`, want: "changed its successors"},
+		{name: "record dropped", entries: `"retired_note":["read"]`, want: "was removed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			candidate := contractRelease(retirementCatalog(noteContracts, tc.entries), false)
+			candidate[packsRoot+"/painted-wolf/platform/tools/schemas/write.yaml"] = []byte("schema: {}\n")
+			err := checkAgentVocabulary(t.Context(), released, candidate)
+			if tc.want == "" {
+				testutil.FailErr(t, "check released retirement", err)
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("check=%v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestReleasedContentContractDeclarationIsPermanent(t *testing.T) {
 	released, err := parseRetirements(retirementCatalog(`"content_contracts":{"paintedwolf.markdown_note":{"version":2,"summary":"Published Markdown."}},`, ""))
 	testutil.FailErr(t, "parse released catalog", err)

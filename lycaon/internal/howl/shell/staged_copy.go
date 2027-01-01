@@ -139,11 +139,11 @@ func rowIDAlias(columns map[string]bool) string {
 
 func wide(conns []*sql.Conn, work func() error) (err error) {
 	for _, c := range conns {
-		prior, err := sqlite.Limit(c, lib.SQLITE_LIMIT_COLUMN, hardening.MaxColumns+1)
-		if err != nil {
-			return err
+		prior, limitErr := sqlite.Limit(c, lib.SQLITE_LIMIT_COLUMN, hardening.MaxColumns+1)
+		if limitErr != nil {
+			return limitErr
 		}
-		defer func() {
+		defer func() { //nolint:gocritic // Each connection stays wide until the work ends.
 			_, reset := sqlite.Limit(c, lib.SQLITE_LIMIT_COLUMN, prior)
 			err = errors.Join(err, reset)
 		}()
