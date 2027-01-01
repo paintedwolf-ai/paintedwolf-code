@@ -185,7 +185,7 @@ func BenchmarkLiveTextLanding(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				v := assessFileContent(b.Context(), "item", reader, project, live, theirs, true)
-				if v.unread || v.conflict.Reason == api.WorkerPromoteReasonArtifact {
+				if v.conflict.Reason == api.WorkerPromoteReasonUnreadable || v.conflict.Reason == api.WorkerPromoteReasonArtifact {
 					b.Fatal("did not compare text")
 				}
 			}

@@ -117,28 +117,22 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 	entry.Final = final
 	var change PlannedChange
 	var conflict *PromotionConflict
-	mergeRegular := resolution.Choice == ResolutionApplyWorker && !respelled && !entry.Deleted && !entry.DirectoryReplaced &&
-		(entry.Final.SHA256 != origin.Base.SHA256 || entry.Final.Mode.Perm() != origin.Base.Mode.Perm() || !sameAttributes(entry.Final.Xattrs, origin.Base.Xattrs)) &&
-		entry.Kind == layeredfs.EntryRegular && cur.Kind == entry.Kind && origin.Base.Kind == entry.Kind && len(origin.CandidateBases) == 0 && origin.Base.SHA256 != ""
-	if !resolved || mergeRegular {
+	if resolved {
+		// A choice takes a whole version. What the worker started from no longer matters.
+		l.verify = true
+		if change, err = resolvedChange(entry, cur, resolution); err != nil {
+			return err
+		}
+	} else {
 		var merged bool
 		change, conflict, merged, err = l.pr.evaluateLanding(entry, origin, cur)
 		if err != nil {
 			return err
 		}
 		l.verify = l.verify || merged
-	}
-	if resolved {
-		l.verify = true
-		if !mergeRegular || conflict != nil && conflict.Kind == ConflictContentOverlap {
-			change, err = resolvedChange(entry, cur, resolution)
-			if err != nil {
-				return err
-			}
-			conflict = nil
+		if conflict == nil && overlap {
+			conflict = newConflict(raw, cur, ConflictContentOverlap, CauseAttributesOverlap)
 		}
-	} else if conflict == nil && overlap {
-		conflict = newConflict(raw, cur, ConflictContentOverlap, CauseAttributesOverlap)
 	}
 	if conflict != nil {
 		conflict.WorkerFinal = raw.Final

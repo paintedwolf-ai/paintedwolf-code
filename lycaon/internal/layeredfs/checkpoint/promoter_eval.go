@@ -316,9 +316,9 @@ func (pr *Promoter) evaluateRegular(
 	if err != nil {
 		return PlannedChange{}, nil, false, err
 	}
-	mergedBytes, sections, ok := MergeLines(baseBytes, targetBytes, workerBytes)
-	if !ok {
-		conflict := newConflict(entry, cur, ConflictContentOverlap, CauseEditsOverlap)
+	mergedBytes, sections, cause := MergeVersions(baseBytes, targetBytes, workerBytes)
+	if cause != "" {
+		conflict := newConflict(entry, cur, ConflictContentOverlap, cause)
 		conflict.Sections = sections
 		return PlannedChange{}, conflict, false, nil
 	}

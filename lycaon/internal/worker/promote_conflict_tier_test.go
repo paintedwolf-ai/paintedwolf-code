@@ -222,6 +222,16 @@ func TestWhoChangedAFileDecidesWhetherItConflicts(t *testing.T) {
 						if text, err := got.conflict.whyText(t.Context()); err != nil || len(text) == 0 {
 							t.Errorf("%s: causes %+v read %q: %v", state, got.conflict.why, text, err)
 						}
+						gone := checkpoint.ConflictCause("")
+						switch {
+						case worker == "":
+							gone = checkpoint.CauseWorkerDeleted
+						case project == "":
+							gone = checkpoint.CauseProjectDeleted
+						}
+						if gone != "" && !slices.Contains(got.conflict.why, conflictWhy{Cause: gone}) {
+							t.Errorf("%s: causes %+v, want %s", state, got.conflict.why, gone)
+						}
 						continue
 					}
 					if got.isConflict {

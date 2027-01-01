@@ -220,6 +220,9 @@ func observeLiveLanding(ctx context.Context, p PromoteRoots, id promoteIdentity,
 		return result, nil
 	}
 	if baseline == nil {
+		if choice == checkpoint.ResolutionApplyWorker {
+			result.mode = worker.mode
+		}
 		return result, nil
 	}
 	base, found, err := baseline.Lookup(ctx, rel)
@@ -227,6 +230,8 @@ func observeLiveLanding(ctx context.Context, p PromoteRoots, id promoteIdentity,
 		return nil, err
 	}
 	if !found || base.Deleted || !os.FileMode(base.Mode).IsRegular() {
+		// With no earlier permissions to compare, those of the version that lands count.
+		result.mode = worker.mode
 		return result, nil
 	}
 	result.mode, result.overlap = checkpoint.LandingMode(os.FileMode(base.Mode), worker.mode, project.mode, choice)

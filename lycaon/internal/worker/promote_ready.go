@@ -16,6 +16,7 @@ type readyChoice string
 const (
 	readyChoiceClean        readyChoice = "clean"
 	readyChoiceOpaque       readyChoice = "opaque"
+	readyChoiceEntry        readyChoice = "entry"
 	readyChoiceSharedTarget readyChoice = "shared_target"
 	readyChoiceOverlapping  readyChoice = "overlapping"
 )
@@ -58,6 +59,10 @@ func buildReadyResolutions(ctx context.Context, assessment PromoteAssessment) ([
 func readyResolutionForConflict(c PromoteConflict) (api.WorkerReadyResolution, readyChoice) {
 	tier := ClassifyConflictTier(c)
 	if tier == api.WorkerPromoteConflictTierArtifact {
+		choice := readyChoiceOpaque
+		if c.entryOnly {
+			choice = readyChoiceEntry
+		}
 		return api.WorkerReadyResolution{
 			Path:         c.Path,
 			Status:       api.WorkerPromotePathOutcomeConflict,
@@ -65,7 +70,7 @@ func readyResolutionForConflict(c PromoteConflict) (api.WorkerReadyResolution, r
 			ConflictTier: tier,
 			Action:       api.WorkerPromoteResolutionActionDrop,
 			NeedsReview:  true,
-		}, readyChoiceOpaque
+		}, choice
 	}
 	if c.Reason == api.WorkerPromoteReasonSharedTarget {
 		return api.WorkerReadyResolution{

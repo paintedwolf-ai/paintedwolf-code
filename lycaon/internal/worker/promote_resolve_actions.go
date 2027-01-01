@@ -160,15 +160,6 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 	case api.WorkerPromoteResolutionActionKeepTheirs:
 		if store == nil {
 			plan.target, plan.targetExists = plan.live.worker.content, plan.live.worker.exists
-			if baseline != nil && plan.targetExists && project.exists {
-				v := assessFileContent(ctx, path, baseline, project, plan.live, plan.target, true)
-				if v.unread {
-					return promoteMutation{}, false, fmt.Errorf("cannot read merge inputs for %q", path)
-				}
-				if !v.isConflict && !v.noop {
-					plan.target = v.landed
-				}
-			}
 		} else if entry.Deleted || entry.Kind == layeredfs.EntryAbsent {
 			plan.targetExists = false
 		}

@@ -26,6 +26,8 @@ type PromoteConflict struct {
 	why []conflictWhy
 	// baseUnknown means Base is empty because no base is known.
 	baseUnknown bool
+	// entryOnly means that a side is no regular file and only the project's can stay.
+	entryOnly bool
 }
 
 // baseDelta is what the worker changed since the base, or nothing when no base

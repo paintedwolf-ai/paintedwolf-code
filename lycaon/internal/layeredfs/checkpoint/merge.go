@@ -2,6 +2,7 @@ package checkpoint
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"slices"
@@ -90,28 +91,66 @@ func ThreeWayMergeLines(base, target, worker []byte) ([]byte, bool) {
 // also returns the colliding sections in 1-based target line coordinates.
 // Collisions with no target lines emit no section while still returning clean=false.
 func MergeLines(base, target, worker []byte) ([]byte, []ConflictSection, bool) {
-	if bytes.Equal(base, target) {
-		return append([]byte(nil), worker...), nil, true
-	}
-	if bytes.Equal(base, worker) || bytes.Equal(target, worker) {
-		return append([]byte(nil), target...), nil, true
-	}
-	// Lines of two different changes cannot be joined in a file that has none.
-	if isBinary(base) || isBinary(target) || isBinary(worker) {
-		return nil, nil, false
-	}
-	bLines := splitLinesKeepTerm(string(base))
-	tLines := splitLinesKeepTerm(string(target))
-	wLines := splitLinesKeepTerm(string(worker))
-
-	tEdits := diffLines(bLines, tLines)
-	wEdits := diffLines(bLines, wLines)
-	settleSharedEdits(tEdits, wEdits)
-	return combineLineEdits(bLines, tEdits, wEdits)
+	merged, sections, cause := MergeVersions(base, target, worker)
+	return merged, sections, cause == ""
 }
 
-func isBinary(body []byte) bool {
-	return textfile.Classify(body).Class == textfile.Binary
+// MergeVersions is the one place that decides whether two changes of a file join. One change lands
+// whatever it holds. Two are joined by the lines of their text, so each version must be text; the
+// result keeps the encoding that changed. Otherwise it returns why they do not join.
+func MergeVersions(base, target, worker []byte) ([]byte, []ConflictSection, ConflictCause) {
+	if bytes.Equal(base, target) {
+		return append([]byte(nil), worker...), nil, ""
+	}
+	if bytes.Equal(base, worker) || bytes.Equal(target, worker) {
+		return append([]byte(nil), target...), nil, ""
+	}
+	b, bText := openVersionText(base)
+	t, tText := openVersionText(target)
+	w, wText := openVersionText(worker)
+	encoding, oneEncoding := joinedEncoding(b.encoding, t.encoding, w.encoding)
+	if !bText || !tText || !wText || !oneEncoding {
+		return nil, nil, CauseBothChanged
+	}
+	bLines := splitLinesKeepTerm(b.text)
+	tEdits := diffLines(bLines, splitLinesKeepTerm(t.text))
+	wEdits := diffLines(bLines, splitLinesKeepTerm(w.text))
+	settleSharedEdits(tEdits, wEdits)
+	merged, sections, clean := combineLineEdits(bLines, tEdits, wEdits)
+	if !clean {
+		return nil, sections, CauseEditsOverlap
+	}
+	raw, err := textfile.EncodeBounded(string(merged), encoding, textfile.LimitsForRaw(2*int64(len(merged))+4))
+	if err != nil {
+		return nil, nil, CauseBothChanged
+	}
+	return raw, nil, ""
+}
+
+// versionText has no encoding when the version is empty.
+type versionText struct{ text, encoding string }
+
+func openVersionText(raw []byte) (versionText, bool) {
+	if len(raw) == 0 {
+		return versionText{}, true
+	}
+	text, detection, err := textfile.Decode(raw, textfile.LimitsForRaw(int64(len(raw))))
+	return versionText{text: text, encoding: detection.Encoding}, err == nil
+}
+
+func joinedEncoding(base, target, worker string) (string, bool) {
+	switch {
+	case target == worker, worker == "":
+		return cmp.Or(target, base, textfile.UTF8), true
+	case target == "":
+		return worker, true
+	case base == "":
+		return "", false
+	case target == base:
+		return worker, true
+	default:
+		return target, worker == base
+	}
 }
 
 func combineLineEdits(base []string, tEdits, wEdits []lineEdit) ([]byte, []ConflictSection, bool) {

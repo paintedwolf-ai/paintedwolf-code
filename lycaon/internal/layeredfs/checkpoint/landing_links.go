@@ -78,23 +78,16 @@ func (l *landingPreview) linkResult(names []int) (PlannedChange, bool) {
 		if !sameOutcome(result, ch) {
 			differ = true
 			if worker {
-				mergeLinkFields(&result, ch, at.entry.Final)
+				mergeLinkAttributes(&result, ch, at.entry.Final)
 			}
 		}
 	}
 	return result, !differ || worker
 }
 
-// Explicit worker choices resolve only the disagreements. Once a field
-// differs its value stays at the worker's value for the rest of the group.
-func mergeLinkFields(result *PlannedChange, next PlannedChange, worker layeredfs.ChangeFinalAttr) {
-	if result.contentSHA256() != next.contentSHA256() {
-		result.MergedBytes = nil
-		result.MergedSHA256 = worker.SHA256
-	}
-	if result.Mode.Perm() != next.Mode.Perm() {
-		result.Mode = worker.Mode
-	}
+// The names already hold the worker's content and permissions. An attribute that
+// differs takes the worker's value for the rest of the group.
+func mergeLinkAttributes(result *PlannedChange, next PlannedChange, worker layeredfs.ChangeFinalAttr) {
 	resolve := func(name string) {
 		if sameAttribute(result.Xattrs, next.Xattrs, name) {
 			return

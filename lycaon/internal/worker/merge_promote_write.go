@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -496,66 +495,28 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 		Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved,
 		why: []conflictWhy{{Cause: conf.Cause, Other: other}},
 	}
-	shared := conf.Kind == checkpoint.ConflictSharedTarget
-	if shared {
+	if conf.Kind == checkpoint.ConflictSharedTarget {
 		out.Reason = api.WorkerPromoteReasonSharedTarget
 	}
-	var unread, tooLarge, opaque, encoded []conflictWhy
-	text := func(side conflictSide, body []byte, read bool) string {
-		switch {
-		case !read:
-			unread = append(unread, conflictWhy{Cause: CauseSideUnreadable, Side: side})
-		case len(body) > promoteConflictMaxFileBytes:
-			tooLarge = append(tooLarge, conflictWhy{Cause: CauseSideTooLarge, Side: side})
-		default:
-			value, ok := openPromoteText(body)
-			if !ok {
-				opaque = append(opaque, conflictWhy{Cause: CauseSideNotText, Side: side})
-				return ""
-			}
-			encoded = append(encoded, conflictWhy{Cause: CauseSideEncoding, Side: side, Encoding: value.encoding})
-			return value.content
-		}
-		return ""
-	}
-	stored := func(side conflictSide, sha string) string {
-		body, err := store.ReadBlob(sha)
-		return text(side, body, err == nil)
-	}
-	project := conf.TargetObservation.Kind == layeredfs.EntryRegular
-	if project {
-		out.Primary = text(sideProject, prim.content, !prim.unread)
-	}
 	// A deleted path, a folder and a link have no content digest.
-	worker := conf.WorkerFinal.SHA256 != ""
-	if worker {
-		out.Branch = stored(sideWorker, conf.WorkerFinal.SHA256)
+	stored := func(sha string) sideVersion {
+		if sha == "" {
+			return sideVersion{}
+		}
+		body, err := store.ReadBlob(sha)
+		return sideVersion{body: body, exists: true, read: err == nil}
+	}
+	var base, project sideVersion
+	if conf.TargetObservation.Kind == layeredfs.EntryRegular {
+		project = sideVersion{body: prim.content, exists: true, read: !prim.unread}
 	}
 	switch {
 	case conf.Base.Kind == layeredfs.EntryRegular && conf.Base.SHA256 != "":
-		out.Base = stored(sideBase, conf.Base.SHA256)
+		base = stored(conf.Base.SHA256)
 	case conf.Base.Kind != layeredfs.EntryAbsent:
 		out.baseUnknown = true
 	}
-	if slices.ContainsFunc(encoded, func(why conflictWhy) bool { return why.Encoding != encoded[0].Encoding }) {
-		if !shared {
-			out.Reason = api.WorkerPromoteReasonEncodingChanged
-		}
-		out.why = append(out.why, encoded...)
-	}
-	hidden := slices.Concat(unread, tooLarge, opaque)
-	out.why = append(out.why, hidden...)
-	switch {
-	case shared:
-	case len(unread) > 0:
-		out.Reason = api.WorkerPromoteReasonUnreadable
-	case len(opaque) > 0:
-		out.Reason = api.WorkerPromoteReasonArtifact
-	}
-	if len(hidden) > 0 {
-		out.Base, out.Primary, out.Branch = "", "", ""
-		return out
-	}
+	out.show(base, project, stored(conf.WorkerFinal.SHA256))
 	if out.Reason == api.WorkerPromoteReasonThreeWayUnresolved && len(conf.Sections) > 0 {
 		out.Hunks = conflictSectionsToHunks(conf.Sections)
 	}

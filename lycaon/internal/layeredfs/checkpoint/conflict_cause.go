@@ -4,6 +4,7 @@ package checkpoint
 type ConflictCause string
 
 const (
+	CauseBothChanged        ConflictCause = "both_changed"
 	CauseEditsOverlap       ConflictCause = "edits_overlap"
 	CauseAttributesOverlap  ConflictCause = "attributes_overlap"
 	CauseLinkedFilesDiffer  ConflictCause = "linked_files_differ"
