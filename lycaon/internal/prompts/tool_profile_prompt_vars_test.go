@@ -131,15 +131,8 @@ func TestToolProfileCapabilityVarsImplement(t *testing.T) {
 	if vars["profile_has_git_commit"] == true {
 		t.Fatalf("implement is isolated and must not have git_commit")
 	}
-	writeTools, _ := vars["tool_check_write_tools"].([]string)
-	if !slices.Contains(writeTools, "command") {
-		t.Fatalf("write tools missing command: %v", writeTools)
-	}
-	surveyTools, _ := vars["tool_check_survey_tools"].([]string)
-	for _, want := range []string{"command"} {
-		if !slices.Contains(surveyTools, want) {
-			t.Fatalf("survey tools missing %q: %v", want, surveyTools)
-		}
+	if vars["profile_has_write_tools"] != true {
+		t.Fatal("implement must offer a write tool")
 	}
 	if vars["visual_show_available"] != true || vars["visual_show_terminal"] != true || vars["visual_show_page"] != false {
 		t.Fatalf("implement must expose terminals and leave page capture untaught until loaded: %#v", vars)
@@ -164,9 +157,6 @@ func TestToolProfileCapabilityVarsExploreReadonly(t *testing.T) {
 	if vars["profile_has_scan_drilldown"] != false || vars["more_tools_loadable"] != true {
 		t.Fatal("unloaded scan tools stay untaught while the profile says more can load")
 	}
-	if required, _ := vars["tool_check_scan_drilldown_tools"].([]string); len(required) != 0 {
-		t.Fatalf("deferred scans must not fail the eager schema check: %v", required)
-	}
 	if vars["profile_has_write_tools"] != false {
 		t.Fatalf("explore_readonly must not advertise write tools")
 	}
@@ -188,29 +178,14 @@ func TestToolProfileCapabilityVarsExploreReadonly(t *testing.T) {
 	if vars["profile_has_terminal_capture"] != false {
 		t.Fatalf("explore_readonly must not advertise sealed terminal capture")
 	}
-	surveyTools, _ := vars["tool_check_survey_tools"].([]string)
-	if slices.Contains(surveyTools, "write") {
-		t.Fatalf("survey tools must be read-only: %v", surveyTools)
-	}
-	for _, want := range []string{"command"} {
-		if !slices.Contains(surveyTools, want) {
-			t.Fatalf("explore_readonly survey tools missing %q: %v", want, surveyTools)
-		}
-	}
-	for _, retired := range []string{"read", "grep", "find", "list_dir", "jq"} {
-		if slices.Contains(surveyTools, retired) {
-			t.Fatalf("explore_readonly survey tools still load retired routine schema %q up front: %v", retired, surveyTools)
-		}
+	if vars["profile_has_command"] != true {
+		t.Fatal("explore_readonly must offer command")
 	}
 	canRequest, _ := vars["profile_can_request"].(map[string]bool)
 	for _, retired := range []string{"read", "grep", "find", "list_dir", "jq", "git_status", "git_diff"} {
 		if canRequest[retired] {
 			t.Errorf("retired routine schema %s is requestable", retired)
 		}
-	}
-	verifyTools, _ := vars["tool_check_verify_tools"].([]string)
-	if len(verifyTools) != 0 {
-		t.Fatalf("explore_readonly must not list verify tools: %v", verifyTools)
 	}
 }
 
@@ -292,9 +267,8 @@ func TestToolProfileCapabilityVarsWebResearch(t *testing.T) {
 	if vars["profile_has_command"] != false {
 		t.Fatalf("web_research must not have command")
 	}
-	mcp, _ := vars["tool_check_scan_drilldown_tools"].([]string)
-	if !reflect.DeepEqual(mcp, []string{"scan_query"}) {
-		t.Fatalf("web_research must expose only the advisory inventory query: %v", mcp)
+	if vars["profile_has_scan_drilldown"] != true {
+		t.Fatal("web_research must expose the advisory inventory query")
 	}
 }
 

@@ -6,7 +6,7 @@
 
 ### Discovery
 
-- Trust current receipts and any board `Files:` / `Top-level:` map instead of re-enumerating them. Board **`Repo: empty · no files yet · skip read scouts`** means there is nothing to survey — skip project-tree survey workers and command surveys on `.`; author files or ask. Exact leaf facts, quotes, and edits use bounded inline reads. **Layout unknown** (and not board-empty) — orient first{% if units.orientation %}, as described below{% endif %}.
+- Trust current receipts and any board `Files:` / `Top-level:` map instead of re-enumerating them. Board **`Repo: empty · no files yet · nothing to survey`**: write files or ask. Exact leaf facts, quotes, and edits use bounded inline reads. **Layout unknown** (and not board-empty) — orient first{% if units.orientation %}, as described below{% endif %}.
 
 {{ units.orientation }}
 

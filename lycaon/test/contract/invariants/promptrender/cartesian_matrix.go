@@ -320,8 +320,6 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		fmt.Sprintf(coordinatorFloorOnly, "source_history"))
 	tracker.ExpectZeroTemplateBranch("guidance/source-changes@L7:C454:elif", hoststate.ExpectedZeroTrue,
 		fmt.Sprintf(coordinatorFloorOnly, "source_history")+" (inject-source-changes.yaml selects surface: coordinator)")
-	tracker.ExpectZeroTemplateBranch("shared/partials/agent-tool-surface@L33:C4:if", hoststate.ExpectedZeroFalse,
-		"prompts.fillWorkerReaderFacts sets reject_codes from recoverableRejectCodes over the host's shipped hint catalog, which is never empty")
 	runnerReach := "native-tools.yaml: command accepts capability_request.socket_paths, " +
 		"and no runner tool reaches a turn without workspace roots (no_folder_allowlist omits them; internal/worker/task_tool.go WORKER_WORKSPACE_REQUIRED)"
 	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C627:if", hoststate.ExpectedZeroFalse, runnerReach)

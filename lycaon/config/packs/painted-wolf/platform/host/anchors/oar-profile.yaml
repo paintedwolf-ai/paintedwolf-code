@@ -2745,6 +2745,15 @@ host_facts:
  - name: paintedwolf.replacement_args_json
    type: string
    diagnostic: true
+ - name: paintedwolf.denied_external_exec
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.denied_mutation
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.denied_network_egress
+   type: bool
+   diagnostic: true
  - name: paintedwolf.purpose_list_delete_targets
    type: bool
    diagnostic: true

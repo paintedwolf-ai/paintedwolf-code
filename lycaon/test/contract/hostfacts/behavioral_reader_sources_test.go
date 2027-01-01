@@ -118,9 +118,6 @@ var readerScalarBehavioralFamily = map[string]string{
 	"runner_socks_proxy_tools":         "catalog_and_runner",
 	"runner_write_root_tools":          "catalog_and_runner",
 	"secret_process_env_admitted":      "catalog_and_runner",
-	"tool_check_scan_drilldown_tools":  "catalog_and_runner",
-	"tool_check_survey_tools":          "catalog_and_runner",
-	"tool_check_write_tools":           "catalog_and_runner",
 
 	// Role-disjoint coordinator/worker scalars.
 	"read_globs":               "role_specific",
@@ -139,7 +136,6 @@ var readerScalarBehavioralFamily = map[string]string{
 	"card_only_tools":          "role_specific",
 	"agent_tools":              "role_specific",
 	"worker_check_ins":         "role_specific",
-	"reject_codes":             "role_specific",
 
 	// Visual-show scalars.
 	"visual_show_page":                   "visual_show",

@@ -116,8 +116,7 @@ func TestWorkerCopyStateMatrixAndReachability(t *testing.T) {
 					Reader: workerReader, SessionID: "child-matrix", ProjectDir: root, WorkerName: "alpha-worker",
 					RoundInstructions: "Check edge cases.", ViewKind: viewKind, HasGit: hasGit,
 					AgentType: "implementer", WorkerJobID: "job-matrix",
-					Scope:   api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"lycaon/internal/workerstate"}},
-					Charter: api.WorkerTaskCharter{Goal: "Validate matrix", DoneWhen: []string{"Tests pass"}},
+					Scope: api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"lycaon/internal/workerstate"}},
 				})
 				contractcheck.FailErr(t, "render worker assignment", err)
 				if names := unreachableNames(t, catalog, out, workerReader); len(names) > 0 {

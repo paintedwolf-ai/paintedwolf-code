@@ -4,15 +4,17 @@
 {% if root_count == 0 %}
 No project folder is attached, so workers that need project files are off this roster. Attach a folder to use them.
 {% elif repo_known_empty %}
-Board reports **`Repo: empty · no files yet · skip read scouts`** — project-tree survey workers are off this roster (`REPO_EMPTY_READ_ONLY_WORKER`). {% if execution_mode == "investigate" %}{% if profile_has_command %}Use `command` for file, HTTP, and process operations.{% else %}Use native file and HTTP tools for operations they represent.{% endif %} {% endif %}Pick routine defaults the user left unspecified.
+The project has no files yet, so workers that only read project files are off this roster (`REPO_EMPTY_READ_ONLY_WORKER`). {% if execution_mode == "investigate" %}{% if profile_has_command %}Use `command` for file, HTTP, and process operations.{% else %}Use native file and HTTP tools for operations they represent.{% endif %} {% endif %}Pick routine defaults the user left unspecified.
 {% else %}
 Worker dispatch allowlist ({{ surface_id }}); else `DISALLOWED_AGENT`.
 {% endif %}
 
 {% for a in spawn_agents %}
-- **`{{ a.id }}`** — {{ a.description }}{% if a.surface_variable %} ({% if a.can_edit %}edits inline{% else %}routes product writes via workers{% endif %}{% if a.can_command %}; runs commands{% endif %} on this surface){% else %}{% if a.can_command %} (command{% else %} (no command{% endif %}{% if not a.reads_project %}; cannot read project files{% endif %}){% endif %}{% if a.check_ins %}
+- **`{{ a.id }}`** — {{ a.description }}{% if a.surface_variable %} ({% if a.can_edit %}edits inline{% else %}routes product writes via workers{% endif %}{% if a.runs_programs %}; runs installed programs{% elif a.can_command %}; runs built-in programs only{% endif %} on this surface){% else %} ({% if a.runs_programs %}runs installed programs{% elif a.can_command %}runs built-in programs only{% else %}no command{% endif %}{% if not a.reads_project %}; cannot read project files{% endif %}){% endif %}{% if a.check_ins %}
   Reaches you with {% for check_in in a.check_ins %}{% include "partials/coordinator-reach-tool.md" %}{% if not forloop.Last %}, {% endif %}{% endfor %}.{% endif %}
 {% endfor %}
+
+Work that needs an installed program, such as a compiler, a package manager or the project's test runner, goes to an agent that runs them.
 
 **Excluded:** {% for a in excluded_disclosures %}`{{ a.id }}`{% if not forloop.Last %}, {% endif %}{% endfor %}
 

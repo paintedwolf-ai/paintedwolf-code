@@ -437,7 +437,7 @@ func runWorkerInjectRenders(
 		}
 
 		// RenderWorkerLegInject, RenderWorkerTaskAssignment, taskbrief.RenderPreamble
-		legVariants := workerLegContexts(wr.auth.Offered)
+		legVariants := workerLegContexts()
 		for lIdx, lc := range legVariants {
 			if lIdx > 0 && !firstOfReader[idx] {
 				continue
@@ -462,7 +462,7 @@ func runWorkerInjectRenders(
 	return nil
 }
 
-func workerLegContexts(offered []string) []inject.WorkerLegContext {
+func workerLegContexts() []inject.WorkerLegContext {
 	manyLeaves := make([]string, 260)
 	for i := range manyLeaves {
 		manyLeaves[i] = fmt.Sprintf("leaf-%d", i)
@@ -473,7 +473,6 @@ func workerLegContexts(offered []string) []inject.WorkerLegContext {
 			TopologyPattern: "fanout", WorkspaceKind: api.WorkerWorkspaceKindOwnFolder, RequiresIsolation: true,
 			FailedLeaves:       manyLeaves,
 			CompletionCriteria: append([]string{"Tests pass"}, manyLeaves...),
-			LegTools:           offered,
 			Checklist:          []string{"Inspect target", "Verify"},
 			ScanDigest:         []string{"0 critical findings"},
 			HasPeerFindings:    true,

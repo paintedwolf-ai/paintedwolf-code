@@ -39,7 +39,6 @@ type WorkerTaskAssignmentInput struct {
 	ScanInventory      string
 	SessionID          string
 	ProjectDir         string
-	Charter            api.WorkerTaskCharter
 	WorkerName         string
 	RoundInstructions  string
 	ViewKind           string
@@ -63,14 +62,12 @@ type WorkerTaskAssignmentData struct {
 	HasGit             bool
 	AgentType          string
 	WorkerJobID        string
-	// Charter is the task charter shown whole in this assignment.
-	Charter          api.WorkerTaskCharter
-	ScopeMode        string
-	ScopePaths       []string
-	LinkedCheckout   bool
-	FileOrientations []ScopeFileOrientation
-	Attachments      []promptattach.ForwardedAttachment
-	RecordedVerdicts []RecordedVerdict
+	ScopeMode          string
+	ScopePaths         []string
+	LinkedCheckout     bool
+	FileOrientations   []ScopeFileOrientation
+	Attachments        []promptattach.ForwardedAttachment
+	RecordedVerdicts   []RecordedVerdict
 	// Elisions names every list this assignment shortened.
 	Elisions []CutList
 }
@@ -106,7 +103,6 @@ func BuildWorkerTaskAssignmentData(ctx context.Context, in WorkerTaskAssignmentI
 		HasGit:            hasGit,
 		AgentType:         strings.TrimSpace(in.AgentType),
 		WorkerJobID:       strings.TrimSpace(in.WorkerJobID),
-		Charter:           trimWorkerCharter(in.Charter),
 		ScopeMode:         string(norm.Mode),
 		ScopePaths:        paths,
 		LinkedCheckout:    norm.Mode == api.TaskScopeModeWrite && gitrepo.ScopeIncludesLinkedCheckout(in.ProjectDir, norm.Paths),
@@ -203,7 +199,6 @@ func WorkerTaskAssignmentToMap(data WorkerTaskAssignmentData) map[string]any {
 		"scope_has_git":       data.HasGit,
 		"agent_type":          data.AgentType,
 		"worker_job_id":       data.WorkerJobID,
-		"charter":             spawn.CharterRows(data.Charter),
 		"scope_mode":          data.ScopeMode,
 		"scope_paths":         data.ScopePaths,
 		"linked_checkout":     data.LinkedCheckout,
