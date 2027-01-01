@@ -374,6 +374,9 @@ func routeFilesystemRefusal(rules FilesystemRules, r SandboxRefusal, access File
 		return r
 	}
 	r.Layer, r.PathRule = verdict.Layer, verdict.PathRule
+	if rules.staging != "" && PathAtOrUnder(r.Target, rules.staging) {
+		return r
+	}
 	recovery := verdict.Layer.Recovery()
 	if recovery.Terminal() {
 		return routeControlPlaneFileRefusal(r, access)
