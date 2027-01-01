@@ -668,6 +668,7 @@ var (
 	WorkerWriteWithoutBranch                    = Code{"WORKER_WRITE_WITHOUT_BRANCH", api.ToolResultUiVisibilityBenign}
 	WorkflowAdvanceNotCoordinatorMode           = Code{"WORKFLOW_ADVANCE_NOT_COORDINATOR_MODE", api.ToolResultUiVisibilityBenign}
 	WorkflowComposeSucceeded                    = Code{"WORKFLOW_COMPOSE_SUCCEEDED", api.ToolResultUiVisibilityBenign}
+	WorkflowCompositionInvalid                  = Code{"WORKFLOW_COMPOSITION_INVALID", api.ToolResultUiVisibilityBenign}
 	WorkflowDelegationNotReady                  = Code{"WORKFLOW_DELEGATION_NOT_READY", api.ToolResultUiVisibilityNormal}
 	WorkflowFanoutInvalid                       = Code{"WORKFLOW_FANOUT_INVALID", api.ToolResultUiVisibilityBenign}
 	WorkflowFanoutUnavailable                   = Code{"WORKFLOW_FANOUT_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
@@ -685,7 +686,6 @@ var (
 	WorkflowReviewRoundContinues                = Code{"WORKFLOW_REVIEW_ROUND_CONTINUES", api.ToolResultUiVisibilityBenign}
 	WorkflowRunChanged                          = Code{"WORKFLOW_RUN_CHANGED", api.ToolResultUiVisibilityBenign}
 	WorkflowSessionComposeRequired              = Code{"WORKFLOW_SESSION_COMPOSE_REQUIRED", api.ToolResultUiVisibilityNormal}
-	WorkflowStartRequiresHumanApproval          = Code{"WORKFLOW_START_REQUIRES_HUMAN_APPROVAL", api.ToolResultUiVisibilityBenign}
 	WorkflowTransitionActorDenied               = Code{"WORKFLOW_TRANSITION_ACTOR_DENIED", api.ToolResultUiVisibilityBenign}
 	WorkflowTransitionInactive                  = Code{"WORKFLOW_TRANSITION_INACTIVE", api.ToolResultUiVisibilityNormal}
 	WorkflowTransitionNotArmed                  = Code{"WORKFLOW_TRANSITION_NOT_ARMED", api.ToolResultUiVisibilityBenign}

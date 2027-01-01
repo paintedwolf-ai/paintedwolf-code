@@ -3833,6 +3833,12 @@
       "category": "expected_behavior",
       "summary": "Compose succeeded — paraphrase `coordinator_brief` from host context, then start the workflow run."
     },
+    "WORKFLOW_COMPOSITION_INVALID": {
+      "branch_instruction": "Nothing of this transaction was applied.",
+      "category": "recoverable",
+      "emit": "guard:workflow",
+      "summary": "The workflow was refused."
+    },
     "WORKFLOW_DELEGATION_NOT_READY": {
       "branch_instruction": "Use the active workflow requirements before delegation",
       "category": "recoverable",
@@ -3930,12 +3936,6 @@
       "emit": "inject:active_workflow",
       "severity": "error",
       "summary": "The host cannot resolve a usable phase brief for the current workflow context."
-    },
-    "WORKFLOW_START_REQUIRES_HUMAN_APPROVAL": {
-      "branch_instruction": "Propose the workflow, then wait for an explicit Start action.",
-      "category": "policy",
-      "emit": "guard:workflow",
-      "summary": "Catalog workflow start requires an explicit human action."
     },
     "WORKFLOW_TRANSITION_ACTOR_DENIED": {
       "branch_instruction": "Do not take a different exit only to get past this.",

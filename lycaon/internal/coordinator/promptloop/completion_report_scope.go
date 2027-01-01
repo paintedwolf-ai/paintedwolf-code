@@ -1,12 +1,10 @@
 package promptloop
 
 import (
-	"maps"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 

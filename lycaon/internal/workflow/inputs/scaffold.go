@@ -3,15 +3,10 @@ package inputs
 import (
 	"context"
 	"database/sql"
-	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"strings"
 
-	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 )
-
-// ValidateUserFacingStart allows catalog-tier bundled workflows or composed/persisted overlays.
-
-// SessionScaffoldStore persists per-session workflow proposal state.
 
 // NoteWorkflowStartProposalTx records, with the caller's transaction, the
 // catalog workflow that the coordinator recommends.

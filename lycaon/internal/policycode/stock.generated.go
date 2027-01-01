@@ -795,6 +795,7 @@ var stock = map[string]Code{
 	"WORKFLOW_ADVANCE_INACTIVE":                        {"WORKFLOW_ADVANCE_INACTIVE", api.ToolResultUiVisibilityBenign},
 	"WORKFLOW_ADVANCE_NOT_COORDINATOR_MODE":            {"WORKFLOW_ADVANCE_NOT_COORDINATOR_MODE", api.ToolResultUiVisibilityBenign},
 	"WORKFLOW_COMPOSE_SUCCEEDED":                       {"WORKFLOW_COMPOSE_SUCCEEDED", api.ToolResultUiVisibilityBenign},
+	"WORKFLOW_COMPOSITION_INVALID":                     {"WORKFLOW_COMPOSITION_INVALID", api.ToolResultUiVisibilityBenign},
 	"WORKFLOW_DELEGATION_NOT_READY":                    {"WORKFLOW_DELEGATION_NOT_READY", api.ToolResultUiVisibilityNormal},
 	"WORKFLOW_FANOUT_INVALID":                          {"WORKFLOW_FANOUT_INVALID", api.ToolResultUiVisibilityBenign},
 	"WORKFLOW_FANOUT_UNAVAILABLE":                      {"WORKFLOW_FANOUT_UNAVAILABLE", api.ToolResultUiVisibilityBenign},
