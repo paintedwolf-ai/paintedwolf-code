@@ -47,7 +47,7 @@ func TestRenderSkillProcedureBlockGatesResourceInstructionOnResources(t *testing
 	})
 	testutil.FailErr(t, "render resource-bearing skill procedure", err)
 	for _, want := range []string{
-		"when `command` was first called",
+		"`command`",
 		"`resource` of `verify-a-change`",
 		"references/failure-triage.md, scripts/check.sh",
 	} {

@@ -191,7 +191,7 @@ func TestCloseoutCitationRetryKeepsPinnedSynthesis(t *testing.T) {
 		context.Background(), &api.Session{ID: "s1", WorkspacePath: t.TempDir()},
 		"s1", "implement_investigate", st, history,
 		api.Message{ID: "slot-1", Role: api.MessageRoleAssistant, Content: rewrite},
-		guidance.ReadCloseoutReport(rewrite, retained, false, citationmd.Options{}),
+		guidance.ReadCloseoutReport(rewrite, retained, false, citationmd.Options{}, nil),
 	)
 	testutil.FailErr(t, "handleAcceptedCloseoutReport", err)
 	if out.committed || !out.retry || decisionCode.IsZero() {
@@ -264,7 +264,7 @@ func TestCloseoutMalformedRepairDirectiveRefusesWithoutImmediateStuck(t *testing
 		context.Background(), &api.Session{ID: "s1", WorkspacePath: t.TempDir()},
 		"s1", "implement_investigate", st, history,
 		api.Message{ID: "slot-1", Role: api.MessageRoleAssistant, Content: malformed},
-		guidance.ReadCloseoutReport(malformed, retained, false, citationmd.Options{}),
+		guidance.ReadCloseoutReport(malformed, retained, false, citationmd.Options{}, nil),
 	)
 	testutil.FailErr(t, "first malformed repair", err)
 	if first.committed || !first.retry || first.exhausted {
@@ -283,7 +283,7 @@ func TestCloseoutMalformedRepairDirectiveRefusesWithoutImmediateStuck(t *testing
 		context.Background(), &api.Session{ID: "s1", WorkspacePath: t.TempDir()},
 		"s1", "implement_investigate", st, history,
 		api.Message{ID: "slot-1", Role: api.MessageRoleAssistant, Content: malformed},
-		guidance.ReadCloseoutReport(malformed, retained, false, citationmd.Options{}),
+		guidance.ReadCloseoutReport(malformed, retained, false, citationmd.Options{}, nil),
 	)
 	testutil.FailErr(t, "repeated malformed repair", err)
 	if second.committed || second.retry || !second.exhausted {
@@ -325,8 +325,9 @@ func TestCloseoutCitationRepairPreservesReportOnCommit(t *testing.T) {
 					},
 				},
 			})
-			cleared := 0
+			cleared, answered := 0, 0
 			loop.Closeout.Deps.ClearCloseoutStall = func(context.Context, string) { cleared++ }
+			loop.Closeout.Deps.AnswerCommitted = func(string) { answered++ }
 			raw := "[cite: c1 => command#1]"
 			if removeAll {
 				raw = "The merge failed."
@@ -334,10 +335,13 @@ func TestCloseoutCitationRepairPreservesReportOnCommit(t *testing.T) {
 			st := &promptLoopTurnState{coordinatorFrame: testReportFrame(), draftSlotID: "slot-1", draftSlotAppended: true, turnBatchState: turnBatchState{turnTools: []string{"command"}}, turnCloseoutState: turnCloseoutState{closeoutRetry: closeoutRetryState{attempt: 1}}}
 			out, err := loop.Closeout.handleAcceptedCloseoutReport(t.Context(), &api.Session{ID: "s1", WorkspacePath: t.TempDir()}, "s1", "implement_investigate", st,
 				[]api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "merge"}, {ID: "t1", Role: api.MessageRoleTool, EvidenceHandles: []string{"command#1"}}, {ID: "slot-1", Role: api.MessageRoleAssistant}},
-				api.Message{ID: "slot-1", Role: api.MessageRoleAssistant}, guidance.ReadCloseoutReport(raw, retained, true, citationmd.Options{}))
+				api.Message{ID: "slot-1", Role: api.MessageRoleAssistant}, guidance.ReadCloseoutReport(raw, retained, true, citationmd.Options{}, nil))
 			testutil.FailErr(t, "commit citation repair", err)
 			if !out.committed || assembled != removeAll {
 				t.Fatalf("commit=%v assembled=%v", out.committed, assembled)
+			}
+			if answered != 1 {
+				t.Fatalf("the committed answer was noted %d times, want 1", answered)
 			}
 			if cleared != 1 || st.closeoutRetry.attempt != 0 || st.closeoutRetry.prevKey != "" || len(st.closeoutRetry.codes) != 0 {
 				t.Fatalf("accepted report retained retry state: clears=%d state=%+v", cleared, st.closeoutRetry)

@@ -17,7 +17,7 @@ type executionWaits struct {
 	clock      Clock
 	port       ProgramWaits
 	live       map[*ExecutionWait]*blockedActivity
-	deadlines  map[*ExecutionWait]WaitState
+	deadlines  map[*ExecutionWait][]*waitDeadline
 	foreground *ExecutionWait
 	err        error
 	cancel     context.CancelCauseFunc
@@ -28,10 +28,29 @@ type executionWaits struct {
 	plan func(held []*heldWords) ResumePlan
 }
 
+// waitDeadline is a timer that can end a nested blocking operation. Its end
+// moves while a person is waited on.
+type waitDeadline struct {
+	until     func() time.Time
+	statement string
+}
+
 type blockedActivity struct {
-	state  WaitState
-	prior  *blockedActivity
-	active bool
+	state     WaitState
+	deadlines []*waitDeadline
+	prior     *blockedActivity
+	active    bool
+}
+
+// fact is the blocked state as of now, ended by its earliest timer.
+func (b *blockedActivity) fact() WaitState {
+	state := b.state
+	for _, deadline := range b.deadlines {
+		if until := deadline.until(); state.Until.IsZero() || until.Before(state.Until) {
+			state.Until, state.Statement = until, deadline.statement
+		}
+	}
+	return state
 }
 
 // ExecutionWait is one evaluator activity's blocking state. Nested synchronous
@@ -42,7 +61,7 @@ type ExecutionWait struct {
 }
 
 func newExecutionWaits(ctx context.Context, clock Clock, port ProgramWaits, cancel context.CancelCauseFunc) *executionWaits {
-	return &executionWaits{ctx: ctx, clock: clock, port: port, live: map[*ExecutionWait]*blockedActivity{}, deadlines: map[*ExecutionWait]WaitState{}, cancel: cancel}
+	return &executionWaits{ctx: ctx, clock: clock, port: port, live: map[*ExecutionWait]*blockedActivity{}, deadlines: map[*ExecutionWait][]*waitDeadline{}, cancel: cancel}
 }
 
 func (w *executionWaits) start() *ExecutionWait {
@@ -89,26 +108,20 @@ func (a *ExecutionWait) clock() Clock {
 	return a.set.clock
 }
 
-// Deadline scopes the earliest timer that can end a nested blocking operation.
-func (a *ExecutionWait) Deadline(until time.Time, statement string) func() {
+// Deadline scopes a timer that can end a nested blocking operation.
+func (a *ExecutionWait) Deadline(until func() time.Time, statement string) func() {
 	if a == nil {
 		return func() {}
 	}
 	w := a.set
 	w.mu.Lock()
-	prior, had := w.deadlines[a]
-	if prior.Until.IsZero() || until.Before(prior.Until) {
-		w.deadlines[a] = WaitState{Until: until, Statement: statement}
-	}
+	deadline := &waitDeadline{until: until, statement: statement}
+	w.deadlines[a] = append(w.deadlines[a], deadline)
 	w.mu.Unlock()
 	return func() {
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		if had {
-			w.deadlines[a] = prior
-		} else {
-			delete(w.deadlines, a)
-		}
+		w.deadlines[a] = slices.DeleteFunc(w.deadlines[a], func(other *waitDeadline) bool { return other == deadline })
 	}
 }
 
@@ -139,16 +152,13 @@ func (a *ExecutionWait) Block(ctx context.Context, state WaitState) (func(), err
 	w := a.set
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if deadline, ok := w.deadlines[a]; ok && (state.Until.IsZero() || deadline.Until.Before(state.Until)) {
-		state.Until, state.Statement = deadline.Until, deadline.Statement
-	}
 	key := a
 	if _, ok := w.live[key]; !ok {
 		return func() {}, nil
 	}
 	prior := w.live[key]
 	state.Jobs = append([]string(nil), state.Jobs...)
-	blocked := &blockedActivity{state: state, prior: prior, active: true}
+	blocked := &blockedActivity{state: state, deadlines: slices.Clone(w.deadlines[a]), prior: prior, active: true}
 	w.live[key] = blocked
 	w.clear()
 	if err := w.publish(ctx); err != nil {
@@ -211,7 +221,7 @@ func (w *executionWaits) publish(ctx context.Context) error {
 			if !blocked.active {
 				continue
 			}
-			fact := blocked.state
+			fact := blocked.fact()
 			processes = processes || fact.process && activity.job == ""
 			if fact.process && fact.Until.IsZero() && !jobs[activity.job] {
 				return nil

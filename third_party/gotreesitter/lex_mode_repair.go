@@ -1,8 +1,9 @@
 package gotreesitter
 
 // RepairNoLookaheadLexModes marks parser states as no-lookahead when they only
-// need EOF-triggered reductions plus external/trivia handling. Tree-sitter's C
-// runtime uses these states to reduce before lexing the next real token.
+// need EOF-triggered reductions plus trivia handling. Tree-sitter's C runtime
+// uses these states to reduce before lexing the next real token. An external
+// token that the state shifts is a real one: a file goes on after it.
 func RepairNoLookaheadLexModes(lang *Language) {
 	if lang == nil || len(lang.LexModes) == 0 || len(lang.ParseActions) == 0 {
 		return
@@ -27,24 +28,17 @@ func RepairNoLookaheadLexModes(lang *Language) {
 			continue
 		}
 
-		allReduce := true
-		for _, act := range eofEntry.Actions {
-			if act.Type != ParseActionReduce {
-				allReduce = false
-				break
-			}
-		}
-		if !allReduce {
+		if !repairEntryOnlyReduces(eofEntry) {
 			continue
 		}
 
 		needsRealLookahead := false
 		for sym := Symbol(1); uint32(sym) < lang.TokenCount; sym++ {
-			if _, ok := externalSet[sym]; ok {
-				continue
-			}
 			idx := lookupRepairActionIndex(lang, StateID(state), sym)
 			if idx == 0 || int(idx) >= len(lang.ParseActions) {
+				continue
+			}
+			if _, ok := externalSet[sym]; ok && repairEntryOnlyReduces(lang.ParseActions[idx]) {
 				continue
 			}
 			if repairEntryIsTriviaOnly(lang.ParseActions[idx]) {
@@ -58,6 +52,15 @@ func RepairNoLookaheadLexModes(lang *Language) {
 			lang.LexModes[state].SetLexStateIndex(noLookaheadLexState)
 		}
 	}
+}
+
+func repairEntryOnlyReduces(entry ParseActionEntry) bool {
+	for _, act := range entry.Actions {
+		if act.Type != ParseActionReduce {
+			return false
+		}
+	}
+	return true
 }
 
 func repairEntryIsTriviaOnly(entry ParseActionEntry) bool {

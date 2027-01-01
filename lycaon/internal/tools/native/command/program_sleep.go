@@ -41,9 +41,13 @@ func sleepOperation(spec toolcontract.CommandSpecification, maxSleep func(contex
 					effective, capped = limit, true
 				}
 			}
-			now := request.Wait.Now()
-			defer request.HoldDuration(bound.Operands(), now.Add(total), "s")()
-			if err := request.Wait.Until(ctx, now.Add(effective), statement); err != nil {
+			until := request.Wait.Now().Add(effective)
+			if capped {
+				defer request.HoldCutSleep(until)()
+			} else {
+				defer request.HoldDuration(bound.Operands(), func() time.Time { return until }, "s")()
+			}
+			if err := request.Wait.Until(ctx, until, statement); err != nil {
 				if reject := toolrejection.AsToolReject(err); reject != nil {
 					return refusedResult(reject.Code), err
 				}

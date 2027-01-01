@@ -210,14 +210,14 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if in.Instructions == "" {
 		return Receipt{}, workerrecords.ErrInvalidMessage
 	}
-	snap, err := s.resolve(ctx, actor, in.Worker)
+	snap, err := s.resolveIdentity(ctx, actor, in.Worker)
 	if err != nil {
 		return Receipt{}, err
 	}
 	// Read the worker again under its lock: another operation may have
 	// changed its state meanwhile.
 	defer s.lockWorker(snap.Worker.ID)()
-	if snap, err = s.resolve(ctx, actor, in.Worker); err != nil {
+	if snap, err = s.resolveIdentity(ctx, actor, in.Worker); err != nil {
 		return Receipt{}, err
 	}
 	op.Instruction = &workerrecords.InstructionRequest{
@@ -281,7 +281,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		}
 		// Settlement finished and stopped the worker between resolve and
 		// AppendMessage; re-read settled state and start a new round.
-		if snap, err = s.resolve(ctx, actor, in.Worker); err != nil {
+		if snap, err = s.resolveIdentity(ctx, actor, in.Worker); err != nil {
 			return Receipt{}, err
 		}
 		w, view = snap.Worker, snap.View

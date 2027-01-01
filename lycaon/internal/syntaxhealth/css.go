@@ -24,7 +24,6 @@ func cssLeadingMarkupReport(src []byte) (Report, bool) {
 	return Report{
 		Language: "css",
 		Status:   StatusBroken,
-		Burden:   Burden{SpanBytes: 1, Faults: 1},
 		Diagnostics: []Diagnostic{{
 			Row: row, Col: col, EndRow: row, EndCol: col + 1,
 			StartByte: start, EndByte: start + 1, Snippet: "<",

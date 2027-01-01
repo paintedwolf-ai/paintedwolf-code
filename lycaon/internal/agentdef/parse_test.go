@@ -64,7 +64,7 @@ func TestParseIgnoresRetiredKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	for _, line := range []string{"exec_mode: none\n", "exec_mode: allowlisted\n", "exec_mode:\n"} {
+	for _, line := range []string{"exec_mode: none\n", "exec_mode: allowlisted\n", "exec_mode:\n", "spawn:\n  misconfigure_code: ANY\n"} {
 		got, err := Parse([]byte(body + line))
 		if err != nil {
 			t.Fatalf("parse with %q: %v", line, err)

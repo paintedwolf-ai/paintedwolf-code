@@ -698,7 +698,8 @@ func TestFrameRolesSurviveFittingAndStayOffWire(t *testing.T) {
 }
 
 // A published summary stores the rows it retains. They stay in the request as
-// earlier requests sent them, and a spent host instruction does not return.
+// earlier requests sent them, a spent host instruction does not return, and an
+// exchange with one call still running is not touched.
 func TestPublishedViewKeepsRetainedRowsAsSent(t *testing.T) {
 	installRewordedContinuationRenderer(t)
 	cfg := limitstest.Budget(t, boundaryTestConfig(t), limitstest.Window{Tokens: 196608, HardCeilingPct: 81, TargetPct: 20})
@@ -722,6 +723,9 @@ func TestPublishedViewKeepsRetainedRowsAsSent(t *testing.T) {
 		signal("instruction", api.MessageKindHostKick, instruction.Content, instruction),
 		{ID: "answer", Role: api.MessageRoleAssistant, Content: "The survey is done."},
 		{ID: "next", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Plan the planting."},
+		{ID: "calls", Role: api.MessageRoleAssistant, Content: "Reading both plans.", ToolCalls: []api.ToolCall{{ID: "ended", Name: "read"}, {ID: "running", Name: "read"}}},
+		{ID: "result", Role: api.MessageRoleTool, Content: "Sow in spring.",
+			ToolResult: &api.ToolResult{Tool: "read", ToolCallID: "ended", AssistantMessageID: "calls", Content: "Sow in spring."}},
 	})
 	request := func() map[string]api.Message {
 		t.Helper()
@@ -750,12 +754,12 @@ func TestPublishedViewKeepsRetainedRowsAsSent(t *testing.T) {
 	if sess.CompactionGeneration != 1 {
 		t.Fatal("the published view was not applied")
 	}
-	if len(before) != 6 || len(after) != len(before) {
-		t.Fatalf("stored rows sent = %d before and %d after the view, want 6", len(before), len(after))
+	if len(before) != 8 || len(after) != len(before) {
+		t.Fatalf("stored rows sent = %d before and %d after the view, want 8", len(before), len(after))
 	}
 	for id, sent := range before {
-		if now := after[id]; now.Role != sent.Role || now.Content != sent.Content {
-			t.Errorf("%s changed from %s %q to %s %q", id, sent.Role, sent.Content, now.Role, now.Content)
+		if now := after[id]; now.Role != sent.Role || now.Content != sent.Content || !reflect.DeepEqual(now.ToolCalls, sent.ToolCalls) {
+			t.Errorf("%s changed from %s %q %v to %s %q %v", id, sent.Role, sent.Content, sent.ToolCalls, now.Role, now.Content, now.ToolCalls)
 		}
 	}
 }

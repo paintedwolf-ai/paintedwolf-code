@@ -30,6 +30,7 @@ type stackScriptLLM struct {
 	next  int
 	tail  func(call int) stackStep
 	calls int
+	last  modelcall.CompletionRequest
 }
 
 func (m *stackScriptLLM) Complete(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
@@ -39,6 +40,7 @@ func (m *stackScriptLLM) Complete(_ context.Context, req modelcall.CompletionReq
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.calls++
+	m.last = req
 	step := stackStep{text: "Finished."}
 	switch {
 	case m.next < len(m.steps):
@@ -276,6 +278,28 @@ func TestNoteAndToolResultSurviveAnInterruptedTurnOnce(t *testing.T) {
 	}
 	if codeCount(msgs, "WAIT_HIDDEN_TEXT") != 0 {
 		t.Fatal("published text left debt")
+	}
+}
+
+// A turn that stops between a reply and its first call leaves a reply that the user
+// never got. The next request does not carry it as if they had.
+func TestAnUndecidedReplyIsNotCarriedIntoTheNextTurn(t *testing.T) {
+	script := &stackScriptLLM{steps: []stackStep{{text: "Hello."}, {text: "Hello again."}}}
+	h, sess, _, err := runStack(t, script, "hi")
+	testutil.FailErr(t, "first prompt", err)
+	testutil.FailErr(t, "leave a live draft", h.Sessions.Manager.Runner.Transcript.Append(t.Context(), sess.ID, wire.Message{
+		ID: "left-live", Role: wire.MessageRoleAssistant, Content: "Running the full suite.", DraftStatus: wire.DraftStatusLive,
+		Visibility: wire.MessageVisibilityInternal, ToolCalls: []wire.ToolCall{{ID: "never-ran", Name: "command"}},
+	}))
+	_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "and now?")
+	testutil.FailErr(t, "next prompt", err)
+	if script.calls != 2 {
+		t.Fatalf("model calls = %d", script.calls)
+	}
+	for _, msg := range script.last.Messages {
+		if strings.Contains(msg.Content, "Running the full suite.") {
+			t.Fatalf("the request carries a reply the user never got: %+v", msg)
+		}
 	}
 }
 

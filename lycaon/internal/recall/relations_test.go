@@ -219,7 +219,8 @@ func TestHandleNamesOneResultAcrossHistoryEdits(t *testing.T) {
 	}
 }
 
-// One handle in several reachable sessions is refused until the session is named.
+// A query for one handle in several reachable sessions gets the lines of each, its
+// own first, when it reads which session each line is from, and is refused otherwise.
 func TestLinesNeverMixSessions(t *testing.T) {
 	tr := newTranscript(t)
 	_, own := tr.deliver(t, coordinatorSession, "command_output", "own\n")
@@ -234,15 +235,22 @@ func TestLinesNeverMixSessions(t *testing.T) {
 	if other != own {
 		t.Fatalf("worker handle %s differs from %s; the case is not covered", other, own)
 	}
-	_, _, err := tr.readers.ObservationLines(t.Context(), unpinned)
+	// Here every column is read.
+	rows, _, err := tr.readers.ObservationLines(t.Context(), unpinned)
+	testutil.FailErr(t, "read a handle of two sessions", err)
+	if len(rows) != 2 || rows[0].SessionId != coordinatorSession || rows[0].Text != "own" || rows[1].SessionId != workerSession || rows[1].Text != "worker" {
+		t.Fatalf("lines of two sessions = %v, want the caller's own and then the worker's", rows)
+	}
+	unnamed := recordrelations.Request{Equal: unpinned.Equal, Columns: map[string]bool{"text": true}}
+	_, _, err = tr.readers.ObservationLines(t.Context(), unnamed)
 	var missing *recordrelations.FilterRequiredError
 	if !errors.As(err, &missing) || missing.Column != "session_id" {
-		t.Fatalf("a handle in two sessions = %v, want session_id required", err)
+		t.Fatalf("lines that do not say their session = %v, want session_id required", err)
 	}
 	// A result in a session this caller cannot reach makes nothing ambiguous.
 	tr.deliver(t, siblingSession, "command_output", "sibling\n")
 	worker := tr.bind(recordrelations.Topology{SessionID: workerSession, WorkerID: "w1", IsWorker: true})
-	rows, _, err := worker.ObservationLines(t.Context(), unpinned)
+	rows, _, err = worker.ObservationLines(t.Context(), unpinned)
 	if err != nil || len(rows) != 1 || rows[0].Text != "worker" {
 		t.Fatalf("worker lines = %v, %v, want only its own", rows, err)
 	}

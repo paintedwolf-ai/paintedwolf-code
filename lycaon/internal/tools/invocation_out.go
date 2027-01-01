@@ -103,6 +103,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.RecordFileEdit(edit)
 	}
 	o.FileEdits, o.OmittedEdits.Count = o.OmittedEdits.Files.Merge(o.FileEdits, o.OmittedEdits.Count, &child.OmittedEdits.Files, child.OmittedEdits.Count)
+	o.written.Merge(child.written.Take())
 	if context := child.SourceContext; context != nil {
 		for _, target := range context.Locations {
 			o.recordSourceLocation(target)
@@ -194,6 +195,7 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.FileEdits, o.FileEdits = o.FileEdits, nil
 	taken.OmittedEdits = OmittedFileEdits{Count: o.OmittedEdits.Count, Files: o.OmittedEdits.Files.TakeCommitted()}
 	o.OmittedEdits.Count = 0
+	taken.written = o.written.Take()
 	taken.SourceContext, o.SourceContext = o.SourceContext, nil
 	taken.sourceLocations, o.sourceLocations = o.sourceLocations, nil
 	taken.ChangedFiles = o.ChangedFiles

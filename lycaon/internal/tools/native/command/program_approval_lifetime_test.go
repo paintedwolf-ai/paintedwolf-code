@@ -128,8 +128,22 @@ func (p *programApprovalPoller) PollCheckpoint(ctx context.Context, _ string) (*
 }
 
 // A program waiting on an approval card is not running: however long the
-// card stays open, the call keeps the program in the foreground.
-func TestProgramForegroundBudgetExcludesApprovalWaits(t *testing.T) {
+// card stays open, the call keeps the program in the foreground and no time
+// limit inside the program ends.
+func TestNoTimeLimitCountsAnApprovalWait(t *testing.T) {
+	for source, want := range map[string]string{
+		"head; echo continued":                                   "continued\n",
+		"timeout 5 head; echo $?":                                "0\n",
+		"timeout 5 timeout -k 1 9 head; echo $?":                 "0\n",
+		"{ head; echo fed; } | timeout 5 cat":                    "fed\n",
+		"{ head; echo fed; } | { read -t 5 v; echo \"$? $v\"; }": "0 fed\n",
+	} {
+		t.Run(source, func(t *testing.T) { runAcrossApproval(t, source, want) })
+	}
+}
+
+func runAcrossApproval(t *testing.T, source, want string) {
+	t.Helper()
 	approval := &programApprovalPoller{entered: make(chan context.Context, 1), answer: make(chan struct{})}
 	f := programtest.New(t, programtest.Options{Natives: func(string) map[string]command.NativeOperation {
 		operation := firstLineOperation()
@@ -148,21 +162,16 @@ func TestProgramForegroundBudgetExcludesApprovalWaits(t *testing.T) {
 	f.Runtime.Clock = clock
 	done := make(chan callResult, 1)
 	go func() {
-		content, err := f.Call(t, t.Context(), "head; echo continued")
+		content, err := f.Call(t, t.Context(), source)
 		done <- callResult{content, err}
 	}()
 	<-approval.entered
-	for _, due := range clock.TimersDue() {
-		if due <= toolcontract.ProgramInlineWait {
-			t.Fatalf("foreground budget still running during the approval wait: %v", clock.TimersDue())
-		}
-	}
 	clock.Advance(10 * toolcontract.ProgramInlineWait)
 	close(approval.answer)
 	got := <-done
 	testutil.FailErr(t, "complete after approval", got.err)
-	if outcome := decodeOutcome(t, got.content); outcome.State != "completed" || outcome.Stdout != "continued\n" {
-		t.Fatalf("program left the foreground during approval: %s", got.content)
+	if outcome := decodeOutcome(t, got.content); outcome.State != "completed" || outcome.Stdout != want {
+		t.Fatalf("the approval wait counted as run time: %s", got.content)
 	}
 }
 

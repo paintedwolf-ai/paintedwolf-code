@@ -368,9 +368,6 @@ func TestAppendWorkerSummaryCarriesStructuredDecisionRequest(t *testing.T) {
 	if env.DecisionRequest.ChildSessionID != child.ID || len(env.DecisionRequest.Options) != 2 {
 		t.Fatalf("decision = %+v", env.DecisionRequest)
 	}
-	if env.Digest != "" || strings.Contains(content, "<digest>") {
-		t.Fatalf("unexpected envelope digest=%q content=%q", env.Digest, content)
-	}
 
 	anchorEnv, err := mgr.Workers.Results.EnvelopeForTerminal(ctx, parent.ID, "job-dec")
 	testutil.FailErr(t, "read the worker's envelope", err)

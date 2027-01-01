@@ -26,7 +26,8 @@ type p9OpCase struct {
 
 // p9TurnStateMatrixInputs generates TurnStateInjectInput cells for the full
 // Cartesian product of unique operation sets returned by workerstate.DeriveResult
-// and earlier unresolved result counts (none, one, many).
+// and earlier unresolved result counts (none, one, many), and every two workers
+// whose results admit different operations.
 func p9TurnStateMatrixInputs(reader prompts.Reader) []inject.TurnStateInjectInput {
 	seen := map[string]bool{}
 	var opCases []p9OpCase
@@ -76,6 +77,20 @@ func p9TurnStateMatrixInputs(reader prompts.Reader) []inject.TurnStateInjectInpu
 			out = append(out, inject.TurnStateInjectInput{
 				Reader:  reader,
 				Workers: workerroster.Roster{Rows: []workerroster.Row{row}}.Vars(),
+			})
+		}
+	}
+	rowFor := func(name string, oc p9OpCase) workerroster.Row {
+		return workerroster.Row{
+			Name: name, Agent: "implementer", ScopeMode: "write", State: oc.state,
+			Result: &workerroster.Result{Handle: "res-" + name, Disposition: "open"}, ResultOps: oc.ops,
+		}
+	}
+	for i, first := range opCases {
+		for _, second := range opCases[i+1:] {
+			out = append(out, inject.TurnStateInjectInput{
+				Reader:  reader,
+				Workers: workerroster.Roster{Rows: []workerroster.Row{rowFor("parser-fix", first), rowFor("lexer-fix", second)}}.Vars(),
 			})
 		}
 	}

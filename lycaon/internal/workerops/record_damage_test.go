@@ -63,7 +63,8 @@ func TestDamagedWorkerInstructions(t *testing.T) {
 				}
 			}
 			_, err = f.svc.Instruct(ctx, f.coord, op("instruction"), workerops.Instruction{Worker: "surveyor", Instructions: "inspect", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1}, f.enqueue("other"))
-			if !errors.Is(err, db.ErrDamaged) || len(f.enqueued) != 0 {
+			var refused *workerops.Refusal
+			if !errors.As(err, &refused) || refused.View.Reason != workerstate.ReasonUnreadable || len(f.enqueued) != 0 {
 				t.Errorf("instruct error=%v enqueued=%d", err, len(f.enqueued))
 			}
 			history, err := f.svc.HistoryPaged(ctx, f.coord, "surveyor", workerops.HistoryQuery{})

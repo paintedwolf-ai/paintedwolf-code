@@ -106,9 +106,17 @@ func distinctReaderIndexes(n int, reader func(int) prompts.Reader) []int {
 }
 
 // kickOccurrenceProducible reports whether the host could deliver data to the
-// recipient: occurrence values naming tools or minted handles come from the
-// recipient's own offered tools and mints.
+// recipient: a finished scan has an id and an end state, and occurrence values
+// naming tools or minted handles come from the recipient's own offered tools
+// and mints.
 func kickOccurrenceProducible(kick string, data map[string]any, reader prompts.Reader, offered []string) bool {
+	if kick == "coordinator-scan-finished" {
+		id, _ := data["scan_id"].(string)
+		status, _ := data["scan_status"].(string)
+		if id == "" || status == "" {
+			return false
+		}
+	}
 	if tool, ok := data["tool"].(string); ok && kick == "coordinator-progress-missing" && tool != "" && !slices.Contains(offered, tool) {
 		return false
 	}
@@ -479,6 +487,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"tools":                             []string{"command", "recall"},
 		"scanner_id":                        "semgrep",
 		"scan_id":                           "scan-1",
+		"scan_status":                       "failed",
 		"introduced_by_edits_count":         2,
 		"introduced_by_edits":               []map[string]any{{"level": "high", "rule_id": "r1", "path": "a.go", "line": 10, "message": "issue"}, {"level": "low", "rule_id": "r2", "path": "b.go"}},
 		"introduced_by_edits_omitted_count": 1,
@@ -506,7 +515,6 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"spend_under_cent":                  true,
 		"latest_message_seq":                4,
 		"worker_result":                     map[string]any{"result_handle": "res-1", "changed": []string{"a.go", "b.go"}, "changed_omitted": 1, "not_applied": []string{"c.go", "d.go"}, "leg_id": "leg-alpha", "earlier_rounds": []int{1, 2}},
-		"worker_digest":                     "2 files updated",
 		"evidence_digest":                   "[read#1] a.go:1",
 		"last_worker_decision_request":      map[string]any{"worker": "impl-1", "options": []string{"opt-a", "opt-b"}},
 		"repair_targets": []map[string]any{
@@ -521,6 +529,9 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"observed_urls_sample":      []string{"https://example.com"},
 		"observed_urls_omitted":     1,
 		"repair_observations":       true,
+		"source_needed":             true,
+		"link_directive":            "c1",
+		"refused_repairs":           []map[string]any{{"reason": "unknown_target", "target": "c9"}},
 		"drafted_synthesis":         "Draft body.",
 		"gate_obligations": []map[string]any{
 			{"id": "plan_stub_valid", "purpose": "Plan sections", "required": []string{"Goal"}, "missing": []string{"Goal missing"}, "satisfy": []string{"Add Goal"}},

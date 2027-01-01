@@ -12,9 +12,11 @@ import (
 // heldWords are argument words that read differently once their command is
 // repeated: the time left, or the exact job a reference stood for.
 type heldWords struct {
-	unit     string
-	fields   Fields
-	texts    []ResumePart
+	unit   string
+	fields Fields
+	texts  []ResumePart
+	// until is when the time the first word gives ends, or nil.
+	until    func() time.Time
 	jobs     bool
 	bareWait bool
 }
@@ -22,8 +24,22 @@ type heldWords struct {
 // HoldDuration marks words that together give a duration ending at until, so
 // that a resumed program waits for the time left. The returned function ends
 // the mark. unit is the suffix of whole seconds in the command's syntax.
-func (r OperationRequest) HoldDuration(words Fields, until time.Time, unit string) func() {
+func (r OperationRequest) HoldDuration(words Fields, until func() time.Time, unit string) func() {
 	return r.Wait.holdDuration(r.Invocation.SourceUnitID, words, until, unit)
+}
+
+// HoldCutSleep marks a sleep that ends at until, before the time it asks for.
+// Resumed, it ends then too, with the same status.
+func (r OperationRequest) HoldCutSleep(until time.Time) func() {
+	if len(r.Argv) == 0 {
+		return func() {}
+	}
+	return r.Wait.hold(&heldWords{
+		unit:   r.Invocation.SourceUnitID,
+		fields: r.Argv[:1],
+		texts:  []ResumePart{{Text: "timeout ", Unit: "s sleep"}},
+		until:  func() time.Time { return until },
+	})
 }
 
 // HoldJobs marks words that name the jobs with these handles.
@@ -50,15 +66,15 @@ func (r OperationRequest) HoldBareWait(waitWord Field, handles []string) func() 
 	})
 }
 
-func (a *ExecutionWait) holdDuration(source string, words Fields, until time.Time, unit string) func() {
+func (a *ExecutionWait) holdDuration(source string, words Fields, until func() time.Time, unit string) func() {
 	texts := make([]ResumePart, len(words))
 	for i := range texts {
 		texts[i] = ResumePart{Text: "0" + unit}
 	}
 	if len(texts) > 0 {
-		texts[0] = ResumePart{Until: until, Unit: unit}
+		texts[0] = ResumePart{Unit: unit}
 	}
-	return a.hold(&heldWords{unit: source, fields: words, texts: texts})
+	return a.hold(&heldWords{unit: source, fields: words, texts: texts, until: until})
 }
 
 func (a *ExecutionWait) hold(entry *heldWords) func() {
@@ -80,6 +96,15 @@ func (a *ExecutionWait) hold(entry *heldWords) func() {
 			w.held = slices.DeleteFunc(w.held, func(other *heldWords) bool { return other == entry })
 		}
 	}
+}
+
+// parts restates the words as of now.
+func (h *heldWords) parts() []ResumePart {
+	parts := slices.Clone(h.texts)
+	if h.until != nil && len(parts) > 0 {
+		parts[0].Until = h.until()
+	}
+	return parts
 }
 
 func (w *executionWaits) heldWords() []*heldWords {

@@ -152,7 +152,7 @@ func TestUnpublishedTextRefusesAWaitBeforeItsLease(t *testing.T) {
 	})
 }
 
-func TestMixedOutcomeAndAttachedNoteSurviveReload(t *testing.T) {
+func TestMixedOutcomeAndCitedNoteSurviveReload(t *testing.T) {
 	t.Run("immediate shutdown", func(t *testing.T) { runMixedReportReload(t, false) })
 	t.Run("drained", func(t *testing.T) { runMixedReportReload(t, true) })
 }
@@ -182,8 +182,9 @@ func runMixedReportReload(t *testing.T, drain bool) {
 				},
 			},
 			{
-				// The host attaches the failed gate's receipt to this uncited note.
-				text: func(modelcall.CompletionRequest) string { return "Full gate failed; trying 2-file subset." },
+				text: func(req modelcall.CompletionRequest) string {
+					return "Full gate failed [" + lastObservedHandle(req) + "]; trying 2-file subset."
+				},
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 					return []wire.ToolCall{{
 						ID:   subsetID,

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/personwait"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -108,7 +108,7 @@ func (r *preparingRuntime) Execute(ctx context.Context, inv pythonruntime.Invoca
 	return r.fakeRuntime.Execute(ctx, inv)
 }
 
-func newTestServiceWithRuntime(rt pythonruntime.Runtime, workClock hitl.WorkClock) *Service {
+func newTestServiceWithRuntime(rt pythonruntime.Runtime, workClock personwait.Clock) *Service {
 	clk := pythonruntime.NewSystemClock()
 	screener := pythonevidence.TestSecretScreener{}
 	return &Service{

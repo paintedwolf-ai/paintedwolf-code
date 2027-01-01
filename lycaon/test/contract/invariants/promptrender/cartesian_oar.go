@@ -543,15 +543,6 @@ var (
 	boundedWorkerCountDomain = []int64{0, 1, 2}
 	// directWorkReturnsDomain sweeps both values of direct_work_returns.
 	directWorkReturnsDomain = []bool{false, true}
-	// syntaxUnhealthyCountDomain sweeps (unhealthy_count, unhealthy_in_scope_count)
-	// across singular/plural and 0/some/all in-scope combinations.
-	syntaxUnhealthyCountDomain = [][2]int64{
-		{1, 0},
-		{1, 1},
-		{3, 0},
-		{3, 1},
-		{3, 3},
-	}
 	// pathsOmittedDomain sweeps 0, 1, and many omitted paths for conflict and spill rejections.
 	pathsOmittedDomain = []int64{0, 1, 5}
 )
@@ -698,32 +689,11 @@ func runBoundedWorkerRejectionMatrix(
 		}
 	}
 
-	// 2. OVERLAY_PROMOTE_SYNTAX_UNHEALTHY with unhealthy_count and unhealthy_in_scope_count.
-	for _, cell := range overlayCells {
-		for _, pair := range syntaxUnhealthyCountDomain {
-			data := map[string]any{
-				"path":                     "pipeline.py",
-				"parse_syntax_error":       true,
-				"parse_reason":             "syntax_error",
-				"parse_error":              "line 783",
-				"parse_errors":             []string{"line 783: unexpected EOF"},
-				"unhealthy_count":          pair[0],
-				"unhealthy_in_scope_count": pair[1],
-			}
-			obs := harness.ObserveRejectedTool(ctx, cell, "promote_overlay", map[string]any{"overlay_id": "ov-1"}, &toolrejection.ToolReject{
-				Code: policycode.OverlayPromoteSyntaxUnhealthy,
-				Data: data,
-			})
-			lbl := fmt.Sprintf("oar/OVERLAY_PROMOTE_SYNTAX_UNHEALTHY:unhealthy=%d:in_scope=%d (%s)", pair[0], pair[1], cell.Label)
-			checkRefusal(lbl, cell, obs, data)
-		}
-	}
-
 	if err := sweepUnmatchedEdits(ctx, harness, cells, checkRefusal); err != nil {
 		return err
 	}
 
-	// 3. OVERLAY_PROMOTE_CONFLICT with paths_omitted at 0, 1, and many, with and without paths that are one file.
+	// 2. OVERLAY_PROMOTE_CONFLICT with paths_omitted at 0, 1, and many, with and without paths that are one file.
 	for _, cell := range overlayCells {
 		for _, omitted := range pathsOmittedDomain {
 			for _, shared := range [][]string{nil, {"internal/auth/login.go", "legacy/auth/login.go"}} {
@@ -753,7 +723,7 @@ func runBoundedWorkerRejectionMatrix(
 		}
 	}
 
-	// 4. OVERLAY_PROMOTE_SPILL (static banner template) with paths_omitted at 0, 1, and many.
+	// 3. OVERLAY_PROMOTE_SPILL (static banner template) with paths_omitted at 0, 1, and many.
 	cfg, err := guidance.LoadHintConfigStock()
 	if err != nil {
 		return fmt.Errorf("load stock hint config for OVERLAY_PROMOTE_SPILL: %w", err)
@@ -785,9 +755,10 @@ func runBoundedWorkerRejectionMatrix(
 			}
 		}
 	}
-	// 5. RESULT_CHANGES_NOT_ADMITTED (P35) across operation x result_change x later_round_unsettled x promotion_in_flight.
+	// 4. RESULT_CHANGES_NOT_ADMITTED (P35) across operation x result_change x later_round_unsettled x promotion_in_flight.
 	runP35ResultChangesNotAdmittedMatrix(ctx, harness, overlayCells, checkRefusal)
-	// 6. INSTRUCT_WORKER_RECOVERING across everything a worker recovers from.
+	// 5. INSTRUCT_WORKER_RECOVERING across everything a worker recovers from.
 	runInstructRecoveringMatrix(ctx, harness, overlayCells, checkRefusal)
-	return nil
+	// 7. TOOL_BATCH_NOT_RUN (static banner template) across what kept the call from starting.
+	return runBatchNotRunMatrix(s, formatter, cells, sum)
 }

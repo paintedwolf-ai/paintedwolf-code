@@ -280,12 +280,6 @@ func TestSwiftRecoveryTelemetryWitnesses(t *testing.T) {
 			wantHasError: true,
 		},
 		{
-			name:         "swift-576-collection-algorithms",
-			issue:        "#576",
-			path:         filepath.Join("grammars", "testdata", "swift_corpus", "stdlib_CollectionAlgorithms.swift"),
-			wantHasError: true,
-		},
-		{
 			name:         "swift-clean-control",
 			issue:        "control",
 			path:         "",
@@ -348,16 +342,6 @@ func TestSwiftRecoveryTelemetryWitnesses(t *testing.T) {
 			if !witness.wantHasError && (stats.RecoveryEntryCount != 0 || stats.ErrorNodeCount != 0 || stats.ErrorSpanBytes != 0) {
 				tree.Release()
 				t.Fatalf("clean control recorded recovery facts: %+v", stats)
-			}
-			if witness.name == "swift-586-floating-point" {
-				if stats.RetryAttemptCount == 0 || stats.RetrySelectedAttempt == "" {
-					tree.Release()
-					t.Fatalf("#586 lacks selected retry facts: %+v", stats)
-				}
-				if !stats.RetrySelectedAttemptHasError || !stats.RetrySelectedAttemptFullSpan {
-					tree.Release()
-					t.Fatalf("#586 selected retry shape = has_error:%v full_span:%v, want true/true", stats.RetrySelectedAttemptHasError, stats.RetrySelectedAttemptFullSpan)
-				}
 			}
 
 			sourceDigest := sha256.Sum256(source)

@@ -23,7 +23,7 @@ func TestWorkerCharterSurvivesBackgroundAndForcedCompaction(t *testing.T) {
 			cfg.ChunkTargetTokens = 40
 			cfg.ChunkMinSavingsTokens = 20
 			cfg.ChunkStrategyDefault = "truncate"
-			cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TargetPct: 1})
+			cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TriggerPct: 1, TargetPct: 1})
 			mgr, st := newCompactionManager(t, cfg)
 			parent, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create coordinator", err)
@@ -162,7 +162,7 @@ func TestCompactionViewExcludesTranscriptChrome(t *testing.T) {
 			cfg.ChunkTargetTokens = 40
 			cfg.ChunkMinSavingsTokens = 20
 			cfg.ChunkStrategyDefault = "truncate"
-			cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TargetPct: 1})
+			cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 131072, TriggerPct: 1, TargetPct: 1})
 			mgr, st := newCompactionManager(t, cfg)
 			sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create session", err)

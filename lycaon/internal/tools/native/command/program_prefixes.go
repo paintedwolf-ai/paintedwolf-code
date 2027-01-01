@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -92,13 +93,12 @@ func timeoutBuiltin(spec toolcontract.CommandSpecification, clock commandprogram
 				_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "timeout: sending signal %s to command '%s'\n", sig.Name, inner[0].Value)
 			}
 		}
-		if plan.Duration > 0 {
-			until := clock.Now().Add(plan.Duration)
-			restore := request.Wait.Deadline(until, strings.Join(request.Argv.Values(), " "))
-			defer restore()
-			defer request.HoldDuration(operands[:1], until, "s")()
-		}
 		return commandprogram.RunTimeout(ctx, clock, plan, sent, func(ctx context.Context, relay *commandprogram.SignalRelay) (toolcontract.ProducerResult, error) {
+			if plan.Duration > 0 {
+				end := func() time.Time { return commandprogram.TimeoutEnd(ctx) }
+				defer request.Wait.Deadline(end, strings.Join(request.Argv.Values(), " "))()
+				defer request.HoldDuration(operands[:1], end, "s")()
+			}
 			parent := request
 			parent.Process.Signals = relay
 			return request.Nested.RunNested(ctx, parent, inner, environmentMap(request.Environment), streams)

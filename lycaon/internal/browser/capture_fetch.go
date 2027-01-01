@@ -16,11 +16,12 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/browser/designkit"
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // StaticOrigin is the synthetic HTTP origin for project captures.
-const StaticOrigin = "http://lycaon.capture/"
+const StaticOrigin = egress.StaticCaptureOrigin
 
 // fetchAnswer is how the page's fetch handler answers one paused request.
 type fetchAnswer struct {

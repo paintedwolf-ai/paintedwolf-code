@@ -41,8 +41,6 @@ type OwedNotice struct {
 	// ActionGroup names what the notice asks for. An opening asks once for all
 	// its notices of a group; one without a group always asks.
 	ActionGroup string
-	// Shown runs once the message is stored.
-	Shown func()
 }
 
 // OwedEntry is one open row an opening describes.
@@ -241,7 +239,6 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []Ow
 	}
 	msgs := make([]api.Message, 0, len(entries))
 	described := make([]OwedEntry, 0, len(entries))
-	var shown []func()
 	asked := map[string]bool{}
 	for _, entry := range entries {
 		notice, err := m.presenters[entry.Kind](ctx, sessionID, entry)
@@ -284,9 +281,6 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []Ow
 			entry.Covers = shows
 		}
 		msgs, described = append(msgs, msg), append(described, entry)
-		if notice.Shown != nil {
-			shown = append(shown, notice.Shown)
-		}
 	}
 	if len(described) == 0 {
 		return false, unread, nil
@@ -305,9 +299,6 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []Ow
 	}, msgs...)
 	if err != nil {
 		return false, nil, err
-	}
-	for _, done := range shown {
-		done()
 	}
 	return true, unread, nil
 }

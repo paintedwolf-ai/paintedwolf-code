@@ -119,7 +119,7 @@ func TestCloseoutStallReplacesBodyAfterPresentationRepair(t *testing.T) {
 	if !retained.BodyRepair || retained.Attempt != 1 {
 		t.Fatalf("state after a presentation refusal = %+v, want a body repair on the citation budget", retained)
 	}
-	repaired := guidance.ReadCloseoutReport("Body, described.", retained, false, opts)
+	repaired := guidance.ReadCloseoutReport("Body, described.", retained, false, opts, nil)
 	if len(repaired.RepairDefects) != 0 || repaired.Draft.Synthesis != "Body, described." {
 		t.Fatalf("the retry must replace the body: %+v", repaired)
 	}
@@ -128,7 +128,7 @@ func TestCloseoutStallReplacesBodyAfterPresentationRepair(t *testing.T) {
 	if retained.BodyRepair || retained.Draft.Synthesis != "Body, described." {
 		t.Fatalf("state after the repaired body = %+v, want it pinned for citation repair", retained)
 	}
-	if again := guidance.ReadCloseoutReport("Rewritten again.", retained, false, opts); len(again.RepairDefects) == 0 || again.Draft.Synthesis != "Body, described." {
+	if again := guidance.ReadCloseoutReport("Rewritten again.", retained, false, opts, nil); len(again.RepairDefects) == 0 || again.Draft.Synthesis != "Body, described." {
 		t.Fatalf("a citation retry must not rewrite the body: %+v", again)
 	}
 }

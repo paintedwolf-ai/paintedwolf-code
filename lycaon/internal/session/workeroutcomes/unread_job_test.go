@@ -54,7 +54,7 @@ func TestAnUnreadableJobIsNotAnAbsentOne(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			for _, want := range []error{nil, errUnreadJob} {
 				results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{
-					Tasks: unreadJobs{err: want}, Digests: workeroutcomes.NewDigests(),
+					Tasks: unreadJobs{err: want},
 				})
 				if err := ask(t.Context(), results); !errors.Is(err, want) {
 					t.Errorf("read error %v answered with %v", want, err)

@@ -617,6 +617,42 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_RECOVERING")
 	})
 
+	t.Run("INSTRUCT_WORKER_RECOVERING_damaged_instructions", func(t *testing.T) {
+		f := roundsNewRoundsFixture(t, 1)
+		f.insertChildSession(t, "child-dmg", "implementer")
+		w, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-dmg"}, workerrecords.WorkerSpec{
+			Name: "damaged-w", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-dmg",
+		})
+		testutil.FailErr(t, "create damaged worker", err)
+		testutil.FailErr(t, "insert dmg job", f.queue.store.InsertTask(t.Context(), api.WorkerTask{
+			ID: "job-dmg", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "child-dmg",
+			AgentType: "implementer", Status: api.WorkerStatusRunning, ExecutionTarget: api.ExecutionTargetLocal,
+			Prompt: "dmg", Brief: "dmg",
+		}))
+		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-dmg"}, w.WorkerID, workerrecords.RoundSpec{
+			JobID: "job-dmg", ExecutionTarget: "local",
+		})
+		testutil.FailErr(t, "admit dmg round", err)
+		f.settleJobWithCheckpoint(t, "job-dmg", "cp-dmg")
+		_, err = f.db.ExecContext(t.Context(), `UPDATE workers SET files_json = '{}' WHERE id = ?`, w.WorkerID)
+		testutil.FailErr(t, "damage worker instructions", err)
+		_, _, err = f.runTool(t, InstructWorkerTool, "ref-dmg", map[string]any{"worker": "damaged-w", "instructions": "go"}, false)
+		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_RECOVERING")
+		var reject *toolrejection.ToolReject
+		if !errors.As(err, &reject) {
+			t.Fatalf("expected *toolrejection.ToolReject, got %T: %v", err, err)
+		}
+		if got, _ := reject.Data["worker_instructions_unreadable"].(bool); !got {
+			t.Fatalf("worker_instructions_unreadable = %v, want true (data=%+v)", reject.Data["worker_instructions_unreadable"], reject.Data)
+		}
+		if got, _ := reject.Data["worker_result_unreadable"].(bool); got {
+			t.Fatalf("worker_result_unreadable = true, want false (data=%+v)", reject.Data)
+		}
+		if got, _ := reject.Data["worker_cancels_round"].(bool); got {
+			t.Fatalf("worker_cancels_round = true, want false (data=%+v)", reject.Data)
+		}
+	})
+
 	t.Run("INSTRUCT_WORKER_CLOSED", func(t *testing.T) {
 		f := roundsNewRoundsFixture(t, 1)
 		f.insertChildSession(t, "child-closed", "implementer")

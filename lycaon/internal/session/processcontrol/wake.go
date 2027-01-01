@@ -203,8 +203,8 @@ func (d *refusalDelivery) Observed() bool {
 func (m *Service) refusalEnvelope(notice bgprocess.RefusalNotice) anchor.Envelope {
 	delivery := &refusalDelivery{bg: m.Background, sessionID: notice.SessionID, handle: notice.Handle}
 	return anchor.Envelope{
-		Subject:                strings.TrimSpace(notice.Handle),
-		CommandExitObservation: delivery,
+		Subject:     strings.TrimSpace(notice.Handle),
+		Observation: delivery,
 		CommandRefusal: func(renderCtx context.Context) string {
 			return m.renderCommandRefusal(renderCtx, notice, delivery)
 		},

@@ -65,6 +65,7 @@ func newResumeFixture(t *testing.T) *resumeFixture {
 		Publication: func(dir string) commandprogram.OutputPublication { return fileOutputPublication{dir: dir} },
 	}), clock: programtest.NewManualClock(), parking: newRecordingParking()}}
 	f.Runtime.Clock, f.Runtime.Parking = f.clock, f.parking
+	f.Runtime.MaxSleep = func(context.Context, string) time.Duration { return time.Hour }
 	f.Runtime.Evaluate = func(ctx context.Context, plan commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
 		waits := &observedWaits{ProgramWaits: ports.Waits}
 		f.waits, ports.Waits = waits, waits
@@ -214,6 +215,10 @@ var resumableWaits = []string{
 	`n=600; sleep $n`,
 	`n="300 300"; sleep $n`,
 	`! sleep 600`,
+	// The session's limit cuts these.
+	`sleep 7200`,
+	`sleep 1h 1h && echo slept || echo not`,
+	`v=$(sleep 7200)`,
 	`sleep 600 && echo slept || echo not`,
 	`false || sleep 600`,
 	`sleep 300 | sleep 600`,

@@ -15,8 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/personwait"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -156,13 +156,14 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	e.release = lifetime.settled
 	defer lifetime.callerDone()
 	startedAt := e.ports.Clock.Now()
-	budget := hitl.NewWorkBudget(e.ports.Clock, toolcontract.ProgramInlineWait)
+	budget := personwait.NewBudget(e.ports.Clock, toolcontract.ProgramInlineWait)
 	defer budget.Close()
 	expired := budget.Expired()
 	e.waits = &programWaits{clock: e.ports.Clock, budget: budget}
 	e.stages = &programstages.Tracker{}
 	e.park.wentOn = e.stages.WentOn
-	e.ctx = programstages.WithTracker(hitl.WithHumanWaitObserver(e.ctx, e.waits), e.stages)
+	e.park.personWait = e.waits.personWait
+	e.ctx = programstages.WithTracker(personwait.WithObserver(e.ctx, e.waits), e.stages)
 	//nolint:contextcheck // Detached evaluation outlives a parked call.
 	go func() {
 		ending.settlement, ending.err = r.finish(e)
