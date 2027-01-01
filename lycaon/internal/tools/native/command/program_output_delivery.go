@@ -203,12 +203,12 @@ func (r *ProgramRuntime) retainProgramStream(ctx context.Context, run *programRu
 	if err != nil {
 		return nil, false, err
 	}
-	return r.retainScreenedOutput(ctx, run, raw, name, stream.limit, scope, observe)
+	return r.retainScreenedOutput(ctx, run, raw, stream.wasCut(), name, stream.limit, scope, observe)
 }
 
 // retainScreenedOutput crosses durable screening once and gives its emitted
 // bytes directly to the invocation retention owner.
-func (r *ProgramRuntime) retainScreenedOutput(ctx context.Context, run *programRun, raw io.Reader, name string, maximum int64, scope captureprojection.Scope, observe func(context.Context, secretmatch.StreamSpan) error) (*tooloutput.StreamSpill, bool, error) {
+func (r *ProgramRuntime) retainScreenedOutput(ctx context.Context, run *programRun, raw io.Reader, cut bool, name string, maximum int64, scope captureprojection.Scope, observe func(context.Context, secretmatch.StreamSpan) error) (*tooloutput.StreamSpill, bool, error) {
 	type retained struct {
 		spill *tooloutput.StreamSpill
 		err   error
@@ -224,7 +224,7 @@ func (r *ProgramRuntime) retainScreenedOutput(ctx context.Context, run *programR
 		done <- retained{spill, err}
 	}()
 	metadata, screenErr := r.Projector.ScreenStream(ctx, scope, "capture.native", raw, output, captureprojection.StreamOptions{
-		Policy:        secretmatch.StreamPolicy{ManagedEchoes: true},
+		Policy:        secretmatch.StreamPolicy{ManagedEchoes: true, Cut: cut},
 		WorkingMemory: run.memory,
 		Observe:       observe,
 		Bounds:        secretmatch.StreamBounds{InputBytes: maximum, OutputBytes: maximum, MemoryBytes: secretmatch.StreamMemoryBytes, DetectorWork: secretmatch.StreamDetectorWork},
@@ -295,7 +295,7 @@ func (o *screenedProgramOutput) observeRedactions(run *programRun) func(context.
 
 // complete reports whether the retained copy holds the whole stream.
 func (o *screenedProgramOutput) complete() bool {
-	return !o.stream.truncated && o.spill.Complete
+	return !o.stream.wasCut() && o.spill.Complete
 }
 
 // screeningStopped reports whether screening reached a limit of its own work
@@ -331,7 +331,7 @@ func (o *screenedProgramOutput) deliver(ctx context.Context, run *programRun, sa
 	}
 	o.inline, o.window, o.ranges, err = sample.Window(ctx, programRunOutputReach(ctx, run), outputwindow.Stream{
 		Name: o.name, Ref: invocation.ProgramOutputReference(program, o.name), Path: "$output/" + program + "." + o.name,
-		Complete: o.complete(), Unchecked: o.screeningStopped(), ReadCommand: readCommand,
+		Complete: o.complete(), Cut: o.stream.wasCut(), Unchecked: o.screeningStopped(), ReadCommand: readCommand,
 	})
 	if err != nil {
 		return err

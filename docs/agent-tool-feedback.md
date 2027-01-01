@@ -69,6 +69,10 @@ Its [facts](generated/host-facts.md) are bounded before projection. Attempts and
 
 A version file no longer kept opens as missing; the result carries `VERSION_FILE_NOT_RETAINED` with the facts of `READ_PATH_NOT_FOUND`.
 
+### Secret values in rows
+
+A secret value in the text of a row is replaced before the row is checked, shown or stored ([Durable and display redaction](secrets.md#durable-and-display-redaction)). The write goes on, and `ROW_SECRET_REPLACED` (`tool.post_invoke`, `effect: warn`) names the columns that got a reference and those that got a mask.
+
 ### Published credential references
 
 When Python leaves unresolved references in published files or delivered streams, `credential.reference_publication` reports one aggregate per tool call, including stopped calls. Pipes that consume the reference contribute no stream count. The same place facts remain available at `tool.post_invoke`, so an outside-folder warning and a reference warning can both reach the caller. A policy block replaces the result and its inline warnings.

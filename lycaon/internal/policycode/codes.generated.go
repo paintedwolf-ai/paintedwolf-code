@@ -412,6 +412,7 @@ var (
 	ReviewSourceUnavailable                     = Code{"REVIEW_SOURCE_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	ReviewVerdictMissingBeforeCloseout          = Code{"REVIEW_VERDICT_MISSING_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	RootNotAttached                             = Code{"ROOT_NOT_ATTACHED", api.ToolResultUiVisibilityBenign}
+	RowSecretReplaced                           = Code{"ROW_SECRET_REPLACED", api.ToolResultUiVisibilityBenign}
 	SandboxApprovalUnavailable                  = Code{"SANDBOX_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SandboxBoundaryRefused                      = Code{"SANDBOX_BOUNDARY_REFUSED", api.ToolResultUiVisibilityBenign}
 	SandboxCapabilityRequestInvalid             = Code{"SANDBOX_CAPABILITY_REQUEST_INVALID", api.ToolResultUiVisibilityBenign}

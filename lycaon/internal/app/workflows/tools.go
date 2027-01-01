@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
-	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	workflowstatetools "github.com/lycaon/lycaon/internal/workflow/statetools"

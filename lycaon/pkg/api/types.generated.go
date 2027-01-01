@@ -10114,6 +10114,8 @@ type SourceChatLocation struct {
 	ID string `json:"id"`
 	// The root chat the location belongs to.
 	SessionID string `json:"session_id"`
+	// The worker whose row under Workers holds this location. Absent for a location in the outside section.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// The project's outside namespace, which addresses the location's files in source history.
 	RootID string `json:"root_id"`
 	// The anchor's outside-namespace path, its host path without the leading slash.

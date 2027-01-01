@@ -423,11 +423,11 @@ func TestSynthesisAppendsAcceptedPageFacts(t *testing.T) {
 	})
 	merged := []messageview.ContinuationSummaryItem{
 		want[0],
-		{Text: want[1].Text, StartOrd: 3, EndOrd: 4},
+		{Text: want[1].Text, StartOrd: 3, EndOrd: 4, EarlierPages: want[1].Pages()},
 		{Text: "Third page observation.", StartOrd: 3, EndOrd: 4},
 	}
 	if !reflect.DeepEqual(list, merged) {
-		t.Fatalf("a repeated observation did not move to its newest page: got %+v, want %+v", list, merged)
+		t.Fatalf("a repeated observation does not rest on both pages at its newest position: got %+v, want %+v", list, merged)
 	}
 	if prior := synthesisContext(accepted, 1); prior != nil {
 		t.Fatal("context bounding left an oversized prior summary")

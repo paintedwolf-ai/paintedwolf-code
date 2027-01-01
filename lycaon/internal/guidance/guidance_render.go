@@ -3,7 +3,6 @@ package guidance
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
 	"sync"
 
