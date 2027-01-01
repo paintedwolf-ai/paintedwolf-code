@@ -73,18 +73,18 @@ func PopStashWith(
 }
 
 func stashOIDCount(ctx context.Context, root, oid string) (int, error) {
-	out, code, err := gitexec.Run(ctx, root, []string{"rev-list", "-g", "--format=%H", "refs/stash"}, hermeticOpts(0))
+	count := 0
+	_, code, err := gitexec.RunLines(ctx, root, []string{"rev-list", "-g", "--format=%H", "refs/stash"}, hermeticOpts(0), func(line []byte) error {
+		if strings.TrimSpace(string(line)) == oid {
+			count++
+		}
+		return nil
+	})
 	if err != nil {
 		return 0, err
 	}
 	if code != 0 {
 		return 0, nil
-	}
-	count := 0
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if strings.TrimSpace(line) == oid {
-			count++
-		}
 	}
 	return count, nil
 }
