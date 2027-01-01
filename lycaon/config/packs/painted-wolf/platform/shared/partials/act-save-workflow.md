@@ -1,0 +1,1 @@
+`sqlite3 {{ coordination_records }} "INSERT INTO workflow_saves(workflow_id, workflow_version) VALUES ('<id>', '<version>')"`. It writes a file into the project, so the user is asked first.

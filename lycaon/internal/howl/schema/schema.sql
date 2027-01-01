@@ -257,7 +257,7 @@ CREATE TABLE records.phase_exits(id TEXT NOT NULL PRIMARY KEY, transition_id TEX
 CREATE TABLE records.verdicts(id TEXT NOT NULL PRIMARY KEY, run_id TEXT NOT NULL, phase_id TEXT NOT NULL, verdict TEXT NOT NULL, cited_evidence TEXT, cited_urls TEXT, outcome TEXT, attempt INTEGER);
 CREATE TABLE records.workflow_compositions(id TEXT NOT NULL PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_version TEXT NOT NULL, name TEXT, manifest TEXT, template_id TEXT, params TEXT, check_only INTEGER, effective_summary TEXT);
 CREATE TABLE records.workflow_saves(id TEXT NOT NULL PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_version TEXT NOT NULL, trigger_label TEXT);
-CREATE TABLE records.workflow_proposals(id TEXT NOT NULL PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_version TEXT NOT NULL, blueprint_path TEXT, blueprint_title TEXT);
+CREATE TABLE records.workflow_proposals(id TEXT NOT NULL PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_version TEXT NOT NULL);
 CREATE TABLE records.blueprint_plans(id TEXT NOT NULL PRIMARY KEY, blueprint_path TEXT NOT NULL);
 CREATE TABLE records.secrets(reference TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, variable TEXT, purpose TEXT, scope TEXT NOT NULL CHECK(scope IN (
 -- codegen:ManagedSecretScope:start

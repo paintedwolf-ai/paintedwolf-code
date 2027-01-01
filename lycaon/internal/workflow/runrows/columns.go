@@ -3,34 +3,30 @@ package runrows
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"strings"
-	"unicode/utf8"
 
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/workflow/rowcolumns"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // read takes the columns of r. A column left out or NULL is a value left out.
 func (p *prepared) read(r recordrelations.WriteRequest) error {
-	c := columns{row: r.Values}
+	c := rowcolumns.Reader{Row: r.Values}
 	switch r.Operation {
 	case PlanLeg:
-		leg := runstate.FanoutPlanLeg{AgentType: c.text("agent_type"), Subject: c.text("subject"), Prompt: c.text("prompt")}
-		c.json("done_when", &leg.DoneWhen)
+		leg := runstate.FanoutPlanLeg{AgentType: c.Text("agent_type"), Subject: c.Text("subject"), Prompt: c.Text("prompt")}
+		c.JSON("done_when", &leg.DoneWhen)
 		if r.Values["scope"] != nil {
 			leg.Scope = &api.TaskScope{}
-			c.json("scope", leg.Scope)
+			c.JSON("scope", leg.Scope)
 		}
-		p.Leg, p.Plan = &leg, planText{Rationale: strings.TrimSpace(c.text("rationale")), ThreatModel: strings.TrimSpace(c.text("threat_model"))}
+		p.Leg, p.Plan = &leg, planText{Rationale: strings.TrimSpace(c.Text("rationale")), ThreatModel: strings.TrimSpace(c.Text("threat_model"))}
 	case LeavePhase:
-		p.Transition = strings.TrimSpace(c.text("transition_id"))
+		p.Transition = strings.TrimSpace(c.Text("transition_id"))
 	case GiveVerdict:
 		p.Verdict = map[string]any{}
 		for _, column := range []string{"verdict", "cited_evidence", "cited_urls"} {
@@ -38,52 +34,13 @@ func (p *prepared) read(r recordrelations.WriteRequest) error {
 				continue
 			}
 			var value any
-			c.json(column, &value)
+			c.JSON(column, &value)
 			p.Verdict[column] = value
 		}
 	default:
 		return unknownOperation(r)
 	}
-	return c.err
-}
-
-// columns reads values and keeps the first refusal.
-type columns struct {
-	row map[string]any
-	err error
-}
-
-func (c *columns) refuse(column, reason string) {
-	if c.err == nil {
-		c.err = &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": column, "reason": reason}}
-	}
-}
-
-// text never takes a number or a blob for text, since an approval would show
-// another value than the one that is stored.
-func (c *columns) text(column string) string {
-	value := c.row[column]
-	if value == nil {
-		return ""
-	}
-	text, ok := value.(string)
-	if !ok || !utf8.ValidString(text) {
-		c.refuse(column, "expected_text")
-		return ""
-	}
-	return text
-}
-
-func (c *columns) json(column string, into any) {
-	text := c.text(column)
-	if text == "" && c.row[column] == nil || c.err != nil {
-		return
-	}
-	dec := json.NewDecoder(strings.NewReader(text))
-	dec.DisallowUnknownFields()
-	if dec.Decode(into) != nil || !errors.Is(dec.Decode(new(any)), io.EOF) {
-		c.refuse(column, "expected_json")
-	}
+	return c.Err
 }
 
 // legArgs is a leg as its approval shows it.

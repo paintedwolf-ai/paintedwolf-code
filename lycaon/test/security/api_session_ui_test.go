@@ -1,6 +1,7 @@
 package security
 
 import (
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -24,7 +25,7 @@ func TestGetSessionPendingWorkflowStartOpenAPI(t *testing.T) {
 		t.Fatalf("ambient exit left active workflow: %+v; error=%v", active, err)
 	}
 
-	if err := h.Workflows.Manager.Blueprints.Scaffold.NoteWorkflowStartProposal(context.Background(), sess.ID, "plan", "1.0.1"); err != nil {
+	if err := h.Workflows.Manager.Blueprints.Scaffold.Store.UpsertVars(context.Background(), sess.ID, runstate.SetWorkflowStartProposal(nil, "plan", "1.0.1", "")); err != nil {
 		t.Fatalf("NoteWorkflowStartProposal: %v", err)
 	}
 

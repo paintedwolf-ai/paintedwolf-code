@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 
-	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scan/access"
@@ -122,7 +121,7 @@ func (b *serveBuilder) wireScan() error {
 		b.scanning.Requests.BindReader(readers, tctx.Identity.SessionID)
 	})
 	b.scanning.ScopeOf = roots.toolScope
-	return b.workflows.RegisterTools(b.execution.Host.Registry, b.storage.Sessions.Sessions, b.settings.ProjectSurfaceGate(projectcontrib.SurfaceScanConfig, b.storage.Projects))
+	return nil
 }
 
 // runningScans lists the unfinished scans a session asked for.

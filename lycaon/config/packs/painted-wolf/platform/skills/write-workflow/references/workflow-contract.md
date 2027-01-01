@@ -47,11 +47,13 @@ An explicitly authored bundled-only predicate such as `plan_stub_valid` produces
 
 ## Leaveability (host facts)
 
+The coordinator leaves a phase, gives a verdict and plans workers with rows in the session records, so the surface needs `command` for each of these. A file that names a retired workflow tool in `coordinator_surface` still loads; the host reads the name as `command` with the permission for that row.
+
 | Host fact | Required tools on the resolved surface |
 |---|---|
-| Advance policy is coordinator | `coordinator_surface: [workflow_advance]` |
-| Phase binds a user decision | `coordinator_surface: [command, wait]`, plus `[workflow_advance]` when advance is coordinator-controlled |
-| `review_loop:` phase block | `coordinator_surface: [submit_verdict]` |
+| Advance policy is coordinator | `coordinator_surface: [command]` |
+| Phase binds a user decision | `coordinator_surface: [command, wait]` |
+| `review_loop:` phase block | `coordinator_surface: [command]` |
 | Surface lists a progress-gated tool | `coordinator_surface: [command]` |
 
 A `review_loop` whose `verdict_schema` has a `claims` member declares `claim_statuses`, mapping each status word to `held`, `failed`, or `open`; add `brief_label` to list the review as a check in the report. A report workflow may declare `controls.report.brief`: the rating question, the facts each rated finding answers, and the levels those answers decide, the last level without conditions.

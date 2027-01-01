@@ -168,17 +168,20 @@ func ValidateResolvedSurfaceTools(m workflowdef.Manifest, p workflowdef.PhaseDef
 		}
 		field := fmt.Sprintf("phases[%s]", p.ID)
 		switch tool {
-		case toolcontract.ToolWorkflowAdvance:
-			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_tool_for_advance_policy"),
-				field+".advance",
-				map[string]any{"phase": p.ID, "tool": tool, "surface": surfaceID}))
-		case toolcontract.ToolCommand, toolcontract.ToolWait:
+		case toolcontract.ToolCommand:
+			facts := map[string]any{"phase": p.ID, "tool": tool, "surface": surfaceID}
+			if workflowdef.EffectiveAdvancePolicy(m, p) == api.AdvanceWhenGateMetCoordinator {
+				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_tool_for_advance_policy"), field+".advance", facts))
+			}
+			if p.ReviewLoop != nil {
+				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_review_verdict_tool"), field+".review_loop", facts))
+			}
+			if PhaseImpliesHITLTools(p) {
+				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_hitl_tools"), field+".gates", facts))
+			}
+		case toolcontract.ToolWait:
 			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_hitl_tools"),
 				field+".gates",
-				map[string]any{"phase": p.ID, "tool": tool, "surface": surfaceID}))
-		case toolcontract.ToolSubmitVerdict:
-			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_review_verdict_tool"),
-				field+".review_loop",
 				map[string]any{"phase": p.ID, "tool": tool, "surface": surfaceID}))
 		}
 	}

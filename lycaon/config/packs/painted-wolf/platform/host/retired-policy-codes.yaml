@@ -142,4 +142,5 @@ retired_codes:
   WORKER_RESUME_MISMATCH: {ui_visibility: benign, successors: [INSTRUCT_WORKER_AGENT_CHANGES_OPEN]}
   WORKER_RESUME_OVERLAY_DISCARDED: {ui_visibility: benign, successors: [OVERLAY_PROMOTE_NOT_PENDING]}
   WORKFLOW_ADVANCE_INACTIVE: {ui_visibility: benign, successors: [WORKFLOW_TRANSITION_INACTIVE]}
+  WORKFLOW_START_REQUIRES_HUMAN_APPROVAL: {ui_visibility: benign, successors: [WORKFLOW_COMPOSITION_INVALID]}
   WORKFLOW_REVIEW_VIEW_INVALID: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}

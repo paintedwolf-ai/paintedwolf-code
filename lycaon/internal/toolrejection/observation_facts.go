@@ -301,7 +301,6 @@ var rejectCodeObservation = map[string]string{
 	policycode.WorkerSummaryTooLong.String():                 "summary_too_long",
 	policycode.WorkerWriteWithoutBranch.String():             "write_without_branch",
 	policycode.ReadOnlyWriteDenied.String():                  "read_only_write_denied",
-	policycode.WorkflowAdvanceInactive.String():              "advance_inactive",
 	policycode.WorkflowDelegationNotReady.String():           "delegation_not_ready",
 	policycode.WorkflowTransitionInactive.String():           "transition_inactive",
 	policycode.WriteBinaryDenied.String():                    "binary_denied",

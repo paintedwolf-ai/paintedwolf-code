@@ -22,7 +22,6 @@ deny_tools:
   - grep
   - secret_*
   - git_*
-  - state_*
   - scan_pack
   - task
 wait_conditions: [http_ready, port_ready]

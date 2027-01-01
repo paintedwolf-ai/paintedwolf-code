@@ -1615,6 +1615,8 @@ relations:
     reader: none
     write:
       own_rows: true
+      outcome_notices:
+        planned: "planned and not started; start a worker with the workflow_work_id {other}"
       columns:
         id: host
         run_id: host
@@ -1667,6 +1669,9 @@ relations:
     reader: none
     write:
       own_rows: true
+      outcome_notices:
+        left: "the workflow is now in the phase {other}"
+        already_left: "the workflow had already left; it is in the phase {other}"
       columns:
         id: host
         transition_id: agent
@@ -1684,7 +1689,7 @@ relations:
           permanent_rows: true
           immutable_rows: true
           read_back_staged_only: true
-          released_tools: [workflow_advance, workflow_transition]
+          released_tools: [workflow_advance, workflow_transition, state_update]
           released_calls:
             workflow_advance: { set: { transition_id: next } }
             workflow_transition: { columns: { transition_id: transition_id } }
@@ -1708,6 +1713,9 @@ relations:
     reader: none
     write:
       own_rows: true
+      outcome_notices:
+        accepted: "accepted; the workflow goes on by itself"
+        continues: "recorded; the review goes on"
       columns:
         id: host
         run_id: host
@@ -1774,6 +1782,9 @@ relations:
     reader: none
     write:
       own_rows: true
+      outcome_notices:
+        composed: "ready in this chat as {other}; propose it with a row in workflow_proposals"
+        checked: "{other} is valid; it was only checked, so nothing was kept"
       columns:
         id: host
         workflow_id: host
@@ -1790,7 +1801,7 @@ relations:
             - role: coordinator_session
           forms: [insert, insert_select]
           settles: commit
-          service: github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply
+          service: github.com/lycaon/lycaon/internal/workflow/draftrows.(*Compositions).Apply
           effect: host_state
           stable_key: [id]
           id_column: id
@@ -1820,6 +1831,8 @@ relations:
     reader: none
     write:
       own_rows: true
+      outcome_notices:
+        saved: "saved in the project as {other}"
       columns:
         id: host
         workflow_id: agent
@@ -1831,7 +1844,7 @@ relations:
             - role: coordinator_session
           forms: [insert]
           settles: commit
-          service: github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply
+          service: github.com/lycaon/lycaon/internal/workflow/draftrows.(*Saves).Apply
           effect: workspace
           stable_key: [id]
           id_column: id
@@ -1854,26 +1867,26 @@ relations:
     kind: session
     owner: workflows
     evidence: { kind: none }
-    untrusted: [blueprint_path, blueprint_title]
+    untrusted: []
     persistable: false
     completeness: delivery_only
     subject: workflows
     reader: none
     write:
       own_rows: true
+      outcome_notices:
+        proposed: "{other} is proposed; only the user starts it, so wait for them"
       columns:
         id: host
         workflow_id: agent
         workflow_version: agent
-        blueprint_path: agent
-        blueprint_title: agent
       operations:
         - id: workflow_proposals.insert
           owner:
             - role: coordinator_session
           forms: [insert]
           settles: commit
-          service: github.com/lycaon/lycaon/internal/workflow/runrows.(*Service).Apply
+          service: github.com/lycaon/lycaon/internal/workflow/draftrows.(*Proposals).Apply
           effect: host_state
           stable_key: [id]
           id_column: id
@@ -1884,9 +1897,7 @@ relations:
           approval:
             tier: reversible
             title: Propose a workflow
-            text: |-
-              Workflow: {workflow_id} {workflow_version}
-              Blueprint: {blueprint_title} {blueprint_path}
+            text: 'Workflow: {workflow_id} {workflow_version}'
             if_wrong: A workflow that you did not want is suggested. It starts only if you start it.
   blueprint_plans:
     database: records
@@ -1900,6 +1911,8 @@ relations:
     reader: none
     write:
       own_rows: true
+      outcome_notices:
+        planned: "workers are planned and none has started: {other}; start each with its workflow_work_id"
       columns:
         id: host
         blueprint_path: agent
