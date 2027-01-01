@@ -1412,7 +1412,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, cell hostCell) HostWo
 			err := testutil.Receive(t, cellID+" drain pending worker jobs", drained)
 			testutil.FailErr(t, cellID+" drain pending worker jobs", err)
 		}
-		wiring.FailOnEndedWorker(t, h, ctx, sess.ProjectID)
+		wiring.FailOnFruitlessWorker(t, h, ctx, sess.ProjectID)
 		awaitSessionSettled(t, ctx, h, sess.ID, "H48 worker fanout complete", nil)
 		// After a host wake turn settles cleanly, OnTurnComplete parks in
 		// awaiting-user sleep (SleepMoverUser) and sets SessionStatusIdle.
