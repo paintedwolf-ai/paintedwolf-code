@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/editorturn"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -240,6 +241,12 @@ func renderReachBoundGuidance(
 		{"utility/command-output-omitted", map[string]any{"complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
 		{"utility/command-output-omitted", map[string]any{"complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": recordrelations.ReadRowCommand(readRelation, "worker-1", int64(5))}},
 	}
+	for _, reason := range []string{"storage_full", "too_large", "write_failed"} {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{guidance.UtilityWorkerReportNotKeptRef, map[string]any{"reason": reason, "chars": 48_000, "max_chars": 20_000, "bytes": 67_108_900, "max_bytes": 67_108_864}})
+	}
 	for _, answer := range openSearchAnswers() {
 		cases = append(cases, struct {
 			ref  string
@@ -265,7 +272,9 @@ func renderReachBoundGuidance(
 func openSearchAnswers() []recall.Result {
 	hits := []recall.Hit{{Handle: "read#1"}}
 	out := []recall.Result{{Resolution: recall.ResolutionExecutorDegraded}}
-	for _, unknown := range [][]string{{"scout"}, {"scout", "audit"}} {
+	for _, unknown := range [][]recall.UnknownWorker{
+		{{Field: "worker", Name: "scout"}}, {{Field: "leg", Name: "3"}}, {{Field: "leg", Name: "3"}, {Field: "worker", Name: "audit"}},
+	} {
 		for _, workers := range [][]string{nil, {"survey"}, {"survey", "fix"}} {
 			for _, truncated := range []bool{false, true} {
 				out = append(out, recall.Result{Resolution: recall.ResolutionUnknownWorker, UnknownWorkers: unknown, Workers: workers, Truncated: truncated})

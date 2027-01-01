@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/datamark"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -134,5 +136,31 @@ func TestOversizedWorkerReportSpillsAndReadsBackThroughProjectPaths(t *testing.T
 		if !strings.Contains(full, want) {
 			t.Fatalf("spilled report missing %q", want)
 		}
+	}
+}
+
+// A report over the limit that no file can hold stays whole, and the host's
+// part says so.
+func TestReportThatCannotBeKeptIsShownWholeWithANotice(t *testing.T) {
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
+	blocked := filepath.Join(t.TempDir(), "a-file")
+	testutil.FailErr(t, "block the folder", os.WriteFile(blocked, nil, 0o600))
+	report := strings.Repeat("observation ", 100) + "END_MARKER"
+	project := func(maxChars int) []api.MessageContentPart {
+		store := &memoryCardStore{}
+		ws := &api.WorkerSummaryMeta{WorkerID: "job-1", ChildSessionID: "child-1", AgentType: "web-researcher", Status: api.WorkerSummaryStatusComplete,
+			Envelope: workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+				Worker: "web-1", AgentType: "web-researcher", State: string(api.WorkerSummaryStatusComplete), Summary: report,
+			})}
+		testutil.FailErr(t, "project report", workerresults.NewCards(store, store, nil, nil).ProjectOccurrence(
+			t.Context(), "parent-1", "job-1", "", ws, workerresults.WithReportBudget(maxChars, blocked)))
+		parts := store.messages[len(store.messages)-1].ContentParts
+		if len(parts) != 2 || !strings.Contains(parts[1].Content, "END_MARKER") {
+			t.Fatalf("the report is not whole: %+v", parts)
+		}
+		return parts
+	}
+	if within, over := project(10_000), project(600); len(over[0].Content) <= len(within[0].Content) {
+		t.Fatalf("the host part says nothing of a report that was not kept: %s", over[0].Content)
 	}
 }

@@ -13,10 +13,12 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -273,7 +275,11 @@ func (m *Cards) ProjectOccurrence(ctx context.Context, parentID, jobID, occurren
 			opt(&cfg)
 		}
 	}
-	if err := m.transcript.Append(ctx, parentID, workerCompletionMessage(ctx, parentID, jobID, occurrenceID, ws, cfg)); err != nil {
+	message, err := workerCompletionMessage(ctx, parentID, jobID, occurrenceID, ws, cfg)
+	if err != nil {
+		return err
+	}
+	if err := m.transcript.Append(ctx, parentID, message); err != nil {
 		if errors.Is(err, store.ErrDuplicateMessageID) {
 			return nil
 		}
@@ -299,12 +305,12 @@ func WorkerCompletionMessageID(parentID, jobID, occurrenceID string) string {
 	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(key)).String()
 }
 
-func workerCompletionMessage(ctx context.Context, parentID, jobID, occurrenceID string, ws *api.WorkerSummaryMeta, cfg projectOptions) api.Message {
+func workerCompletionMessage(ctx context.Context, parentID, jobID, occurrenceID string, ws *api.WorkerSummaryMeta, cfg projectOptions) (api.Message, error) {
 	envelope := strings.TrimSpace(ws.Envelope)
 	var parts []api.MessageContentPart
 	if env, ok := workercompletion.ParseWorkerCompletionEnvelope(envelope); ok {
 		var spill workercompletion.ReportSpill
-		if cfg.maxChars > 0 && cfg.hostDataDir != "" {
+		if cfg.maxChars > 0 {
 			body := workercompletion.FormatWorkerReportBody(env)
 			totalRunes := utf8.RuneCountInString(body)
 			if totalRunes > cfg.maxChars {
@@ -315,6 +321,12 @@ func workerCompletionMessage(ctx context.Context, parentID, jobID, occurrenceID 
 						TotalLines: textfile.CountLines(body),
 						MaxChars:   cfg.maxChars,
 					}
+				} else {
+					notice, err := reportNotKept(ctx, out, totalRunes, cfg.maxChars)
+					if err != nil {
+						return api.Message{}, err
+					}
+					spill.NotKept = notice
 				}
 			}
 		}
@@ -334,7 +346,30 @@ func workerCompletionMessage(ctx context.Context, parentID, jobID, occurrenceID 
 		SourceContext: ws.SourceContext,
 		// Preserve completion structure during context compaction.
 		Diet: &api.MessageDiet{Stamp: compaction.DietStampPreserveStructure, Source: api.MessageDietSourceWorkerEnvelope},
+	}, nil
+}
+
+// reportNotKept says why no file holds a report that is over the budget.
+func reportNotKept(ctx context.Context, out tooloutput.WireSpillOutcome, chars, maxChars int) (string, error) {
+	reason := "write_failed"
+	switch {
+	case !out.RejectCode.IsZero():
+		reason = "too_large"
+	case pagedview.StorageFull(out.WriteErr):
+		reason = "storage_full"
 	}
+	reach := toolreach.FromContext(ctx)
+	if !reach.Known() {
+		reach = toolreach.Offered(nil)
+	}
+	notice, err := guidance.RenderGuidanceWithReach(ctx, reach, guidance.UtilityWorkerReportNotKeptRef, map[string]any{
+		"reason": reason, "chars": chars, "max_chars": maxChars,
+		"bytes": out.OriginalBytes, "max_bytes": tooloutput.EffectiveMaxSpillFileBytes(0),
+	})
+	if err != nil {
+		return "", fmt.Errorf("say that a worker report was not kept: %w", err)
+	}
+	return notice, nil
 }
 
 func validateWorkerSummary(jobID string, ws *api.WorkerSummaryMeta) error {

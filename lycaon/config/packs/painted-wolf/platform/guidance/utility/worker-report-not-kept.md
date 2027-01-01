@@ -1,0 +1,1 @@
+This report has {{ chars }} characters, over the {{ max_chars }} a report may take here. It follows whole, because it could not be kept as a file: {% if reason == "storage_full" %}the disk is full.{% elif reason == "too_large" %}it has {{ bytes }} bytes, and a file may have {{ max_bytes }}.{% else %}writing it failed.{% endif %}
