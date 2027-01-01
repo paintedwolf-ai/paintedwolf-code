@@ -16,6 +16,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/internal/executionmode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // Slot is where a unit renders. Templates place `{{ units.<slot> }}` once per
