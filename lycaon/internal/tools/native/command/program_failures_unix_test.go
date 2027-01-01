@@ -28,6 +28,7 @@ func TestReceiptListsEachFailureAtTheCommandThatFailed(t *testing.T) {
 		{"failure beside a checked pipeline", "grep absent /dev/null; " + fails + " | verify", []string{fails, "grep absent /dev/null"}, 4, 4},
 		{"check of its own beside a failure", "{ " + fails + "; verify; } | cat", []string{fails, "verify"}, 3, 3},
 		{"stage after a failed check", fails + " | verify | grep absent", []string{fails, "grep absent"}, 4, 1},
+		{"reader that has enough", "external -- /usr/bin/yes y | head -1", nil, 1, 0},
 		{"pipeline that passes", "printf ok | verify", nil, 0, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
