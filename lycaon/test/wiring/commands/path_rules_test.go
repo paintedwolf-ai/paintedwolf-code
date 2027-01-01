@@ -466,6 +466,46 @@ func TestPathRulesSettleAWholeCommandBeforeItsFirstChange(t *testing.T) {
 	}
 }
 
+// Without the sandbox a detection can ask about the command as well. Whatever is
+// asked, the files stay as they are until the last answer, and after a refusal.
+func TestPathRulesKeepFilesUntilTheLastAnswerWithoutTheSandbox(t *testing.T) {
+	t.Setenv("LYCAON_SANDBOX", "off")
+	p := newProgramHost(t)
+	for name, command := range map[string]string{
+		"find":     "find one second.txt -name '*.txt' -delete",
+		"remove":   "rm -rf one second.txt",
+		"compress": "gzip one/a.txt one/b.txt second.txt",
+		"git move": "git mv one second.txt into",
+	} {
+		for _, tc := range []struct {
+			name, effect string
+			// declines is the card that gets a no, counted from one.
+			declines int
+		}{{"denied", "deny", 0}, {"declined", "ask", 1}, {"declined later", "ask", 2}, {"approved", "ask", 0}} {
+			t.Run(name+"/"+tc.name, func(t *testing.T) {
+				s := p.program(t, command, pathRule("second.txt", tc.effect))
+				s.add(t, map[string]string{"one/a.txt": plainText, "one/b.txt": plainText, "second.txt": closedText, "into/kept.txt": plainText})
+				if strings.HasPrefix(command, "git ") {
+					gittest.InitCommit(t, s.dir, "start")
+				}
+				c, before, cards := ruledCall{s, func() error { return s.prompt(t.Context()) }}, s.entries(t), 0
+				testutil.FailErr(t, "run", <-c.cards(t, func(card wire.CheckpointEvent) bool {
+					if now := s.entries(t); !slices.Equal(now, before) {
+						t.Errorf("before answer %d the project has %v, want %v", cards+1, now, before)
+					}
+					cards++
+					c.answer(t, card, cards != tc.declines)
+					return true
+				}))
+				refused := tc.effect == "deny" || tc.declines > 0 && cards >= tc.declines
+				if now := s.entries(t); slices.Equal(now, before) != refused {
+					t.Errorf("after %d cards the project has %v, had %v: %s", cards, now, before, c.result(t))
+				}
+			})
+		}
+	}
+}
+
 // A detection that concerns the command and none of its files is answered with
 // the command, whatever files the command then comes to.
 func TestADetectedCommandIsAskedOnce(t *testing.T) {
