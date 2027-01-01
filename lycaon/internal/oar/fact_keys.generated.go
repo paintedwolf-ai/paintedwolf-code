@@ -56,8 +56,6 @@ var (
 	KeyAskPromptRunes                           = NewFactKey[int64]("paintedwolf.ask_prompt_runes", oarcore.TypeInt)
 	KeyAskPurpose                               = NewFactKey[string]("paintedwolf.ask_purpose", oarcore.TypeString)
 	KeyAskPurposes                              = NewFactKey[[]string]("paintedwolf.ask_purposes", oarcore.TypeListString)
-	KeyAskUserLoadableWithoutSchema             = NewFactKey[bool]("paintedwolf.ask_user_loadable_without_schema", oarcore.TypeBool)
-	KeyAskUserSecretAllowed                     = NewFactKey[bool]("paintedwolf.ask_user_secret_allowed", oarcore.TypeBool)
 	KeyAskWorkerWrites                          = NewFactKey[bool]("paintedwolf.ask_worker_writes", oarcore.TypeBool)
 	KeyAssignment                               = NewFactKey[string]("paintedwolf.assignment", oarcore.TypeString)
 	KeyAttachedFolderVariables                  = NewFactKey[[]string]("paintedwolf.attached_folder_variables", oarcore.TypeListString)
@@ -81,11 +79,9 @@ var (
 	KeyCallDidNotRun                            = NewFactKey[bool]("paintedwolf.call_did_not_run", oarcore.TypeBool)
 	KeyCallResultLost                           = NewFactKey[bool]("paintedwolf.call_result_lost", oarcore.TypeBool)
 	KeyCallRunUnknown                           = NewFactKey[bool]("paintedwolf.call_run_unknown", oarcore.TypeBool)
-	KeyCanAskUser                               = NewFactKey[bool]("paintedwolf.can_ask_user", oarcore.TypeBool)
 	KeyCanCapturePage                           = NewFactKey[bool]("paintedwolf.can_capture_page", oarcore.TypeBool)
 	KeyCanCommand                               = NewFactKey[bool]("paintedwolf.can_command", oarcore.TypeBool)
 	KeyCanCommandOutput                         = NewFactKey[bool]("paintedwolf.can_command_output", oarcore.TypeBool)
-	KeyCanCompleteLeg                           = NewFactKey[bool]("paintedwolf.can_complete_leg", oarcore.TypeBool)
 	KeyCanFetchURL                              = NewFactKey[bool]("paintedwolf.can_fetch_url", oarcore.TypeBool)
 	KeyCanFind                                  = NewFactKey[bool]("paintedwolf.can_find", oarcore.TypeBool)
 	KeyCanGrep                                  = NewFactKey[bool]("paintedwolf.can_grep", oarcore.TypeBool)
@@ -1109,11 +1105,9 @@ var (
 )
 
 var generatedCanCallFactKeys = map[string]FactKey[bool]{
-	"can_ask_user":         KeyCanAskUser,
 	"can_capture_page":     KeyCanCapturePage,
 	"can_command":          KeyCanCommand,
 	"can_command_output":   KeyCanCommandOutput,
-	"can_complete_leg":     KeyCanCompleteLeg,
 	"can_fetch_url":        KeyCanFetchURL,
 	"can_find":             KeyCanFind,
 	"can_grep":             KeyCanGrep,

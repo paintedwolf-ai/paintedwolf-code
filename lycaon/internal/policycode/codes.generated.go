@@ -22,7 +22,6 @@ var (
 	AskUserCompareOptions                       = Code{"ASK_USER_COMPARE_OPTIONS", api.ToolResultUiVisibilityBenign}
 	AskUserDuringCitationRepair                 = Code{"ASK_USER_DURING_CITATION_REPAIR", api.ToolResultUiVisibilityBenign}
 	AskUserInheritedBlueprintForbidden          = Code{"ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN", api.ToolResultUiVisibilityBenign}
-	AskUserMidBatch                             = Code{"ASK_USER_MID_BATCH", api.ToolResultUiVisibilityBenign}
 	AskUserNoActiveRun                          = Code{"ASK_USER_NO_ACTIVE_RUN", api.ToolResultUiVisibilityBenign}
 	AskUserOptionsForbidden                     = Code{"ASK_USER_OPTIONS_FORBIDDEN", api.ToolResultUiVisibilityBenign}
 	AskUserOptionsRequired                      = Code{"ASK_USER_OPTIONS_REQUIRED", api.ToolResultUiVisibilityBenign}
@@ -124,6 +123,7 @@ var (
 	CompleteLegCoverageInvalid                  = Code{"COMPLETE_LEG_COVERAGE_INVALID", api.ToolResultUiVisibilityBenign}
 	CompleteLegResultNotEarlier                 = Code{"COMPLETE_LEG_RESULT_NOT_EARLIER", api.ToolResultUiVisibilityBenign}
 	CompleteLegReviewAssignmentMissing          = Code{"COMPLETE_LEG_REVIEW_ASSIGNMENT_MISSING", api.ToolResultUiVisibilityBenign}
+	CompleteLegRoundDelivered                   = Code{"COMPLETE_LEG_ROUND_DELIVERED", api.ToolResultUiVisibilityBenign}
 	CompleteLegStatusRequired                   = Code{"COMPLETE_LEG_STATUS_REQUIRED", api.ToolResultUiVisibilityBenign}
 	ContentApplyRejected                        = Code{"CONTENT_APPLY_REJECTED", api.ToolResultUiVisibilityBenign}
 	CoordinationRecordsProfileRequired          = Code{"COORDINATION_RECORDS_PROFILE_REQUIRED", api.ToolResultUiVisibilityBenign}

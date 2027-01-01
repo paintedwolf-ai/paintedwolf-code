@@ -21,38 +21,38 @@
     "ASK_USER_ALREADY_PENDING": {
       "branch_instruction": "Do not repeat the question, infer an answer, or open replacement work to bypass the pending response.",
       "category": "recoverable",
-      "emit": "guard:ask_user",
-      "summary": "ask_user cannot open a second coordinator-to-human wait while one is still pending."
+      "emit": "guard:tool",
+      "summary": "The user already has an open question of this chat, so a second one cannot be asked yet."
     },
     "ASK_USER_ARTIFACT_FOREIGN": {
       "branch_instruction": "Attach an in-tree artifact_id",
       "category": "recoverable",
-      "emit": "guard:ask_user",
+      "emit": "guard:tool",
       "summary": "The artifact {{ paintedwolf.ref }} is outside this conversation’s session tree."
     },
     "ASK_USER_ARTIFACT_NOT_FOUND": {
       "branch_instruction": "Use a known session-tree artifact UUID from producer tool JSON",
       "category": "recoverable",
-      "emit": "guard:ask_user",
+      "emit": "guard:tool",
       "summary": "The artifact {{ paintedwolf.ref }} could not be resolved{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}."
     },
     "ASK_USER_ARTIFACT_UNSUPPORTED": {
       "branch_instruction": "Pass a supported artifact UUID",
       "category": "recoverable",
-      "emit": "guard:ask_user",
+      "emit": "guard:tool",
       "summary": "Artifact {{ paintedwolf.ref }} has unsupported preview type {{ paintedwolf.ask_artifact_mime }}."
     },
     "ASK_USER_COMPARE_ARITY": {
       "branch_instruction": "Adjust the artifact count to between 2 and the comparison limit",
       "category": "recoverable",
-      "emit": "guard:ask_user",
+      "emit": "guard:tool",
       "summary": "The comparison includes {{ paintedwolf.ask_artifact_count }} distinct artifacts; the allowed range is 2 to {{ paintedwolf.ask_artifact_limit }}."
     },
     "ASK_USER_COMPARE_OPTIONS": {
       "branch_instruction": "Omit options and pass artifacts only",
       "category": "recoverable",
-      "emit": "guard:ask_user",
-      "summary": "ask_user with 2–4 artifacts synthesizes A… options; caller must not pass options or multi_choice."
+      "emit": "guard:tool",
+      "summary": "A comparison of 2–4 artifacts has the options A, B and so on by itself; it takes no options and no multi_choice."
     },
     "ASK_USER_DURING_CITATION_REPAIR": {
       "branch_instruction": "Do not repeat the question during this repair",
@@ -63,80 +63,73 @@
     "ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN": {
       "branch_instruction": "Never replace the parent Blueprint card with a chat approval",
       "category": "recoverable",
-      "emit": "guard:ask_user",
-      "summary": "An invoked workflow cannot open ask_user for an inherited Blueprint."
-    },
-    "ASK_USER_MID_BATCH": {
-      "branch_instruction": "Prefer pre-dispatch clarify asks; use mid-batch ask_user only for blocking forks",
-      "category": "advisory",
-      "emit": "banner",
-      "severity": "info",
-      "summary": "ask_user accepted a pending question during batch phase {{ paintedwolf.batch_phase }}."
+      "emit": "guard:tool",
+      "summary": "An invoked workflow cannot ask the user about an inherited Blueprint."
     },
     "ASK_USER_NO_ACTIVE_RUN": {
       "branch_instruction": "Retain the unanswered decision while the intended workflow is restored",
       "category": "recoverable",
-      "emit": "guard:ask_user",
+      "emit": "guard:tool",
       "summary": "The host has no active workflow run in which to store this decision."
     },
     "ASK_USER_OPTIONS_FORBIDDEN": {
       "branch_instruction": "Remove the incompatible choices without downgrading protected input",
       "category": "recoverable",
-      "emit": "guard:ask_user",
-      "summary": "ask_user response_type {{ paintedwolf.response_type }} does not accept options."
+      "emit": "guard:tool",
+      "summary": "A question with the response_type {{ paintedwolf.response_type }} does not accept options."
     },
     "ASK_USER_OPTIONS_REQUIRED": {
       "branch_instruction": "Provide a real choice set or a suitable nonsecret text question",
       "category": "recoverable",
-      "emit": "guard:ask_user",
+      "emit": "guard:tool",
       "summary": "The choice request has {{ paintedwolf.ask_option_count }} non-empty options; it requires at least {{ paintedwolf.ask_option_limit }}."
     },
     "ASK_USER_OPTIONS_TOO_MANY": {
       "branch_instruction": "Narrow the option set to the current limit",
       "category": "recoverable",
-      "emit": "guard:ask_user",
+      "emit": "guard:tool",
       "summary": "The choice request has {{ paintedwolf.ask_option_count }} options after cleaning; the current limit is {{ paintedwolf.ask_option_limit }}."
     },
     "ASK_USER_PROMPT_REQUIRED": {
-      "branch_instruction": "Supply a non-empty prompt",
+      "branch_instruction": "Ask with a question that the user can answer",
       "category": "recoverable",
-      "emit": "guard:ask_user",
-      "summary": "ask_user was called with an empty prompt."
+      "emit": "guard:tool",
+      "summary": "The question to the user is empty."
     },
     "ASK_USER_PROMPT_TOO_LONG": {
       "branch_instruction": "Shorten the question without losing its decision context",
       "category": "recoverable",
-      "emit": "guard:ask_user",
+      "emit": "guard:tool",
       "summary": "The trimmed question is {{ paintedwolf.ask_prompt_runes }} Unicode code points; the current limit is {{ paintedwolf.ask_prompt_limit }}."
     },
     "ASK_USER_PURPOSE_INVALID": {
       "branch_instruction": "Correct purpose or artifacts",
       "category": "recoverable",
-      "emit": "guard:ask_user",
+      "emit": "guard:tool",
       "summary": "The ask purpose {{ paintedwolf.ask_purpose }} does not fit an ask with {{ paintedwolf.ask_artifact_count }} artifacts."
     },
     "ASK_USER_RESPONSE_TYPE_INVALID": {
       "branch_instruction": "Correct the structured request without downgrading protected input",
       "category": "recoverable",
-      "emit": "guard:ask_user",
+      "emit": "guard:tool",
       "summary": "The requested response_type {{ paintedwolf.response_type }} is not supported."
     },
     "ASK_USER_REVIEW_OPTIONS": {
       "branch_instruction": "Keep all review artifacts, omit options, and omit response_type or use single_choice or text",
       "category": "recoverable",
-      "emit": "guard:ask_user",
-      "summary": "ask_user for artifact review synthesizes Approve / Request changes / Reject; caller must not pass options or multi_choice."
+      "emit": "guard:tool",
+      "summary": "A review of artifacts has the options Approve, Request changes and Reject by itself; it takes no options and no multi_choice."
     },
     "ASK_USER_SECRET_ARTIFACTS_FORBIDDEN": {
       "branch_instruction": "Correct the structured request without downgrading protected input",
       "category": "recoverable",
-      "emit": "guard:ask_user",
+      "emit": "guard:tool",
       "summary": "Protected input cannot be combined with {{ paintedwolf.count }} review artifacts."
     },
     "ASK_USER_SECRET_METADATA_FORBIDDEN": {
       "branch_instruction": "Correct the structured request without downgrading protected input",
       "category": "recoverable",
-      "emit": "guard:ask_user",
+      "emit": "guard:tool",
       "summary": "Secret metadata cannot accompany response_type {{ paintedwolf.response_type }}."
     },
     "ASK_USER_SECRET_METADATA_INVALID": {
@@ -148,7 +141,7 @@
     "ASK_USER_SECRET_METADATA_REQUIRED": {
       "branch_instruction": "Correct the structured request without downgrading protected input",
       "category": "recoverable",
-      "emit": "guard:ask_user",
+      "emit": "guard:tool",
       "summary": "Protected response metadata {{ paintedwolf.rejection_field }} is required."
     },
     "BACKGROUND_CAP_REACHED": {
@@ -624,7 +617,7 @@
     "COMPLETE_LEG_ADDRESSED_SESSION": {
       "branch_instruction": "Answer directly, do not retry here",
       "category": "recoverable",
-      "emit": "guard:complete_leg",
+      "emit": "guard:tool",
       "summary": "This session has no worker leg to close."
     },
     "COMPLETE_LEG_COVERAGE_INVALID": {
@@ -645,11 +638,17 @@
       "emit": "guard:tool",
       "summary": "This review has no recorded assignment subject."
     },
+    "COMPLETE_LEG_ROUND_DELIVERED": {
+      "branch_instruction": "Leave the accepted result as it is.",
+      "category": "recoverable",
+      "emit": "guard:tool",
+      "summary": "This round has already delivered its result."
+    },
     "COMPLETE_LEG_STATUS_REQUIRED": {
       "branch_instruction": "Correct the report shape and actual status, then resubmit.",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "complete_leg did not receive a valid completion report."
+      "summary": "The delivery is not a valid report."
     },
     "CONTENT_APPLY_REJECTED": {
       "branch_instruction": "Revise the edit or ask — do not resubmit the same bytes",
@@ -827,7 +826,7 @@
       "branch_instruction": "Answer only a worker the roster shows as asking.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "Worker {{ paintedwolf.worker }} has no pending decision to answer."
+      "summary": "{% if paintedwolf.worker %}The question of worker {{ paintedwolf.worker }} does not wait for an answer any more.{% else %}No worker of this chat has asked a question with this `request_id`.{% endif %}"
     },
     "DECISION_NOT_SHOWN": {
       "branch_instruction": "Answer a question once it is on the roster",
@@ -2342,37 +2341,37 @@
     "REQUEST_DECISION_ADDRESSED_SESSION": {
       "branch_instruction": "Ask the user directly, do not retry here",
       "category": "recoverable",
-      "emit": "guard:request_decision",
+      "emit": "guard:tool",
       "summary": "There is no coordinator above this session to answer a decision request."
     },
     "REQUEST_DECISION_ARTIFACT_ARITY": {
       "branch_instruction": "Pass a valid artifact count",
       "category": "recoverable",
-      "emit": "guard:request_decision",
-      "summary": "request_decision compare mode received {{ paintedwolf.count }} artifacts; it requires 2–4 distinct artifacts."
+      "emit": "guard:tool",
+      "summary": "The question names {{ paintedwolf.count }} images; it takes up to 4."
     },
     "REQUEST_DECISION_ARTIFACT_FOREIGN": {
       "branch_instruction": "Pass an in-tree artifact UUID",
       "category": "recoverable",
-      "emit": "guard:request_decision",
-      "summary": "request_decision referenced an artifact outside this session tree."
+      "emit": "guard:tool",
+      "summary": "The question names an artifact outside this session tree."
     },
     "REQUEST_DECISION_ARTIFACT_NOT_FOUND": {
       "branch_instruction": "Pass an in-tree artifact UUID",
       "category": "recoverable",
-      "emit": "guard:request_decision",
-      "summary": "request_decision referenced an unavailable artifact."
+      "emit": "guard:tool",
+      "summary": "The question names an artifact that is not available."
     },
     "REQUEST_DECISION_ARTIFACT_SHAPE": {
-      "branch_instruction": "Use one artifact field",
+      "branch_instruction": "Name each image once, by its ID",
       "category": "recoverable",
-      "emit": "guard:request_decision",
-      "summary": "request_decision received an invalid attachment shape: {{ paintedwolf.rejection_reason }}."
+      "emit": "guard:tool",
+      "summary": "An entry of `artifacts` is not the ID of an image, or names an image a second time."
     },
     "REQUEST_DECISION_ARTIFACT_UNSUPPORTED": {
       "branch_instruction": "Pass a supported artifact UUID",
       "category": "recoverable",
-      "emit": "guard:request_decision",
+      "emit": "guard:tool",
       "summary": "Artifact {{ paintedwolf.artifact_id }} has MIME {{ paintedwolf.mime }}, which the decision card cannot preview."
     },
     "RESULT_CHANGES_NOT_ADMITTED": {
