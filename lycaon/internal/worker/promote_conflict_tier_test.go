@@ -1,14 +1,20 @@
 package worker
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -161,6 +167,83 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 					t.Errorf("%s: needs review %v, proposes %q (%v)", state, ready.NeedsReview, ready.ProposedContent, ready.ProposedReconciled)
 				}
 			}
+		}
+	}
+}
+
+// Who changed a file decides whether it conflicts, whatever kind of content it
+// has. Only two different changes need text, to be merged.
+func TestWhoChangedAFileDecidesWhetherItConflicts(t *testing.T) {
+	kinds := map[string]func(version string) []byte{
+		"text":              func(version string) []byte { return []byte("version " + version + "\n") },
+		"binary":            func(version string) []byte { return []byte("\x89PNG\x00\n" + version + "\n\xff") },
+		"unknown encoding":  func(version string) []byte { return []byte("caf\xe9 " + version + "\n") },
+		"text with a mark":  func(version string) []byte { return []byte("\xef\xbb\xbfversion " + version + "\n") },
+		"larger than shown": func(version string) []byte { return []byte(strings.Repeat(version, promoteConflictMaxFileBytes+1)) },
+	}
+	for kind, content := range kinds {
+		for _, base := range []string{"", "1"} {
+			branch, storage := t.TempDir(), t.TempDir()
+			if base != "" {
+				testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(branch, "f"), content(base), 0o644))
+			}
+			blobs := sourceblob.New(filepath.Join(storage, "blobs"))
+			store := workspacebaseline.New(nil, blobs, filepath.Join(storage, "manifests"))
+			saved, err := store.Capture(t.Context(), "job", workspacebaseline.Branch([]projectroot.RootRef{{ID: "root", Path: branch, IsPrimary: true}}, branch))
+			testutil.FailErr(t, "capture baseline", err)
+			baseline, err := workspacebaseline.Open(t.Context(), saved, blobs)
+			testutil.FailErr(t, "open baseline", err)
+			pinned := kind != "larger than shown" || base == ""
+			for _, project := range []string{"", "1", "2"} {
+				for _, worker := range []string{"", "1", "2", "3"} {
+					state := kind + ": base " + base + ", project " + project + ", worker " + worker
+					var held promotePrimarySnapshot
+					if project != "" {
+						held = promotePrimarySnapshot{exists: true, content: content(project), mode: 0o644}
+					}
+					var left []byte
+					live := &liveLanding{mode: 0o644, worker: promotePrimarySnapshot{mode: 0o644}}
+					if worker != "" {
+						left = content(worker)
+						live.worker = promotePrimarySnapshot{exists: true, content: left, mode: 0o644}
+					}
+					got := assessFileContent(t.Context(), "f", baseline, held, live, left, worker != "")
+
+					lands := worker
+					switch {
+					case project == worker:
+						if !got.noop {
+							t.Errorf("%s: %+v, want nothing to do", state, got.conflict)
+						}
+						continue
+					case pinned && project == base:
+					case pinned && worker == base:
+						lands = project
+					default:
+						if !got.isConflict || got.landed != nil {
+							t.Errorf("%s: no conflict", state)
+						}
+						continue
+					}
+					if got.isConflict {
+						t.Errorf("%s: conflict %q, want %q to land", state, got.conflict.Reason, lands)
+						continue
+					}
+					switch {
+					case lands == "" && worker == "":
+						if !got.isDelete {
+							t.Errorf("%s: the deletion does not land", state)
+						}
+					case lands == "":
+						if !got.noop {
+							t.Errorf("%s: the project's deletion does not stay", state)
+						}
+					case !bytes.Equal(got.landed, content(lands)):
+						t.Errorf("%s: other bytes land than %q", state, lands)
+					}
+				}
+			}
+			testutil.FailErr(t, "close baseline", baseline.Close())
 		}
 	}
 }
