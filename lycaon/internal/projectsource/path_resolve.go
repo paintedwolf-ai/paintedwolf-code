@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 )
@@ -123,7 +124,7 @@ func resolveProjectPathInRoot(root projectroot.RootRef, rel string, binding proj
 	}
 	info, err := os.Stat(candidate)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			return ResolvedProjectPath{}, ErrSourceNotFound
 		}
 		return ResolvedProjectPath{}, fmt.Errorf("stat project path: %w", err)

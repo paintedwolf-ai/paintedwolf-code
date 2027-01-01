@@ -69,6 +69,7 @@ type File struct {
 	RootPath     string
 	AllowedRoots []string
 	Mode         uint32
+	Folders      []Folder `json:",omitempty"`
 }
 
 func (s *Service) Prepare(ctx context.Context, p *project.Project, sessionID string, anchors []string) (*Operation, error) {
@@ -131,7 +132,7 @@ func (s *Service) Prepare(ctx context.Context, p *project.Project, sessionID str
 			op.Settled = append(op.Settled, f)
 			continue
 		}
-		if err := endpoint(root, file.Expected).Check(); err != nil {
+		if err := endpoint(root, file.Expected).Check(); err != nil && !f.replacesFolder() {
 			if file.Expected.State == api.SourceVersionStateAbsent {
 				issue("destination_occupied")
 			} else {
@@ -149,12 +150,17 @@ func (s *Service) Prepare(ctx context.Context, p *project.Project, sessionID str
 		if sameState(file.Expected, file.Target) {
 			continue
 		}
-		if err := f.step(false).require(fseffect.StepUntouched); err != nil {
+		if err := f.step(false).require(fseffect.StepUntouched); err != nil && !f.replacesFolder() {
 			issue("destination_occupied")
 			continue
 		}
 		op.Files = append(op.Files, f)
 	}
+	occupied, err := op.arrangeFolders()
+	if err != nil {
+		return nil, err
+	}
+	plan.Issues = append(plan.Issues, occupied...)
 	if len(plan.Issues) > 0 {
 		return nil, &sourceledger.RewindBlockedError{Issues: plan.Issues}
 	}
@@ -256,6 +262,14 @@ func (f File) validate() error {
 			}
 		default:
 			return fmt.Errorf("unsupported rewind state %q", v.State)
+		}
+	}
+	for _, folder := range f.Folders {
+		if _, err := location(f.RootPath, folder.Path); err != nil {
+			return err
+		}
+		if folder.Path != f.Target.Path && !below(f.Target.Path, folder.Path) || folder.Mode > 0o777 {
+			return fmt.Errorf("invalid rewind folder")
 		}
 	}
 	return nil

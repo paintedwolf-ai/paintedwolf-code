@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // EndpointKind is what one side of a file step holds.
@@ -155,7 +156,7 @@ func (e Endpoint) lstat() (os.FileInfo, error) {
 	}
 	defer func() { _ = root.Close() }()
 	info, err := root.Lstat(loc.Rel)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return nil, nil
 	}
 	return info, err
