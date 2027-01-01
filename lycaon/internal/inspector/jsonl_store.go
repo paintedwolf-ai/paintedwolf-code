@@ -125,6 +125,7 @@ func (s *JSONLStore) Append(ctx context.Context, projectDir string, record evide
 }
 
 // ReadAll returns all evidence records for a gate type.
+// It fails while the last record is cut short, since that record may hold a failed check.
 func (s *JSONLStore) ReadAll(ctx context.Context, projectDir, runID, slot string, gateType evidence.GateType) ([]evidence.Record, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -144,10 +145,6 @@ func (s *JSONLStore) ReadAll(ctx context.Context, projectDir, runID, slot string
 		var raw jsonlRecord
 		err := decoder.Decode(&raw)
 		if errors.Is(err, io.EOF) {
-			return out, nil
-		}
-		if errors.Is(err, io.ErrUnexpectedEOF) {
-			// The last append was cut short, so its record was never reported as saved.
 			return out, nil
 		}
 		if err != nil {
