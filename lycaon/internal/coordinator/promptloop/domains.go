@@ -61,9 +61,15 @@ type ContextDeps struct {
 	LoadedTools         func(sessionID string) map[string]bool
 	RequiredLoadedTools func(sessionID string) map[string]bool
 	LiveResources       func(ctx context.Context, sessionID string) toolcontract.ResourcePresence
+	// JoinControls adds live resources' controls to those the chat's requests
+	// were offered before, and returns all of them.
+	JoinControls func(sessionID string, live []string) []string
 	// OfferOrder preserves the relative order of surviving tools across
 	// membership changes and appends newly offered tools deterministically.
 	OfferOrder func(sessionID string, present []string) []string
+	// RecordOffered stores the tools of a built request as the order the next
+	// one keeps.
+	RecordOffered func(sessionID string, offered []string)
 	// StandingActivations returns the loads whose tools still stand in the session.
 	StandingActivations func(sessionID string) []modelcall.StandingActivation
 	// WorkerAffordances derives transient worker-control tools and observed

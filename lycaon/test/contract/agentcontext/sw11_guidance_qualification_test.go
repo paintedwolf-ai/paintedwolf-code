@@ -49,14 +49,9 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 
 	planWithFolder, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_investigate"}, 1)
 	contractcheck.FailErr(t, "compile implement_investigate with folder", err)
-	if !slices.Contains(planWithFolder.ImmediateNames(), "watch") || slices.Contains(planWithFolder.ImmediateNames(), "watch_control") {
-		t.Fatalf("idle implement_investigate must expose watch launcher upfront and hold watch_control for resource promotion, got immediate=%v", planWithFolder.ImmediateNames())
+	if !slices.Contains(planWithFolder.ImmediateNames(), "watch") || !slices.Contains(planWithFolder.ImmediateNames(), "watch_control") {
+		t.Fatalf("implement_investigate must offer watch with its control before any watch is live, got immediate=%v", planWithFolder.ImmediateNames())
 	}
-	if !surface.AllowsWatchManagement("implement_investigate") || surface.AllowsWatchManagement("implement_synthesis") {
-		t.Fatalf("unexpected watch_management surface gating: investigate=%v synthesis=%v",
-			surface.AllowsWatchManagement("implement_investigate"), surface.AllowsWatchManagement("implement_synthesis"))
-	}
-
 	planNoFolder, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_investigate"}, 0)
 	contractcheck.FailErr(t, "compile implement_investigate no folder", err)
 	if slices.Contains(planNoFolder.ImmediateNames(), "command") || slices.Contains(planNoFolder.DeferredNames(), "command") {

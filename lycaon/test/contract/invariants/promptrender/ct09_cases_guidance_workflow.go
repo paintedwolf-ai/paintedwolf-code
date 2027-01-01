@@ -517,14 +517,16 @@ func skillProcedureCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 	reps := coordinatorRepsBy(e.cReps, func(coordRep) bool { return true },
 		func(cr coordRep) string { return offers(cr.auth, "skills_read", "command") })
 	knobs := []casegen.Knob{
-		repKnob([]string{"profile_has_skills_read", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
+		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("trigger", []string{"trigger_tool"}, []string{"tool", "decision"}),
+		indexKnob("resources", []string{"skill_resources"}, []string{"none", "one", "two"}),
 	}
 	return []guidanceCase{{
 		unit: "guidance/skill-procedure", recipient: interactions.RecipientCoordinator, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 			cr := reps[knobValue[int](knobs, set, "rep")]
-			preload := turnload.SkillPreload{Name: "verify-a-change", Body: "Run the declared project check after each change."}
+			preload := turnload.SkillPreload{Name: "verify-a-change", Body: "Run the declared project check after each change.",
+				Resources: []string{"references/checks.md", "references/evidence.md"}[:knobValue[int](knobs, set, "resources")]}
 			if knobValue[int](knobs, set, "trigger") == 0 {
 				// The trigger is one of the recipient's own tools.
 				if len(cr.auth.Offered) == 0 {

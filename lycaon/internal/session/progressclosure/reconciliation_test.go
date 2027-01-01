@@ -100,15 +100,6 @@ func (f *ackFixture) seedWorkerResult(t *testing.T, rootSession, name, childSess
 	return w.WorkerID, handle
 }
 
-type updateProgressReply struct {
-	Status              string                   `json:"status"`
-	DocumentChanged     bool                     `json:"document_changed"`
-	StateChanged        bool                     `json:"state_changed"`
-	ClosedItemIDs       []string                 `json:"closed_item_ids"`
-	AcknowledgedResults []string                 `json:"acknowledged_results"`
-	Snapshot            progress.RequestSnapshot `json:"snapshot"`
-}
-
 func unaccountedHandles(closure *progressclosure.Service, session string) []string {
 	items := closure.UnaccountedResults(session)
 	out := make([]string, len(items))
@@ -148,7 +139,7 @@ func TestWorkerAcknowledgementDoesNotRequireClosingUnfinishedRows(t *testing.T) 
 		t.Fatal("result acknowledgement did not publish workflow advancement")
 	}
 
-	var result updateProgressReply
+	var result progress.UpdateReceipt
 	testutil.FailErr(t, "decode result", json.Unmarshal([]byte(body), &result))
 	if result.Status != "unchanged" || !slices.Equal(result.AcknowledgedResults, []string{handle}) || len(result.Snapshot.Rows) != 3 {
 		t.Fatalf("acknowledgement result = %+v", result)
@@ -187,7 +178,7 @@ func TestAcknowledgeResultsResolvesOpenClosedAndRejectsForeign(t *testing.T) {
 		"acknowledge_results": []any{handle},
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session"}})
 	testutil.FailErr(t, "idempotent acknowledge after close", err)
-	var result updateProgressReply
+	var result progress.UpdateReceipt
 	testutil.FailErr(t, "decode idempotent result", json.Unmarshal([]byte(body), &result))
 	if !slices.Equal(result.AcknowledgedResults, []string{handle}) {
 		t.Fatalf("acknowledged_results after close = %v, want [%s]", result.AcknowledgedResults, handle)
@@ -221,9 +212,9 @@ func TestPartialAcknowledgementKeepsUnacknowledgedSiblingLatched(t *testing.T) {
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session"}})
 	testutil.FailErr(t, "close one deliverable and ack one handle", err)
 
-	var result updateProgressReply
+	var result progress.UpdateReceipt
 	testutil.FailErr(t, "decode result", json.Unmarshal([]byte(body), &result))
-	if result.Status != "updated" || !slices.Equal(result.ClosedItemIDs, []string{"p1"}) || !slices.Equal(result.AcknowledgedResults, []string{h1}) {
+	if result.Status != "updated" || len(result.ChangedRows) != 1 || result.ChangedRows[0].ID != "p1" || len(result.OpenRows) != 1 || len(result.UnaccountedResults) != 1 || !slices.Equal(result.AcknowledgedResults, []string{h1}) {
 		t.Fatalf("result = %+v", result)
 	}
 	if got := unaccountedHandles(f.closure, "session"); !slices.Equal(got, []string{h2}) {

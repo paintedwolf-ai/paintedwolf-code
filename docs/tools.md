@@ -95,7 +95,7 @@ Result prose is presentation; outcomes, codes, handles, verdicts, and evidence r
 
 A profile declares what a role may request: tools, filesystem scope, `command_effects` (`read_only`, `mutation`, `external_exec`, `network_egress`) and budgets. Coordinator surfaces and posture narrow it further; the effect boundary still decides each effect.
 
-Each model call compiles one typed tool plan from the surface, profile, attached folders, live resources, activations and MCP definitions, which provider schemas, invocation reachability and `request_tools` all read. A surface's `floor` is always offered; `loadable` tools join when predicted, requested or previously used. Unoffered calls receive `TOOL_NOT_OFFERED` without running so the model can load them. A surface that fails to compile is closed, never unrestricted.
+Each model call compiles one typed tool plan from the surface, profile, attached folders, live resources, activations and MCP definitions, which provider schemas, invocation reachability and `request_tools` all read. A surface's `floor` is always offered; `loadable` tools join when predicted, requested or previously used. A tool that starts a job, watch, terminal or page brings that resource's controls with it, because a list that followed every start and end would lose the provider's prompt cache; a control with nothing open answers so. Unoffered calls receive `TOOL_NOT_OFFERED` without running so the model can load them. A surface that fails to compile is closed, never unrestricted.
 
 Calls in one response run together only per `batch_policy`: `serial` for mutations, spawns or resources; `shared` for bounded reads; `same_tool` for one name. Each keeps its own receipt.
 

@@ -63,6 +63,9 @@ type Config struct {
 	ExecutionCapabilities map[string][]string `yaml:"execution_capabilities"`
 	Families              map[string][]string `yaml:"families"`
 	ResourceImplied       map[string][]string `yaml:"resource_implied"`
+	// LaunchersByResource names the tools that start each resource, except held
+	// calls, whose launchers are DetachAfterBudget. Read ResourceLaunchers.
+	LaunchersByResource map[string][]string `yaml:"resource_launchers"`
 	// SurveyNeutral names bookkeeping tools that neither observe nor act.
 	SurveyNeutral []string `yaml:"survey_neutral"`
 	// ToolClasses lists each tool class's members; ToolClassNames is the closed set.
@@ -376,6 +379,7 @@ func (c Config) ValidateFamilies() error {
 			faults = append(faults, err.Error())
 		}
 	}
+	faults = append(faults, c.resourceLauncherFaults(known)...)
 	if len(faults) == 0 {
 		faults = resourceControlFaults(c.ResourceImplied, memberFamily, c.Families)
 	}
@@ -384,6 +388,35 @@ func (c Config) ValidateFamilies() error {
 		return fmt.Errorf("invalid families: %s", strings.Join(faults, "; "))
 	}
 	return nil
+}
+
+// resourceLauncherFaults requires every resource with controls to name a tool
+// that starts it, and no tool to control the resource it starts.
+func (c Config) resourceLauncherFaults(known func(string) bool) []string {
+	var faults []string
+	for fact := range c.LaunchersByResource {
+		if fact == ResourceFactHeldCalls {
+			faults = append(faults, "resource_launchers "+fact+" is declared by detach_after_budget")
+		}
+		if _, ok := c.ResourceImplied[fact]; !ok {
+			faults = append(faults, "resource_launchers "+fact+" has no resource_implied controls")
+		}
+	}
+	for fact, controls := range c.ResourceImplied {
+		launchers := c.ResourceLaunchers(fact)
+		if len(launchers) == 0 {
+			faults = append(faults, "resource_implied "+fact+" has no launcher")
+		}
+		if err := validateToolList("resource_launchers."+fact, launchers, known); err != nil {
+			faults = append(faults, err.Error())
+		}
+		for _, launcher := range launchers {
+			if slices.Contains(controls, launcher) {
+				faults = append(faults, "resource_launchers "+fact+" names its own control "+launcher)
+			}
+		}
+	}
+	return faults
 }
 
 // resourceControlFaults requires each resource's own controls to be exactly
@@ -943,6 +976,14 @@ func (c Config) ResourceImpliedFacts() []string {
 // ResourceImpliedTools returns a copy of the control tools for one live-resource fact.
 func (c Config) ResourceImpliedTools(fact string) []string {
 	return append([]string(nil), c.ResourceImplied[fact]...)
+}
+
+// ResourceLaunchers returns a copy of the tools that start one live resource.
+func (c Config) ResourceLaunchers(fact string) []string {
+	if fact == ResourceFactHeldCalls {
+		return append([]string(nil), c.DetachAfterBudget...)
+	}
+	return append([]string(nil), c.LaunchersByResource[fact]...)
 }
 
 // multiRootCapabilities is the closed set of multi-root capability ids, ordered

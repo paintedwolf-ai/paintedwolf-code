@@ -1,6 +1,7 @@
 package toolcontract
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -19,6 +20,8 @@ type ResourcePresence struct {
 var (
 	familyOf        = map[string]string{}
 	resourceControl = map[string]bool{}
+	// startedControls lists the controls of every resource a launcher starts.
+	startedControls = map[string][]string{}
 )
 
 func init() {
@@ -32,12 +35,22 @@ func init() {
 			resourceControl[name] = true
 		}
 	}
+	for _, fact := range slices.Sorted(maps.Keys(compiledResourceLaunchers)) {
+		for _, launcher := range compiledResourceLaunchers[fact] {
+			startedControls[launcher] = append(startedControls[launcher], compiledResourceImplied[fact]...)
+		}
+	}
 }
 
-// ResourceControl reports a tool that acts only on one kind of live resource
-// and arrives with it, such as terminal_send for an open terminal.
+// ResourceControl reports a tool that acts only on one kind of live resource,
+// such as terminal_send on an open terminal.
 func ResourceControl(name string) bool {
 	return resourceControl[strings.TrimSpace(name)]
+}
+
+// StartsResourceOf reports whether launcher starts a resource control acts on.
+func StartsResourceOf(launcher, control string) bool {
+	return slices.Contains(startedControls[strings.TrimSpace(launcher)], strings.TrimSpace(control))
 }
 
 // IsCatalog reports whether name has a compiled stock contract.
@@ -91,7 +104,8 @@ func ContractNames() []string {
 	return out
 }
 
-// ExpandFamilies grants every member of a family when any member is listed.
+// ExpandFamilies grants every member of a family when any member is listed, and
+// a launcher's controls with the launcher.
 func ExpandFamilies(names []string) []string {
 	seen := make(map[string]struct{}, len(names))
 	out := make([]string, 0, len(names))
@@ -108,6 +122,9 @@ func ExpandFamilies(names []string) []string {
 	}
 	for _, name := range names {
 		add(name)
+		for _, control := range startedControls[strings.TrimSpace(name)] {
+			add(control)
+		}
 		if family, ok := FamilyOf(name); ok {
 			for _, member := range compiledFamilies[family] {
 				add(member)
@@ -145,88 +162,6 @@ func Implied(presence ResourcePresence) []string {
 			seen[member] = struct{}{}
 			out = append(out, member)
 		}
-	}
-	return out
-}
-
-// AppendImplied expands listed names, then adds resource-implied control tools.
-func AppendImplied(names []string, presence ResourcePresence) []string {
-	out := ExpandFamilies(names)
-	seen := make(map[string]struct{}, len(out))
-	for _, name := range out {
-		seen[name] = struct{}{}
-	}
-	for _, name := range Implied(presence) {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			continue
-		}
-		if _, ok := seen[name]; ok {
-			continue
-		}
-		seen[name] = struct{}{}
-		out = append(out, name)
-	}
-	return out
-}
-
-// Class is a set of tool classes. tool_classes in native-tools.yaml declares
-// every class and its members; codegen emits one Class bit per class.
-type Class uint64
-
-// Has reports whether c includes every class in want.
-func (c Class) Has(want Class) bool {
-	return want != 0 && c&want == want
-}
-
-// ClassesOf returns the classes the catalog declares for name. A tool outside
-// the catalog is in no class.
-func ClassesOf(name string) Class {
-	return compiledClasses[strings.TrimSpace(strings.ToLower(name))]
-}
-
-// ClassMembers returns the tools the catalog declares in class, in declared
-// order.
-func ClassMembers(class Class) []string {
-	return slices.Clone(compiledClassMembers[class])
-}
-
-// IsClass reports whether the catalog declares name in class.
-func IsClass(name string, class Class) bool {
-	return ClassesOf(name).Has(class)
-}
-
-// ChangesFiles reports whether name's contract declares that it changes
-// project files.
-func ChangesFiles(name string) bool {
-	contract, ok := Lookup(strings.TrimSpace(strings.ToLower(name)))
-	return ok && contract.Supports(CapabilityFileChange)
-}
-
-// InvocationClasses are the class facts published for one invoked tool. OAR
-// facts and workflow conditions both read them, so the two always agree.
-type InvocationClasses struct {
-	Task, Delegation, State, Handoff bool
-	Python, Program                  bool
-	PayloadChunkable                 bool
-	ChangesFiles                     bool
-}
-
-// InvocationClassesOf derives the class facts of name from its contract and
-// declared classes. A tool outside the catalog gets none.
-func InvocationClassesOf(name string) InvocationClasses {
-	classes := ClassesOf(name)
-	out := InvocationClasses{
-		Task:       classes.Has(ClassTaskDispatch),
-		Delegation: classes.Has(ClassDelegation),
-		Python:     classes.Has(ClassPythonExecution),
-		Program:    classes.Has(ClassProgramExecution),
-	}
-	if contract, ok := Lookup(strings.TrimSpace(strings.ToLower(name))); ok {
-		out.State = contract.Owner == OwnerWorkflowState
-		out.Handoff = contract.Owner == OwnerHandoff
-		out.PayloadChunkable = contract.ChunkablePayload
-		out.ChangesFiles = contract.Supports(CapabilityFileChange)
 	}
 	return out
 }

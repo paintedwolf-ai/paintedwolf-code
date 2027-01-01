@@ -234,8 +234,11 @@ execution_capabilities:
   code_rewrite: [file_change]
 
 # Listing one family member on a surface grants the rest. resource_implied
-# names the controls a live resource makes available. A launcher is never in
-# its controls' family, so controls arrive only once the resource exists.
+# names the controls a live resource has, and resource_launchers the tools that
+# start one. A list that offers a launcher offers its controls with it, so
+# starting or ending a resource leaves the request's tools as they were. The
+# launchers of held_calls are detach_after_budget. A launcher is never in its
+# controls' family: a control can be offered without the means to start more.
 families:
   web_research:
     - web_search
@@ -277,6 +280,12 @@ resource_implied:
     - page_act
     - page_snapshot
     - page_close
+
+resource_launchers:
+  command_jobs: [command, python]
+  watches: [watch]
+  terminals: [terminal_open]
+  pages: [page_open]
 
 # Wait limits and output framing leave execution authority unchanged.
 # Arguments absent from this list contribute to the grant identity.

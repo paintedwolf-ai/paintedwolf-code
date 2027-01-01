@@ -373,19 +373,8 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 	b.WriteString("}\n\n")
 	writeToolArgTable(&b, "compiledGrantIdentityNeutralArgs", cfg.GrantIdentityNeutralArgRows())
 	writeToolArgTable(&b, "compiledRootlessCallArgs", cfg.RootlessCallArgRows())
-	b.WriteString("var compiledResourceImplied = map[string][]string{\n")
-	for _, fact := range cfg.ResourceImpliedFacts() {
-		b.WriteString("\t")
-		b.WriteString(strconv.Quote(fact))
-		b.WriteString(": {\n")
-		for _, tool := range cfg.ResourceImpliedTools(fact) {
-			b.WriteString("\t\t")
-			b.WriteString(strconv.Quote(tool))
-			b.WriteString(",\n")
-		}
-		b.WriteString("\t},\n")
-	}
-	b.WriteString("}\n\n")
+	writeResourceTools(&b, "compiledResourceImplied", cfg.ResourceImpliedFacts(), cfg.ResourceImpliedTools)
+	writeResourceTools(&b, "compiledResourceLaunchers", cfg.ResourceImpliedFacts(), cfg.ResourceLaunchers)
 	b.WriteString("// Content mutations include host-produced tools without contract rows.\n")
 	b.WriteString("var compiledMutatesContent = map[string]struct{}{\n")
 	for _, tool := range cfg.ContentMutatingTools() {
@@ -617,6 +606,18 @@ func writeToolArgTable(b *bytes.Buffer, name string, rows []nativemanifest.ToolA
 			b.WriteString("\t\t")
 			b.WriteString(strconv.Quote(arg))
 			b.WriteString(",\n")
+		}
+		b.WriteString("\t},\n")
+	}
+	b.WriteString("}\n\n")
+}
+
+func writeResourceTools(b *bytes.Buffer, table string, facts []string, tools func(fact string) []string) {
+	b.WriteString("var " + table + " = map[string][]string{\n")
+	for _, fact := range facts {
+		b.WriteString("\t" + strconv.Quote(fact) + ": {\n")
+		for _, tool := range tools(fact) {
+			b.WriteString("\t\t" + strconv.Quote(tool) + ",\n")
 		}
 		b.WriteString("\t},\n")
 	}

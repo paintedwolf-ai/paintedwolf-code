@@ -192,19 +192,19 @@ func executeWatchControlTool(ctx context.Context, deps ToolDeps, args map[string
 	}
 	owner := ownerFromToolContext(tctx)
 	if !deps.Store.Configured() {
-		return "", &toolrejection.ToolReject{Code: policycode.WatchHandleUnknown, Data: map[string]any{"handle": handle}}
+		return "", unknownHandleReject(ctx, deps.Store, owner, handle)
 	}
 	switch op {
 	case "inspect":
 		view, err := deps.Store.Inspect(ctx, owner, handle)
 		if err != nil {
-			return "", mapToolReject(err)
+			return "", controlReject(ctx, deps.Store, owner, err)
 		}
 		return encodeToolJSON(view)
 	case "cancel":
 		receipt, err := deps.Store.Cancel(ctx, owner, handle)
 		if err != nil {
-			return "", mapToolReject(err)
+			return "", controlReject(ctx, deps.Store, owner, err)
 		}
 		return encodeToolJSON(receipt)
 	default:
@@ -224,10 +224,28 @@ func executeWatchControlTool(ctx context.Context, deps ToolDeps, args map[string
 		}
 		updated, err := deps.Store.SetDelivery(ctx, owner, handle, mode)
 		if err != nil {
-			return "", mapToolReject(err)
+			return "", controlReject(ctx, deps.Store, owner, err)
 		}
 		return encodeToolJSON(map[string]any{"handle": handle, "delivery": updated})
 	}
+}
+
+// controlReject maps a control failure; an unknown handle also states which
+// watches the owner has open.
+func controlReject(ctx context.Context, store *Store, owner Owner, err error) error {
+	var unknown *UnknownHandleError
+	if errors.As(err, &unknown) {
+		return unknownHandleReject(ctx, store, owner, unknown.Handle)
+	}
+	return mapToolReject(err)
+}
+
+func unknownHandleReject(ctx context.Context, store *Store, owner Owner, handle string) error {
+	reject := &toolrejection.ToolReject{Code: policycode.WatchHandleUnknown, Data: map[string]any{"handle": handle}}
+	if open, err := ActionableHandles(ctx, store, owner); err == nil {
+		reject.SetOpenHandles(open)
+	}
+	return reject
 }
 
 func encodeToolJSON(v any) (string, error) {

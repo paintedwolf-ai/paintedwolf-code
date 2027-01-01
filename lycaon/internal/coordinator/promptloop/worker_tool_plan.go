@@ -35,7 +35,7 @@ func (l *promptContext) compileWorkerToolPlan(ctx context.Context, selection off
 			plan = selection.promote(plan, modelcall.ToolActivation, name)
 		}
 	}
-	for _, name := range toolcontract.Implied(l.liveResources(ctx, sess)) {
+	for _, name := range l.joinedControls(sess, toolcontract.Implied(l.liveResources(ctx, sess))) {
 		if plan.Addressable(name) {
 			plan = selection.promote(plan, modelcall.ToolResource, name)
 		}
@@ -230,7 +230,7 @@ func (l *promptContext) coordinatorToolsForTurnWithLoaded(
 	openWorld := plan.Immediate("request_tools")
 	mcpPlan := tools.PlanMCPTools(all, activated)
 	workerAff := l.derivedWorkerAffordances(ctx, sess, history)
-	plan = l.compileRuntimeToolPlanForSurface(ctx, selection, plan, surfaceID, frame.RunContext, all, activated, mcpPlan, openWorld, sess, workerAff.Tools...)
+	plan = l.compileRuntimeToolPlan(ctx, selection, plan, frame.RunContext, all, activated, mcpPlan, openWorld, sess, workerAff.Tools...)
 	plan = filterToolPlanForRootCount(plan, rootCount)
 	if ask {
 		plan = clampAskMode(plan, all)
@@ -347,11 +347,10 @@ func (l *promptContext) orderOffered(sess *api.Session, metas []tools.ToolMeta, 
 	return out
 }
 
-func (l *promptContext) compileRuntimeToolPlanForSurface(
+func (l *promptContext) compileRuntimeToolPlan(
 	ctx context.Context,
 	selection offerSelection,
 	plan toolsurface.Plan,
-	surfaceID string,
 	runCtx api.CoordinatorRunContext,
 	metas []tools.ToolMeta,
 	activated map[string]bool,
@@ -366,23 +365,16 @@ func (l *promptContext) compileRuntimeToolPlanForSurface(
 	if !l.webSearchEnabled() {
 		plan = plan.Without(webresearch.SearchToolName, webresearch.FetchURLToolName)
 	}
-	resources := l.liveResources(ctx, sess)
-	nonWatchResources := resources
-	nonWatchResources.Watches = false
-	plan = selection.promote(plan, modelcall.ToolResource, toolcontract.Implied(nonWatchResources)...)
-	if resources.Watches && surface.AllowsWatchManagement(surfaceID) {
-		plan = selection.promote(plan, modelcall.ToolResource, "watch_control")
-		if plan.Addressable("wait") {
-			plan = selection.promote(plan, modelcall.ToolResource, "wait")
-		}
-	}
 	permitted := make(map[string]bool, len(metas))
 	for _, meta := range metas {
 		permitted[meta.Name] = true
 	}
-	for _, name := range derivedWorkerTools {
-		if plan.Addressable(name) && permitted[name] {
-			plan = selection.promote(plan, modelcall.ToolWorkers, name)
+	// A resource may come from a step whose tools could start it, or from a
+	// workflow: a step without the launcher still gets the controls.
+	controls := append(toolcontract.Implied(l.liveResources(ctx, sess)), derivedWorkerTools...)
+	for _, name := range l.joinedControls(sess, controls) {
+		if permitted[name] && (plan.Addressable(name) || toolcontract.ResourceControl(name)) {
+			plan = selection.promote(plan, modelcall.ToolResource, name)
 		}
 	}
 	for name := range activated {
@@ -439,6 +431,15 @@ func trimPromptToolMetas(metas []tools.ToolMeta) []tools.ToolMeta {
 	return out
 }
 
+// joinedControls adds the controls that earlier requests of the chat were
+// offered for a resource, so its end withdraws no tool from the cached prefix.
+func (l *promptContext) joinedControls(sess *api.Session, live []string) []string {
+	if l == nil || l.Deps.JoinControls == nil || sess == nil {
+		return live
+	}
+	return l.Deps.JoinControls(sess.ID, live)
+}
+
 func (l *promptContext) liveResources(ctx context.Context, sess *api.Session) toolcontract.ResourcePresence {
 	if l == nil || l.Deps.LiveResources == nil || sess == nil {
 		return toolcontract.ResourcePresence{}
@@ -458,10 +459,7 @@ func taskSpawnAllowlistForTurn(frame inject.CoordinatorTurnFrame) []string {
 	if frame.Roster == nil {
 		return nil
 	}
-	if frame.Roster.Effective == nil {
-		return []string{}
-	}
-	return frame.Roster.Effective
+	return frame.Roster.Offered()
 }
 
 func (l *promptContext) projectRootCount(ctx context.Context, sess *api.Session) (int, error) {

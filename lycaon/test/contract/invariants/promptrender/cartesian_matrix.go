@@ -563,9 +563,9 @@ func checkWatchProjection(ctx context.Context, states []hoststate.CoordinatorSta
 					return err
 				}
 				if !slices.Contains(auth.Offered, "watch") ||
-					slices.Contains(auth.Offered, "watch_control") != live ||
+					!slices.Contains(auth.Offered, "watch_control") ||
 					auth.Reach.AcceptsField("watch", "standing") != projectChat {
-					sum.Violations = append(sum.Violations, label+": live Watch controls or project-only standing schema are incorrect")
+					sum.Violations = append(sum.Violations, label+": Watch controls or project-only standing schema are incorrect")
 				}
 				for _, kind := range []string{"process_done", "file_change", "git_ref"} {
 					want := kind == "process_done" || st.RootCount > 0

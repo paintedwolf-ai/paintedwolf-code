@@ -45,7 +45,7 @@ func (t *ResultTool) Run(ctx context.Context, args map[string]any, tctx tools.To
 	wait := time.Duration(toolkit.ClampIntArg(args, "wait_ms", 0, 0, int(MaxAwait/time.Millisecond))) * time.Millisecond
 	status, err := t.Registry.Await(ctx, tctx.Identity.SessionID, handle, wait)
 	if errors.Is(err, heldcall.ErrNotFound) {
-		return "", notFound(handle)
+		return "", notFound(t.Registry, tctx.Identity.SessionID, handle)
 	}
 	if err != nil {
 		return "", err
@@ -102,7 +102,7 @@ func (t *StopTool) Run(_ context.Context, args map[string]any, tctx tools.ToolCo
 	}
 	result, err := t.Registry.Stop(tctx.Identity.SessionID, handle)
 	if errors.Is(err, heldcall.ErrNotFound) {
-		return "", notFound(handle)
+		return "", notFound(t.Registry, tctx.Identity.SessionID, handle)
 	}
 	if err != nil {
 		return "", err
@@ -119,8 +119,14 @@ func (t *StopTool) Run(_ context.Context, args map[string]any, tctx tools.ToolCo
 	return string(encoded), nil
 }
 
-func notFound(handle string) error {
-	return &toolrejection.ToolReject{Code: policycode.HeldCallNotFound, Data: map[string]any{"handle": handle}}
+func notFound(held *heldcall.Registry, sessionID, handle string) error {
+	var running []string
+	for _, call := range held.Ledger(sessionID) {
+		running = append(running, call.Handle)
+	}
+	reject := &toolrejection.ToolReject{Code: policycode.HeldCallNotFound, Data: map[string]any{"handle": handle}}
+	reject.SetOpenHandles(running)
+	return reject
 }
 
 // Register adds the held-call tools to a registry.

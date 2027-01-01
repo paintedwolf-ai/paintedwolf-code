@@ -104,13 +104,13 @@ func TestDerivedWorkerAffordancesNeverPersistAndRespectSurfaceAndAskClamp(t *tes
 		t.Fatalf("derived worker controls persisted into ledger: standing=%+v", ledger.Standing(sess.ID))
 	}
 
-	// Settlement clears derived additions; wait stays because the investigate floor offers it.
+	// The worker's end takes no tool from the list.
 	derived = WorkerToolAffordances{Roster: tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{}}}
 	settled, err := loop.Context.coordinatorToolsForTurn(t.Context(), sess, prompts.CoordinatorProfileID, nil, 0, 8, inject.CoordinatorTurnFrame{}, nil)
 	testutil.FailErr(t, "settled turn tools", err)
 	for _, name := range []string{"instruct_worker", "worker_history"} {
-		if settled.Plan.Immediate(name) || containsMeta(settled.Metas, name) {
-			t.Fatalf("derived tool %s lingered after settlement: metas=%v", name, namesOf(settled.Metas))
+		if !settled.Plan.Immediate(name) || !containsMeta(settled.Metas, name) {
+			t.Fatalf("%s left the list after settlement: metas=%v", name, namesOf(settled.Metas))
 		}
 	}
 

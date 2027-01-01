@@ -62,7 +62,7 @@ func TestCoordinatorSurfaceFamiliesCompileComplete(t *testing.T) {
 
 func TestCoordinatorResourcePresenceImpliesCommandFamily(t *testing.T) {
 	t.Parallel()
-	compiled := toolcontract.AppendImplied(nil, toolcontract.ResourcePresence{CommandJobs: true})
+	compiled := toolcontract.Implied(toolcontract.ResourcePresence{CommandJobs: true})
 	got := make(map[string]struct{}, len(compiled))
 	for _, name := range compiled {
 		got[name] = struct{}{}

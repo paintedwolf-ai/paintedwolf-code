@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workercontext"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -123,11 +122,7 @@ func (r *Runtime) wireWorkerContext(deps Dependencies) error {
 		if err != nil {
 			return nil, err
 		}
-		return offeredLegTools(
-			listed,
-			machine,
-			deps.Sessions.Manager.Processes.HasActionableWatches(ctx, sess.ID),
-		), nil
+		return offeredLegTools(listed, machine), nil
 	})
 	agentsForSession := func(sess *wire.Session) profiles.AgentProfileResolver {
 		if view := deps.Sessions.Manager.Catalog.ViewForSession(context.Background(), sess); view != nil {
@@ -190,17 +185,14 @@ func reviewSubjectNames(ctx context.Context, records *workerrecords.Store, jobID
 }
 
 // offeredLegTools names the tools a worker's request offers: the profile's
-// listed tools, filtered for the compiled skill catalog and actionable watches.
-func offeredLegTools(metas []tools.ToolMeta, machine inject.Machine, hasWatches bool) []string {
+// listed tools, filtered for the compiled skill catalog.
+func offeredLegTools(metas []tools.ToolMeta, machine inject.Machine) []string {
 	if machine.Compiled() {
 		metas = tools.HideSkillsReadWhenEmpty(metas, machine.SkillCount)
 	}
 	var names []string
 	for _, meta := range metas {
 		if strings.TrimSpace(meta.Name) == "" {
-			continue
-		}
-		if family, ok := toolcontract.FamilyOf(meta.Name); ok && family == toolcontract.FamilyWatch && !hasWatches {
 			continue
 		}
 		names = append(names, meta.Name)

@@ -167,7 +167,7 @@ type programRun struct {
 	// Call-level capability_request declarations are reviewed once before the program starts.
 	envelope            map[string]any
 	requestedWriteRoots []string
-	progressOutcome     *ProgramProgressOutcome
+	progressOutcome     *progress.UpdateReceipt
 	window              *programWindow
 	custody             programCustodyReader
 	provenance          programProvenanceState

@@ -1434,6 +1434,12 @@ host_facts:
  - name: paintedwolf.page_live_ids
    type: list<string>
    diagnostic: true
+ - name: paintedwolf.open_handles
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.none_open
+   type: bool
+   diagnostic: true
  - name: paintedwolf.measure_selector
    type: string
    diagnostic: true
