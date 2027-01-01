@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
@@ -113,6 +115,20 @@ func captureFilmstrip(
 	if err != nil {
 		return CaptureResult{}, err
 	}
+	out, err := packFilmstrip(ctx, page, req, width, height, held, projector, frames, actionResults)
+	return out, withCompleted(err, req.Actions, actionResults)
+}
+
+func packFilmstrip(
+	ctx context.Context,
+	page *rod.Page,
+	req CaptureRequest,
+	width, height int,
+	held *HeldPage,
+	projector *captureprojection.Projector,
+	frames []CaptureFrame,
+	actionResults []json.RawMessage,
+) (CaptureResult, error) {
 	zipBytes, err := PackFilmstripZip(frames)
 	if err != nil {
 		return CaptureResult{}, fmt.Errorf("pack filmstrip: %w", err)
@@ -151,21 +167,15 @@ func collectCaptureFrame(
 	page *rod.Page, projector *captureprojection.Projector,
 	scope captureprojection.Scope, index int, caption string,
 ) (CaptureFrame, error) {
-	stateRaw, snapRaw, err := captureSemanticEvidence(page)
+	shown, err := captureShownPage(ctx, page, projector, scope, CaptureRasterGeometry{})
 	if err != nil {
-		return CaptureFrame{}, err
+		return CaptureFrame{}, fmt.Errorf("capture filmstrip frame: %w", err)
 	}
-	safeBytes, mime, meta, err := captureProjectedRaster(
-		ctx, page, projector, scope, CaptureRasterGeometry{},
-	)
-	if err != nil {
-		return CaptureFrame{}, fmt.Errorf("screen filmstrip frame: %w", err)
-	}
-	stateRaw, _, err = projector.JSON(ctx, scope, "capture.browser.state", stateRaw)
+	stateRaw, _, err := projector.JSON(ctx, scope, "capture.browser.state", shown.state)
 	if err != nil {
 		return CaptureFrame{}, fmt.Errorf("screen filmstrip state: %w", err)
 	}
-	snapRaw, _, err = projector.JSON(ctx, scope, "capture.browser.snapshot", snapRaw)
+	snapRaw, _, err := projector.JSON(ctx, scope, "capture.browser.snapshot", shown.snapshot)
 	if err != nil {
 		return CaptureFrame{}, fmt.Errorf("screen filmstrip snapshot: %w", err)
 	}
@@ -177,9 +187,32 @@ func collectCaptureFrame(
 		Index: index, Caption: projectedCaption.Value,
 		State:    json.RawMessage(stateRaw),
 		Snapshot: json.RawMessage(snapRaw),
-		Mime:     mime, Bytes: safeBytes,
-		Coverage: coverageOf(meta),
+		Mime:     shown.mime, Bytes: shown.raster,
+		Coverage: coverageOf(shown.coverage),
 	}, nil
+}
+
+// shownPage is what one document looked like: its state, its structure, and its picture.
+type shownPage struct {
+	state, snapshot, raster []byte
+	mime                    string
+	coverage                captureprojection.Metadata
+}
+
+func captureShownPage(
+	ctx context.Context, page *rod.Page, projector *captureprojection.Projector,
+	scope captureprojection.Scope, geometry CaptureRasterGeometry,
+) (shownPage, error) {
+	var out shownPage
+	err := onOneDocument(page, func() error {
+		var err error
+		if out.state, out.snapshot, err = readSemanticEvidence(page); err != nil {
+			return err
+		}
+		out.raster, out.mime, out.coverage, err = captureProjectedRaster(ctx, page, projector, scope, geometry)
+		return err
+	})
+	return out, err
 }
 
 func captureProjectedRaster(
@@ -257,26 +290,22 @@ func finalizeCapture(
 	evidence PageEvidence, actionResults []json.RawMessage,
 	projector *captureprojection.Projector, scope captureprojection.Scope,
 ) (CaptureResult, error) {
-	stateRaw, snapRaw, err := captureSemanticEvidence(page)
-	if err != nil {
-		return CaptureResult{}, err
-	}
-	safeBytes, mime, meta, err := captureProjectedRaster(
+	shown, err := captureShownPage(
 		ctx, page, projector, scope,
 		CaptureRasterGeometry{Width: float64(width), Height: float64(height)},
 	)
 	if err != nil {
-		return CaptureResult{}, fmt.Errorf("screen screenshot: %w", err)
+		return CaptureResult{}, fmt.Errorf("capture page: %w", err)
 	}
 	finalURL, err := held.captureURL(page)
 	if err != nil {
 		return CaptureResult{}, err
 	}
 	out := CaptureResult{
-		State: json.RawMessage(stateRaw), Snapshot: json.RawMessage(snapRaw),
-		PageEvidence: evidence, Mime: mime, Bytes: safeBytes, Width: width, Height: height,
+		State: shown.state, Snapshot: shown.snapshot,
+		PageEvidence: evidence, Mime: shown.mime, Bytes: shown.raster, Width: width, Height: height,
 		Caption: strings.TrimSpace(req.Caption), FinalURL: finalURL, ActionLog: actionResults,
-		Coverage: coverageOf(meta),
+		Coverage: coverageOf(shown.coverage),
 	}
 	return projectCaptureResult(ctx, projector, scope, out)
 }
@@ -428,27 +457,66 @@ func injectDriver(page *rod.Page) error {
 	return nil
 }
 
+// driverCall asks the page driver something that does not act on the page. A document
+// replaced before it answered takes the question with it, so the document that took its
+// place is asked instead, within the time the call was given.
 func driverCall(page *rod.Page, method string, args map[string]any) ([]byte, error) {
 	ctx, cancel := pageOperationContext(page.GetContext(), page, ActionTimeout)
 	defer cancel()
 	page = page.Context(ctx)
+	asked := time.Now()
+	for {
+		document, err := ShownDocument(page)
+		if err != nil {
+			return nil, err
+		}
+		// A new document brings a new driver, which answers once the document has loaded.
+		var value any
+		if err = page.WaitLoad(); err == nil {
+			value, err = evalDriver(page, method, args)
+		}
+		if err == nil {
+			return marshalDriverResult(method, value)
+		}
+		shown, shownErr := ShownDocument(page)
+		if shownErr != nil || shown == document {
+			return nil, err
+		}
+		rest := maps.Clone(args)
+		if rest == nil {
+			rest = map[string]any{}
+		}
+		rest["waited_ms"] = time.Since(asked).Milliseconds()
+		args = rest
+	}
+}
+
+func evalDriver(page *rod.Page, method string, args map[string]any) (any, error) {
 	js, evalArgs, err := driverCallScript(method, args)
 	if err != nil {
 		return nil, err
 	}
-	// Navigation creates a new document and driver, so each call waits for the
-	// load boundary; an action is not replayed to repair context.
+	res, err := page.Eval(js, evalArgs...)
+	if err != nil || res == nil {
+		return nil, err
+	}
+	return res.Value, nil
+}
+
+// driverAct makes the one driver call that acts on the page. It is sent once: an answer
+// that never came does not show that the page did nothing.
+func driverAct(page *rod.Page, method string, args map[string]any) ([]byte, error) {
+	ctx, cancel := pageOperationContext(page.GetContext(), page, ActionTimeout)
+	defer cancel()
+	page = page.Context(ctx)
 	if err := page.WaitLoad(); err != nil {
 		return nil, err
 	}
-	res, err := page.Eval(js, evalArgs...)
+	value, err := evalDriver(page, method, args)
 	if err != nil {
-		return nil, err
+		return nil, inputSent(err)
 	}
-	if res == nil {
-		return []byte("null"), nil
-	}
-	return marshalDriverResult(method, res.Value)
+	return marshalDriverResult(method, value)
 }
 
 func marshalDriverResult(method string, value any) ([]byte, error) {
@@ -465,7 +533,15 @@ func marshalDriverResult(method string, value any) ([]byte, error) {
 	return body, nil
 }
 
-func captureSemanticEvidence(page *rod.Page) ([]byte, []byte, error) {
+func captureSemanticEvidence(page *rod.Page) (state, snapshot []byte, err error) {
+	err = onOneDocument(page, func() error {
+		state, snapshot, err = readSemanticEvidence(page)
+		return err
+	})
+	return state, snapshot, err
+}
+
+func readSemanticEvidence(page *rod.Page) ([]byte, []byte, error) {
 	state, err := driverCall(page, "state", nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("capture semantic state: %w", err)
@@ -481,7 +557,7 @@ func captureSemanticEvidence(page *rod.Page) ([]byte, []byte, error) {
 var driverMethods = map[string]bool{
 	"state": true, "snapshot": true, "waitIdle": true, "waitFor": true,
 	"aim": true, "aimField": true, "selectFocusedContents": true, "focusedField": true,
-	"select": true, "reach": true, "startRecording": true, "stopRecording": true,
+	"awaitSelect": true, "select": true, "reach": true, "startRecording": true, "stopRecording": true,
 	"beginEffect": true, "endEffect": true,
 }
 

@@ -59,7 +59,7 @@ func TestASnapshotCoversOnlyTheDocumentThePageShows(t *testing.T) {
 					return
 				}
 				_, _ = fmt.Fprint(w, `<title>Broken</title>
-<button id="again" onclick="console.log('left'); location.reload(); throw new Error('leaving')">Again</button>
+<button id="again" onclick="console.log('left'); setTimeout(() => location.reload(), 50); throw new Error('leaving')">Again</button>
 <button id="next" onclick="console.log('left'); location.assign('/next'); throw new Error('leaving')">Next</button>
 <script src="/old.js"></script>
 <script>console.log("broken ready"); throw new Error("broken")</script>`)

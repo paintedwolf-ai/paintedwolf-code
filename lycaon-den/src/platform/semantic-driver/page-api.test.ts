@@ -353,7 +353,7 @@ describe("semantic driver select option identity and disabled guards", () => {
     select.addEventListener("input", () => inputEvents++);
     select.addEventListener("change", () => changeEvents++);
 
-    const res = await driver.select({ testid: "choice", value: "Beta" });
+    const res = driver.select({ testid: "choice", value: "Beta" });
     expect(res.ok).toBe(true);
     expect(res.selected).toEqual({ value: "shared", label: "Beta", index: 1 });
     expect(select.selectedIndex).toBe(1);
@@ -371,7 +371,7 @@ describe("semantic driver select option identity and disabled guards", () => {
     multi.addEventListener("change", () => changeEvents++);
 
     expect(multi.selectedIndex).toBe(0);
-    const res = await driver.select({ testid: "multi", value: "Second" });
+    const res = driver.select({ testid: "multi", value: "Second" });
     expect(res.ok).toBe(true);
     expect(res.selected).toEqual({ value: "shared", label: "Second", index: 1 });
     expect([...multi.selectedOptions]).toEqual([multi.options[1]]);
@@ -388,7 +388,7 @@ describe("semantic driver select option identity and disabled guards", () => {
     select.addEventListener("input", () => events++);
     select.addEventListener("change", () => events++);
 
-    const ambiguous = await driver.select({ testid: "choice", value: "shared" });
+    const ambiguous = driver.select({ testid: "choice", value: "shared" });
     expect(ambiguous.ok).toBe(false);
     expect(ambiguous.error).toBe("ambiguous option");
     expect(ambiguous.matches).toEqual([
@@ -398,7 +398,7 @@ describe("semantic driver select option identity and disabled guards", () => {
     expect(select.selectedIndex).toBe(4);
     expect(events).toBe(0);
 
-    const absent = await driver.select({ testid: "choice", value: "does-not-exist" });
+    const absent = driver.select({ testid: "choice", value: "does-not-exist" });
     expect(absent.ok).toBe(false);
     expect(absent.error).toBe("no matching option");
     expect(select.selectedIndex).toBe(4);
@@ -413,13 +413,13 @@ describe("semantic driver select option identity and disabled guards", () => {
     select.addEventListener("input", () => events++);
     select.addEventListener("change", () => events++);
 
-    const disabledOpt = await driver.select({ testid: "choice", value: "dis-opt" });
+    const disabledOpt = driver.select({ testid: "choice", value: "dis-opt" });
     expect(disabledOpt.ok).toBe(false);
     expect(disabledOpt.error).toBe("option not enabled");
     expect(select.selectedIndex).toBe(4);
     expect(events).toBe(0);
 
-    const disabledGrp = await driver.select({ testid: "choice", value: "dis-grp" });
+    const disabledGrp = driver.select({ testid: "choice", value: "dis-grp" });
     expect(disabledGrp.ok).toBe(false);
     expect(disabledGrp.error).toBe("option not enabled");
     expect(select.selectedIndex).toBe(4);
@@ -439,7 +439,7 @@ describe("semantic driver select option identity and disabled guards", () => {
       select.options[1]!.disabled = true;
     };
     select.addEventListener("focus", disableOptionOnFocus, { once: true });
-    const disabledOnFocus = await driver.select({ testid: "choice", value: "Beta" });
+    const disabledOnFocus = driver.select({ testid: "choice", value: "Beta" });
     expect(disabledOnFocus.ok).toBe(false);
     expect(disabledOnFocus.error).toBe("option not enabled");
     expect(select.selectedIndex).toBe(4);
@@ -455,7 +455,7 @@ describe("semantic driver select option identity and disabled guards", () => {
       },
       { once: true },
     );
-    const removedOnFocus = await driver.select({ testid: "choice", value: "Beta" });
+    const removedOnFocus = driver.select({ testid: "choice", value: "Beta" });
     expect(removedOnFocus.ok).toBe(false);
     expect(removedOnFocus.error).toBe("no matching option");
     expect(events).toBe(0);
@@ -469,7 +469,7 @@ describe("semantic driver select option identity and disabled guards", () => {
       },
       { once: true },
     );
-    const disabledControlOnFocus = await driver.select({ testid: "choice", value: "Alpha" });
+    const disabledControlOnFocus = driver.select({ testid: "choice", value: "Alpha" });
     expect(disabledControlOnFocus.ok).toBe(false);
     expect(disabledControlOnFocus.error).toBe("control not enabled");
     expect(events).toBe(0);
@@ -488,7 +488,7 @@ describe("semantic driver select option identity and disabled guards", () => {
       },
       { once: true },
     );
-    const cleared = await driver.select({ testid: "choice", value: "Beta" });
+    const cleared = driver.select({ testid: "choice", value: "Beta" });
     expect(cleared.ok).toBe(true);
     expect(cleared.selected).toBeNull();
     expect(select.selectedIndex).toBe(-1);
@@ -501,7 +501,7 @@ describe("semantic driver select option identity and disabled guards", () => {
       },
       { once: true },
     );
-    const reverted = await driver.select({ testid: "choice", value: "Beta" });
+    const reverted = driver.select({ testid: "choice", value: "Beta" });
     expect(reverted.ok).toBe(true);
     expect(reverted.selected).toEqual({ value: "shared", label: "Alpha", index: 0 });
     expect(select.selectedIndex).toBe(0);
