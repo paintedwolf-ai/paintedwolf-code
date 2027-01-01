@@ -66,7 +66,10 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 	var rec *recovery.InterruptedWorkingRecord
 	switch {
 	case err == nil:
-		rec, err = coord.PreserveChangedWorkingFiles(recovery.WorkspaceID(BranchName(root)), recovery.RoundID(jobID), viewID, "changed paths of a canceled worker", changed)
+		var repositories map[string]string
+		if repositories, err = unsavedRepositories(ctx, m.stateRoot, root, roots, meta); err == nil {
+			rec, err = coord.PreserveChangedWorkingFiles(recovery.WorkspaceID(BranchName(root)), recovery.RoundID(jobID), viewID, "changed paths of a canceled worker", changed, repositories)
+		}
 	case ctx.Err() != nil:
 		// The caller gave up; this says nothing about the baseline.
 	default:
@@ -112,15 +115,25 @@ func (m *Manager) ReleaseSpaceReserve() bool {
 	return m.recovery != nil && m.recovery.ReleaseSpaceReserve()
 }
 
-// RecoveredWorkPaths returns any changed relative paths of a round already preserved in
-// the recovery folder (for example, by startup view recovery).
-func (m *Manager) RecoveredWorkPaths(root, jobID string) ([]string, bool) {
+// RecoveredWork is what the recovery folder holds of one round.
+type RecoveredWork struct {
+	Folder string
+	Paths  []string
+}
+
+// RecoveredWork finds what is already preserved of a round in the recovery folder, for example by
+// settling its mounted view or by startup view recovery.
+func (m *Manager) RecoveredWork(root, jobID string) (RecoveredWork, bool) {
 	if m == nil || m.recovery == nil || strings.TrimSpace(jobID) == "" {
-		return nil, false
+		return RecoveredWork{}, false
 	}
 	records, err := m.recovery.ListInterruptedRecordsForRound(recovery.WorkspaceID(BranchName(root)), recovery.RoundID(jobID))
 	if err != nil || len(records) == 0 {
-		return nil, false
+		return RecoveredWork{}, false
+	}
+	folder := records[0].QuarantineDir
+	if len(records) > 1 {
+		folder = filepath.Dir(folder)
 	}
 	var paths []string
 	seen := make(map[string]struct{})
@@ -135,7 +148,19 @@ func (m *Manager) RecoveredWorkPaths(root, jobID string) ([]string, bool) {
 			}
 		}
 	}
-	return paths, true
+	return RecoveredWork{Folder: folder, Paths: paths}, true
+}
+
+// MountedRecoveryFolder is where settling the mounted view of root keeps what no checkpoint holds.
+func (m *Manager) MountedRecoveryFolder(root, jobID string) (string, bool) {
+	if m == nil || m.recovery == nil {
+		return "", false
+	}
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+	if err != nil || meta.folderState() != folderMounted {
+		return "", false
+	}
+	return m.recovery.InterruptedRoundFolder(recovery.WorkspaceID(BranchName(root)), recovery.RoundID(jobID)), true
 }
 
 func changedWorkingFiles(ctx context.Context, root, baselinePath string, roots []projectroot.RootRef) ([]recovery.ChangedWorkingFile, error) {

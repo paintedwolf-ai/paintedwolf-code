@@ -17,30 +17,26 @@ type ViewReleaser interface {
 
 // CancelReleaseRequest specifies parameters for worker cancellation and view release.
 type CancelReleaseRequest struct {
-	WorkerID        string
-	ViewID          string
-	View            *adapter.PreparedView
-	Adapter         ViewReleaser
-	Publisher       *checkpoint.Publisher
-	CaptureOnCancel bool
-	CheckpointID    string
+	WorkerID string
+	ViewID   string
+	View     *adapter.PreparedView
+	Adapter  ViewReleaser
 }
 
-// CancelReleaseResult reports the outcome of stopping a worker, optionally capturing a checkpoint,
-// preserving unsealed work, and settling runtime mounts/handles.
+// CancelReleaseResult reports the outcome of stopping a worker, preserving unsealed work, and
+// settling runtime mounts/handles.
 type CancelReleaseResult struct {
 	WorkerID              string
 	ViewID                string
-	CapturedCheckpoint    *checkpoint.Manifest
 	PreservedCheckpointID string
 	QuarantinedWork       *InterruptedWorkingRecord
 	ReleaseReceipt        adapter.ReleaseReceipt
 	SettledProcesses      ProcessSettlementReceipt
 }
 
-// CancelAndRelease stops only the worker's recorded processes, blocks new mutations, attempts a
-// checkpoint when requested (or preserves the last checkpoint and unsealed working data), and
-// settles the worker's filesystem connection and runtime resources with a bounded failure path.
+// CancelAndRelease stops only the worker's recorded processes, blocks new mutations, preserves the
+// last checkpoint and unsealed working data, and settles the worker's filesystem connection and
+// runtime resources with a bounded failure path.
 func (c *Coordinator) CancelAndRelease(ctx context.Context, req CancelReleaseRequest) (*CancelReleaseResult, error) {
 	return cancelAndRelease(ctx, c, req)
 }
@@ -53,7 +49,7 @@ func cancelAndRelease(ctx context.Context, c *Coordinator, req CancelReleaseRequ
 	if req.WorkerID == "" || viewID == "" {
 		return nil, fmt.Errorf("recovery: WorkerID and ViewID are required")
 	}
-	if err := c.RecordTransition(req.WorkerID, viewID, PhaseRelease, StateBegin, req.CheckpointID, "cancel_and_release", nil, false); err != nil {
+	if err := c.RecordTransition(req.WorkerID, viewID, PhaseRelease, StateBegin, "", "cancel_and_release", nil, false); err != nil {
 		return nil, err
 	}
 	if err := injectFault(c, PhaseRelease, "cancel_start"); err != nil {
@@ -81,7 +77,7 @@ func cancelAndRelease(ctx context.Context, c *Coordinator, req CancelReleaseRequ
 		}
 	}
 
-	captured, quarantined, err := captureOrPreserveBeforeRelease(ctx, c, req, &j, viewID, backingDir)
+	quarantined, err := preserveBeforeRelease(ctx, c, req, j, viewID, backingDir)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +89,6 @@ func cancelAndRelease(ctx context.Context, c *Coordinator, req CancelReleaseRequ
 	result := &CancelReleaseResult{
 		WorkerID:              req.WorkerID,
 		ViewID:                viewID,
-		CapturedCheckpoint:    captured,
 		PreservedCheckpointID: j.LastPublishedCheckpointID,
 		QuarantinedWork:       quarantined,
 		ReleaseReceipt:        receipt,
@@ -111,51 +106,18 @@ func cancelAndRelease(ctx context.Context, c *Coordinator, req CancelReleaseRequ
 	return result, nil
 }
 
-func captureOrPreserveBeforeRelease(
+func preserveBeforeRelease(
 	ctx context.Context,
 	c *Coordinator,
 	req CancelReleaseRequest,
-	j *WorkerLifecycleJournal,
+	j WorkerLifecycleJournal,
 	viewID, backingDir string,
-) (*checkpoint.Manifest, *InterruptedWorkingRecord, error) {
-	if req.CaptureOnCancel && req.Publisher != nil {
-		cpID := req.CheckpointID
-		if cpID == "" {
-			cpID = fmt.Sprintf("cp-cancel-%s-%d", req.WorkerID, c.seq.Add(1))
-		}
-		var pgSnap checkpoint.PrivateGitSnapshot
-		if c.cfg.GitManager != nil {
-			if st, gErr := c.cfg.GitManager.CaptureCheckpointGitState(ctx, viewID, cpID); gErr == nil && st != nil {
-				pgSnap = checkpoint.PrivateGitSnapshot{
-					HeadRef:         st.HeadSymbolic,
-					Refs:            st.Refs,
-					RetainedObjects: st.Artifact.ReachableOIDs,
-				}
-			}
-		}
-		pubRes, pErr := req.Publisher.Publish(ctx, checkpoint.PublishRequest{
-			CheckpointID: cpID,
-			Trigger:      checkpoint.TriggerExplicitCapture,
-			PrivateGit:   pgSnap,
-		})
-		if pErr == nil {
-			m := pubRes.Manifest
-			j.LastPublishedCheckpointID = m.CheckpointID
-			if err := c.CommitCheckpointRetention(ctx, req.WorkerID, m.CheckpointID, nil, m.PrivateGit.RetainedObjects, m.ParentCheckpoints); err != nil {
-				return nil, nil, err
-			}
-			if err := c.SaveWorkerJournal(*j); err != nil {
-				return nil, nil, err
-			}
-			return &m, nil, nil
-		}
-	}
-
+) (*InterruptedWorkingRecord, error) {
 	if req.View != nil && req.View.Core != nil {
 		if tok, bErr := req.View.Core.BeginCheckpointBarrier(ctx); bErr == nil {
 			_ = req.View.Core.EndCheckpointBarrier(tok)
 		} else if !errors.Is(bErr, layeredfs.ErrBarrierActive) && !errors.Is(bErr, layeredfs.ErrViewReleased) {
-			return nil, nil, bErr
+			return nil, bErr
 		}
 	}
 
@@ -164,31 +126,35 @@ func captureOrPreserveBeforeRelease(
 		var err error
 		lastManifest, err = c.cfg.CheckpointStore.LoadManifest(j.LastPublishedCheckpointID)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
-	inspection, err := c.inspectWorkingStorage(ctx, *j, viewID, backingDir, lastManifest)
+	inspection, err := c.inspectWorkingStorage(ctx, j, viewID, backingDir, lastManifest)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
+	}
+	if lastManifest.CheckpointID == "" && len(j.ParentCheckpointIDs) == 0 {
+		if inspection.repositories, err = c.unsavedFirstRepositories(ctx, viewID); err != nil {
+			return nil, err
+		}
 	}
 	if !inspection.leavesNothing() {
 		diagnostic := "unsealed working data preserved on cancellation"
 		if inspection.proof != nil {
 			backingDir, inspection.paths, diagnostic = "", inspection.specials, onlySpecialsDiagnostic
+			if len(inspection.repositories) != 0 {
+				diagnostic = unsavedGitDiagnostic
+			}
 		} else if inspection.deletionsOnly {
 			backingDir = ""
 		}
-		rec, qErr := c.PreserveInterruptedWorkingStorage(
-			WorkspaceID(req.WorkerID), j.ActiveRoundID, viewID, j.LastPublishedCheckpointID, backingDir,
+		return c.PreserveInterruptedWorkingStorage(
+			WorkspaceID(req.WorkerID), j.ActiveRoundID, viewID, j.LastPublishedCheckpointID, backingDir, inspection.repositories,
 			PhaseRelease, "cancel_preserve_unsealed", inspection.paths, inspection.specials, false,
 			diagnostic,
 		)
-		if qErr != nil {
-			return nil, nil, qErr
-		}
-		return nil, rec, nil
 	}
-	return nil, nil, nil
+	return nil, nil
 }
 
 // releaseAndForgetView releases a view this process may still serve, then its private Git, and only

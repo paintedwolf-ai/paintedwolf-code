@@ -34,14 +34,20 @@ type storageInspection struct {
 	// but a record must name them.
 	specials      []layeredfs.QualifiedPath
 	deletionsOnly bool
+	// repositories holds the folders of private repositories whose state no checkpoint holds.
+	repositories map[string]string
 }
 
 // onlySpecialsDiagnostic explains a record of a view whose every file is in its checkpoint.
 const onlySpecialsDiagnostic = "pipes and sockets are in no checkpoint"
 
+// unsavedGitDiagnostic explains a record of a view whose every file is in its checkpoint but whose
+// repositories are not.
+const unsavedGitDiagnostic = "private repositories are in no checkpoint"
+
 // leavesNothing reports storage whose view can go without a record of what it held.
 func (i storageInspection) leavesNothing() bool {
-	return i.proof != nil && len(i.specials) == 0
+	return i.proof != nil && len(i.specials) == 0 && len(i.repositories) == 0
 }
 
 func (c *Coordinator) inspectWorkingStorage(ctx context.Context, j WorkerLifecycleJournal, viewID, backing string, manifest checkpoint.Manifest) (storageInspection, error) {
@@ -75,10 +81,15 @@ func (c *Coordinator) inspectWorkingStorage(ctx context.Context, j WorkerLifecyc
 		manifest = checkpoint.Manifest{SelectedRoots: roots, PrivateGit: parents.Manifests[0].PrivateGit}
 	}
 	changes, err = c.accountMountedGit(ctx, viewID, manifest, changes)
-	if errors.Is(err, ErrEvictUnsealedWorkRefused) {
-		return result, nil
-	}
 	if err != nil {
+		result.repositories = make(map[string]string, len(manifest.SelectedRoots))
+		for _, spec := range manifest.SelectedRoots {
+			id := rootViewID(viewID, spec)
+			result.repositories[id] = c.cfg.GitManager.RepositoriesDir(id)
+		}
+		if errors.Is(err, ErrEvictUnsealedWorkRefused) {
+			return result, nil
+		}
 		return result, err
 	}
 	delta, err := manifest.Differences(changes)

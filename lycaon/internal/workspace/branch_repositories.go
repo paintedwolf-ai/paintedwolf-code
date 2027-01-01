@@ -54,6 +54,47 @@ func repositoryEvidence(ctx context.Context, stateRoot, root string, roots []pro
 	return states, nil
 }
 
+// unsavedRepositories finds the repositories of a copied folder whose state neither its latest
+// checkpoint nor the project holds. One that cannot be compared counts as unsaved.
+func unsavedRepositories(ctx context.Context, stateRoot, root string, roots []projectroot.RootRef, meta JobMeta) (map[string]string, error) {
+	record, err := readMaterializedGitRecord(root)
+	if err != nil {
+		return nil, err
+	}
+	var manifest *checkpoint.Manifest
+	if id := meta.LastPublishedCheckpointID; id != "" {
+		if _, saved, err := meta.OpenPublication(stateRoot, id); err == nil {
+			manifest = &saved
+		}
+	}
+	unsaved := make(map[string]string)
+	for _, view := range record.Views {
+		for _, repo := range view.Repos {
+			dir, err := recordedGitDir(root, view.WorktreeDir, view.WorktreeRel, repo.RepoRel)
+			if _, missing := errors.AsType[*MissingRepositoryError](err); missing {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			state, err := privategit.ReadRepositoryState(ctx, dir, dir, false)
+			if err == nil {
+				var source projectroot.RootRef
+				if source, err = projectroot.ActiveRoot(roots, view.RootID); err == nil {
+					err = recovery.CheckRepository(ctx, source, repo.RepoRel, state, manifest, BranchGitObjectStores(stateRoot, root))
+				}
+			}
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if err != nil {
+				unsaved[filepath.Join(view.RootID, filepath.FromSlash(repo.RepoRel), ".git")] = dir
+			}
+		}
+	}
+	return unsaved, nil
+}
+
 func (view *branchLayeredView) refsChanged(ctx context.Context, root string, evidence BranchEvidence) (bool, error) {
 	mgr := view.services.privateGit
 	if mgr == nil {

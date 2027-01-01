@@ -110,7 +110,7 @@ func salvageIfInterruptedOrUnsealed(
 		diagnostic, unknownScope = inspectionErr.Error(), true
 	}
 	rec, err := c.PreserveInterruptedWorkingStorage(
-		WorkspaceID(j.WorkerID), j.ActiveRoundID, prevViewID, manifest.CheckpointID, salvageFrom,
+		WorkspaceID(j.WorkerID), j.ActiveRoundID, prevViewID, manifest.CheckpointID, salvageFrom, inspection.repositories,
 		phase, j.ActiveOperation, paths, inspection.specials, unknownScope,
 		diagnostic,
 	)

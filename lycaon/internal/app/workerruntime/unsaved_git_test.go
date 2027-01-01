@@ -43,14 +43,20 @@ func (f *engineFixture) closeGitStore() {
 	}
 }
 
-// heldCommit reports whether any repository below folder has the commit.
-func heldCommit(t *testing.T, folder, oid string) bool {
+// heldFile reports whether a file below folder has the name or, when that is empty, the content.
+func heldFile(t *testing.T, folder, name, content string) bool {
 	t.Helper()
 	found := false
 	testutil.FailErr(t, "search "+folder, filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
-		if err == nil && !entry.IsDir() && filepath.Base(filepath.Dir(path))+entry.Name() == oid {
-			found = true
+		if err != nil || !entry.Type().IsRegular() {
+			return err
 		}
+		if name != "" {
+			found = found || entry.Name() == name
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		found = found || string(raw) == content
 		return err
 	}))
 	return found
@@ -110,17 +116,19 @@ func TestAnEndedRoundWithUnsavedGitNamesWhereItsWorkIs(t *testing.T) {
 					}
 
 					got, _ := f.engine.Tasks.Get(task.ID)
-					records, err := f.engine.Recovery.ListInterruptedRecords(task.ID)
-					testutil.FailErr(t, "list the recovery folder", err)
-					t.Logf("merge=%q report=%+v records=%+v", got.MergeStatus, got.Result.ChangeReport, records)
-					for _, c := range notices.causes {
-						entries, err := os.ReadDir(c.Folder)
-						t.Logf("cause=%+v entries=%v err=%v commit=%t", c, entries, err, heldCommit(t, c.Folder, oid))
+					if got.MergeStatus == api.WorkerMergeStatusPending || got.Result == nil || got.Result.ChangeReport == nil || !got.Result.ChangeReport.ChangesInRecoveryFolder {
+						t.Fatalf("merge status %q, result %+v", got.MergeStatus, got.Result)
 					}
-					for _, r := range records {
-						t.Logf("record holds commit=%t", heldCommit(t, r.QuarantineDir, oid))
+					if len(notices.causes) != 1 {
+						t.Fatalf("the round's end was told %d times", len(notices.causes))
 					}
-					t.Logf("repository still holds commit=%t", heldCommit(t, repository, oid))
+					folder := notices.causes[0].Folder
+					if !heldFile(t, folder, oid[2:], "") {
+						t.Errorf("the commit is not in %s", folder)
+					}
+					if edits && !heldFile(t, folder, "", "edit\n") {
+						t.Errorf("the edit is not in %s", folder)
+					}
 				})
 			}
 		}

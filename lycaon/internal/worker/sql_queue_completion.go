@@ -126,7 +126,15 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 			return false, err
 		}
 	}
-	kept.describe(q.failureCatalog, task.WorkspaceRoot)
+	// The mount goes after the failure is recorded, and what it held moves.
+	settles := !missing && kept.checkpointID == "" && kept.unsaved != nil && !kept.held && kept.recoveryFolder == "" && task.WorkspaceRoot != ""
+	folder, moves := task.WorkspaceRoot, false
+	if settles {
+		if to, mounted := q.Branches.mountedRecoveryFolder(task); mounted {
+			folder, moves = to, true
+		}
+	}
+	kept.describe(q.failureCatalog, folder, moves)
 	msg, failure, _ := executionFailure(q.failureCatalog, runErr)
 	if notice := kept.recoveryNotice(); notice != "" {
 		if missing {
@@ -150,7 +158,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if !won {
 		return false, nil
 	}
-	if !missing && kept.checkpointID == "" && kept.unsaved != nil && !kept.held && !kept.inRecoveryFolder && task.WorkspaceRoot != "" {
+	if settles {
 		if err := q.Branches.settleFailedMountedRuntime(ctx, task); err != nil {
 			workerWorkspaceLog.Warn("failed to settle mounted runtime after failure", "job_id", task.ID, "error", err)
 		}
