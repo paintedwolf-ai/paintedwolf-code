@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fssync"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 // applyPlannedChange makes one change where the target was last seen to hold was. What another
