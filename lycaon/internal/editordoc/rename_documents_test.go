@@ -287,13 +287,15 @@ func (f *stepFixture) typeInto(t *testing.T, id, text string) string {
 func TestUnsavedTextIsTheSameInAQuery(t *testing.T) {
 	f := newStepFixture(t)
 	for _, dirty := range []bool{false, true} {
-		for _, held := range []string{"", "version"} {
-			_, err := f.store.db.ExecContext(t.Context(), `UPDATE editor_documents SET dirty=?, held_agent_version_id=? WHERE id=?`, dirty, held, f.id)
-			testutil.FailErr(t, "change the document", err)
-			var unsaved bool
-			testutil.FailErr(t, "ask the store", f.store.db.QueryRowContext(t.Context(), `SELECT `+db.UnsavedEditorText+` FROM editor_documents WHERE id=?`, f.id).Scan(&unsaved))
-			if d := f.document(t); unsaved != d.HoldsDraft() {
-				t.Fatalf("dirty %v, held version %q: the query says %v, the document %v", dirty, held, unsaved, d.HoldsDraft())
+		for _, absent := range []bool{false, true} {
+			for _, held := range []string{"", "version"} {
+				_, err := f.store.db.ExecContext(t.Context(), `UPDATE editor_documents SET dirty=?, absent=?, held_agent_version_id=? WHERE id=?`, dirty, absent, held, f.id)
+				testutil.FailErr(t, "change the document", err)
+				var unsaved bool
+				testutil.FailErr(t, "ask the store", f.store.db.QueryRowContext(t.Context(), `SELECT `+db.UnsavedEditorText+` FROM editor_documents WHERE id=?`, f.id).Scan(&unsaved))
+				if d := f.document(t); unsaved != d.holdsUnsavedText() {
+					t.Fatalf("dirty %v, absent %v, held version %q: the query says %v, the document %v", dirty, absent, held, unsaved, d.holdsUnsavedText())
+				}
 			}
 		}
 	}

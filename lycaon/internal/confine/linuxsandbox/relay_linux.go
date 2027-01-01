@@ -3,6 +3,7 @@
 package linuxsandbox
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -15,10 +16,13 @@ import (
 	"os/signal"
 	"runtime"
 	"strconv"
+	"strings"
 	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 // signalReportFD is where the inner helper finds its report pipe to the
@@ -29,8 +33,9 @@ const signalReportFD = 5
 const InheritedStartFD = 7
 
 // reportReady is the report byte that says the inner helper has its signal
-// handlers; reportSettled prefixes a 4-byte little-endian count of processes
-// still alive in the PID namespace at settlement; reportSettledUnavailable
+// handlers; reportSettled prefixes the processes still alive in the PID namespace
+// at settlement, as a 4-byte count, a 2-byte length and that many bytes of their
+// names, little-endian and joined by newlines; reportSettledUnavailable
 // marks an unreadable /proc measurement without altering the target's exit
 // status; any other byte in 1..64 names the signal that killed the target.
 const (
@@ -57,12 +62,12 @@ type Channels struct {
 // network namespaces, hands it the plan over an inherited pipe, serves what it
 // hands back over the control socket, and relays signals and exit status until
 // it ends. The returned signal, when set, killed the target and should end this process
-// the same way. ended counts live processes still in the launch's PID namespace
-// when the target exited.
-func Relaunch(self string, args []string, plan []byte, network Network, channels Channels) (code int, sig syscall.Signal, ended int, err error) {
+// the same way. ended are the live processes still in the launch's PID namespace
+// when the target exited, with a negative count when they could not be counted.
+func Relaunch(self string, args []string, plan []byte, network Network, channels Channels) (code int, sig syscall.Signal, ended osprocess.Ended, err error) {
 	var parsed Plan
 	if err := json.Unmarshal(plan, &parsed); err != nil {
-		return 0, 0, 0, fmt.Errorf("decode plan: %w", err)
+		return 0, 0, osprocess.Ended{}, fmt.Errorf("decode plan: %w", err)
 	}
 	// Keep marker alive for the full lifetime of Relaunch so any caller-owned
 	// *os.File finalizer cannot close the outer helper's lineage marker while
@@ -75,18 +80,18 @@ func Relaunch(self string, args []string, plan []byte, network Network, channels
 	cmd := exec.CommandContext(context.Background(), self, args...)
 	settleStreams, err := handoverStandardStreams(cmd)
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, osprocess.Ended{}, err
 	}
 	defer func() { err = errors.Join(err, settleStreams()) }()
 	read, write, err := os.Pipe()
 	if err != nil {
-		return 0, 0, 0, fmt.Errorf("plan pipe: %w", err)
+		return 0, 0, osprocess.Ended{}, fmt.Errorf("plan pipe: %w", err)
 	}
 	report, reportWrite, err := os.Pipe()
 	if err != nil {
 		_ = read.Close()
 		_ = write.Close()
-		return 0, 0, 0, fmt.Errorf("signal report pipe: %w", err)
+		return 0, 0, osprocess.Ended{}, fmt.Errorf("signal report pipe: %w", err)
 	}
 	defer func() { _ = report.Close() }()
 	control, controlChild, err := controlPair()
@@ -94,7 +99,7 @@ func Relaunch(self string, args []string, plan []byte, network Network, channels
 		_ = read.Close()
 		_ = write.Close()
 		_ = reportWrite.Close()
-		return 0, 0, 0, fmt.Errorf("control socket: %w", err)
+		return 0, 0, osprocess.Ended{}, fmt.Errorf("control socket: %w", err)
 	}
 	// A nil *os.File stored in the interface would not read as no feed.
 	var lines io.Writer
@@ -108,7 +113,7 @@ func Relaunch(self string, args []string, plan []byte, network Network, channels
 		_ = reportWrite.Close()
 		_ = control.Close()
 		_ = controlChild.Close()
-		return 0, 0, 0, err
+		return 0, 0, osprocess.Ended{}, err
 	}
 	defer sup.close()
 	// A nil marker leaves its descriptor closed in the child.
@@ -125,7 +130,7 @@ func Relaunch(self string, args []string, plan []byte, network Network, channels
 	_ = controlChild.Close()
 	if err != nil {
 		_ = write.Close()
-		return 0, 0, 0, classifyLaunch(err, sysctlIs(appArmorUsernsSysctl, 1))
+		return 0, 0, osprocess.Ended{}, classifyLaunch(err, sysctlIs(appArmorUsernsSysctl, 1))
 	}
 	sup.helpers, sup.announce = []int{cmd.Process.Pid}, channels.Helpers
 	go sup.serve()
@@ -136,7 +141,7 @@ func Relaunch(self string, args []string, plan []byte, network Network, channels
 	ready := make(chan struct{})
 	type reportResult struct {
 		sig         syscall.Signal
-		ended       int
+		ended       osprocess.Ended
 		unavailable bool
 	}
 	reported := make(chan reportResult, 1)
@@ -147,7 +152,7 @@ func Relaunch(self string, args []string, plan []byte, network Network, channels
 	code, sig, held := relay(cmd.Process.Pid, cmd.Wait, events, ready)
 	rep := <-reported
 	if rep.unavailable {
-		ended = -1
+		ended.Count = -1
 	} else {
 		ended = rep.ended
 	}
@@ -163,44 +168,66 @@ func Relaunch(self string, args []string, plan []byte, network Network, channels
 
 // readReport reads the inner helper's report pipe until it closes, closing
 // ready when the helper says its handlers are in place, and returns the
-// signal it named, the count of leftover processes it reported, and whether
+// signal it named, the leftover processes it reported, and whether
 // the settlement count measurement failed.
-func readReport(report io.Reader, ready chan<- struct{}) (syscall.Signal, int, bool) {
-	var sig syscall.Signal
-	var settled int
-	var unavailable bool
-	var countBuf [4]byte
-	readingCount, countPos := false, 0
+func readReport(report io.Reader, ready chan<- struct{}) (sig syscall.Signal, settled osprocess.Ended, unavailable bool) {
 	readyClosed := false
-	buf := make([]byte, 16)
+	frames := bufio.NewReader(report)
 	for {
-		n, err := report.Read(buf)
-		for _, b := range buf[:n] {
-			if readingCount {
-				countBuf[countPos] = b
-				countPos++
-				if countPos == len(countBuf) {
-					settled = int(binary.LittleEndian.Uint32(countBuf[:]))
-					readingCount, countPos = false, 0
-				}
-				continue
-			}
-			switch {
-			case b == reportReady && !readyClosed:
-				close(ready)
-				readyClosed = true
-			case b == reportSettled:
-				readingCount, countPos = true, 0
-			case b == reportSettledUnavailable:
-				unavailable = true
-			case b != 0 && b < 65:
-				sig = syscall.Signal(b)
-			}
-		}
+		b, err := frames.ReadByte()
 		if err != nil {
 			return sig, settled, unavailable
 		}
+		switch {
+		case b == reportReady && !readyClosed:
+			close(ready)
+			readyClosed = true
+		case b == reportSettled:
+			settled = readSettled(frames)
+		case b == reportSettledUnavailable:
+			unavailable = true
+		case b != 0 && b < 65:
+			sig = syscall.Signal(b)
+		}
 	}
+}
+
+func readSettled(frames io.Reader) osprocess.Ended {
+	var head [6]byte
+	if _, err := io.ReadFull(frames, head[:]); err != nil {
+		return osprocess.Ended{}
+	}
+	names := make([]byte, binary.LittleEndian.Uint16(head[4:]))
+	if _, err := io.ReadFull(frames, names); err != nil {
+		names = nil
+	}
+	return osprocess.Ended{Count: int(binary.LittleEndian.Uint32(head[:])), Names: SplitNames(names)}
+}
+
+// maxNames keeps a report with names within one atomic pipe write.
+const maxNames = 1024
+
+// JoinNames puts as many whole names into one report as it has room for.
+func JoinNames(names []string) []byte {
+	var joined []byte
+	for _, name := range names {
+		if len(joined)+len(name)+1 > maxNames {
+			break
+		}
+		if len(joined) > 0 {
+			joined = append(joined, '\n')
+		}
+		joined = append(joined, name...)
+	}
+	return joined
+}
+
+// SplitNames reads what JoinNames wrote.
+func SplitNames(joined []byte) []string {
+	if len(joined) == 0 {
+		return nil
+	}
+	return strings.Split(string(joined), "\n")
 }
 
 // heldSignals receives the forwarded signals in the inner helper from before
@@ -231,16 +258,18 @@ func ReportSignal(sig syscall.Signal) {
 	}
 }
 
-// ReportSettled reports how many live command processes remained in the PID
+// ReportSettled reports the live command processes that remained in the PID
 // namespace when the target exited, right before PID 1 ends them.
-func ReportSettled(count int) {
-	if reportFile == nil || count <= 0 {
+func ReportSettled(ended osprocess.Ended) {
+	if reportFile == nil || ended.Count <= 0 {
 		return
 	}
-	var frame [5]byte
+	names := JoinNames(ended.Names)
+	frame := make([]byte, 7, 7+len(names))
 	frame[0] = reportSettled
-	binary.LittleEndian.PutUint32(frame[1:], uint32(count)) // #nosec G115 -- count > 0
-	_, _ = reportFile.Write(frame[:])
+	binary.LittleEndian.PutUint32(frame[1:], uint32(ended.Count)) // #nosec G115 -- count > 0
+	binary.LittleEndian.PutUint16(frame[5:], uint16(len(names)))  // #nosec G115 -- at most maxNames
+	_, _ = reportFile.Write(append(frame, names...))
 }
 
 // ReportSettledUnavailable tells the outer helper that counting leftover
@@ -278,28 +307,29 @@ func namespaceAttr() *syscall.SysProcAttr {
 // Supervise runs the target as this process's child and stays as the
 // sandbox's reaper: it forwards the host's signals, collects every process the
 // target leaves, and ends with the target's status. afterStart runs once the
-// target exists. ended counts live command processes still in the launch's PID
-// namespace after the target exited. The returned error is the raw exec failure,
+// target exists. ended are the live command processes still in the launch's PID
+// namespace after the target exited, with a negative count when they could not be
+// counted. The returned error is the raw exec failure,
 // for the caller to classify.
-func Supervise(path string, argv, env []string, files []uintptr, afterStart func()) (code int, sig syscall.Signal, ended int, err error) {
+func Supervise(path string, argv, env []string, files []uintptr, afterStart func()) (code int, sig syscall.Signal, ended osprocess.Ended, err error) {
 	// The target must not inherit the outer helper's report pipe or control socket.
 	syscall.CloseOnExec(signalReportFD)
 	syscall.CloseOnExec(controlFD)
 	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
-		return 0, 0, 0, fmt.Errorf("child subreaper: %w", err)
+		return 0, 0, osprocess.Ended{}, fmt.Errorf("child subreaper: %w", err)
 	}
 	// A process that could read this one's memory or take its descriptors
 	// could speak for it on the control socket. The target's own dumpable
 	// flag is reset when it executes.
 	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
-		return 0, 0, 0, fmt.Errorf("dumpable: %w", err)
+		return 0, 0, osprocess.Ended{}, fmt.Errorf("dumpable: %w", err)
 	}
 	if files == nil {
 		files = []uintptr{0, 1, 2}
 	}
 	pid, err := syscall.ForkExec(path, argv, &syscall.ProcAttr{Env: env, Files: files})
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, osprocess.Ended{}, err
 	}
 	go serveSocketRequests()
 	if afterStart != nil {
@@ -313,9 +343,9 @@ func Supervise(path string, argv, env []string, files []uintptr, afterStart func
 	// after the target ends would otherwise reach Go's handler, which exits 2.
 	code, sig, _ = relay(pid, func() error { return reapUntil(pid) }, events, nil)
 	reapExitedZombies()
-	ended, countErr := countLiveNamespaceProcesses("/proc", performerPID)
+	ended, countErr := liveNamespaceProcesses("/proc", performerPID)
 	if countErr != nil {
-		ended = -1
+		ended.Count = -1
 	}
 	return code, sig, ended, nil
 }
@@ -332,17 +362,17 @@ func reapExitedZombies() {
 	}
 }
 
-// countLiveNamespaceProcesses counts non-zombie processes in procRoot other
+// liveNamespaceProcesses finds the non-zombie processes in procRoot other
 // than PID 1 and excludePID (the host-started performer, when present).
 // Processes that vanish mid-scan (ENOENT/ESRCH) are skipped; an unreadable
 // procRoot or non-benign stat error is returned so callers distinguish an
 // unavailable measurement from an observed zero.
-func countLiveNamespaceProcesses(procRoot string, excludePID int) (int, error) {
+func liveNamespaceProcesses(procRoot string, excludePID int) (osprocess.Ended, error) {
 	entries, err := os.ReadDir(procRoot)
 	if err != nil {
-		return 0, fmt.Errorf("read %s: %w", procRoot, err)
+		return osprocess.Ended{}, fmt.Errorf("read %s: %w", procRoot, err)
 	}
-	count := 0
+	var live osprocess.Ended
 	for _, entry := range entries {
 		pid, err := strconv.Atoi(entry.Name())
 		if err != nil || pid <= 1 || pid == excludePID {
@@ -353,26 +383,27 @@ func countLiveNamespaceProcesses(procRoot string, excludePID int) (int, error) {
 			if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ESRCH) {
 				continue
 			}
-			return 0, fmt.Errorf("read %s/%d/stat: %w", procRoot, pid, err)
+			return osprocess.Ended{}, fmt.Errorf("read %s/%d/stat: %w", procRoot, pid, err)
 		}
-		if processStatLive(raw) {
-			count++
+		if name, runs := processStatLive(raw); runs {
+			live.Add(name)
 		}
 	}
-	return count, nil
+	return live, nil
 }
 
-func processStatLive(raw []byte) bool {
-	closeIdx := bytes.LastIndexByte(raw, ')')
-	if closeIdx < 0 || closeIdx+2 >= len(raw) {
-		return false
+// processStatLive reads the program's name and whether the process still runs.
+func processStatLive(raw []byte) (string, bool) {
+	openIdx, closeIdx := bytes.IndexByte(raw, '('), bytes.LastIndexByte(raw, ')')
+	if openIdx < 0 || closeIdx < openIdx || closeIdx+2 >= len(raw) {
+		return "", false
 	}
 	rest := bytes.TrimLeft(raw[closeIdx+1:], " \t")
 	if len(rest) == 0 {
-		return false
+		return "", false
 	}
 	state := rest[0]
-	return state != 'Z' && state != 'X' && state != 'x'
+	return string(raw[openIdx+1 : closeIdx]), state != 'Z' && state != 'X' && state != 'x'
 }
 
 // reapUntil collects every exited child until the target itself is collected,

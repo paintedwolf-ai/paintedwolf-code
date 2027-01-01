@@ -42,6 +42,9 @@ describe("worker-state-presentation", () => {
       expect(workerFactActivityLine(current, { ...damaged, state, round: 1 })).toBe(first);
       expect(workerFactActivityLine(current, { ...damaged, state, round: 2 })).toMatch(/history/i);
     }
+    const result = workerFactActivityLine(current, boardWorker({ state: "recovering", reason: "result_unreadable" }));
+    expect(result).toBeTruthy();
+    expect(result).not.toBe(first);
     const unknown = boardWorker({ state: "recovering", reason: "future_reason" as BoardWorker["reason"] });
     expect(workerFactActivityLine(current, unknown)).toBeNull();
     expect(workerStateBadgeLabel(current, unknown)).toBeUndefined();

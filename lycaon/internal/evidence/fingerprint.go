@@ -183,7 +183,7 @@ func buildEvidenceRecord(roots CitationRoots, toolName string, args map[string]a
 			rec.showURL(shown)
 		}
 		if dest := stringArg(args, "dest"); dest != "" {
-			addRecordPath(roots, &rec, dest, FidelityStructured)
+			rec.touchIdentity(custodyIdentity(roots, dest), FidelityStructured)
 			rec.Custody.External = true
 		}
 	case "diff":
@@ -437,7 +437,7 @@ func populateHTTPRequestRecord(roots CitationRoots, rec *Record, args map[string
 		bodyUnavailable, _ := obj["body_unavailable"].(bool)
 		if responsePath != "" {
 			if written, ok := obj["written"].(bool); !ok || written {
-				addRecordPath(roots, rec, responsePath, FidelityStructured)
+				rec.touchIdentity(custodyIdentity(roots, responsePath), FidelityStructured)
 				rec.Custody.External = true
 			}
 		} else if responseBodyMode != "discard" && !bodyUnavailable {

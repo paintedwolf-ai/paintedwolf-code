@@ -22,6 +22,9 @@ type CitationRoots struct {
 	ActiveRootID string
 	// ProjectDir is used when Roots is empty.
 	ProjectDir string
+	// Areas are the session's own folders. A file in them has its @scratch or
+	// @output address as its key, also where a worker recorded its absolute path.
+	Areas projectroot.SessionAreas
 }
 
 // VisibleRootIDs returns the set of currently visible non-outside project root IDs.

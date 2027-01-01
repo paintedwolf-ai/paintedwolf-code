@@ -107,7 +107,7 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 			docs := &databaseDrafts{drafts: map[string]tools.EditorDocumentText{}}
 			tc.Source.EditorDocuments = docs
 			for _, name := range []string{"pkg/dirty.py", "pkg/new.py", "ignored/new.py", "pkg/local-new.py", "pkg/private/new.py", "pkg/.secret.py"} {
-				docs.drafts[name] = tools.EditorDocumentText{ID: name, Path: name, RootID: "r1", Revision: 2, Text: "draft", Dirty: true, Absent: name != "pkg/dirty.py" && name != "pkg/.secret.py"}
+				docs.drafts[name] = tools.EditorDocumentText{ID: name, Path: name, RootID: "r1", Revision: 2, Text: "draft", Absent: name != "pkg/dirty.py" && name != "pkg/.secret.py"}
 			}
 			v, _, _ := scopedSource(t, root, tc)
 			defer v.Close()
@@ -237,10 +237,10 @@ func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
 		tc := testfixture.Context(root)
 		tc.Identity.ProjectID = "p"
 		docs := &databaseDrafts{drafts: map[string]tools.EditorDocumentText{
-			"pkg/dirty.py":   {ID: "d1", Path: "pkg/dirty.py", RootID: "r1", Revision: 2, Text: "draft", Dirty: true},
-			"pkg/new.py":     {ID: "d2", Path: "pkg/new.py", RootID: "r1", Revision: 2, Text: "draft", Dirty: true, Absent: true},
-			"ignored/new.py": {ID: "d3", Path: "ignored/new.py", RootID: "r1", Revision: 2, Text: "excluded", Dirty: true, Absent: true},
-			"pkg/off.py":     {ID: "d4", Path: "pkg/off.py", RootID: "r1", Revision: 2, Text: "excluded", Dirty: true},
+			"pkg/dirty.py":   {ID: "d1", Path: "pkg/dirty.py", RootID: "r1", Revision: 2, Text: "draft"},
+			"pkg/new.py":     {ID: "d2", Path: "pkg/new.py", RootID: "r1", Revision: 2, Text: "draft", Absent: true},
+			"ignored/new.py": {ID: "d3", Path: "ignored/new.py", RootID: "r1", Revision: 2, Text: "excluded", Absent: true},
+			"pkg/off.py":     {ID: "d4", Path: "pkg/off.py", RootID: "r1", Revision: 2, Text: "excluded"},
 		}}
 		tc.Source.EditorDocuments = docs
 		v, _, _ := scopedSource(t, root, tc)

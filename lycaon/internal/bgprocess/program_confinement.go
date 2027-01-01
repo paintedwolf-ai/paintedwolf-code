@@ -5,9 +5,11 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
-// ProgramStage is the confinement of one external process a program job launched.
+// ProgramStage is the confinement of one external process a program job
+// launched.
 type ProgramStage struct {
 	Boundary confine.Boundary
 	Report   confine.Report
@@ -34,6 +36,8 @@ type ProgramHistory struct {
 	NetworkOmitted int
 	GitTransports  []confine.GitTransportObservation
 	RefusalsShown  int
+	// Stays are the folders in which its processes work.
+	Stays []*ProgramStay
 }
 
 // Settle records one stage that settled before the job existed.
@@ -61,6 +65,7 @@ func (proc *Process) seed(history ProgramHistory) {
 	for _, transport := range history.GitTransports {
 		proc.program.transports = append(proc.program.transports, transport.Clone())
 	}
+	proc.program.stays = append(proc.program.stays, history.Stays...)
 	proc.refusals.advance(history.RefusalsShown)
 }
 
@@ -68,6 +73,8 @@ func (proc *Process) seed(history ProgramHistory) {
 // their processes run, then each stage's settled reports.
 type programStages struct {
 	live []StageLease
+	// stays holds where each running stage works.
+	stays []*ProgramStay
 	// lineages names every stage's launch, which can outlive the stage.
 	lineages       []string
 	settled        confine.SandboxRefusals
@@ -85,7 +92,7 @@ func (p *programStages) endLocked() {
 		p.network = append(p.network, lease.ObservedHosts()...)
 		p.networkOmitted += lease.HostsOmitted()
 	}
-	p.live = nil
+	p.live, p.stays = nil, nil
 }
 
 // JobConfinement is a job's confinement facts captured at one moment. A pipeline
@@ -96,6 +103,8 @@ type JobConfinement struct {
 	spawn    confine.SpawnFacts
 	stages   *programStages
 	settled  *confine.Observation
+	// outputOpen is exec.PipelineResult.OutputLeftOpen of a job that has ended.
+	outputOpen bool
 }
 
 // SpawnConfinement is the confinement of a job that spawned its own processes.
@@ -155,13 +164,14 @@ func (c JobConfinement) GitTransports() []confine.GitTransportObservation {
 }
 
 // RefusalContext is what the job observed that attributes a denial.
-func (c JobConfinement) RefusalContext(running bool, reason TerminationReason, settledProcesses int) confine.RefusalContext {
+func (c JobConfinement) RefusalContext(running bool, reason TerminationReason, settledProcesses osprocess.Ended) confine.RefusalContext {
 	return confine.RefusalContext{
 		MediatedNetwork:        c.Network(),
 		RemotePackageExecution: c.Report.RemotePackageExecution,
 		Running:                running,
 		TerminationReason:      string(reason),
 		SettledProcesses:       settledProcesses,
+		OutputLeftOpen:         c.outputOpen,
 		Refusals:               c.Refusals(),
 		GitTransports:          c.GitTransports(),
 	}
@@ -178,7 +188,9 @@ func (c JobConfinement) MergedObservation(stamped confine.Observation) confine.O
 // confinementLocked captures proc's confinement. Callers hold the table lock.
 func (proc *Process) confinementLocked() JobConfinement {
 	if proc.kind != processKindProgram {
-		return SpawnConfinement(proc.boundary, proc.facts)
+		spawned := SpawnConfinement(proc.boundary, proc.facts)
+		spawned.outputOpen = proc.outputLeftOpen
+		return spawned
 	}
 	stages := &programStages{
 		settled:    proc.program.settled,
@@ -205,11 +217,11 @@ func (proc *Process) confinementLocked() JobConfinement {
 // process exits; until then the live lease is read. Only the first settle counts.
 func (r *Registry) AttachProgramStage(ctx context.Context, sessionID, handle string, stage ProgramStage) (settle func(confine.SandboxRefusals, []confine.EgressHost, ...confine.GitTransportObservation)) {
 	none := func(confine.SandboxRefusals, []confine.EgressHost, ...confine.GitTransportObservation) {}
-	if r == nil || stage.Lease == nil {
+	if r == nil {
 		return none
 	}
 	proc, err := r.jobs.lookup(sessionID, handle)
-	if err != nil || proc.kind != processKindProgram {
+	if err != nil || proc.kind != processKindProgram || stage.Lease == nil {
 		return none
 	}
 	r.jobs.mu.Lock()

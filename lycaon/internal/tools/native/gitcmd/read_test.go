@@ -538,7 +538,7 @@ func TestWriteLegWorkerGitFormsRequireTheirManagedView(t *testing.T) {
 		result := h.exec(argv...)
 		refusedAsPrecondition(t, result)
 		reject := toolrejection.AsToolReject(result.err)
-		if reject.Data["reason"] != "addressed_session_required" || reject.Data["git_addressed_session_required"] != true {
+		if reject.Data["reason"] != "git_view_unavailable" || reject.Data["git_view_unavailable"] != true {
 			t.Fatalf("%v refusal missing managed-view reason: %+v", argv, reject.Data)
 		}
 	}
@@ -551,6 +551,7 @@ func TestWriteLegWorkerGitFormsRequireTheirManagedView(t *testing.T) {
 	t.Cleanup(func() { _ = mgr.ReleaseView("view-1") })
 	h.tc = nativefixture.Context(worktree)
 	h.tc.Identity.WorkerJobID = "worker-1"
+	h.tc.Source.WorkerBranchID = "worker-1"
 	h.tc.Source.WorkerBranchRoot = worktree
 	h.tc.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
 	h.paths, err = projectpaths.NewProgramPaths(t.Context(), h.owners.Boundary, h.tc, "")

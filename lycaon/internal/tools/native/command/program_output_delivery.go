@@ -73,7 +73,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 	if err := collectPublishedPythonStreams(ctx, run, staged); err != nil {
 		return ProgramOutcome{}, false, err
 	}
-	target := evidence.ProgramProvenanceTarget{SessionID: run.tc.Identity.SessionID, ChatSessionID: run.tc.ChatSessionID(), ProjectDir: run.projectDir()}
+	target := evidence.ProgramProvenanceTarget{SessionID: run.tc.Identity.SessionID, ChatSessionID: run.tc.ChatSessionID()}
 	for i := range staged {
 		if err := attachProgramStream(ctx, r.Recorder, r.UnreadMessages, run, outputs, &staged[i]); err != nil {
 			return ProgramOutcome{}, false, err
@@ -168,7 +168,7 @@ func buildProgramOutcome(programID string, projection invocation.ProgramProjecti
 	var settledProcesses int
 	if run.tc.Effects.Out != nil {
 		run.tc.Effects.Out.WithLock(func(o *tools.ToolInvocationOut) {
-			settledProcesses = o.Facts.Confine.SettledProcesses
+			settledProcesses = o.Facts.Confine.Settled.Count
 		})
 	}
 	out, err := projectProgramOutcome(programID, projection)

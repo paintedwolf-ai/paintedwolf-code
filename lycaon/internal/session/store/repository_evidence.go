@@ -19,8 +19,7 @@ type EvidenceRepository interface {
 	CommitProgramPublication(ctx context.Context, sessionID, programID string) error
 	CommitProgramObservation(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string, check evidence.DeliveryCheck) (string, error)
 	EvidenceVersion(ctx context.Context, sessionID, excludeWrite string) (evidence.CustodyVersion, error)
-	ExternalCustody(ctx context.Context, sessionID, projectDir, excludeWrite string) (evidence.RecordedOrigins, error)
-	ExternalCustodyForPaths(ctx context.Context, sessionID, projectDir string, paths []string) (evidence.ExternalContent, error)
+	ExternalCustody(ctx context.Context, sessionID, excludeWrite string) (evidence.RecordedOrigins, error)
 	RecoverDirectWrites(ctx context.Context) error
 	ListRecoverableProgramPublications(ctx context.Context, afterProgramID string, limit int) ([]evidence.ProgramPublicationKey, error)
 	LoadLedger(ctx context.Context, sessionID string) (evidence.Ledger, error)

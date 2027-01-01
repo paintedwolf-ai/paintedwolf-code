@@ -97,7 +97,7 @@ func buildMetadataLedgerFromRows(rows []db.ListEvidenceRecordsRow, roots evidenc
 		if !rec.HasExternalCustody() && !evidence.ReplacesWholeFileCustody(rec) {
 			continue
 		}
-		evidence.StampDisplayKeys(roots, &rec)
+		evidence.StampCustodyKeys(roots, &rec)
 		records = append(records, rec)
 	}
 	return evidence.AssembleLedger(records), nil
@@ -205,7 +205,7 @@ func loadCommitLedgers(ctx context.Context, q *db.Queries, sessionID string, roo
 		}
 		if wantCustody && (rec.HasExternalCustody() || evidence.ReplacesWholeFileCustody(rec)) {
 			stamped := rec
-			evidence.StampDisplayKeys(roots, &stamped)
+			evidence.StampCustodyKeys(roots, &stamped)
 			custodyRecs = append(custodyRecs, stamped)
 		}
 	}
@@ -250,7 +250,7 @@ func (ev *sqlEvidence) CommitEvidenceToolOutput(ctx context.Context, sessionID, 
 	}
 	defer func() { _ = tx.Rollback() }()
 	qtx := s.queries.WithTx(tx)
-	roots, err := sessionCitationRoots(ctx, qtx, sessionID, projectDir)
+	roots, err := sessionCitationRoots(ctx, s, qtx, sessionID, projectDir)
 	if err != nil {
 		return "", content, err
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -169,6 +170,19 @@ func PrimaryRoot(roots []RootRef) (RootRef, error) {
 		return RootRef{}, fmt.Errorf("%w: expected one primary root, found %d", ErrInvalidRootSet, count)
 	}
 	return primary, nil
+}
+
+// WithPrimary returns roots with rootID as the primary one, or as they are when
+// they do not hold it.
+func WithPrimary(roots []RootRef, rootID string) []RootRef {
+	if _, ok := RootRefByID(roots, rootID); !ok {
+		return roots
+	}
+	out := slices.Clone(roots)
+	for i := range out {
+		out[i].IsPrimary = out[i].ID == rootID
+	}
+	return out
 }
 
 // ActiveRoot resolves workspace_root_id against roots, defaulting to primary.

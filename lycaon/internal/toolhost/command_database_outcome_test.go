@@ -30,6 +30,7 @@ func TestRecordOutcomeNoticesCollectedAndRenderedFromCatalog(t *testing.T) {
 				Status: recordcommits.StatusUnchanged,
 				Rows: []recordcommits.RowResult{
 					{Relation: recordrelations.PathReservations, RowID: "src/d.go", Changed: false, Outcome: "blocked"},
+					{Relation: recordrelations.PathReservations, RowID: "src/e", Changed: false, Outcome: "blocked_nested", Other: "src/e/f.go"},
 				},
 			},
 		},
@@ -46,7 +47,7 @@ func TestRecordOutcomeNoticesCollectedAndRenderedFromCatalog(t *testing.T) {
 	raw := recordcommits.OutcomeNotices(records)
 	facts := make([]guidance.RecordOutcomeNotice, len(raw))
 	for i, n := range raw {
-		facts[i] = guidance.RecordOutcomeNotice{Relation: n.Relation, RowID: n.RowID, Outcome: n.Outcome}
+		facts[i] = guidance.RecordOutcomeNotice{Relation: n.Relation, RowID: n.RowID, Outcome: n.Outcome, Other: n.Other}
 	}
 	lines := guidance.RenderRecordOutcomeNotices(facts)
 	want := []string{
@@ -54,6 +55,7 @@ func TestRecordOutcomeNoticesCollectedAndRenderedFromCatalog(t *testing.T) {
 		"path_reservations src/c.go: stored under normalized path",
 		"path_reservations: held by another worker; not reserved",
 		"path_reservations src/d.go: held by another worker; not reserved",
+		"path_reservations src/e: another worker holds src/e/f.go; not reserved",
 	}
 	if !slices.Equal(lines, want) {
 		t.Fatalf("RenderRecordOutcomeNotices = %#v, want %#v", lines, want)
@@ -79,13 +81,14 @@ func TestEveryRelationOutcomeNoticeIsCollectedAndRendered(t *testing.T) {
 		if rel.Write == nil || len(rel.Write.OutcomeNotices) == 0 {
 			continue
 		}
-		for outcome, wantText := range rel.Write.OutcomeNotices {
+		for outcome := range rel.Write.OutcomeNotices {
+			wantText := rel.Write.OutcomeNotice(outcome, "row-2")
 			checked++
 			for _, partKind := range []string{"commit", "end"} {
 				rec := recordcommits.Record{}
 				o := &recordcommits.Outcome{
 					Status: recordcommits.StatusUnchanged,
-					Rows:   []recordcommits.RowResult{{Relation: rel.Name, RowID: "row-1", Outcome: outcome}},
+					Rows:   []recordcommits.RowResult{{Relation: rel.Name, RowID: "row-1", Outcome: outcome, Other: "row-2"}},
 				}
 				if partKind == "commit" {
 					rec.CommitOutcome = o
@@ -97,7 +100,7 @@ func TestEveryRelationOutcomeNoticeIsCollectedAndRendered(t *testing.T) {
 					t.Fatalf("%s/%s (%s): OutcomeNotices = %+v", rel.Name, outcome, partKind, collected)
 				}
 				rendered := guidance.RenderRecordOutcomeNotices([]guidance.RecordOutcomeNotice{{
-					Relation: collected[0].Relation, RowID: collected[0].RowID, Outcome: collected[0].Outcome,
+					Relation: collected[0].Relation, RowID: collected[0].RowID, Outcome: collected[0].Outcome, Other: collected[0].Other,
 				}})
 				if len(rendered) != 1 || !strings.Contains(rendered[0], "row-1") || !strings.Contains(rendered[0], strings.TrimSpace(wantText)) {
 					t.Fatalf("%s/%s (%s): RenderRecordOutcomeNotices = %#v, want %q", rel.Name, outcome, partKind, rendered, wantText)

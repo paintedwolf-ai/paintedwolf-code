@@ -166,7 +166,42 @@ func TestSQLLifecycleMutationsRefuseBusyProjectInsideTransaction(t *testing.T) {
 	}
 }
 
-func TestSQLLifecycleMutationsProtectDirtyEditorDocuments(t *testing.T) {
+// A result waits for the folders it was made in, so neither they nor the one that
+// comes first change before it has landed or is given up.
+func TestProjectFoldersStayWhileAResultWaits(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "roots-result.db")
+	reg := project.NewSQLRegistry(sqlDB)
+	p, err := reg.Create(ctx, project.CreateParams{Roots: []project.AttachRootParams{{Path: t.TempDir()}, {Path: t.TempDir()}}})
+	testutil.FailErr(t, "create project", err)
+	_, err = sqlDB.ExecContext(ctx, `
+		INSERT INTO worker_jobs (id, project_id, agent_type, status, merge_status, prompt, brief, created_at)
+		VALUES ('finished', ?, 'implementer', 'complete', 'pending', 'fixture', 'fixture', '2026-01-01T00:00:00Z')
+	`, p.ID)
+	testutil.FailErr(t, "insert waiting result", err)
+	primary := true
+	for _, waiting := range []string{"pending", "applying", "rebasing", "rejected"} {
+		_, err := sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET merge_status = ?`, waiting)
+		testutil.FailErr(t, "set state", err)
+		_, err = reg.PatchRoot(ctx, p.ID, p.Roots[1].ID, project.PatchRootParams{IsPrimary: &primary})
+		if ended := waiting == "rejected"; ended && err != nil || !ended && !errors.Is(err, project.ErrProjectBusy) {
+			t.Errorf("%s: change the first folder = %v", waiting, err)
+		}
+	}
+}
+
+func TestSQLLifecycleMutationsProtectUnsavedEditorText(t *testing.T) {
+	for name, unsaved := range map[string]func(*editordoc.Document){
+		"typed text": func(d *editordoc.Document) { d.Draft, d.Dirty = "unsaved", true },
+		// The text equals the last saved one, and no file holds it.
+		"an agent edit held for a deleted file": func(d *editordoc.Document) { d.Absent, d.HeldAgentVersionID = true, "held" },
+	} {
+		t.Run(name, func(t *testing.T) { protectsUnsavedEditorText(t, unsaved) })
+	}
+}
+
+func protectsUnsavedEditorText(t *testing.T, unsaved func(*editordoc.Document)) {
+	t.Helper()
 	ctx := t.Context()
 	sqlDB := testdbfixture.Open(t, "dirty-document.db")
 	reg := project.NewSQLRegistry(sqlDB)
@@ -182,7 +217,7 @@ func TestSQLLifecycleMutationsProtectDirtyEditorDocuments(t *testing.T) {
 	document := &editordoc.Document{
 		ID: "document-1", ProjectID: p.ID, FileID: fileID,
 		RootID: root.ID, Path: "notes.txt",
-		Draft: "unsaved", Revision: 1, Dirty: true,
+		Draft: "saved", Revision: 1,
 		DocumentBase: editordoc.DocumentBase{
 			BaseContent: "saved", BaseSHA256: "base", Encoding: "utf-8",
 			SizeBytes: 5, EOL: "lf", BaseEOL: "lf",
@@ -190,7 +225,8 @@ func TestSQLLifecycleMutationsProtectDirtyEditorDocuments(t *testing.T) {
 			DocumentState: editordoc.DocumentState{UpdatedAt: now},
 		},
 	}
-	testutil.FailErr(t, "insert dirty document", editordoctest.NewStore(sqlDB).Insert(ctx, document))
+	unsaved(document)
+	testutil.FailErr(t, "insert unsaved document", editordoctest.NewStore(sqlDB).Insert(ctx, document))
 
 	_, err = reg.DetachRoot(ctx, p.ID, root.ID)
 	if !errors.Is(err, project.ErrRootBusy) {
@@ -455,5 +491,24 @@ func TestSQLForcedDeleteRemovesABusyProjectAndItsHistory(t *testing.T) {
 	}
 	if err := reg.Delete(ctx, p.ID); !errors.Is(err, project.ErrNotFound) {
 		t.Fatalf("delete again = %v want ErrNotFound", err)
+	}
+}
+
+// A forced detach discards unsaved edits, but keeps a folder that a chat still
+// works in.
+func TestSQLForcedDetachKeepsAFolderInUse(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "forced-detach.db")
+	reg := project.NewSQLRegistry(sqlDB)
+	p, err := reg.Create(ctx, project.CreateParams{Roots: []project.AttachRootParams{{Path: t.TempDir()}}})
+	testutil.FailErr(t, "create project", err)
+	_, err = sqlDB.ExecContext(ctx, `
+		INSERT INTO sessions (
+			id, project_id, owner_person_id, workspace_root_id, posture, status, created_at, activity_at, updated_at, root_session_id, mode
+		) VALUES ('busy-session', ?, (SELECT id FROM people WHERE role = 'owner'), ?, 'build', 'busy', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'busy-session', 'agent')
+	`, p.ID, p.Roots[0].ID)
+	testutil.FailErr(t, "insert busy session", err)
+	if _, err := reg.DetachRoot(project.WithForcedLifecycle(ctx), p.ID, p.Roots[0].ID); !errors.Is(err, project.ErrRootBusy) {
+		t.Fatalf("forced detach = %v want ErrRootBusy", err)
 	}
 }

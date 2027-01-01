@@ -54,14 +54,30 @@ func (r *Registry) admit(ctx context.Context, proc *Process, workDir string, cap
 
 // refusalLocked reports why a job cannot enter the table now.
 func (r *processTable) refusalLocked(proc *Process, workDir string, capacity func() error) error {
-	if r.closed || r.drains[proc.SessionID] != nil {
-		return ErrRegistryClosed
+	if err := r.admissionLocked(proc, Folder{RootID: proc.rootID, Dir: workDir}); err != nil {
+		return err
 	}
-	if reason, ok := r.checkAdmissionLocked(proc.ProjectID, proc.SessionID, proc.RootSessionID, workDir); !ok {
-		return r.teardownErrorLocked(proc.ProjectID, reason)
+	for _, stay := range proc.program.stays {
+		if stay.Ended() {
+			continue
+		}
+		if err := r.admissionLocked(proc, stay.folder); err != nil {
+			return err
+		}
 	}
 	r.pruneCompletedLocked(proc.SessionID)
 	return capacity()
+}
+
+// admissionLocked reports why proc cannot start work in place now.
+func (r *processTable) admissionLocked(proc *Process, place Folder) error {
+	if r.closed || r.drains[proc.SessionID] != nil {
+		return ErrRegistryClosed
+	}
+	if reason, ok := r.checkAdmissionLocked(proc.ProjectID, proc.SessionID, proc.RootSessionID, place); !ok {
+		return r.teardownErrorLocked(proc.ProjectID, reason)
+	}
+	return nil
 }
 
 // teardownErrorLocked words the refusal checkAdmissionLocked gave.
@@ -134,6 +150,8 @@ type jobExit struct {
 	code     int
 	signal   string
 	timedOut bool
+	// byItself says that the command had ended before a stop reached it.
+	byItself bool
 	stopCode string
 	failure  *hostcmd.ExecFailure
 	at       time.Time
@@ -168,7 +186,7 @@ func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 	reason := proc.reason
 	if exit.timedOut {
 		reason = TerminationTimedOut
-	} else if !proc.stopped || reason == "" {
+	} else if !proc.stopped || exit.byItself || reason == "" {
 		reason = TerminationExited
 	}
 	confinement, refusalsShown := proc.confinementLocked(), proc.refusals.count()

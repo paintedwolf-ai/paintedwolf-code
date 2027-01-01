@@ -234,6 +234,10 @@ func (ops reaperOps) finishTogether(sessions []*sessionEnd, processes, superviso
 	if ops.grace <= 0 {
 		return
 	}
+	deadline := time.Now().Add(ops.grace)
+	// Asked while it runs, a leader could start one more program after its session
+	// was listed and then end, and nothing would show whose program that is.
+	halted := ops.haltKeepers(sessions, deadline)
 	for _, end := range sessions {
 		if keeper, kept := end.keeper(end.live()); kept {
 			end.list(keeper)
@@ -253,7 +257,9 @@ func (ops reaperOps) finishTogether(sessions []*sessionEnd, processes, superviso
 			_ = ops.signalProcess(inc, syscall.SIGTERM)
 		}
 	}
-	deadline := time.Now().Add(ops.grace)
+	for _, keeper := range halted {
+		_ = ops.signalProcess(keeper, syscall.SIGCONT) // it meets its request first
+	}
 	pending := slices.Concat(processes, supervisors)
 	for time.Now().Before(deadline) && slices.ContainsFunc(pending, func(inc osprocess.Incarnation) bool {
 		return ops.phase(inc).MayRun()
@@ -261,6 +267,25 @@ func (ops reaperOps) finishTogether(sessions []*sessionEnd, processes, superviso
 		workcount.Polled(context.Background(), "exec.finishTogether")
 		time.Sleep(sessionEndPoll)
 	}
+}
+
+// haltKeepers stops the member that reserves each session, and returns those it
+// stopped once they stand still or the time is over.
+func (ops reaperOps) haltKeepers(sessions []*sessionEnd, deadline time.Time) []osprocess.Incarnation {
+	var halted []osprocess.Incarnation
+	for _, end := range sessions {
+		if keeper, kept := end.keeper(end.live()); kept && ops.signalProcess(keeper, syscall.SIGSTOP) == nil {
+			halted = append(halted, keeper)
+		}
+	}
+	for time.Now().Before(deadline) && slices.ContainsFunc(halted, func(inc osprocess.Incarnation) bool {
+		phase := ops.phase(inc)
+		return phase.MayRun() && phase != osprocess.PhaseStopped
+	}) {
+		workcount.Polled(context.Background(), "exec.haltKeepers")
+		time.Sleep(sessionEndPoll)
+	}
+	return halted
 }
 
 // askSupervisor asks a supervisor to end its command and returns the look that

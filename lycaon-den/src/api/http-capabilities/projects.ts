@@ -56,11 +56,6 @@ export interface ProjectsClient {
   cloneProject(req: CloneProjectRequest): Promise<Project>;
   detectFolder(path: string, opts?: ReadFreshnessOptions): Promise<FolderDetect>;
   attachProjectRoot(id: string, req: AttachProjectRootRequest): Promise<Project>;
-  detachProjectRoot(
-    id: string,
-    rootId: string,
-    opts?: { force?: boolean; dependentsDigest?: string },
-  ): Promise<void>;
   updateProjectRoot(id: string, rootId: string, req: UpdateProjectRootRequest): Promise<Project>;
   getProjectAgentContext(
     projectId: string,
@@ -142,16 +137,6 @@ export function createProjectsClient(j: JsonRequester): ProjectsClient {
       ),
     attachProjectRoot: (id, req) =>
       j(`/v1/projects/${id}/roots`, jsonRequest("POST", req)),
-    detachProjectRoot: (id, rootId, opts) =>
-      j(
-        `/v1/projects/${id}/roots/${rootId}${formatQuery({
-          force: opts?.force,
-          dependents_digest: opts?.dependentsDigest,
-        })}`,
-        {
-          method: "DELETE",
-        },
-      ),
     updateProjectRoot: (id, rootId, req) =>
       j(`/v1/projects/${id}/roots/${rootId}`, jsonRequest("PATCH", req)),
     listBlueprints: async (projectId, query) => {

@@ -93,10 +93,10 @@ type CustodyVersion struct {
 // RecordedOrigins is what earlier commands recorded about where files came from.
 type RecordedOrigins interface {
 	// Of returns outside content beyond the last replacement in each session.
-	Of(path string, covered map[string]int) ExternalContent
+	Of(file OriginFile, covered map[string]int) ExternalContent
 	// Within lists the files and folders inside a folder that were recorded by
-	// themselves, by their path in that folder.
-	Within(folder string) []FileOrigin
+	// themselves.
+	Within(folder OriginFile) []FileOrigin
 	// MaxCustodySeq returns the highest custody sequence number present in this
 	// snapshot of the ledger.
 	MaxCustodySeq() int
@@ -113,21 +113,21 @@ func (l LedgerOrigins) MaxCustodySeq() int {
 	return l.Ledger.MaxCustodySeq()
 }
 
-func (l LedgerOrigins) Of(path string, covered map[string]int) ExternalContent {
+func (l LedgerOrigins) Of(file OriginFile, covered map[string]int) ExternalContent {
 	seq, ok := covered[l.SessionID]
 	if !ok {
 		seq = -1
 	}
-	return externalCustody(l.Ledger, []string{CustodyKey(l.Roots, path)}, seq)
+	return externalCustody(l.Ledger, []string{l.Roots.key(l.SessionID, file)}, seq)
 }
 
-func (l LedgerOrigins) Within(folder string) []FileOrigin {
-	folder = CustodyKey(l.Roots, folder)
+func (l LedgerOrigins) Within(within OriginFile) []FileOrigin {
+	folder := l.Roots.key(l.SessionID, within)
 	var origins []FileOrigin
 	for key, pending := range l.Ledger.pending {
 		if _, known := l.Ledger.ByPath[key]; !known {
 			if inside, ok := KeyInFolder(folder, key); ok {
-				pending.Path = inside
+				pending.File = within.Join(inside)
 				origins = append(origins, pending)
 			}
 		}
@@ -142,7 +142,7 @@ func (l LedgerOrigins) Within(folder string) []FileOrigin {
 		if isFile || isFolder || l.Ledger.pending[key].External {
 			content := ExternalCustody(l.Ledger, []string{key})
 			origins = append(origins, FileOrigin{
-				Path:     inside,
+				File:     within.Join(inside),
 				Folder:   l.Ledger.pending[key].Folder || isFolder && (!isFile || tree.Custody.Seq > file.Custody.Seq),
 				External: content.Held,
 				URLs:     content.URLs,
@@ -154,18 +154,18 @@ func (l LedgerOrigins) Within(folder string) []FileOrigin {
 
 // IncludePending adds possible outside content without superseding any
 // committed record or changing the sequence used by later replacements.
-func (l *Ledger) IncludePending(roots CitationRoots, writes []FileOrigin) {
+func (l *Ledger) IncludePending(roots CitationRoots, sessionID string, writes []FileOrigin) {
 	for _, write := range writes {
 		if !write.IsExternal() {
 			continue
 		}
-		key := CustodyKey(roots, write.Path)
+		key := roots.key(sessionID, write.File)
 		if l.pending == nil {
 			l.pending = make(map[string]FileOrigin)
 		}
 		previous := l.pending[key]
 		content := previous.Content()
 		content.Add(write.Content())
-		l.pending[key] = FileOrigin{Path: key, External: true, Folder: previous.Folder || write.Folder, URLs: content.URLs}
+		l.pending[key] = FileOrigin{External: true, Folder: previous.Folder || write.Folder, URLs: content.URLs}
 	}
 }

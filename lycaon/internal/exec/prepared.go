@@ -26,6 +26,13 @@ type preparedLifecycle struct {
 	executablePath  string
 	kind            LaunchKind
 	launchMark      sandboxmark.Launch
+	leavesPrograms  bool
+}
+
+// leavesPrograms reports LaunchPlan.leavesPrograms of a prepared command.
+func leavesPrograms(cmd *exec.Cmd) bool {
+	value, ok := preparedLifecycles.Load(cmd)
+	return ok && value.(*preparedLifecycle).leavesPrograms
 }
 
 var preparedLifecycles sync.Map
@@ -183,7 +190,8 @@ func prepareNativeCommand(ctx context.Context, name string, args []string, opts 
 	}
 	state := &preparedLifecycle{
 		record: opts.Launch.startRecorder(opts.Dir), executablePath: metadataPath, kind: opts.Launch.Kind, launchMark: mark,
-		confirm: LaunchPlan{BeginWriteAccess: opts.Launch.BeginWriteAccess, Confinement: opts.Launch.Confinement}.confirmStage,
+		leavesPrograms: opts.Launch.leavesPrograms(),
+		confirm:        LaunchPlan{BeginWriteAccess: opts.Launch.BeginWriteAccess, Confinement: opts.Launch.Confinement}.confirmStage,
 	}
 	state.cleanup = func() {
 		cancel()

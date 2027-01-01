@@ -3,19 +3,17 @@
 
 package api
 
-// ProgressState — State of one checklist row. Derived by the host from the coordinator's markdown markers; the coordinator never writes these strings directly.
+// ProgressState — State of one checklist row, derived by the host from the item's state in the coordinator's plan.
 type ProgressState string
 
 const (
-	// ProgressStatePending fires for `- [ ]` — authored and not yet checked off.
-	// Rows are ordered by the coordinator's document, which is a plan, not a claim
-	// about what is executing: the first pending row is not necessarily the one
-	// being worked.
+	// ProgressStatePending authored and not yet done. Rows are in the
+	// coordinator's order, which is a plan, not a claim about what is executing:
+	// the first pending row is not necessarily the one being worked.
 	ProgressStatePending ProgressState = "pending"
-	// ProgressStateDone fires for `- [x]` — checked off.
+	// ProgressStateDone declared done.
 	ProgressStateDone ProgressState = "done"
-	// ProgressStateNa fires for `- [~]` or `- [-]` — dropped from the run
-	// without being done.
+	// ProgressStateNa dropped from the run without being done.
 	ProgressStateNa ProgressState = "na"
 )
 

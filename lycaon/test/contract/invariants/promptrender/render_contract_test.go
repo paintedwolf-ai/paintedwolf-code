@@ -379,20 +379,27 @@ func (r *renderSuite) coordinatorKicksNameOnlyOffered(t *testing.T) {
 	if r.reportMatrixKicks(t, kickFamilyCoordinator, "coordinator kick renders") {
 		return
 	}
-	checkCoordinatorKicks(t, r.stock, func(v string) { t.Error(v) })
+	checkCoordinatorKicks(t, r.stock, holdCoordinatorRecipients(t), func(v string) { t.Error(v) })
 }
 
-func checkCoordinatorKicks(t *testing.T, s *Stock, report func(string)) {
+// holdCoordinatorRecipients is every distinct coordinator recipient, held until
+// the test and its subtests end. They do not depend on the templates, so
+// parallel sweeps share one set.
+func holdCoordinatorRecipients(t *testing.T) []*coordinatorRecipient {
 	t.Helper()
-	defer holdRecipients()()
+	t.Cleanup(holdRecipients())
 	reps, err := cachedCoordinatorReps()
 	requireRender(t, err)
+	return newCoordinatorRecipients(context.Background(), reps)
+}
+
+func checkCoordinatorKicks(t *testing.T, s *Stock, recipients []*coordinatorRecipient, report func(string)) {
+	t.Helper()
 	anchorReg, err := anchor.LoadRegistryFromConfigRoot()
 	requireRender(t, err)
 	sweep := newKickSweep(s, anchorReg, hoststate.NewRenderCache(), report)
 	sweep.envelopes = canonicalKickEnvelope
-	ctx := context.Background()
-	requireRender(t, sweep.coordinatorKicks(ctx, anchorReg, informKickIDs(anchorReg, "coordinator-", "session-agent-enabled"), newCoordinatorRecipients(ctx, reps)))
+	requireRender(t, sweep.coordinatorKicks(context.Background(), anchorReg, informKickIDs(anchorReg, "coordinator-", "session-agent-enabled"), recipients))
 	requireCases(t, sweep.rendered, "coordinator kick renders")
 }
 
@@ -519,11 +526,7 @@ func (r *renderSuite) skillsNameOnlyOffered(t *testing.T) {
 		label := fmt.Sprintf("skill %s as read by %s", sr.Skill.Name, sr.Reader)
 		rKey := hoststate.RenderCacheKey("skillcheck:"+sr.Skill.Name, s.Catalog.Revision, nil, map[string]any{"body": joined})
 		checkClaimsCached(cache, rKey, sr.Authority.Digest, func(v string) { t.Error(v) }, func() []string {
-			auth := sr.Authority
-			if !auth.Reader.Valid() {
-				auth.Reader = sr.State
-			}
-			return checkClaimsOnce(s, label, joined, auth, "", "", toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
+			return checkClaimsOnce(s, label, joined, *sr.Authority, "", "", toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
 		})
 	}
 }
