@@ -9,11 +9,11 @@ import (
 )
 
 func (r PredicateRuntime) compare(ctx context.Context, op, lhs string, rhs PredicateValue, patterns bool) (bool, error) {
-	if toolcontract.SecretReferenceTokenPattern.MatchString(lhs) {
+	if HoldsSecretMark(lhs) {
 		return false, opaqueSecretError(toolcontract.SourceSpan{}, "", "compare")
 	}
 	for _, frag := range rhs {
-		if toolcontract.SecretReferenceTokenPattern.MatchString(frag.Value) {
+		if HoldsSecretMark(frag.Value) {
 			return false, opaqueSecretError(toolcontract.SourceSpan{}, "", "compare")
 		}
 	}

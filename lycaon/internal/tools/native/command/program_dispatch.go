@@ -202,6 +202,8 @@ func (d *ProgramDispatcher) Fork(context.Context) (commandprogram.Dispatch, func
 
 // Launch runs a confined external program from this frame's directory.
 func (d *ProgramDispatcher) Launch(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (result commandprogram.CallOutcome, err error) {
+	// The launch itself checks for a found reference, in its variables too.
+	request, _ = publicRequest(request)
 	if err := request.Validate(); err != nil {
 		return commandprogram.Produced(refusedResult(policycode.CommandOperandInvalid), err)
 	}
@@ -270,6 +272,7 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 	if err := d.run.supervisor.AdmitChild(ctx); err != nil {
 		return commandprogram.Produced(toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectNone}, err)
 	}
+	request, refusal := publicRequest(request)
 	if resolved, ok, err := commandprogram.ResolveCommand(request.Argv); err == nil && ok && !resolved.ProgramSelector {
 		if bound, err := d.binder.Bind(resolved, request.Argv); err == nil && bound.Help {
 			request.OperationID, request.EffectMode = resolved.Name, toolcontract.HelpEffectMode
@@ -278,6 +281,9 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 	}
 	spec, native := d.run.commands[request.Argv[0].Value]
 	launches := !native || spec.ProgramSelector
+	if refusal != nil && !launches {
+		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, refusal, streams))
+	}
 	if !launches && !prefixCommands[spec.Name] {
 		// An in-process owner's processor time is the host's, not its own.
 		request.Process.Times.Unmeasured()
@@ -358,6 +364,9 @@ func (d *ProgramDispatcher) invokeBuiltin(ctx context.Context, spec toolcontract
 			// A prefix's nested command notes the job's own process.
 			noteJobNative(ctx, request.Argv.Values())
 		}
+		if commandprogram.CarriesSecretArguments(spec.Name) {
+			request = request.WithMarks()
+		}
 		return builtin.Invoke(ctx, request, streams)
 	})
 }
@@ -400,6 +409,9 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	spec := d.run.commands[external]
 	if reader, only := d.run.recordsOnly(ctx); only {
 		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordsScopeReject(command, reader), streams))
+	}
+	if foundLaunchReference(request) {
+		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, foundSecretReference(command), streams))
 	}
 	argv := externalArgv(request.Argv.Values())
 	if len(argv) == 0 {
@@ -470,7 +482,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 						reject := toolrejection.AsToolReject(argvRejection(spec, err))
 						return refusedResult(reject.Code), reject
 					}
-					return ExternalStages{Boundary: d.run.launch.boundary, ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.launch.environment, ObserveStage: observe, DeclareLaunch: d.declareLaunch, window: d.run.window}.Launch(ctx, execution, streams)
+					return ExternalStages{Boundary: d.run.launch.boundary, ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.launch.environment, ObserveStage: observe, DeclareLaunch: d.declareLaunch, window: d.run.window}.Launch(ctx, execution, guardInput(request, true, streams))
 				})
 			}}, nil
 		},
@@ -506,9 +518,12 @@ func (d *ProgramDispatcher) refuseUnimplemented(ctx context.Context, spec toolco
 //nolint:funlen // Linear native operation preparation, review handoff, and execution dispatch.
 func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.CommandSpecification, operation NativeOperation, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	prepareReq := request
-	if spec.ExplicitEnvironment && len(d.run.launch.environment) > 0 && len(request.Environment) > 0 {
+	if commandprogram.CarriesSecretArguments(spec.Name) {
+		prepareReq = request.WithMarks()
+	}
+	if spec.ExplicitEnvironment && len(d.run.launch.environment) > 0 && len(prepareReq.Environment) > 0 {
 		var explicit []string
-		for _, entry := range request.Environment {
+		for _, entry := range prepareReq.Environment {
 			if !slices.Contains(d.run.launch.environment, entry) {
 				explicit = append(explicit, entry)
 			}
@@ -575,6 +590,9 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		}
 	} else {
 		return d.invokeHosted(ctx, spec, prepared, request, streams)
+	}
+	if computesOnSecret(spec, operationDef.Facts().Contract, prepared, request) {
+		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, toolrejection.RejectInvalidArguments(policycode.SecretReferenceOutsideSink, map[string]any{"field": spec.Name, "secret_place": "builtin_argument"}), streams))
 	}
 	bound, err := toolcontract.BindOperation(operationDef, request.Invocation, spec.Name, mode, d.effects.effectSet(ctx, spec, mode, request))
 	if err != nil {
@@ -685,7 +703,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 				}
 				return d.runProducer(ctx, request, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					noteJobNative(ctx, request.Argv.Values())
-					return actual.Invoke(ctx, tc, streams)
+					return actual.Invoke(ctx, tc, guardInput(request, false, streams))
 				})
 			}}, nil
 		},

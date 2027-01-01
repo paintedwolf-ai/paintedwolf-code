@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // controlFlow evaluates compound branching and loop statements on behalf of a frame.
@@ -169,7 +168,7 @@ func (cf controlFlow) caseStatement(ctx context.Context, s commandsurface.Statem
 	if prevented || err != nil {
 		return signal{}, err
 	}
-	if toolcontract.SecretReferenceTokenPattern.MatchString(subject) {
+	if HoldsSecretMark(subject) {
 		return signal{}, f.expansionRefusal(ctx, s.SyntaxLocation, opaqueSecretError(s.Span, "", "compare"))
 	}
 	patterns := f.predicates().Patterns

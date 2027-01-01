@@ -167,6 +167,7 @@ type programRun struct {
 	// envelope carries the call's launch transport flags (socks_proxy) to each launch.
 	// Call-level capability_request declarations are reviewed once before the program starts.
 	envelope            map[string]any
+	marks               *commandprogram.SecretMarks
 	requestedWriteRoots []string
 	progressOutcome     *progress.UpdateReceipt
 	window              *programWindow
@@ -238,7 +239,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		return "", err
 	}
 	tc.Host.OutputReleased = r.sessionResources(tc.Identity.SessionID).outputReleased
-	run := &programRun{tool: tool, launch: programLaunch{boundary: r.Boundary}, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
+	run := &programRun{tool: tool, marks: commandprogram.NewSecretMarks(), launch: programLaunch{boundary: r.Boundary}, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
 	paths, err := r.bindProgramFrame(ctx, run, args, snapshot.Plan.CatalogDigest)
 	if err != nil {
 		return "", err
@@ -363,11 +364,8 @@ func buildProgramEvaluationPorts(
 ) commandprogram.EvaluationPorts {
 	return commandprogram.EvaluationPorts{
 		Invocation: run.root, Dispatch: dispatcher, Refusals: dispatcher.reportRefusal, Binder: commandprogram.CatalogBinder{},
-		DocumentUnresolvable: func(body string) bool {
-			return secretmatch.ContainsReferenceToken(body) || secretmatch.ContainsMalformedReferenceToken(body)
-		},
-		SecretReferences: secretmatch.ReferenceIDs,
-		Executions:       dispatcher, Supervision: runSupervision{ProgramSupervisor: supervisor, run: run},
+		SecretMarks: run.marks,
+		Executions:  dispatcher, Supervision: runSupervision{ProgramSupervisor: supervisor, run: run},
 		Memory:              memory,
 		Clock:               clock,
 		Source:              run.source,

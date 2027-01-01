@@ -283,6 +283,9 @@ func (r PredicateRuntime) unary(ctx context.Context, inv toolcontract.OperationI
 	if !predicateUnary(op) {
 		return false, errPredicateUsage
 	}
+	if HoldsSecretMark(value) {
+		return false, opaqueSecretError(toolcontract.SourceSpan{}, "", "[ "+op+" ]")
+	}
 	if r.Files == nil {
 		return false, errors.New("predicate filesystem authority port unavailable")
 	}
