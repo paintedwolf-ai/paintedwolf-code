@@ -512,7 +512,6 @@ tools:
   request_decision:
     label: "Decision"
     title_keys: [question]
-    chat_item: question
     activity: {headline: "resolving decisions", salience: defining, role: coordination}
   request_tools:
     label: "Request tools"

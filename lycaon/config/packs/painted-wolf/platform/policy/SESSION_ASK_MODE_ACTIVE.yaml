@@ -68,7 +68,7 @@ x-paintedwolf-scenarios:
       session_mode: ask
       reason: secret_input
       response_type: secret
-      tool: ask_user
+      tool: command
   - id: mcp_non_readonly
     vars:
       session_mode: ask

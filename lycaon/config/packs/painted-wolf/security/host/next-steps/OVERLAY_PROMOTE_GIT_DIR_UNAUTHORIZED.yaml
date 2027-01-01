@@ -1,5 +1,6 @@
 steps:
-  - tool: "ask_user"
+  - record: "user_questions"
+    set: {question: "YOUR QUESTION"}
     say: "Ask the user to attach the required repository root with {% if load %}{{ load }}, then {% endif %}{{ call }}."
     otherwise: "Ask the user in your reply to attach the required repository root."
   - tool: "reject_overlay"

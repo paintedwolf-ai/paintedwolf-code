@@ -4,7 +4,7 @@ components:
       $ref: ../worker-summary-status.generated.yaml#/components/schemas/WorkerSummaryStatus
     WorkerBlockerClass:
       type: string
-      description: Machine class on worker request_decision — never inferred from stderr prose
+      description: Machine class on a worker's question — never inferred from stderr prose
       enum:
         - decision
         - checkpoint

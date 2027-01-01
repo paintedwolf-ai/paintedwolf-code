@@ -1,5 +1,6 @@
 steps:
-  - tool: "request_decision"
+  - record: "decision_requests"
+    set: {question: "WHAT YOU NEED DECIDED"}
     say: "If you cannot proceed without an answer, ask with {% if load %}{{ load }}, then {% endif %}{{ call }}."
   - record: "deliveries"
     set: {leg_status: "complete", summary: "WHAT YOU FOUND OR CHANGED"}

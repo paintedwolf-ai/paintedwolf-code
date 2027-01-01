@@ -80,7 +80,7 @@ const (
 	ExplainBodyMaxRunes    = 480
 )
 
-// SecretInputSpec is value-free metadata for a protected ask_user response.
+// SecretInputSpec is value-free metadata for a protected answer.
 type SecretInputSpec struct {
 	Name               string `json:"name"`
 	Variable           string `json:"variable,omitempty"`
