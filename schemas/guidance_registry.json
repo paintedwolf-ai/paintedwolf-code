@@ -2725,10 +2725,10 @@
       "summary": "{{ tool }} was not granted read access to {{ paintedwolf.path }}."
     },
     "SANDBOX_SOCKET_PATH_CHANGED": {
-      "branch_instruction": "Branch on Code; re-request after the socket path is stable",
+      "branch_instruction": "Request the socket again after its service has started",
       "category": "recoverable",
       "emit": "guard:sandbox_socket",
-      "summary": "A host-approved socket grant is no longer usable for this invocation."
+      "summary": "The approval for the socket at {{ paintedwolf.path }} does not hold for this call."
     },
     "SANDBOX_SOCKET_PATH_DENIED": {
       "branch_instruction": "Respect this rejection; fresh user direction permits a new approval request",
@@ -2749,7 +2749,7 @@
       "summary": "socket_paths supplied {{ paintedwolf.count }} entries; the request limit is {{ paintedwolf.limit }}."
     },
     "SANDBOX_SOCKET_PATH_NOT_FOUND": {
-      "branch_instruction": "Branch on Code; fix structured path — never parse stderr",
+      "branch_instruction": "Start the service or correct the path, then request the socket",
       "category": "recoverable",
       "emit": "guard:sandbox_socket",
       "summary": "The host could not find the requested socket at {{ paintedwolf.path }}."
@@ -3488,10 +3488,10 @@
       "summary": "Invalid discovery glob: {{ paintedwolf.detail }}."
     },
     "SURVEY_PATH_ESCAPE": {
-      "branch_instruction": "Preserve the path boundary; do not respell the path or request pasted protected content",
+      "branch_instruction": "Keep the path as it is; another spelling of it is the same place",
       "category": "recoverable",
       "emit": "guard:survey",
-      "summary": "{{ tool }} could not establish path authority for {{ paintedwolf.path }}."
+      "summary": "{{ tool }} did not open {{ paintedwolf.path }}."
     },
     "SYNTAX_CHECK_OVERRIDDEN": {
       "branch_instruction": "Retain the recorded override when reviewing this change",
