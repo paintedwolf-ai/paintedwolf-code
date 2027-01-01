@@ -275,10 +275,12 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 	const (
 		reserved = `SELECT path FROM call_reservations WHERE agent = (SELECT id FROM worker_jobs WHERE child_session_id = ?) ORDER BY path`
 		released = `SELECT 'one' WHERE NOT EXISTS (SELECT 1 FROM call_reservations WHERE agent = (SELECT id FROM worker_jobs WHERE child_session_id = ?) AND path = 'one')`
+		planned  = `SELECT label FROM session_progress_items WHERE session_id = ? AND label = 'one'`
 	)
 	cases := map[string]struct {
 		before, beforeTool, program, applied string
 		workerLeg                            bool
+		prepare                              func(*testing.T, *commandProgramSession)
 	}{
 		"workers.insert": {program: insertsWorkers("path-explorer", readScope, "one"), applied: started},
 		"workers.stop": {
@@ -297,6 +299,30 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 			beforeTool: "handoff_reserve",
 			program:    `sqlite3 "$db/records.db" "DELETE FROM path_reservations WHERE path = 'one'"`,
 			applied:    released,
+		},
+		"shared_findings.insert": {
+			workerLeg:  true,
+			before:     "cat -n notes.txt",
+			beforeTool: "command",
+			program:    recordsProgram("INSERT INTO shared_findings(summary, ref) VALUES ('one', 'notes.txt')"),
+			applied:    `SELECT summary FROM findings WHERE session_id = (SELECT root_session_id FROM sessions WHERE id = ?)`,
+		},
+		"plan.insert": {
+			program: recordsProgram("INSERT INTO plan(label) VALUES ('one')"),
+			applied: planned,
+		},
+		"plan.update": {
+			program: recordsProgram("UPDATE plan SET label = 'one' WHERE id = 1"),
+			applied: planned,
+		},
+		"plan_checks.insert": {
+			program: recordsProgram(recordRows["plan_checks.insert"].sql),
+			applied: `SELECT 'one' FROM event_log WHERE session_id = ? AND kind = 'objective_declared'`,
+		},
+		"result_acknowledgements.insert": {
+			prepare: func(t *testing.T, s *commandProgramSession) { s.helper(t, true) },
+			program: recordsProgram(recordRows["result_acknowledgements.insert"].sql),
+			applied: `SELECT 'one' FROM worker_result_dispositions d JOIN worker_results r ON r.id = d.result_id JOIN worker_jobs j ON j.id = r.worker_job_id WHERE j.parent_session_id = ? AND d.accounted_at IS NOT NULL`,
 		},
 	}
 	for _, relation := range recordrelations.All() {
@@ -357,6 +383,9 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 						s = p.startsWorkerLeg(t, first, rules)
 					} else {
 						s = p.startsWorkers(t, first, wire.CreateSessionRequest{}, rules)
+					}
+					if c.prepare != nil {
+						c.prepare(t, s)
 					}
 					if change.prepare != nil {
 						change.prepare(t, s)

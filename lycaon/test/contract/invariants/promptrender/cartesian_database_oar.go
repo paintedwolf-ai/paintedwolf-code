@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scan"
@@ -479,6 +480,17 @@ func relationRefusals() []databaseStopCase {
 				refused.tools = []string{"task", "worker_cancel"}
 			}
 			cases = append(cases, refused)
+		}
+	}
+	for _, reason := range projectpaths.ChangeRefusals() {
+		relation := recordrelations.Plan
+		if reason == recordrelations.WriteRefusalReason(progress.WriteCheckInvalid) {
+			relation = recordrelations.PlanChecks
+		}
+		for _, row := range []string{"", "7"} {
+			cases = append(cases, databaseStopCase{kind: shell.PlanInvalid, relation: string(relation), refusal: &recordrelations.RequestInvalidError{
+				Table: string(relation), Reason: string(reason), RowID: row, Accepts: []string{"`INSERT`", "`UPDATE (label, state, position)`"},
+			}})
 		}
 	}
 	return cases

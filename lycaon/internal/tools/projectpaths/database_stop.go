@@ -3,6 +3,8 @@ package projectpaths
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,6 +52,11 @@ var changeRefusals = map[recordrelations.WriteRefusalReason]string{
 	recordrelations.WriteRefusalReason(progress.WriteStaleBasis):           "change_from_old_rows",
 	recordrelations.WriteRefusalReason(progress.WriteNoWorkflow):           "change_without_workflow",
 	recordrelations.WriteRefusalReason(progress.WriteReportTurn):           "change_on_report_turn",
+}
+
+// ChangeRefusals lists the reasons with an explanation of their own.
+func ChangeRefusals() []recordrelations.WriteRefusalReason {
+	return slices.Sorted(maps.Keys(changeRefusals))
 }
 
 // DatabaseStop attributes only this invocation. No replay or target is

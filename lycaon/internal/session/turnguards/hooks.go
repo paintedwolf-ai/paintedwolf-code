@@ -184,6 +184,9 @@ func (m *Service) BeforeFinish(
 			if !decision.Eligible && decision.BlockReason != workeroutcomes.EligibilityBlockOpenProgress {
 				gc.Session.IsHostCycleTurn = true
 			}
+			if !decision.Eligible {
+				gc.PutRejectData(policycode.CoordinatorHostTurnRequiresWait.String(), decision.RefusalFacts())
+			}
 			return nil
 		}); block {
 			if reject != nil && reject.Code() == policycode.CoordinatorHostTurnRequiresWait && m.closeouts != nil {

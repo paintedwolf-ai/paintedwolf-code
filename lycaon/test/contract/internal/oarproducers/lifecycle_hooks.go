@@ -597,6 +597,12 @@ func (h *Harness) runCoordinatorCloseoutHook(ctx context.Context, cells []AuthCe
 				return nil
 			}},
 		}
+		for _, hold := range CloseoutHolds() {
+			closeoutCases = append(closeoutCases, struct {
+				name string
+				fn   func(*oar.GuardContext) error
+			}{hold.Name, func(gc *oar.GuardContext) error { hold.Observe(gc); return nil }})
+		}
 		for _, tc := range closeoutCases {
 			ref, _ := h.Policy.FinishBlock(cctx, sess, tc.fn)
 			h.EvalCount++

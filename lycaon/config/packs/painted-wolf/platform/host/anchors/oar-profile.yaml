@@ -1864,6 +1864,72 @@ host_facts:
  - name: paintedwolf.closeout_scan_failed
    type: bool
    diagnostic: true
+ - name: paintedwolf.closeout_workers_unread
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_plan_unread
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_checks_unread
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_changes_undecided
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_worker_asking
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_prerequisite_failed
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_result_unaccounted
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_delivery_pending
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_workers_active
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_plan_open
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_check_unmet
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_action_required
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.closeout_state_changed
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.progress_open_labels
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.progress_open_omitted
+   type: int
+   diagnostic: true
+ - name: paintedwolf.progress_failed_checks
+   type: int
+   diagnostic: true
+ - name: paintedwolf.plan_item_added
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.plan_item_removed
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.plan_item_moved
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.plan_item_relabeled
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.plan_item_reopened
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.plan_check_changed
+   type: bool
+   diagnostic: true
  - name: paintedwolf.unmet_criteria
    type: list<string>
    diagnostic: true
