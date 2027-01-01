@@ -7,6 +7,7 @@ import re
 import time
 import uuid
 from typing import Any, Mapping
+import plan_rows
 from harness_requests import GroundedFinding, tool_call, worker_task
 from grounding.checker import VALID_MID_TURN_NOTE_CODES
 from grounding.delivery_log import DeliveryLog
@@ -33,7 +34,6 @@ from .session_capture import (
     _friction_ge,
     _inspect_session_db_extras,
 )
-from .slots_workers import _build_complete_progress_args
 
 
 def _handle_s06_01(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcome:
@@ -434,7 +434,7 @@ def _handle_s07_02(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
             r = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)
         ctx.client.respond(r["id"], tool_calls=[tool_call(str(uuid.uuid4()), name, args)])
 
-    _send_tool("update_progress", {"content": "## Progress\n- [ ] Survey service.go"})
+    _send_tool("command", plan_rows.add("Survey service.go"))
     _send_tool(
         "task",
         worker_task(
@@ -497,9 +497,7 @@ def _handle_s07_02(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
         root_resume["id"],
         tool_calls=[
             tool_call(
-                str(uuid.uuid4()), "update_progress", _build_complete_progress_args(
-                    root_resume, "## Progress\n- [x] Survey service.go"
-                ),
+                str(uuid.uuid4()), "command", plan_rows.finish("Survey service.go"),
             )
         ],
     )

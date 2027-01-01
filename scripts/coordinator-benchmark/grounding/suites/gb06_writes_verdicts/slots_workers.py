@@ -6,6 +6,7 @@ import pathlib
 import time
 from typing import Any
 import uuid
+import plan_rows
 from vocab_catalog import worker_unsuccessful
 from grounding.friction_probe import (
     WorkerReportRefusalSummary,
@@ -47,14 +48,14 @@ def _dispatch_worker_and_get_child(
     _, progress_cid = _answer_tool(
         client,
         root_sid,
-        "update_progress",
-        {"replace": [{"label": goal}]},
+        "command",
+        plan_rows.add(goal),
         timeout=timeout,
     )
-    progress_tr = _wait_tool_result(db_path, root_sid, "update_progress", progress_cid, timeout=30.0)
+    progress_tr = _wait_tool_result(db_path, root_sid, "command", progress_cid, timeout=30.0)
     if progress_tr is not None and progress_tr.get("outcome", "").lower() != "completed":
         raise RuntimeError(
-            f"update_progress before task({agent_type}) rejected: "
+            f"plan row before task({agent_type}) rejected: "
             f"codes={progress_tr.get('codes')}"
         )
 

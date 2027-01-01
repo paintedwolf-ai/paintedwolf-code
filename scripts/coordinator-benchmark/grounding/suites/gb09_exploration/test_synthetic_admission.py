@@ -73,7 +73,7 @@ class SyntheticProviderTests(unittest.TestCase):
         corrected = json.loads(next_call(names)["arguments"])
         self.assertEqual(rejected["findings"][0]["evidence"], "read#999999")
         self.assertEqual(corrected["findings"][0]["evidence"], "read#1")
-        coordinator_names = ("update_progress", "task", "wait")
+        coordinator_names = ("command", "task", "wait")
         self.assertEqual([next_call(coordinator_names)["name"] for _ in range(3)], list(coordinator_names))
 
 

@@ -90,14 +90,7 @@
       },
       "turns": [
         {
-          "program": "printf 'created\\n' > ./result.txt",
-          "progress_update": {
-            "replace": [
-              {
-                "label": "Create result.txt"
-              }
-            ]
-          },
+          "program": "sqlite3 \"$db/records.db\" \"INSERT INTO plan(label) VALUES ('Create result.txt')\"\nprintf 'created\\n' > ./result.txt",
           "expected_outcome": "completed"
         }
       ],
@@ -113,7 +106,7 @@
         "absent": [],
         "receipts": [
           {
-            "operation": "update_progress",
+            "operation": "sqlite3",
             "outcome": "completed"
           },
           {
@@ -130,7 +123,7 @@
         ],
         "effects": [
           {
-            "operation": "update_progress",
+            "operation": "sqlite3",
             "outcome": "completed"
           },
           {
@@ -2688,11 +2681,7 @@
           "expected_outcome": "rejected"
         },
         {
-          "structured_tool": "update_progress",
-          "arguments": {
-            "replace": [{"label": "Create ./never"}]
-          },
-          "program": "update_progress",
+          "program": "sqlite3 \"$db/records.db\" \"INSERT INTO plan(label) VALUES ('Create ./never')\"",
           "expected_outcome": "completed"
         },
         {
@@ -2718,7 +2707,7 @@
             "status": 2
           },
           {
-            "operation": "update_progress",
+            "operation": "sqlite3",
             "outcome": "completed"
           },
           {
@@ -2729,7 +2718,7 @@
         ],
         "effects": [
           {
-            "operation": "update_progress",
+            "operation": "sqlite3",
             "outcome": "completed"
           },
           {
@@ -2745,7 +2734,7 @@
           "zero_program_effects": true,
           "whole_program_resubmit_allowed": true,
           "automatic_execution": false,
-          "remedy": "update_progress",
+          "remedy": "plan_row",
           "effect_certainty_required": true,
           "source_span_required": false,
           "owner_code": "PROGRESS_MISSING"
@@ -2775,14 +2764,7 @@
       },
       "turns": [
         {
-          "program": "touch ./never; if",
-          "progress_update": {
-            "replace": [
-              {
-                "label": "Create never"
-              }
-            ]
-          },
+          "program": "sqlite3 \"$db/records.db\" \"INSERT INTO plan(label) VALUES ('Create never')\"\ntouch ./never; if",
           "expected_outcome": "rejected"
         }
       ],
@@ -2837,20 +2819,13 @@
       },
       "turns": [
         {
-          "program": "touch ./denied.txt",
-          "progress_update": {
-            "replace": [
-              {
-                "label": "Create denied.txt"
-              }
-            ]
-          },
+          "program": "sqlite3 \"$db/records.db\" \"INSERT INTO plan(label) VALUES ('Create denied.txt')\"\ntouch ./denied.txt",
           "expected_outcome": "rejected"
         }
       ],
       "expected": {
         "stdout": "",
-        "stderr": "touch: WRITE_SCOPE_DENIED [WRITE_SCOPE_DENIED]\n",
+        "stderr": "touch: WRITE_SCOPE_DENIED [WRITE_SCOPE_DENIED]\ntouch: denied.txt: The path must match at least one allowed write glob for this profile [WRITE_SCOPE_DENIED]\n",
         "status": 2,
         "host_stop": "rejected",
         "complete": false,
@@ -2860,7 +2835,7 @@
         ],
         "receipts": [
           {
-            "operation": "update_progress",
+            "operation": "sqlite3",
             "outcome": "completed"
           },
           {
@@ -2870,7 +2845,7 @@
         ],
         "effects": [
           {
-            "operation": "update_progress",
+            "operation": "sqlite3",
             "outcome": "completed"
           }
         ],
