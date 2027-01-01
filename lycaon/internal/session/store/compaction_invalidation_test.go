@@ -74,18 +74,19 @@ func TestCompactionViewFollowsWhatAWriteChanges(t *testing.T) {
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	result := api.Message{ID: "result", Role: api.MessageRoleTool, Content: "original", ToolResult: &api.ToolResult{ToolCallID: "call", Tool: "command", Content: "original"}}
+	otherResult := api.Message{ID: "other", Role: api.MessageRoleTool, Content: "other", ToolResult: &api.ToolResult{ToolCallID: "other", Tool: "command", Content: "other"}}
 	testutil.FailErr(t, "append history", st.Transcript.AppendMessages(ctx, sess.ID,
-		api.Message{ID: "first", Role: api.MessageRoleUser, Content: "request"}, result,
+		api.Message{ID: "first", Role: api.MessageRoleUser, Content: "request"}, otherResult, result,
 		api.Message{ID: "suffix", Role: api.MessageRoleAssistant, Content: "new reply"}))
 	rows, err := st.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "get history", err)
 	testutil.FailErr(t, "publish view", st.Compaction.PutCompactionView(ctx, sess.ID, CompactionView{
-		Generation: 1, CoveredThroughOrd: rows[1].Ord, CoveredThroughID: rows[1].ID, SourceSeq: rows[1].Seq,
+		Generation: 1, CoveredThroughOrd: rows[2].Ord, CoveredThroughID: rows[2].ID, SourceSeq: rows[2].Seq,
 		Messages: []api.Message{{ID: "summary", Role: api.MessageRoleSystem, Content: "summary"}},
 	}))
 	stage := PendingCompactionEnrichment{
-		SourceGeneration: 1, EpisodeID: "episode", ChunkRevision: 1, CoveredThroughOrd: rows[1].Ord, CoveredThroughID: rows[1].ID,
-		SourceSeq: rows[1].Seq, Messages: []api.Message{{ID: "summary", Role: api.MessageRoleSystem, Content: "staged"}},
+		SourceGeneration: 1, EpisodeID: "episode", ChunkRevision: 1, CoveredThroughOrd: rows[2].Ord, CoveredThroughID: rows[2].ID,
+		SourceSeq: rows[2].Seq, Messages: []api.Message{{ID: "summary", Role: api.MessageRoleSystem, Content: "staged"}},
 	}
 	staged, err := st.Compaction.StagePendingCompactionEnrichment(ctx, sess.ID, stage)
 	testutil.FailErr(t, "stage enrichment", err)
@@ -100,6 +101,10 @@ func TestCompactionViewFollowsWhatAWriteChanges(t *testing.T) {
 	effects.ToolResult = &api.ToolResult{ToolCallID: "call", Tool: "command", Content: "original", FilesChanged: &filesChanged}
 	corrected.Content = "corrected"
 	corrected.ToolResult = &api.ToolResult{ToolCallID: "call", Tool: "command", Content: "corrected"}
+	correctedEffects := corrected
+	correctedEffects.ToolResult = &api.ToolResult{ToolCallID: "call", Tool: "command", Content: "corrected", FilesChanged: &filesChanged}
+	otherEffects := otherResult
+	otherEffects.ToolResult = &api.ToolResult{ToolCallID: "other", Tool: "command", Content: "other", FilesChanged: &filesChanged}
 	for _, step := range []struct {
 		name            string
 		write           func() error
@@ -109,7 +114,8 @@ func TestCompactionViewFollowsWhatAWriteChanges(t *testing.T) {
 		{"uncovered row", update(api.Message{ID: "suffix", Role: api.MessageRoleAssistant, Content: "updated"}), true, true, nil},
 		{"late effects", update(effects), true, true, nil},
 		{"covered text", update(corrected), true, false, []string{"result"}},
-		{"effects after an edit", update(corrected), true, false, []string{"result"}},
+		{"effects after an edit", update(correctedEffects), true, false, []string{"result"}},
+		{"effects of another row after an edit", update(otherEffects), true, false, []string{"other", "result"}},
 		{"redaction", func() error {
 			_, err := st.Transcript.ReplaceScreenedMessage(ctx, sess.ID, "first", api.Message{ID: "first", Role: api.MessageRoleUser, Content: "[REDACTED]"})
 			return err
