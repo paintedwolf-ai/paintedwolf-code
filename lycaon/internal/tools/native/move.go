@@ -12,9 +12,11 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/readcaps"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -151,10 +153,19 @@ func moveAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutati
 	if err != nil {
 		return err
 	}
+	var moved, replaced syntaxhealth.Before
+	if !folder {
+		moved, replaced = textBeforeMove(ctx, from, memory), textBeforeMove(ctx, to, memory)
+	}
 	done, err := renameAgentEntry(ctx, tctx, from, to, summary, memory)
 	switch {
 	case done.moved == fseffect.Made:
 		recordOrigins(change)
+		if folder {
+			tctx.MovedFolder(from.Abs, to.Abs)
+		} else {
+			tctx.MovedText(ctx, from.Abs, to.Abs, moved, replaced)
+		}
 	case done.moved == fseffect.PerhapsMade:
 		change.Kind = evidence.FileJoined
 		recordOrigins(change)
@@ -162,6 +173,27 @@ func moveAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutati
 		recordOrigins(evidence.FileChange{Kind: evidence.FileRemoved, Path: to.Abs, Folder: folder})
 	}
 	return err
+}
+
+// textBeforeMove reads the text at target for the syntax check. A file that is
+// no text, or larger than an edit may be, is not read.
+func textBeforeMove(ctx context.Context, target mutationTarget, memory *toolcontract.ProgramMemory) syntaxhealth.Before {
+	info, err := os.Lstat(target.Abs)
+	if errors.Is(err, os.ErrNotExist) {
+		return syntaxhealth.Before{}
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Size() > readcaps.MaxMutationBytes {
+		return syntaxhealth.Before{Unknown: true}
+	}
+	held, err := captureAgentFileAt(target.Location, ctx, memory, true)
+	if held.release != nil {
+		defer held.release()
+	}
+	text, ok := held.text()
+	if err != nil || !held.exists || !ok {
+		return syntaxhealth.Before{Unknown: true}
+	}
+	return syntaxhealth.Before{Text: text, Exists: true}
 }
 
 // moveSource resolves a file source, or with directories a directory entry

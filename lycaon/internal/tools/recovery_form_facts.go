@@ -174,7 +174,6 @@ func registerSingleProgramReachFacts(
 			request.ProgramInvocation(ctx, "git", "config", "--list") &&
 			request.ProgramInvocation(ctx, "git", "config", "--get", "core.bare")
 	})
-	oar.RegisterRecoveryProvider(gc, oar.KeyCommandTeeReachable, func(*oar.GuardContext) bool { return callableAdmitted && request.ProgramInvocation(ctx, "tee", "FILE") })
 	oar.RegisterRecoveryProvider(gc, oar.KeyCommandSedReachable, func(*oar.GuardContext) bool {
 		return callableAdmitted && request.ProgramInvocation(ctx, "sed", "-n", "1,10p", "FILE")
 	})

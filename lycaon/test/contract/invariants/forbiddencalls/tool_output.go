@@ -13,7 +13,7 @@ var toolOutput = []invariants.Invariant{{
 	Exempt:  literalJSONExempt,
 	Check: func(r *invariants.Run) {
 		dirs := []string{"internal/tools/native", "internal/scan", "internal/repomap", "internal/git", "internal/webresearch",
-			"internal/coordinator/loopwake", "internal/tooloutput", "internal/browser"}
+			"internal/coordinator/loopwake", "internal/tooloutput", "internal/browser", "internal/worker", "internal/session/workercompletion"}
 		jsonTargets := []invariants.Identity{
 			{Pkg: "encoding/json", Name: "Marshal"},
 			{Pkg: "encoding/json", Name: "MarshalIndent"},
@@ -151,6 +151,10 @@ func isAttachToolResultCall(expr ast.Expr) bool {
 
 // literalJSONExempt emit JSON that never reaches model context.
 var literalJSONExempt = []invariants.Exemption{
+	{Call: "check", Finding: "violation", Key: "internal/worker/args_digest.go", Reason: "argument hashes compared with stored ones; payload never reaches LLM"},
+	{Call: "check", Finding: "violation", Key: "internal/worker/worker_rows.go", Reason: "stored worker rows, decoded before anything is shown"},
+	{Call: "check", Finding: "violation", Key: "internal/worker/worker_start.go", Reason: "stored review subject, decoded before anything is shown"},
+	{Call: "check", Finding: "violation", Key: "internal/session/workercompletion/worker_completion_report.go", Reason: "re-encodes tool arguments to decode them; payload never reaches LLM"},
 	{Call: "check", Finding: "violation", Key: "internal/scan/output/ledger_export.go", Reason: "HTTP SARIF/OpenVEX attachment exports; not model tool output"},
 	{Call: "check", Finding: "violation", Key: "internal/scan/bundled/build_identity.go", Reason: "packaged build identity hashing"},
 	{Call: "check", Finding: "violation", Key: "internal/scan/bundled/consumer_finalize.go", Reason: "consumer finalization record artifact"},

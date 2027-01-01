@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/personwait"
 )
 
 // programWaits routes one program's waits on a person to the run time it may
@@ -13,7 +13,7 @@ import (
 type programWaits struct {
 	mu        sync.Mutex
 	clock     commandprogram.Clock
-	budget    *hitl.WorkBudget
+	budget    *personwait.Budget
 	job       func() (end func())
 	open      int
 	endJob    func()

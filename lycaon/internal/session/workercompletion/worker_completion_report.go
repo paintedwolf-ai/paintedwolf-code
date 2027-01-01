@@ -3,26 +3,17 @@ package workercompletion
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/jsonfence"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/pkg/api"
-)
-
-const (
-	maxReportListItems        = 12
-	maxReportBriefChars       = 1200
-	maxReportListItemChars    = 200
-	maxFindingExcerptChars    = 320
-	maxFindingNoteChars       = 200
-	maxSuggestedNextTaskChars = 200
 )
 
 // WorkerCompletionReport is structured worker finish metadata.
@@ -74,7 +65,7 @@ const (
 
 // WorkerFinding is one path-keyed citation in the completion report.
 type WorkerFinding struct {
-	Path         string `json:"path"`
+	Path         string `json:"path,omitempty"`
 	Evidence     string `json:"evidence,omitempty"` // observed leg-scoped handle
 	Line         int    `json:"line,omitempty"`
 	Excerpt      string `json:"excerpt,omitempty"`
@@ -191,13 +182,13 @@ func (r *WorkerCompletionReport) normalizeListsAndLeg() {
 	r.LegStatus = NormalizeReportLegStatus(r.LegStatus)
 	r.DeclaredLegStatus = NormalizeReportLegStatus(r.DeclaredLegStatus)
 	r.FilesModified = normalizeReportPathList(r.FilesModified, 0)
-	r.ObjectivesMet = normalizeReportStringList(r.ObjectivesMet, 0)
-	r.RemainingRisk = normalizeReportStringList(r.RemainingRisk, 0)
+	r.ObjectivesMet = normalizeReportStringList(r.ObjectivesMet)
+	r.RemainingRisk = normalizeReportStringList(r.RemainingRisk)
 	if r.FindingDispositions == nil {
 		r.Findings, r.FindingDispositions = normalizeFindings(r.Findings)
 	}
-	r.CitedURLs = normalizeReportStringList(r.CitedURLs, 0)
-	r.CitedResults = normalizeReportStringList(r.CitedResults, 0)
+	r.CitedURLs = normalizeReportStringList(r.CitedURLs)
+	r.CitedResults = normalizeReportStringList(r.CitedResults)
 	r.EvidenceObligations = normalizeEvidenceObligations(r.EvidenceObligations)
 	r.SuggestedNextTask = strings.TrimSpace(r.SuggestedNextTask)
 }
@@ -212,7 +203,7 @@ func normalizeEvidenceObligations(in []EvidenceObligation) []EvidenceObligation 
 		obligation.Kind = strings.TrimSpace(obligation.Kind)
 		obligation.Status = strings.TrimSpace(obligation.Status)
 		obligation.Reason = strings.TrimSpace(obligation.Reason)
-		obligation.EvidenceRefs = normalizeReportStringList(obligation.EvidenceRefs, 0)
+		obligation.EvidenceRefs = normalizeReportStringList(obligation.EvidenceRefs)
 		if obligation.Kind == "" || obligation.Status == "" {
 			continue
 		}
@@ -327,15 +318,12 @@ func normalizeReportPathList(in []string, max int) []string {
 		}
 		seen[item] = struct{}{}
 		out = append(out, item)
-		if max > 0 && len(out) >= max {
-			break
-		}
 	}
 	sort.Strings(out)
 	return out
 }
 
-func normalizeReportStringList(in []string, max int) []string {
+func normalizeReportStringList(in []string) []string {
 	if len(in) == 0 {
 		return nil
 	}
@@ -351,9 +339,6 @@ func normalizeReportStringList(in []string, max int) []string {
 		}
 		seen[item] = struct{}{}
 		out = append(out, item)
-		if max > 0 && len(out) >= max {
-			break
-		}
 	}
 	sort.Strings(out)
 	return out
@@ -415,34 +400,27 @@ func SourceEvidenceView(proof WorkerCompletionProof) (status, reason string, ref
 	return obligations[0].Status, obligations[0].Reason, append([]string(nil), obligations[0].EvidenceRefs...)
 }
 
-// ParentReport bounds presentation after the original report has been evaluated and retained.
-func (r WorkerCompletionReport) ParentReport() WorkerCompletionReport {
+// ParentReport is the report as the coordinator reads it. Its text is whole: the
+// worker's brief is checked against the live context budget when it reports, and
+// compaction keeps a long block readable on disk. Left out is only what the block
+// says elsewhere: the brief its summary shows, and rows that were taken as sent.
+func (r WorkerCompletionReport) ParentReport(summary string) WorkerCompletionReport {
 	r.Normalize()
-	r.Brief = runeclamp.Fit(r.Brief, maxReportBriefChars)
-	r.SuggestedNextTask = runeclamp.Fit(r.SuggestedNextTask, maxSuggestedNextTaskChars)
+	if r.Brief == strings.TrimSpace(summary) {
+		r.Brief = ""
+	}
+	if r.DeclaredLegStatus == r.LegStatus {
+		r.DeclaredLegStatus = ""
+	}
 	r.FilesModified, r.FilesModifiedOmitted = BoundReportFilesModified(r.FilesModified, r.FilesModifiedOmitted)
-	r.ObjectivesMet = parentReportNarrativeList(r.ObjectivesMet)
-	r.RemainingRisk = parentReportNarrativeList(r.RemainingRisk)
-	r.CitedURLs = normalizeReportStringList(r.CitedURLs, maxReportListItems)
-	r.CitedResults = normalizeReportStringList(r.CitedResults, maxReportListItems)
-	r.Findings = append([]WorkerFinding(nil), r.Findings[:min(len(r.Findings), maxReportListItems)]...)
+	r.FindingDispositions = slices.DeleteFunc(slices.Clone(r.FindingDispositions), func(row api.WorkerFindingDisposition) bool {
+		return row.Disposition == "accepted"
+	})
+	r.Findings = slices.Clone(r.Findings)
 	for i := range r.Findings {
-		r.Findings[i].Note = runeclamp.Fit(r.Findings[i].Note, maxFindingNoteChars)
 		if r.Findings[i].Cite != "" {
 			r.Findings[i].Evidence = ""
 		}
-		// A truncated quotation is no longer the observed excerpt. The path and line remain addressable.
-		if len([]rune(r.Findings[i].Excerpt)) > maxFindingExcerptChars {
-			r.Findings[i].Excerpt = ""
-		}
 	}
 	return r
-}
-
-func parentReportNarrativeList(items []string) []string {
-	result := normalizeReportStringList(items, maxReportListItems)
-	for i := range result {
-		result[i] = runeclamp.Fit(result[i], maxReportListItemChars)
-	}
-	return result
 }

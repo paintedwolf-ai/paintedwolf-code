@@ -40,7 +40,7 @@ func acquireCoordinatorSources(m *Host, store *sessionstore.Repositories, client
 		return scanWait.InFlight != nil && scanWait.InFlight(ctx, id)
 	}
 	m.Coordinator.PolicyIndex.SetWorkspaceRoots(m.Workers.Workspaces.BoardRoots)
-	m.Coordinator.Context = &promptsource.Context{ReaderFacts: m.ReaderFacts, PolicyIndex: m.Coordinator.PolicyIndex, Frame: nil, Guards: m.Coordinator.Guards, Limits: m.Limits, Loading: m.Coordinator.Loading, Pages: nil, Policy: m.ToolPolicy, Processes: m.Processes, Profiles: m.Profiles, Prompts: nil, Runtime: nil, Sessions: store.Sessions, ToolContext: m.ToolContext, Tools: registry, Verification: m.Verification, WebResearch: nil, WorkerState: m.Workers.State, Workspace: m.Workspace, Workspaces: m.Workers.Workspaces}
+	m.Coordinator.Context = &promptsource.Context{Batch: m.Coordinator.Batch, ReaderFacts: m.ReaderFacts, PolicyIndex: m.Coordinator.PolicyIndex, Frame: nil, Guards: m.Coordinator.Guards, Limits: m.Limits, Loading: m.Coordinator.Loading, Pages: nil, Policy: m.ToolPolicy, Processes: m.Processes, Profiles: m.Profiles, Prompts: nil, Runtime: nil, Sessions: store.Sessions, ToolContext: m.ToolContext, Tools: registry, Verification: m.Verification, WebResearch: nil, WorkerState: m.Workers.State, Workspace: m.Workspace, Workspaces: m.Workers.Workspaces}
 	m.Coordinator.Tools = &promptsource.Tools{
 		Results: &promptsource.ToolResults{Batch: m.Coordinator.Batch, Guards: m.Coordinator.Guards,
 			Guidance: m.Coordinator.Guidance, Policy: m.ToolPolicy, WorkerState: m.Workers.State},
@@ -48,7 +48,7 @@ func acquireCoordinatorSources(m *Host, store *sessionstore.Repositories, client
 		History: m.Runner.History, Naming: m.Chats.Naming, Processes: m.Processes,
 		SessionStore: store.Sessions, EvidenceStore: store.Evidence, Verification: m.Verification, Workspace: m.Workspace,
 	}
-	m.Coordinator.Control = &promptsource.Control{Batch: m.Coordinator.Batch, Stops: m.WorkerRecords, Approvals: nil, Obligations: nil, Processes: m.Processes, Runtime: nil, Workflow: nil}
+	m.Coordinator.Control = &promptsource.Control{Batch: m.Coordinator.Batch, Stops: m.WorkerRecords, Instructions: m.WorkerRecords, Approvals: nil, Obligations: nil, Processes: m.Processes, Runtime: nil, Workflow: nil}
 	m.Coordinator.Inbox = &promptsource.Inbox{Decisions: persondecisions.New(store.Transcript, m.Runner.Transcript), Guidance: m.Coordinator.Guidance, Submissions: m.Submissions}
 	m.Coordinator.Model = &promptsource.Model{PolicyIndex: m.Coordinator.PolicyIndex, Cost: tracker, History: m.Runner.History, LLM: client, LLMService: svc, Limits: m.Limits, Workspace: m.Workspace}
 	m.Coordinator.Projection = &promptsource.Projection{Events: nil, Rejections: m.Workers.Rejections, TranscriptStore: store.Transcript, TurnStore: store.Turns, Stash: stash, Transcript: m.Runner.Transcript, Workflow: nil}
@@ -126,8 +126,8 @@ func bindCoordinatorRuntime(m *Host, store *sessionstore.Repositories) {
 
 	m.Coordinator.Admission = m.Admission
 	m.Coordinator.Runtime = runtime
-	m.Coordinator.Workers = &coordinatorcontrol.Workers{Runtime: runtime, Batch: m.Coordinator.Batch, Settlement: m.Runner.Settlement, Admission: m.Admission, Digests: m.Workers.Digests, Results: m.Workers.Results}
-	m.Coordinator.Owed = &coordinatorcontrol.Owed{Guidance: m.Coordinator.Guidance, Runtime: runtime, Results: m.Workers.Results, Digests: m.Workers.Digests, Command: m.Processes.EndedCommand}
+	m.Coordinator.Workers = &coordinatorcontrol.Workers{Runtime: runtime, Batch: m.Coordinator.Batch, Settlement: m.Runner.Settlement, Admission: m.Admission, Changed: m.Workers.Changed, Results: m.Workers.Results}
+	m.Coordinator.Owed = &coordinatorcontrol.Owed{Guidance: m.Coordinator.Guidance, Runtime: runtime, Results: m.Workers.Results, Command: m.Processes.EndedCommand}
 	m.Coordinator.Owed.Bind()
 	// A notice is as long as one tool result at most.
 	m.Coordinator.Guidance.SetMessageLimit(func(ctx context.Context, sessionID string) (int, error) {

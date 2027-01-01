@@ -38,7 +38,7 @@ type executionStateRow struct {
 	rawPath, rawCommand, rawCwd, rawRoot string
 	startedAt, settledAt                 time.Time
 	// lastFileChangeSettledAt is the latest settled_at of any earlier
-	// successful file-changing receipt in the window.
+	// successful call in the window that changed files.
 	lastFileChangeSettledAt  time.Time
 	missingFileChangeTime    bool
 	completed, failed, check bool
@@ -74,7 +74,7 @@ func projectExecutionState(ctx context.Context, window []api.Message, declared s
 		row.missingFileChangeTime = missingFileChangeTime
 		if row.completed && row.Invoked {
 			notePrerequisite(operations, result.Tool)
-			if toolcontract.ChangesFiles(row.Tool) {
+			if toolcontract.CallChangedFiles(row.Tool, result) {
 				if row.settledAt.IsZero() {
 					missingFileChangeTime = true
 				} else if row.settledAt.After(latestFileChangeSettledAt) {

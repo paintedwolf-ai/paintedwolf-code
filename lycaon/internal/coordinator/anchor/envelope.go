@@ -23,11 +23,10 @@ type Envelope struct {
 	// Subject names the job, leg, scan, or process the fact is about.
 	Subject                 string
 	CompletedAt             *time.Time
-	WorkerDigest            string
 	WorkerAttempt           int
 	EvidenceDigest          string
 	CommandCompletionDigest string
-	CommandExitObservation  kick.DeliveryObservation
+	Observation             kick.DeliveryObservation
 	// CommandRefusal renders what the kernel refused a command job at delivery time.
 	CommandRefusal    func(context.Context) string
 	TopologyOutput    string
@@ -61,17 +60,14 @@ func (e Envelope) KickOptions() []kick.KickOption {
 	if e.WorkerAttempt > 0 {
 		opts = append(opts, kick.WithWorkerAttempt(e.WorkerAttempt))
 	}
-	if d := strings.TrimSpace(e.WorkerDigest); d != "" {
-		opts = append(opts, kick.WithWorkerDigest(d))
-	}
 	if d := strings.TrimSpace(e.EvidenceDigest); d != "" {
 		opts = append(opts, kick.WithEvidenceDigest(d))
 	}
 	if d := strings.TrimSpace(e.CommandCompletionDigest); d != "" {
 		opts = append(opts, kick.WithCommandCompletion(d))
 	}
-	if e.CommandExitObservation != nil {
-		opts = append(opts, kick.WithDeliveryObservation(e.CommandExitObservation))
+	if e.Observation != nil {
+		opts = append(opts, kick.WithDeliveryObservation(e.Observation))
 	}
 	if e.CommandRefusal != nil {
 		opts = append(opts, kick.WithCommandRefusal(e.CommandRefusal))

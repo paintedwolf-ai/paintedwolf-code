@@ -136,7 +136,7 @@ func TestBR09SurfaceAdmitsProductWritesMatchesActualWriteScopeForAllSurfaces(t *
 			Turn:     tools.InvocationTurn{TurnSurfaceID: surfID},
 		}
 		admitted := AssertToolWriteScope(t.Context(), boundary, tctx, dir, "src/app.go", "src/app.go", "write") == nil
-		want := surface.SurfaceAdmitsProductWrites(surfID)
+		want := toolcontract.SurfaceAdmitsProductWrites(surfID)
 		if admitted != want {
 			t.Fatalf("surface %q: AssertToolWriteScope admitted=%v, SurfaceAdmitsProductWrites=%v", surfID, admitted, want)
 		}

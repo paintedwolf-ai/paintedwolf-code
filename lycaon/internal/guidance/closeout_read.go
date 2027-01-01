@@ -37,8 +37,9 @@ type CloseoutRead struct {
 }
 
 // ReadCloseoutReport reads a model response's screened Markdown. expectsRunReport
-// is set only on the phase that delivers a workflow's report.
-func ReadCloseoutReport(raw string, retained RetainedCloseout, expectsRunReport bool, opts citationmd.Options) CloseoutRead {
+// is set only on the phase that delivers a workflow's report. A nil judge knows no
+// evidence, so nothing but the retained text with other citations may replace it.
+func ReadCloseoutReport(raw string, retained RetainedCloseout, expectsRunReport bool, opts citationmd.Options, judge *CloseoutJudge) CloseoutRead {
 	narrative, document, unread := raw, (*WorkflowRunReportDocument)(nil), []jsonshape.Issue(nil)
 	if expectsRunReport {
 		if before, fence, ok := splitReportFence(raw, opts); ok {
@@ -48,12 +49,19 @@ func ReadCloseoutReport(raw string, retained RetainedCloseout, expectsRunReport 
 	}
 	next := ParseCloseoutDraft(narrative, opts)
 	if retained.Active && retained.Draft.HasAnswer() {
-		read := applyRetainedRepair(next, document, retained, opts)
+		read := applyRetainedRepair(next, document, retained, opts, judge)
 		read.Unread = unread
+		if judge != nil {
+			read.Draft = judge.narrow(read.Draft, opts)
+		}
 		return read
 	}
 	next.setDocument(document)
-	return CloseoutRead{Draft: next, Unread: unread, RepairDefects: inactiveRepairDefects(next)}
+	defects := inactiveRepairDefects(next)
+	if judge != nil {
+		next = judge.narrow(next, opts)
+	}
+	return CloseoutRead{Draft: next, Unread: unread, RepairDefects: defects}
 }
 
 // splitReportFence separates a closed top-level json fence that ends the

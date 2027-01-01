@@ -351,7 +351,7 @@ func (*coordinatorView) ScaffoldVarsForSession(context.Context, string) (map[str
 func tellingPoller(q *SQLQueue) (*LocalWorkerPoller, *coordinatorView) {
 	view, sink := &coordinatorView{}, &invariantMockSessions{}
 	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{
-		Tasks: q.reads, Summaries: view, Cancellations: &cancellationLog{}, Proofs: view, WorkflowSource: view, Digests: workeroutcomes.NewDigests(),
+		Tasks: q.reads, Summaries: view, Cancellations: &cancellationLog{}, Proofs: view, WorkflowSource: view,
 	})
 	return NewLocalWorkerPoller(q, q.reads, &countingStartExecutor{}, DefaultWorkersConfig(),
 		&SessionOutcomeBridge{Workers: sink, Closure: sink, Results: results}), view

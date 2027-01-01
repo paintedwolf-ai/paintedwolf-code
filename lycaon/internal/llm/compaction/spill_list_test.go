@@ -131,7 +131,7 @@ func TestCompactSpillIndexTaskEnvelopeIsLinePageable(t *testing.T) {
 		AgentType:  "repo-researcher",
 		State:      "complete",
 		Summary:    "surveyed handlers",
-		ReportJSON: string(reportJSON),
+		ReportJSON: workercompletionxml.Text(reportJSON),
 	}, "", "  ")
 	testutil.FailErr(t, "marshal task XML", err)
 	content := strings.ReplaceAll(string(xmlBytes), "&#xA;", "\n")

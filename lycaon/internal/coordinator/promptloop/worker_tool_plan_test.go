@@ -514,7 +514,7 @@ func TestBR09RefreshPreservesWrapupAndSynthesisRoutingState(t *testing.T) {
 			settled.DeliveredJobIDs = nil
 			settled.PendingOverlayIDs = nil
 			postProfile := surface.ResolveTurnProfile(tc.runCtx, sess, tc.history, settled)
-			postAdmits := surface.SurfaceAdmitsProductWrites(postProfile.SurfaceID)
+			postAdmits := toolcontract.SurfaceAdmitsProductWrites(postProfile.SurfaceID)
 			if postAdmits != tc.wantDWR {
 				t.Fatalf("independent post-settlement surface %q admits=%v, want %v", postProfile.SurfaceID, postAdmits, tc.wantDWR)
 			}
@@ -565,13 +565,33 @@ func TestBR09RefreshPreservesWrapupAndSynthesisRoutingState(t *testing.T) {
 			if !strings.Contains(body, "Code: COORDINATOR_ORCHESTRATE_WRITE_DENIED") {
 				t.Fatalf("missing COORDINATOR_ORCHESTRATE_WRITE_DENIED:\n%s", body)
 			}
-			hasReturnClause := strings.Contains(body, "You work directly again when no worker is running and no result holds changes to land.")
-			if hasReturnClause != postAdmits {
-				t.Fatalf("delivered refusal return clause=%v disagrees with independent post-settlement surface %q (admits=%v):\n%s",
-					hasReturnClause, postProfile.SurfaceID, postAdmits, body)
+			for _, line := range linesForDirectWork(t, rejectFmt, postAdmits) {
+				if !strings.Contains(body, line) {
+					t.Fatalf("delivered refusal disagrees with independent post-settlement surface %q (admits=%v), lacks %q:\n%s",
+						postProfile.SurfaceID, postAdmits, line, body)
+				}
 			}
 		})
 	}
+}
+
+// linesForDirectWork are the lines of the refusal that only the given answer to
+// whether direct work returns renders.
+func linesForDirectWork(t *testing.T, rejects *guidance.StaticRejectFormatter, returns bool) []string {
+	t.Helper()
+	render := func(returns bool) []string {
+		block, err := rejects.Format(policycode.CoordinatorOrchestrateWriteDenied.String(), map[string]any{
+			"workers_in_flight": 1, "results_pending": 0, "direct_work_returns": returns,
+		})
+		testutil.FailErr(t, "Format", err)
+		return strings.Split(strings.TrimSpace(block), "\n")
+	}
+	other := render(!returns)
+	lines := slices.DeleteFunc(render(returns), func(line string) bool { return slices.Contains(other, line) })
+	if len(lines) == 0 {
+		t.Fatal("the refusal reads the same whether or not direct work returns")
+	}
+	return lines
 }
 
 // offerSequence drives one session through tool joins and returns the tool
@@ -683,7 +703,7 @@ func TestJoinedToolsExtendTheOfferedPrefix(t *testing.T) {
 		})
 	})
 	t.Run("worker", func(t *testing.T) {
-		metas := []tools.ToolMeta{{Name: "command"}, {Name: "edit"}}
+		metas := []tools.ToolMeta{{Name: "command"}, {Name: "restore_version"}}
 		for _, name := range []string{"alpha_lookup", "command_output", "git_commit", "scan_query", "web_search"} {
 			metas = append(metas, tools.ToolMeta{Name: name, Deferred: true})
 		}

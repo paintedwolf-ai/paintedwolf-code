@@ -10,7 +10,6 @@ func TestCloneKickMetaCopiesDesignForkCriterionAndIsolatesSharedFields(t *testin
 	orig := kickMeta{
 		subject:             "sub-1",
 		completedAt:         &completed,
-		workerDigest:        "digest-1",
 		workerAttempt:       2,
 		designForkCriterion: "compare latency vs memory footprint",
 		promotedPaths:       []string{"a.go", "b.go"},

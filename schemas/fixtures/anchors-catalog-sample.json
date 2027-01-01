@@ -10,7 +10,6 @@
       "planes": ["inform"],
       "envelope": {
         "vars": {
-          "worker_digest": { "type": "string" },
           "completed_ago": { "type": "string" }
         }
       },

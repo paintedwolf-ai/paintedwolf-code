@@ -84,3 +84,23 @@ func TestDeclaredNativeEvidenceToolsHaveADispatchArm(t *testing.T) {
 		t.Fatalf("code_rewrite indexed %v, want [pkg/a.go pkg/b.go pkg/c.go]", gotRewrite)
 	}
 }
+
+// A Python result proves what the program printed, as it printed it, and no
+// source it may have read.
+func TestAPythonResultProvesWhatItPrinted(t *testing.T) {
+	content := `{"execution_id":"e1","exit_code":1,"stdout":"pages: 1\ntitle: \"Yearly report\"\n","stderr":"cannot open notes/plan.md\n"}`
+	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, toolcontract.ToolPython, map[string]any{"script": "tools/check.py"}, evidence.ToolOutput{Body: content})
+	for excerpt, want := range map[string]bool{
+		`title: "Yearly report"`:    true,
+		"cannot open notes/plan.md": true,
+		`"exit_code":1`:             true,
+		"pages: 2 of the report":    false,
+	} {
+		if got, _ := evidence.VerifyRecord(rec, evidence.Claim{Excerpt: excerpt}); got != want {
+			t.Errorf("%q proven = %v, want %v", excerpt, got, want)
+		}
+	}
+	if paths := evidence.IndexedPathsForRecord(rec); len(paths) != 0 {
+		t.Errorf("the output counts as having read %v", paths)
+	}
+}

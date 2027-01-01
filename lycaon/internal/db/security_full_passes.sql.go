@@ -746,12 +746,11 @@ WHERE p.id IN (
     UNION
     SELECT assessment_id FROM assessment_scan_bindings WHERE scan_id = CAST(?1 AS TEXT)
   )
-  AND (?2 IS NULL
-    OR (json_valid(p.required_roots_json)
+  AND ((json_valid(p.required_roots_json)
       AND json_type(p.required_roots_json) = 'array'
       AND EXISTS (
         SELECT 1 FROM json_each(p.required_roots_json) AS root
-        WHERE CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.project_id') END = ?2
+        WHERE CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.project_id') END = CAST(?2 AS TEXT)
           AND (CAST(?3 AS TEXT) = '' OR CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.root_id') END = CAST(?3 AS TEXT))
           AND (CAST(?4 AS TEXT) = '' OR CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.incarnation') END = CAST(?4 AS TEXT))
       ))
@@ -760,11 +759,11 @@ ORDER BY effective_at DESC, p.start_order DESC, p.id DESC
 `
 
 type ListFullPassesInOrderParams struct {
-	ScanID        string      `json:"scan_id"`
-	ProjectID     interface{} `json:"project_id"`
-	RootID        string      `json:"root_id"`
-	Incarnation   string      `json:"incarnation"`
-	CanonicalPath string      `json:"canonical_path"`
+	ScanID        string `json:"scan_id"`
+	ProjectID     string `json:"project_id"`
+	RootID        string `json:"root_id"`
+	Incarnation   string `json:"incarnation"`
+	CanonicalPath string `json:"canonical_path"`
 }
 
 type ListFullPassesInOrderRow struct {
