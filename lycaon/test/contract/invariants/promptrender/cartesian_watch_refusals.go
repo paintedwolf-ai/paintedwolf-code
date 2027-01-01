@@ -34,7 +34,11 @@ func queryRefusals() map[watchcommand.QueryRefusal][]sqlshape.Refusal {
 		return []sqlshape.Refusal{{Reason: sqlshape.RefusalRelationNotWatchable, Relation: relation, CatalogReason: reason}}
 	}
 	return map[watchcommand.QueryRefusal][]sqlshape.Refusal{
-		watchcommand.QueryInvalidSQL:            {{Reason: sqlshape.RefusalInvalidSQL}, {Reason: sqlshape.RefusalInvalidSQL, SQLError: "no such column: probe"}},
+		watchcommand.QueryInvalidSQL:            {{Reason: sqlshape.RefusalInvalidSQL}},
+		watchcommand.QueryUnknownObject:         {{Reason: sqlshape.RefusalUnknownObject}},
+		watchcommand.QueryUnknownDatabase:       {{Reason: sqlshape.RefusalUnknownDatabase}},
+		watchcommand.QueryFilterRequired:        {{Reason: sqlshape.RefusalFilterRequired, Relation: relation, Column: column}},
+		watchcommand.QueryQueryFails:            {{Reason: sqlshape.RefusalQueryFails, SQLError: "probe_error"}},
 		watchcommand.QueryWrites:                {{Reason: sqlshape.RefusalWrites}},
 		watchcommand.QueryNoChangeSource:        {{Reason: sqlshape.RefusalNoChangeSource}},
 		watchcommand.QueryRelationHistory:       relationReason(sqlshape.NonWatchableHistory),

@@ -420,13 +420,13 @@ func TestDueTimeIsTheFirstChangeOfAComparison(t *testing.T) {
 func TestBuiltinParsing(t *testing.T) {
 	b, err := ParseWaitArgs([]string{"-n", "12", "34"}, true)
 	if err != nil || b.Kind != BuiltinBashJobWait || !b.WaitNext || len(b.JobIDs) != 2 {
-		t.Fatalf("ParseWaitArgs bash -n: %+v ref=%+v err=%v", b, ref, err)
+		t.Fatalf("ParseWaitArgs bash -n: %+v err=%v", b, err)
 	}
 
 	// Query wait with typed --param
 	q, err := ParseWaitArgs([]string{"--param", "1", "$db/records.db", "SELECT count(*) FROM tasks WHERE kind = 'worker' HAVING count(*) >= ?"}, true)
 	if err != nil || q.Kind != BuiltinQueryWait || len(q.Params) != 1 || q.Params[0].Type != sqlshape.ParamInteger {
-		t.Fatalf("ParseWaitArgs query: %+v ref=%+v err=%v", q, ref, err)
+		t.Fatalf("ParseWaitArgs query: %+v err=%v", q, err)
 	}
 
 	for on, valid := range map[string]bool{"added,became_empty": true, "adde": false} {

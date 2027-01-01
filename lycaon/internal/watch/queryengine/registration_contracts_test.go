@@ -495,11 +495,11 @@ func TestWaitJobSpecsOptionsAndMalformedExpiry(t *testing.T) {
 	// %1 %2 resolve as bash jobs.
 	p, err := ParseWaitArgs([]string{"%1", "%2"}, true)
 	if err != nil || p.Kind != BuiltinBashJobWait || len(p.JobIDs) != 2 || p.JobIDs[0] != "%1" || p.JobIDs[1] != "%2" {
-		t.Fatalf("expected wait %%1 %%2 as bash job wait, got %+v ref=%v err=%v", p, ref, err)
+		t.Fatalf("expected wait %%1 %%2 as bash job wait, got %+v err=%v", p, err)
 	}
 	p, err = ParseWaitArgs([]string{"-n", "%1", "%2"}, true)
 	if err != nil || p.Kind != BuiltinBashJobWait || !p.WaitNext {
-		t.Fatalf("expected wait -n to parse, got %+v ref=%v err=%v", p, ref, err)
+		t.Fatalf("expected wait -n to parse, got %+v err=%v", p, err)
 	}
 	// Unsupported options rejected.
 	for _, bad := range [][]string{{"-f", "%1"}, {"-z"}, {"-p", "done_pid", "%1"}} {

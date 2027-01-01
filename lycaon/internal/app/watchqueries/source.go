@@ -236,5 +236,27 @@ func watchReadError(ctx context.Context, err error) error {
 	if kind == shell.BudgetExceeded {
 		return &queryengine.EvalError{Code: queryengine.EvalErrBudget, Limit: shell.Limit(err), Message: err.Error()}
 	}
-	return &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: err.Error()}
+	return &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: err.Error(), Refused: queryFailure(err)}
+}
+
+// queryFailure is the refusal of a query that SQLite or a record reader stops.
+func queryFailure(err error) *sqlshape.Refusal {
+	if missing, ok := shell.RecordsFilter(err); ok {
+		return &sqlshape.Refusal{Reason: sqlshape.RefusalFilterRequired, Relation: string(missing.Relation), Column: missing.Column}
+	}
+	if coded, ok := shell.RecordsCodedReject(err); ok {
+		return &sqlshape.Refusal{Reason: sqlshape.RefusalQueryFails, SQLError: coded.RejectCode().String()}
+	}
+	switch kind := shell.Kind(err); kind {
+	case shell.Syntax:
+		return &sqlshape.Refusal{Reason: sqlshape.RefusalInvalidSQL}
+	case shell.UnknownObject:
+		return &sqlshape.Refusal{Reason: sqlshape.RefusalUnknownObject}
+	case shell.UnknownName:
+		return &sqlshape.Refusal{Reason: sqlshape.RefusalUnknownDatabase}
+	case shell.ReadOnly, shell.RecordsReadOnly:
+		return &sqlshape.Refusal{Reason: sqlshape.RefusalWrites}
+	default:
+		return &sqlshape.Refusal{Reason: sqlshape.RefusalQueryFails, SQLError: string(kind)}
+	}
 }

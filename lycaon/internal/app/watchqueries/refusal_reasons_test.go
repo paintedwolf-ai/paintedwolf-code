@@ -29,7 +29,8 @@ func TestEveryQueryRefusalHasARealProducer(t *testing.T) {
 	}
 	about := func(relation string) map[string]any { return map[string]any{"watch_relation": relation} }
 	questions := map[watchcommand.QueryRefusal]question{
-		watchcommand.QueryInvalidSQL:            ask("SELECT nme FROM tasks WHERE kind = 'worker'", map[string]any{"watch_sql_error": nil}),
+		watchcommand.QueryInvalidSQL:            ask("SELECT (id FROM tasks", nil),
+		watchcommand.QueryUnknownObject:         ask("SELECT nme FROM tasks WHERE kind = 'worker'", nil),
 		watchcommand.QueryWrites:                ask("DELETE FROM tasks", nil),
 		watchcommand.QueryNoChangeSource:        ask("SELECT 1", nil),
 		watchcommand.QueryRelationFeedsDelivery: ask("SELECT count(*) FROM messages", about("messages")),
@@ -37,7 +38,7 @@ func TestEveryQueryRefusalHasARealProducer(t *testing.T) {
 		watchcommand.QueryColumnNotApplicable:   ask("SELECT seq FROM events WHERE kind = 'decision_opened' AND task_outcome = 'x'", map[string]any{"watch_relation": "events", "watch_column": "task_outcome", "watch_kind": "decision_opened"}),
 		watchcommand.QueryTargetUnbound:         ask("SELECT id FROM tasks WHERE id = 'absent'", about("tasks")),
 		watchcommand.QueryNondeterministic:      ask("SELECT random() FROM tasks WHERE kind = 'worker'", map[string]any{"watch_function": "random"}),
-		watchcommand.QueryClockDependent:        ask("SELECT id FROM tasks WHERE kind = 'worker' AND id > CURRENT_TIMESTAMP", nil),
+		watchcommand.QueryClockDependent:        ask("SELECT id FROM tasks WHERE kind = 'worker' AND id > CURRENT_TIMESTAMP", map[string]any{"watch_function": "current_timestamp"}),
 		watchcommand.QueryTimeShape:             ask("SELECT ms FROM elapsed WHERE ms = 5", map[string]any{"watch_relation": "elapsed", "watch_column": "ms"}),
 		watchcommand.QueryCalendarShape:         occurrences("SELECT date FROM calendar", "", map[string]any{"watch_times_limit": sqlshape.MaxGeneratedTimes}),
 		watchcommand.QueryNeverDue:              occurrences("SELECT date FROM calendar WHERE time = '09:00' AND date = '2026-02-30'", "", map[string]any{"watch_until": nil}),
@@ -46,14 +47,15 @@ func TestEveryQueryRefusalHasARealProducer(t *testing.T) {
 		watchcommand.QueryOccurrenceShape:       occurrences("SELECT seq FROM events WHERE kind = 'decision_opened' ORDER BY seq", "", nil),
 		watchcommand.QueryOrderSensitive:        ask("SELECT group_concat(id) FROM tasks WHERE kind = 'worker'", map[string]any{"watch_function": "group_concat"}),
 		watchcommand.QueryUnprovable:            ask("SELECT date(id) FROM tasks WHERE kind = 'worker'", map[string]any{"watch_function": "date"}),
-		watchcommand.QueryUnstableOrder:         {sqlshape.AnalyzeRequest{SQL: "SELECT state FROM tasks WHERE kind = 'worker' ORDER BY state LIMIT 1", Mode: sqlshape.ModeChange}, nil},
+		watchcommand.QueryUnstableOrder:         {sqlshape.AnalyzeRequest{SQL: "SELECT id FROM tasks WHERE kind = 'worker' ORDER BY state LIMIT 1", Mode: sqlshape.ModeChange}, nil},
 		watchcommand.QueryTransitionKey:         {sqlshape.AnalyzeRequest{SQL: "SELECT id FROM tasks WHERE kind = 'worker'", Mode: sqlshape.ModeChange, Keys: []string{"state"}}, map[string]any{"watch_column": "state"}},
 		watchcommand.QueryParameters:            ask("SELECT id FROM tasks WHERE kind = 'worker' AND id = ?", map[string]any{"watch_parameters_needed": 1, "watch_parameters_given": 0}),
 	}
 	// These need another database, a table or a limit, or no query at all.
 	elsewhere := []watchcommand.QueryRefusal{
 		watchcommand.QueryRelationHistory, watchcommand.QueryRelationHostOperation, watchcommand.QueryRelationWithheld,
-		watchcommand.QueryRelationUndeclared, watchcommand.QuerySnapshotScopedID, watchcommand.QueryUndeclaredFunction,
+		watchcommand.QueryRelationUndeclared, watchcommand.QueryUnknownDatabase, watchcommand.QueryFilterRequired, watchcommand.QueryQueryFails,
+		watchcommand.QuerySnapshotScopedID, watchcommand.QueryUndeclaredFunction,
 		watchcommand.QueryOther, watchcommand.QueryBudget, watchcommand.QueryRecordsUnavailable, watchcommand.QueryWatchesUnavailable,
 	}
 	covered := append(slices.Collect(maps.Keys(questions)), elsewhere...)

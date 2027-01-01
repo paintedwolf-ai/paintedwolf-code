@@ -91,7 +91,7 @@ func (e *evaluator) Authorize(ctx context.Context, route queryengine.RouteContex
 	}
 	reader, err := e.openReader(ctx, route, req)
 	if errors.Is(err, shell.ErrUnknownName) {
-		return sqlshape.AuthorizerFacts{CompileError: err.Error()}, nil
+		return sqlshape.AuthorizerFacts{Refused: queryFailure(err)}, nil
 	}
 	if err == nil {
 		defer func() { _ = reader.Close() }()
@@ -105,7 +105,7 @@ func (e *evaluator) Authorize(ctx context.Context, route queryengine.RouteContex
 	}
 	err = reader.failure(ctx, err)
 	if evalErr := (*queryengine.EvalError)(nil); errors.As(err, &evalErr) && evalErr.Code == queryengine.EvalErrSQLError {
-		return sqlshape.AuthorizerFacts{CompileError: evalErr.Message}, nil
+		return sqlshape.AuthorizerFacts{Refused: evalErr.Refused}, nil
 	}
 	return sqlshape.AuthorizerFacts{}, err
 }
@@ -118,7 +118,7 @@ func prepareWatch(reader *watchReader, req sqlshape.AnalyzeRequest) (sqlshape.Au
 		return sqlshape.AuthorizerFacts{Compiled: true, Stopped: true, Withheld: []string{string(denied.Relation)}}, nil
 	}
 	if function, ok := shell.FunctionRefused(err); ok {
-		return sqlshape.AuthorizerFacts{Compiled: true, Stopped: true, Functions: []string{function}, CompileError: err.Error()}, nil
+		return sqlshape.AuthorizerFacts{Compiled: true, Stopped: true, Functions: []string{function}, Refused: &sqlshape.Refusal{Reason: sqlshape.RefusalUndeclaredFunction, Function: function}}, nil
 	}
 	if err != nil {
 		// A dropped object or column can leave no statement to analyze.
@@ -135,7 +135,7 @@ func prepareWatch(reader *watchReader, req sqlshape.AnalyzeRequest) (sqlshape.Au
 		return sqlshape.AuthorizerFacts{}, err
 	}
 	if plan.Writes || plan.DDL {
-		return sqlshape.AuthorizerFacts{Writes: true}, nil
+		return sqlshape.AuthorizerFacts{Refused: &sqlshape.Refusal{Reason: sqlshape.RefusalWrites}}, nil
 	}
 	facts := sqlshape.AuthorizerFacts{Compiled: true, Schemas: plan.Schemas, TempObjects: plan.TempObjects, Functions: plan.Functions, Unserved: plan.Unserved, Roots: reader.roots}
 	for _, read := range plan.Reads {
@@ -477,7 +477,7 @@ func (e *evaluator) evaluate(ctx context.Context, reader *watchReader, clock *qu
 		if !errors.As(err, &failed) || failed.Code != queryengine.EvalErrSQLError {
 			return queryengine.EvalSnapshot{}, err
 		}
-		facts.CompileError = failed.Message
+		facts.Refused = failed.Refused
 	}
 	if _, err := queryengine.AnalyzeStored(req, e.catalog, facts); err != nil {
 		return queryengine.EvalSnapshot{}, err

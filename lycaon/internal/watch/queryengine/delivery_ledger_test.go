@@ -346,7 +346,7 @@ func TestAStoredQuestionEndsTheSameWayWhereverItsReaderFindsTheChange(t *testing
 		facts sqlshape.AuthorizerFacts
 		want  TerminalReason
 	}{
-		{sqlshape.AuthorizerFacts{CompileError: "dropped table"}, TerminalSQLError},
+		{sqlshape.AuthorizerFacts{Refused: &sqlshape.Refusal{Reason: sqlshape.RefusalUnknownObject}}, TerminalSQLError},
 		{sqlshape.AuthorizerFacts{Compiled: true, Removed: []string{"scan_findings"}}, TerminalRelationRemoved},
 		{sqlshape.AuthorizerFacts{Compiled: true, Withheld: []string{"scan_findings"}}, TerminalAuthorityLost},
 	} {

@@ -13,7 +13,19 @@ groups:
 values:
   - id: invalid_sql
     go: InvalidSQL
-    comment: is a statement that SQLite refuses, or that is no statement.
+    comment: is text that is no complete SQL.
+    groups: [unwatchable]
+  - id: unknown_object
+    comment: is a query that names something absent, or has an error in its SQL. SQLite reports both alike.
+    groups: [unwatchable]
+  - id: unknown_database
+    comment: is a name of no database in the session.
+    groups: [unwatchable]
+  - id: filter_required
+    comment: is a relation that is read only with a condition.
+    groups: [unwatchable]
+  - id: query_fails
+    comment: is a query that stops with an error.
     groups: [unwatchable]
   - id: writes
     comment: is a statement that changes data.

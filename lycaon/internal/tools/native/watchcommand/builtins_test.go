@@ -310,8 +310,8 @@ func TestWaitAndSubscribeBuiltinsEndToEnd(t *testing.T) {
 	if err != nil || res != 124 {
 		t.Fatalf("expected exit 124 on sleep cap, got status=%d err=%v", res, err)
 	}
-	if !strings.Contains(errOut.String(), "coordinator_max_sleep_ms") {
-		t.Fatalf("expected stderr to name coordinator_max_sleep_ms, got %q", errOut.String())
+	if !strings.Contains(errOut.String(), `"limit":"25ms"`) {
+		t.Fatalf("expected stderr to name the limit, got %q", errOut.String())
 	}
 }
 

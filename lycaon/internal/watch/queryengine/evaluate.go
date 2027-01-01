@@ -51,7 +51,10 @@ func refusedEvaluation(err error) (*sqlshape.Refusal, error) {
 	if failed.Code == EvalErrBudget {
 		return &sqlshape.Refusal{Reason: sqlshape.RefusalBudget, Limit: failed.Limit}, nil
 	}
-	return &sqlshape.Refusal{Reason: sqlshape.RefusalInvalidSQL, SQLError: failed.Message}, nil
+	if failed.Refused != nil {
+		return failed.Refused, nil
+	}
+	return &sqlshape.Refusal{Reason: sqlshape.RefusalQueryFails, SQLError: string(failed.Code)}, nil
 }
 
 // initial looks once at a subscription that is being registered. When that gives

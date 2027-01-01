@@ -1,6 +1,7 @@
 package sqlshape
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 )
@@ -32,12 +33,9 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 		req.Since = SinceStart
 	}
 
-	if auth.Writes {
-		return nil, &Refusal{Reason: RefusalWrites}
-	}
 	// Judgment 1a: SQLite compilation must succeed first.
 	if !auth.Compiled {
-		return nil, &Refusal{Reason: RefusalInvalidSQL, SQLError: auth.CompileError}
+		return nil, cmp.Or(auth.Refused, &Refusal{Reason: RefusalInvalidSQL})
 	}
 
 	tokens, lexErr := Lex(req.SQL)
@@ -98,7 +96,7 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 
 	if auth.Stopped {
 		if rc.best == nil {
-			return nil, &Refusal{Reason: RefusalInvalidSQL, SQLError: auth.CompileError}
+			return nil, cmp.Or(auth.Refused, &Refusal{Reason: RefusalInvalidSQL})
 		}
 		return nil, rc.best
 	}

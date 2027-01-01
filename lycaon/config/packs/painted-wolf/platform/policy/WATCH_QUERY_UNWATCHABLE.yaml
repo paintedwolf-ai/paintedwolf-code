@@ -18,11 +18,23 @@ fix: '{{ paintedwolf.reason_fix }}'
 instead: Do not assume that the query is being watched
 x-paintedwolf-reasons:
   fact: paintedwolf.rejection_reason
-  values: [invalid_sql, writes, no_change_source, relation_history, relation_feeds_delivery, relation_host_operation, relation_withheld, relation_undeclared, kind_required, column_not_applicable, target_unbound, snapshot_scoped_id, undeclared_function, nondeterministic, clock_dependent, time_shape, calendar_shape, never_due, occurrence_source, since_unsupported, occurrence_shape, order_sensitive, unprovable, unstable_order, transition_key, parameters, other] # codegen:WatchQueryRefusal.unwatchable
+  values: [invalid_sql, unknown_object, unknown_database, filter_required, query_fails, writes, no_change_source, relation_history, relation_feeds_delivery, relation_host_operation, relation_withheld, relation_undeclared, kind_required, column_not_applicable, target_unbound, snapshot_scoped_id, undeclared_function, nondeterministic, clock_dependent, time_shape, calendar_shape, never_due, occurrence_source, since_unsupported, occurrence_shape, order_sensitive, unprovable, unstable_order, transition_key, parameters, other] # codegen:WatchQueryRefusal.unwatchable
   words:
     invalid_sql:
-      cause: '{% if paintedwolf.watch_sql_error %}The query cannot run: {{ paintedwolf.watch_sql_error }}.{% else %}The query is not complete SQL.{% endif %}'
+      cause: 'The query is not valid SQL.'
       fix: 'Correct the query.'
+    unknown_object:
+      cause: 'The query names a table, column or function that does not exist, or its SQL has an error.'
+      fix: 'Check the names and the SQL.'
+    unknown_database:
+      cause: 'This session has no database with the name that was given.'
+      fix: 'Name a database of this session.'
+    filter_required:
+      cause: '{{ paintedwolf.watch_relation }} can be read only with a text value for {{ paintedwolf.watch_column }}.'
+      fix: 'Add {{ paintedwolf.watch_column }} = with a text value to the WHERE clause.'
+    query_fails:
+      cause: 'The query stops with this error: {{ paintedwolf.watch_sql_error }}.'
+      fix: 'Run the query once without a watch, and correct it.'
     writes:
       cause: 'The statement changes data, and a watch only reads.'
       fix: 'Give a SELECT.'
@@ -106,10 +118,27 @@ x-paintedwolf-scenarios:
       reason: invalid_sql
       profile: coordinator
       tool: command
-  - id: invalid_sql_watch_sql_error
+  - id: unknown_object
     vars:
-      reason: invalid_sql
-      watch_sql_error: 'no such column: nme'
+      reason: unknown_object
+      profile: coordinator
+      tool: command
+  - id: unknown_database
+    vars:
+      reason: unknown_database
+      profile: coordinator
+      tool: command
+  - id: filter_required
+    vars:
+      reason: filter_required
+      watch_column: task_id
+      watch_relation: messages
+      profile: coordinator
+      tool: command
+  - id: query_fails
+    vars:
+      reason: query_fails
+      watch_sql_error: execution
       profile: coordinator
       tool: command
   - id: writes

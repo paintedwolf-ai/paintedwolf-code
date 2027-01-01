@@ -161,6 +161,8 @@ type EvalError struct {
 	Code    EvalErrorCode
 	Limit   string // the budget that ran out, such as "rows"
 	Message string
+	// Refused says what is wrong with the query, when that is known.
+	Refused *sqlshape.Refusal
 }
 
 func (e *EvalError) Error() string {

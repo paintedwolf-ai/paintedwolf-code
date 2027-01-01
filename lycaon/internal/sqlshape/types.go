@@ -115,6 +115,10 @@ type RefusalReason string
 
 const (
 	RefusalInvalidSQL            RefusalReason = "invalid_sql"
+	RefusalUnknownObject         RefusalReason = "unknown_object"
+	RefusalUnknownDatabase       RefusalReason = "unknown_database"
+	RefusalFilterRequired        RefusalReason = "filter_required"
+	RefusalQueryFails            RefusalReason = "query_fails"
 	RefusalWrites                RefusalReason = "writes"
 	RefusalNoChangeSource        RefusalReason = "no_change_source"
 	RefusalRelationNotWatchable  RefusalReason = "relation_not_watchable"
@@ -151,6 +155,10 @@ const (
 // refusalPrecedence orders overlapping refusals, first match wins.
 var refusalPrecedence = []RefusalReason{
 	RefusalInvalidSQL,
+	RefusalUnknownObject,
+	RefusalUnknownDatabase,
+	RefusalFilterRequired,
+	RefusalQueryFails,
 	RefusalWrites,
 	RefusalNoChangeSource,
 	RefusalRelationNotWatchable,
@@ -207,6 +215,7 @@ type Refusal struct {
 	SinceOptions   []Since            `json:"since_options,omitempty"`
 	// Until is the end of the time in which a generated relation has no row.
 	Until      string `json:"until,omitempty"`
+	// SQLError is the kind of the error or its code, never the text of an engine.
 	SQLError   string `json:"sql_error,omitempty"`
 	Suggestion string `json:"suggestion,omitempty"`
 }
@@ -327,9 +336,8 @@ type AuthorizerFacts struct {
 	// Stopped marks a statement whose compilation ended at a read or a function
 	// that Withheld or Functions names, so the rest of its reads is not known.
 	Stopped bool
-	// Writes marks a statement that changes data.
-	Writes       bool
-	CompileError string
+	// Refused says why compilation ended. It is nil for a statement that compiled.
+	Refused      *Refusal
 	Reads        []AuthorizerRead
 	Functions    []string
 	TempObjects  []string

@@ -102,6 +102,11 @@ var watchFunctions = map[string]FunctionSpec{
 	"likely":            {Name: "likely", Class: FuncDeterministic},
 	"unlikely":          {Name: "unlikely", Class: FuncDeterministic},
 
+	// SQLite reports the keywords of the current time as functions.
+	"current_timestamp": {Name: "current_timestamp", Class: FuncClockDependent},
+	"current_date":      {Name: "current_date", Class: FuncClockDependent},
+	"current_time":      {Name: "current_time", Class: FuncClockDependent},
+
 	// Temporal functions (require affirmative argument proof)
 	"date":      {Name: "date", Class: FuncTemporal},
 	"time":      {Name: "time", Class: FuncTemporal},
