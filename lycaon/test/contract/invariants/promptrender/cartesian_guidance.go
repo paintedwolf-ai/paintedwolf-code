@@ -253,6 +253,12 @@ func renderReachBoundGuidance(
 			data map[string]any
 		}{"recall/search-answer", answer.OpenFacts()})
 	}
+	for _, data := range workerRepositoryStates() {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{"enrich/worker-repositories", data})
+	}
 	for i, tc := range cases {
 		out, err := gr.RenderWithReach(ctx, auth.Reach, tc.ref, tc.data)
 		if err != nil {

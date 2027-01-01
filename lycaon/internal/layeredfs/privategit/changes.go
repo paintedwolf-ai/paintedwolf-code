@@ -12,72 +12,99 @@ import (
 	"strings"
 )
 
-// RefsChanged compares the established private repositories of a view with where the round
-// started: base for the root's own repository when the round continues a checkpoint, and otherwise
-// the tips each repository had when it was made. Inspecting a view must not initialize a private
-// repository.
-func (m *Manager) RefsChanged(ctx context.Context, viewID string, base *RepositoryState) (bool, error) {
-	m.mu.RLock()
-	view := m.views[viewID]
-	m.mu.RUnlock()
-	if view == nil {
-		return false, nil
-	}
-	rels, err := recordedRepositories(m, viewID)
+// establishedRepositories lists the view's private repositories, also those that an earlier process made.
+// Asking must not initialize one.
+func (m *Manager) establishedRepositories(ctx context.Context, view *managedView) (map[string]initializedRepo, error) {
+	rels, err := recordedRepositories(m, view.viewID)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if !slices.Contains(rels, ".") {
 		rels = append(rels, ".")
 	}
 	established := make(map[string]initializedRepo)
 	view.mu.Lock()
+	defer view.mu.Unlock()
 	for _, rel := range rels {
 		lookup, err := establishedRepoLocked(ctx, m, view, rel)
 		if err != nil {
-			view.mu.Unlock()
-			return false, err
+			return nil, err
 		}
 		if lookup.established {
 			repo := view.repos[rel]
 			established[rel] = initializedRepo{privateGitDir: lookup.gitDir, initialHeadOID: repo.initialHeadOID, initialRefs: repo.initialRefs}
 		}
 	}
-	view.mu.Unlock()
-	if len(established) == 0 {
+	return established, nil
+}
+
+// RefsChanged compares the established private repositories of a view with where the round
+// started: bases by repository when the round continues a checkpoint, and otherwise the tips each
+// repository had when it was made.
+func (m *Manager) RefsChanged(ctx context.Context, viewID string, bases map[string]RepositoryState) (bool, error) {
+	view := m.viewByID(viewID)
+	if view == nil {
 		return false, nil
+	}
+	established, err := m.establishedRepositories(ctx, view)
+	if err != nil || len(established) == 0 {
+		return false, err
 	}
 	if err := syncViewGitOverlay(view); err != nil {
 		return false, err
 	}
 	for rel, repo := range established {
-		start := base
-		if rel != "." {
-			start = nil
+		var start *RepositoryState
+		if base, ok := bases[rel]; ok {
+			start = &base
 		}
-		if changed, err := establishedRefsChanged(ctx, m, view, repo, start); err != nil || changed {
+		if changed, err := establishedRefsChanged(m, view, repo, start); err != nil || changed {
 			return changed, err
 		}
 	}
 	return false, nil
 }
 
-// HoldsRepository reports whether the view's root has an established private repository, also one that
-// an earlier process made. Asking must not initialize one.
-func (m *Manager) HoldsRepository(ctx context.Context, viewID string) (bool, error) {
-	m.mu.RLock()
-	view := m.views[viewID]
-	m.mu.RUnlock()
+// CheckpointRepository is a repository whose state a checkpoint must hold.
+type CheckpointRepository struct{ RootID, Rel string }
+
+// CheckpointRepositories lists what a checkpoint of the view must hold: the root's own repository, and
+// each one further down that moved since it was made. The others still are as the project has them.
+func (m *Manager) CheckpointRepositories(ctx context.Context, viewID string) ([]CheckpointRepository, error) {
+	view := m.viewByID(viewID)
 	if view == nil {
-		return false, nil
+		return nil, nil
 	}
-	view.mu.Lock()
-	defer view.mu.Unlock()
-	lookup, err := establishedRepoLocked(ctx, m, view, ".")
-	return lookup.established, err
+	established, err := m.establishedRepositories(ctx, view)
+	if err != nil || len(established) == 0 {
+		return nil, err
+	}
+	if err := syncViewGitOverlay(view); err != nil {
+		return nil, err
+	}
+	var repositories []CheckpointRepository
+	for _, rel := range slices.Sorted(maps.Keys(established)) {
+		moved := rel == "."
+		if !moved {
+			if moved, err = establishedRefsChanged(m, view, established[rel], nil); err != nil {
+				return nil, err
+			}
+		}
+		if moved {
+			repositories = append(repositories, CheckpointRepository{RootID: view.rootID, Rel: rel})
+		}
+	}
+	return repositories, nil
 }
 
-func establishedRefsChanged(ctx context.Context, m *Manager, view *managedView, repo initializedRepo, base *RepositoryState) (bool, error) {
+func (m *Manager) viewByID(viewID string) *managedView {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.views[viewID]
+}
+
+// establishedRefsChanged reads only HEAD and the refs, because a checkpoint asks while it holds the view.
+func establishedRefsChanged(m *Manager, view *managedView, repo initializedRepo, base *RepositoryState) (bool, error) {
 	opened, err := openViewRepo(m, view, repo.privateGitDir)
 	if err != nil {
 		return false, err
@@ -87,12 +114,16 @@ func establishedRefsChanged(ctx context.Context, m *Manager, view *managedView, 
 	if err != nil {
 		return false, err
 	}
-	_, refs, err := opened.tips(ctx, m.store.ObjectsDir())
+	refs, err := opened.refs()
 	if err != nil {
 		return false, err
 	}
 	if base != nil {
-		return head.symbolic != base.Head || !maps.Equal(refs, base.Refs), nil
+		detached := ""
+		if head.symbolic == "" {
+			detached = head.oid
+		}
+		return head.symbolic != base.Head || detached != base.Detached || !maps.Equal(refs, base.Refs), nil
 	}
 	return tipsMoved(head.oid, refs, repo.initialHeadOID, repo.initialRefs), nil
 }

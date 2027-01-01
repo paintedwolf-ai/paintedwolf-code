@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -22,6 +23,10 @@ type promoteTransaction struct {
 	plans []promoteMutation
 	// afterCommit closes what the promotion joined, once its commit fact is durable.
 	afterCommit func() error
+	// repositories is what the landing says of Git besides the files. removeKept takes back what it put
+	// into the recovery folder.
+	repositories guidance.WorkerRepositories
+	removeKept   func() error
 }
 
 func beginPromoteTransactionWith(dataDir, jobID string, plans []promoteMutation, effects checkpoint.TransactionConfig) (*promoteTransaction, error) {
@@ -248,7 +253,13 @@ func verifyPromoteWorker(ctx context.Context, promote PromoteRoots, task *api.Wo
 	return nil
 }
 
-func (tx *promoteTransaction) rollback(ctx context.Context) error { return tx.txn.Rollback(ctx) }
+func (tx *promoteTransaction) rollback(ctx context.Context) error {
+	err := tx.txn.Rollback(ctx)
+	if tx.removeKept != nil {
+		err = errors.Join(err, tx.removeKept())
+	}
+	return err
+}
 
 func (tx *promoteTransaction) close() error { return tx.txn.Commit() }
 
