@@ -762,6 +762,13 @@ func (l *toolBatch) executeOneToolCall(
 	if reject != nil {
 		return l.refuseToolCall(tc, assistantMessageID, reject)
 	}
+	if rules := l.Context.Deps.ChangeRules; rules != nil {
+		rule, err := rules.ForbidsChanges(ctx, sess, tc.Name, tc.Args)
+		if err != nil {
+			return l.refuseToolCall(tc, assistantMessageID, rejectForCallError(err))
+		}
+		toolCtx.Files.ChangeRule = rule
+	}
 
 	run := l.Tools.executeToolCall(ctx, sess, sessionID, userPrompt, history, tc, toolCtx, taskAllowlist, doomPreCount, assistantMessageID, runCtx)
 	if run.reject != nil {

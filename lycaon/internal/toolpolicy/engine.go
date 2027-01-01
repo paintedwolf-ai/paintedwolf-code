@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/rules"
@@ -25,6 +26,13 @@ import (
 type Engine interface {
 	ListForPrompt(ctx context.Context, sess *api.Session, profileID string) ([]tools.ToolMeta, error)
 	EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error
+}
+
+// ChangeRules answers which rule forbids a call to change the project's files.
+// What a command or a program changes is known only when it does so, so a call
+// that the rules let start can still be held at each change.
+type ChangeRules interface {
+	ForbidsChanges(ctx context.Context, sess *api.Session, toolName string, args map[string]any) (*tools.ProjectChangeRule, error)
 }
 
 // RuleEvaluator evaluates scaffold rules before tool execution.
@@ -57,6 +65,31 @@ type engine struct {
 // NewEngine constructs the prompt-path tool policy engine.
 func NewEngine(deps EngineDeps) Engine {
 	return &engine{deps: deps}
+}
+
+// NewChangeRules constructs the same policy's answer for what a call changes.
+func NewChangeRules(deps EngineDeps) ChangeRules {
+	return &engine{deps: deps}
+}
+
+// ForbidsChanges judges the whole call once more as one that changes files, so
+// a rule with further conditions keeps its meaning.
+func (e *engine) ForbidsChanges(ctx context.Context, sess *api.Session, tool string, args map[string]any) (*tools.ProjectChangeRule, error) {
+	if sess == nil || e.deps.Rules == nil {
+		return nil, nil
+	}
+	facts, err := capturePolicyFacts(ctx, e.deps, sess)
+	if err != nil {
+		return nil, err
+	}
+	eval := facts.forTool(sess, tool, args)
+	eval.ChangesFiles = true
+	outcome, err := e.deps.Rules.Evaluate(ctx, eval)
+	if err != nil || outcome == nil || outcome.Allowed || outcome.Project == nil {
+		return nil, err
+	}
+	named := pathrule.Rule{Named: outcome.Project.Code, Message: outcome.Project.Message, File: outcome.Project.File}
+	return &tools.ProjectChangeRule{Rule: named, Reject: ruleReject(tool, eval, *outcome)}, nil
 }
 
 type pythonSourceKey struct{}
@@ -167,9 +200,9 @@ func refusalProfile(ctx context.Context, sess *api.Session) string {
 	return toolcontract.CoordinatorProfileID
 }
 
-// Host workflow requirements are intrinsic refusals; OAR owns their selected copy.
-func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool string, args map[string]any, eval rules.EvalContext, outcome rules.RuleOutcome) error {
-	tr := &toolrejection.ToolReject{Code: outcome.Code, FailureClass: api.FailureClassPolicyRejection, Data: map[string]any{
+// ruleReject is the typed refusal of a rule that holds for the call.
+func ruleReject(tool string, eval rules.EvalContext, outcome rules.RuleOutcome) *toolrejection.ToolReject {
+	reject := &toolrejection.ToolReject{Code: outcome.Code, FailureClass: api.FailureClassPolicyRejection, Data: map[string]any{
 		"tool":                    tool,
 		"reason":                  outcome.Message,
 		"min_required":            outcome.MinRequired,
@@ -180,6 +213,16 @@ func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool 
 		"progress":                eval.PlanProgress.ProgressChecklist,
 		"workflow_allowed_agents": append([]string{}, eval.AllowedAgents...),
 	}}
+	if rule := outcome.Project; rule != nil {
+		reject.Data["rule_category"], reject.Data["rule_pattern"] = "project", rule.Code
+		reject.Data["rule_message"], reject.Data["rule_file"], reject.Data["rule_unread"] = rule.Message, rule.File, rule.Unread
+	}
+	return reject
+}
+
+// Host workflow requirements are intrinsic refusals; OAR owns their selected copy.
+func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool string, args map[string]any, eval rules.EvalContext, outcome rules.RuleOutcome) error {
+	tr := ruleReject(tool, eval, outcome)
 	profile := refusalProfile(ctx, sess)
 	err := e.deps.BlockPlane.RejectObservation(ctx, tool, profile, args, tr)
 	if err == nil {

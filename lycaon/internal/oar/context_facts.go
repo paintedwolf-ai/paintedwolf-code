@@ -227,6 +227,11 @@ type RefusalsFacts struct {
 	// patterns of those rules.
 	RefusedRulePaths []string
 	RefusedPathRules []string
+	// RefusedProjectRule is the code of the project's own rule that forbade
+	// changing some of those paths. Its message and its file follow.
+	RefusedProjectRule        string
+	RefusedProjectRuleMessage string
+	RefusedProjectRuleFile    string
 	// LeftOutDenied and LeftOutAsked are files that built-in commands did not
 	// read because a path rule denies them or asks first.
 	LeftOutDenied []string

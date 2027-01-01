@@ -16,7 +16,7 @@
     "APPROVAL_RULE_DENIED": {
       "branch_instruction": "Branch on Code APPROVAL_RULE_DENIED. Say what was denied and which rule denied it, then continue with the part of the task that does not need this action.",
       "category": "blocked",
-      "summary": "{% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}This {{ tool }} call{% endif %} was refused by an approval rule before it ran."
+      "summary": "{% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}This {{ tool }} call{% endif %} was refused by {% if paintedwolf.rule_file %}a rule of this project{% else %}an approval rule before it ran{% endif %}."
     },
     "ASK_USER_ALREADY_PENDING": {
       "branch_instruction": "Do not repeat the question, infer an answer, or open replacement work to bypass the pending response.",

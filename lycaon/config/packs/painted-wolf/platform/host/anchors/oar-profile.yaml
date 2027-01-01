@@ -338,10 +338,19 @@ host_facts:
    observation: Paths in a project's recovery store, or the folder around it, that the kernel refused the invocation's processes to change; empty when none.
  - name: paintedwolf.refused_rule_paths
    type: list<string>
-   observation: Paths the kernel refused the invocation's processes because a path rule in the approval settings denies them; empty when none.
+   observation: Paths the kernel refused the invocation's processes because a path rule in the approval settings denies them or the project's own rule forbids changing them; empty when none.
  - name: paintedwolf.refused_path_rules
    type: list<string>
-   observation: The patterns of those rules, as written; empty when none.
+   observation: The patterns of those path rules, as written; empty when none.
+ - name: paintedwolf.refused_project_rule
+   type: string
+   observation: The code of the project's own rule that forbade the invocation's processes to change project files; empty when none did.
+ - name: paintedwolf.refused_project_rule_file
+   type: string
+   observation: The absolute path of the file that holds that project rule; empty when none refused.
+ - name: paintedwolf.refused_project_rule_message
+   type: string
+   observation: What that project rule says; empty when it has no message.
  - name: paintedwolf.left_out_denied
    type: list<string>
    observation: Files the invocation's built-in commands did not read because a path rule in the approval settings denies them; empty when none.
@@ -2924,17 +2933,29 @@ host_facts:
  - name: paintedwolf.rule_category
    type: string
    diagnostic: true
+ - name: paintedwolf.rule_file
+   type: string
+   diagnostic: true
  - name: paintedwolf.rule_id
+   type: string
+   diagnostic: true
+ - name: paintedwolf.rule_message
    type: string
    diagnostic: true
  - name: paintedwolf.rule_pack_id
    type: string
+   diagnostic: true
+ - name: paintedwolf.rule_paths
+   type: list<string>
    diagnostic: true
  - name: paintedwolf.rule_pattern
    type: string
    diagnostic: true
  - name: paintedwolf.rule_scope
    type: string
+   diagnostic: true
+ - name: paintedwolf.rule_unread
+   type: bool
    diagnostic: true
  - name: paintedwolf.rule_unit_id
    type: string

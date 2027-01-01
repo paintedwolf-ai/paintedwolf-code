@@ -76,6 +76,10 @@ Project rules add to the bundled and device rules. The host reads the current ru
 
 A review exception applies only to the file the person named. For a folder operation, any covered file without its own exception still requires review. If part of the folder cannot be inspected, the host asks for review. If the list of exceptions cannot be read, none apply. Workflow review takes precedence over exceptions. A change waits when the host cannot determine the workflow requirement.
 
+### `rules/*.yaml` — refusals
+
+A rule names the calls it refuses in `when`. One that matches because a call changes files (`tool_is_write`) holds for every way of changing them: commands, Python, started programs, restored versions, and files taken over from a worker. Files stay readable, and what Git records in `.git` stays open. Nobody is asked about a refused change, and no approval opens it. When a condition cannot be read, the call is refused. `phase_required` has no effect.
+
 ### `approvals.yaml` — additive tightening
 
 A repository `approvals.yaml` may add ask and deny rules, raise the posture, turn approvals back on when the device has them off, and suppress generated rationale. It cannot grant, allow, lower the posture, or turn approvals off. Saved approvals are path grants held in the device's own configuration; a repository `grants` section is refused.

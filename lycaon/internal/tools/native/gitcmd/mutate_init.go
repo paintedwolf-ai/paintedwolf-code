@@ -3,6 +3,7 @@ package gitcmd
 import (
 	"context"
 	"io"
+	"os"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -25,6 +26,13 @@ func runInit(ctx context.Context, p Prepared, tc tools.ToolContext, out *metered
 	bound, err := p.paths.Bind(ctx, target, true)
 	if err != nil {
 		return settleMutationError(err, toolcontract.EffectNone)
+	}
+	// Git records its own files in .git. A new folder, and a bare repository's
+	// files, are changes of the project.
+	if _, statErr := os.Lstat(bound.Resolved.Abs); statErr != nil || has(p.Argv, "--bare") {
+		if refused := tc.RefusedProjectChange(bound.Resolved.Abs); refused != nil {
+			return settleMutationError(refused, toolcontract.EffectNone)
+		}
 	}
 	ctx, done, err := bindTargetLaunch(ctx, p, tc, writeRoot(bound.Resolved.Abs))
 	if err != nil {
