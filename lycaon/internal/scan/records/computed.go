@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
@@ -156,8 +157,17 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, r
 			return &scanbase.DrilldownReject{Code: policycode.ScanPassNotFound, Data: map[string]any{"pass_id": passID}}
 		}
 		item := passes[i]
+		incomplete = unreadableGap(item)
+		if item.Unread() {
+			return nil
+		}
 		if view != nil {
 			detail, err := view.PassDetail(ctx, passID, scope.CanonicalPath, true)
+			if db.IsDamaged(err) {
+				item.Damaged = err
+				incomplete = unreadableGap(item)
+				return nil
+			}
 			if err != nil {
 				return err
 			}
@@ -166,10 +176,11 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, r
 			}
 			item = *detail
 		}
-		incomplete, err = p.unrecordedRoots(ctx, view, scope, passID)
+		unrecorded, err := p.unrecordedRoots(ctx, view, scope, passID)
 		if err != nil {
 			return err
 		}
+		incomplete = append(incomplete, unrecorded...)
 		pass := item.Pass
 		var scans []api.CodeScan
 		var scanCounts []scanfindings.ScanCounts
