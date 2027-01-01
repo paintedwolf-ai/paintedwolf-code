@@ -369,9 +369,9 @@ func TestOperationConflictAndLostReceiptReplayAcrossTransitions(t *testing.T) {
 	roundsBefore, err := f.records.Rounds(t.Context(), f.coord, f.workerID)
 	testutil.FailErr(t, "rounds before replay", err)
 
-	startedReplay, err := f.again(t, "op-start-2", f.enqueue("job-3"))
+	startedReplay, err := f.again(t, "op-start-2")
 	testutil.FailErr(t, "replay start after settle", err)
-	queuedReplay, err := f.again(t, "op-queue-2", nil)
+	queuedReplay, err := f.again(t, "op-queue-2")
 	testutil.FailErr(t, "replay queue after settle", err)
 
 	if startedReplay != started || queuedReplay != queued {

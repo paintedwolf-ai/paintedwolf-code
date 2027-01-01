@@ -189,10 +189,8 @@ func activeWorkflowFrames() []inject.CoordinatorTurnFrame {
 			Roster: &inject.AgentRoster{
 				Effective: []string{"skeptic", "code-reviewer"},
 				Excluded: []inject.ExcludedAgent{{
-					Name:          "implementer",
-					Code:          policycode.AgentLaneMismatch,
-					SurfaceLane:   "review",
-					DeclaredLanes: []string{"implement"},
+					Name: "implementer",
+					Code: policycode.SessionAskModeActive,
 				}},
 			},
 			RunContext: api.CoordinatorRunContext{
