@@ -83,7 +83,7 @@ x-paintedwolf-scenarios:
       offered_tools: [command]
   - id: a-worker-changes-the-plan
     vars:
-      tool: state_progress
+      tool: update_progress
       tool_retired_to_records: true
       records_coordinator_writes: true
       offered_tools: [command]
