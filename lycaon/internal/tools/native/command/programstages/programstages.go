@@ -28,7 +28,12 @@ type Tracker struct {
 	passed bool
 	// onPassed runs once when a program without a job goes on after one.
 	onPassed func()
+	// ready holds a signal once the program listens on every approved port.
+	ready chan struct{}
 }
+
+// New tracks a program that no job carries yet.
+func New() *Tracker { return &Tracker{ready: make(chan struct{}, 1)} }
 
 // Job is the background job that carries a program.
 type Job struct {
@@ -49,8 +54,9 @@ func JobOf(ctx context.Context, registry *bgprocess.Registry, sessionID, handle 
 }
 
 type heldStage struct {
-	stage  bgprocess.ProgramStage
-	settle func(bgprocess.StageEnd) bool
+	stage     bgprocess.ProgramStage
+	settle    func(bgprocess.StageEnd) bool
+	listening []uint16
 }
 
 type trackerKey struct{}
@@ -91,15 +97,72 @@ func Attach(ctx context.Context, stage bgprocess.ProgramStage) Settler {
 		return func(bgprocess.StageEnd) {}
 	}
 	t.WentOn()
+	held, settle := t.attach(stage)
+	// The lease tells at once of ports that already listen, so the lock is free here.
+	if held != nil && stage.Lease != nil && len(stage.Report.ListenPorts) > 0 {
+		stage.Lease.OnListening(func(port uint16) { t.listens(held, port) })
+	}
+	return settle
+}
+
+func (t *Tracker) attach(stage bgprocess.ProgramStage) (*heldStage, Settler) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.job != nil {
 		settle := t.job.attach(stage)
-		return func(end bgprocess.StageEnd) { t.settled(settle(end)) }
+		return nil, func(end bgprocess.StageEnd) { t.settled(settle(end)) }
 	}
 	held := &heldStage{stage: stage}
 	t.held = append(t.held, held)
-	return t.settleHeld(held)
+	return held, t.settleHeld(held)
+}
+
+func (t *Tracker) listens(held *heldStage, port uint16) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	held.listening = append(held.listening, port)
+	if !t.listensEverywhereLocked() {
+		return
+	}
+	select {
+	case t.ready <- struct{}{}:
+	default:
+	}
+}
+
+// Ready signals that the program may listen on every approved port by now.
+// ListensEverywhere says whether it still does.
+func (t *Tracker) Ready() <-chan struct{} { return t.ready }
+
+// ListensEverywhere reports that the running stages of a program without a job
+// listen on every port approved for them.
+func (t *Tracker) ListensEverywhere() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.listensEverywhereLocked()
+}
+
+func (t *Tracker) listensEverywhereLocked() bool {
+	listening := t.listeningLocked()
+	approved := 0
+	for _, held := range t.held {
+		for _, port := range held.stage.Report.ListenPorts {
+			approved++
+			if !slices.Contains(listening, port) {
+				return false
+			}
+		}
+	}
+	return approved > 0
+}
+
+func (t *Tracker) listeningLocked() []uint16 {
+	var ports []uint16
+	for _, held := range t.held {
+		ports = append(ports, held.listening...)
+	}
+	slices.Sort(ports)
+	return slices.Compact(ports)
 }
 
 // WentOn tells of a refused stage's failure once the program does something
@@ -174,6 +237,7 @@ func (t *Tracker) Bind(
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	history := t.history
+	history.Listening = t.listeningLocked()
 	observed := history.Settled
 	for _, held := range t.held {
 		stage := held.stage

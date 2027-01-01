@@ -156,6 +156,16 @@ func (l *ActionLease) Refusals() SandboxRefusals {
 	return l.refusals.snapshot()
 }
 
+// OnListening tells of each port named in the action's listener grant once a
+// process of the action listens on it, including those that already do. An
+// action whose reports cannot be read tells of none.
+func (l *ActionLease) OnListening(tell func(port uint16)) {
+	if l == nil || l.refusals == nil {
+		return
+	}
+	l.refusals.tellListening(tell)
+}
+
 // SettledRefusals waits for the kernel's last reports of an ended action, then
 // returns them. Call it once the action's processes have exited.
 func (l *ActionLease) SettledRefusals(ctx context.Context) SandboxRefusals {

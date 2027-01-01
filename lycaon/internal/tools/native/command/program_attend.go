@@ -165,7 +165,7 @@ func (e *programEnding) releaseNotices() {
 }
 
 // attend returns completion, parks an explicit wait, or exposes a running
-// program after the foreground budget.
+// program once it listens on its approved ports or the foreground budget ends.
 func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (string, error) {
 	ending := &programEnding{done: make(chan struct{})}
 	ending.jobs = sync.OnceValue(func() []ProgramBackgroundJob {
@@ -179,7 +179,7 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	defer budget.Close()
 	expired := budget.Expired()
 	e.waits = &programWaits{clock: e.ports.Clock, budget: budget}
-	e.stages = &programstages.Tracker{}
+	e.stages = programstages.New()
 	e.park.wentOn = e.stages.WentOn
 	e.park.personWait = e.waits.personWait
 	e.ctx = programstages.WithTracker(personwait.WithObserver(e.ctx, e.waits), e.stages)
@@ -190,10 +190,18 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		ending.personWait = e.waits.personWait(ending.finishedAt)
 		close(ending.done)
 	}()
+	ready := e.stages.Ready()
+	if e.untilComplete {
+		ready = nil // The agent asked for the end.
+	}
 	for waiting := true; waiting; {
 		select {
 		case <-ending.done:
 			waiting = false
+		case <-ready:
+			if callCtx.Err() == nil && e.stages.ListensEverywhere() {
+				return r.handOver(callCtx, e, ending, startedAt)
+			}
 		case <-expired:
 			select {
 			case <-ending.done:
@@ -213,11 +221,7 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 						continue
 					}
 				}
-				res, err := r.continueProgram(callCtx, e, ending, startedAt)
-				if err == nil {
-					stateProgramFeedback(e)
-				}
-				return res, err
+				return r.handOver(callCtx, e, ending, startedAt)
 			}
 		case blocked := <-e.park.parks:
 			if parked, ok, _ := r.parkProgram(callCtx, e, ending, blocked); ok {
@@ -244,6 +248,15 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		e.callTC.Effects.Out.AddShownEnd(end)
 	}
 	return ending.content()
+}
+
+// handOver ends the call with the running program's job.
+func (r *ProgramRuntime) handOver(ctx context.Context, e *programEvaluation, ending *programEnding, startedAt time.Time) (string, error) {
+	result, err := r.continueProgram(ctx, e, ending, startedAt)
+	if err == nil {
+		stateProgramFeedback(e)
+	}
+	return result, err
 }
 
 // stateProgramFeedback puts what the program's children observed for the

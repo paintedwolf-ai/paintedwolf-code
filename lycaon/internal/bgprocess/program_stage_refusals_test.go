@@ -20,6 +20,7 @@ type recordingLease struct {
 }
 
 func (l *recordingLease) ObservedHosts() []confine.EgressHost { return l.hosts }
+func (l *recordingLease) OnListening(func(port uint16))       {}
 func (l *recordingLease) HostsOmitted() int                   { return l.omitted }
 
 func (l *recordingLease) Refusals() confine.SandboxRefusals {

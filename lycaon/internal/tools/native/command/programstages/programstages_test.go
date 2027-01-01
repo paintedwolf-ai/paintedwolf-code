@@ -24,6 +24,7 @@ func (l *stageLease) Refusals() confine.SandboxRefusals {
 }
 
 func (l *stageLease) ObservedHosts() []confine.EgressHost { return nil }
+func (l *stageLease) OnListening(func(port uint16))       {}
 func (l *stageLease) HostsOmitted() int                   { return 0 }
 
 func (l *stageLease) LineageID() string { return "" }
