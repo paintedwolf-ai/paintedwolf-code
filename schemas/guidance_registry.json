@@ -939,6 +939,12 @@
       "emit": "guard:editor_document",
       "summary": "Read `{{ paintedwolf.path }}` before editing its shared document."
     },
+    "EDIT_DID_NOT_MATCH": {
+      "branch_instruction": "If the file already has the text you want, no edit is needed",
+      "category": "informational",
+      "emit": "guard:edit_unmatched",
+      "summary": "An edit in this call searched for text that is not in {{ paintedwolf.unmatched_paths }}."
+    },
     "EDIT_FILE_TOO_LARGE": {
       "branch_instruction": "{% if paintedwolf.admitted_stream_edit_forms %}Change bounded parts with command, or split the file into smaller files{% else %}Report the size dependency, or split the file into smaller files{% endif %}",
       "category": "recoverable",
