@@ -35,8 +35,10 @@ type WorkerSummaryEvalInput struct {
 	// BaseRevision is the worker leg's recorded Git base revision, if any.
 	BaseRevision string
 	// ProjectRoots are the session's folder roots for @label citation keys.
-	ProjectRoots     []projectroot.RootRef
-	ActiveRootID     string
+	ProjectRoots []projectroot.RootRef
+	ActiveRootID string
+	// Checkout holds those folders in the worker's own copy, if it has one.
+	Checkout         []projectroot.RootRef
 	WorkspaceChanges *WorkspaceChangeObservation
 	WorkspaceCheck   WorkspaceChangeChecker
 	Ledger           guidance.EvidenceLedgerReader
@@ -53,6 +55,10 @@ type WorkerSummaryEvalInput struct {
 	// Reach is what the worker's latest turn could call. Absent
 	// evidence leaves every paintedwolf.can_* fact false.
 	Reach toolreach.Request
+}
+
+func (in WorkerSummaryEvalInput) citationRoots() evidence.CitationRoots {
+	return evidence.CitationRoots{ProjectDir: strings.TrimSpace(in.ProjectDir), Roots: in.ProjectRoots, ActiveRootID: strings.TrimSpace(in.ActiveRootID), Checkout: in.Checkout}
 }
 
 // WorkerSummaryEvalResult is the outcome of summary validation.
@@ -129,7 +135,7 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 		obs.RejectDataCodes = append(obs.RejectDataCodes, code)
 	}
 
-	roots := evidence.CitationRoots{ProjectDir: in.ProjectDir, Roots: in.ProjectRoots, ActiveRootID: in.ActiveRootID}
+	roots := in.citationRoots()
 	audit.recordCitedRoundObservations(in.CitedRoundObservations)
 	audit.recordUnobservedLines(dropUnobservedLines(&report, roots, audit.ev))
 	citationEval := guidance.EvaluateWorkerCitations(
@@ -215,7 +221,7 @@ func decideWorkerSummary(
 	report WorkerCompletionReport,
 ) (WorkerSummaryEvalResult, error) {
 	data := guidance.OffenderHintData(obs.Offenders)
-	roots := evidence.CitationRoots{ProjectDir: in.ProjectDir, Roots: in.ProjectRoots, ActiveRootID: in.ActiveRootID}
+	roots := in.citationRoots()
 	if audit != nil {
 		report.Findings = append([]WorkerFinding(nil), report.Findings...)
 		for i, finding := range report.Findings {
