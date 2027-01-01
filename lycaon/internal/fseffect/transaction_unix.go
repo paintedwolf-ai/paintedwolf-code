@@ -544,11 +544,28 @@ func refuseSymlinkTarget(parent *openedParent) error {
 	return nil
 }
 
+// openExisting opens the folder above an existing entry. A root folder is
+// reached through itself.
+func openExisting(loc Location) (*openedParent, error) {
+	clean, err := cleanReadLocation(loc)
+	if err != nil {
+		return nil, err
+	}
+	if clean.Rel != "." {
+		return openParent(clean, false, 0)
+	}
+	root, err := openRoot(clean.Root)
+	if err != nil {
+		return nil, err
+	}
+	return &openedParent{rootPath: root.path, rootDev: root.dev, rootIno: root.ino, dev: root.dev, ino: root.ino, fd: root.fd, name: "."}, nil
+}
+
 // UpdateMode applies a guarded permission transition to a held regular file.
 func UpdateMode(req ModeUpdateRequest) (ModeUpdateResult, error) {
 	unlock := lockTarget(req.Location)
 	defer unlock()
-	parent, err := openParent(req.Location, false, 0)
+	parent, err := openExisting(req.Location)
 	if err != nil {
 		return ModeUpdateResult{}, err
 	}
@@ -584,7 +601,7 @@ func UpdateMode(req ModeUpdateRequest) (ModeUpdateResult, error) {
 
 // platformChown applies ownership to a target reached without symlink traversal.
 func platformChown(loc Location, uid, gid int) error {
-	parent, err := openParent(loc, false, 0)
+	parent, err := openExisting(loc)
 	if err != nil {
 		return err
 	}
@@ -600,7 +617,7 @@ func platformChown(loc Location, uid, gid int) error {
 
 // platformTimes sets times on a target reached without symlink traversal.
 func platformTimes(req TimesRequest) error {
-	parent, err := openParent(req.Location, false, 0)
+	parent, err := openExisting(req.Location)
 	if err != nil {
 		return err
 	}
