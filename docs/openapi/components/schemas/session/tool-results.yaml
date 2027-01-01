@@ -164,7 +164,10 @@ components:
         files_changed:
           x-go-pointer: true
           type: boolean
-          description: True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it. Changes in the chat's scratch folder do not count, so file_edits can list one while this is false. Absent when the host did not record it; file_edits and file_edits_omitted are then the only sign.
+          description: True when the call created, changed, moved or removed a file or folder, also when file_edits has no text change to show for it. Changes in the chat's scratch folder do not count, so file_edits can list one while this is false. Absent when the host did not record it; file_edits and file_edits_omitted are then the only sign, unless files_changed_unknown is set.
+        files_changed_unknown:
+          type: boolean
+          description: True when the call may have changed files and its own record of that is lost, such as after a stop of the host. Absent otherwise.
         file_edits:
           type: array
           maxItems: 64
