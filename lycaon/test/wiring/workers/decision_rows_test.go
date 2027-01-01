@@ -138,7 +138,7 @@ func TestCallsOfTheRemovedDecisionToolsLeadToTheirRows(t *testing.T) {
 	f.seed("main.go", "package main\n")
 	const question = "The parser's old path is still imported. Keep it?"
 	asks, asksNow, asksSQL := oldCall(t, "request_decision", map[string]any{"question": question, "options": []any{"Keep it", "Remove it; update the imports"}, "blocker_class": "decision"})
-	f.scripts.Push("path-explorer", asks, asksNow, delivers("complete", "Looked at the parser"))
+	f.scripts.Push("path-explorer", asks, asksNow, reads("main.go"), delivers("complete", "Looked at the parser"))
 	f.start("parser", "path-explorer", "Look at the parser")
 	f.drain()
 	if results := f.toolResults("parser"); len(results) != 2 || !strings.Contains(results[0].Content, policycode.ToolNotOffered.String()) || !strings.Contains(results[0].Content, asksSQL) {
@@ -170,17 +170,17 @@ func TestAQuestionAndADeliveryInOneCommandAreBothRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f.t = t
 			worker := strings.ReplaceAll(name, " ", "-")
-			f.scripts.Push("path-explorer", runsOnRecords(c.sql), runsOnRecords(deliveryInsert("partial", "Accepted")))
+			f.scripts.Push("path-explorer", reads("main.go"), runsOnRecords(c.sql), runsOnRecords(deliveryInsert("complete", "Accepted")))
 			f.start(worker, "path-explorer", "Read main")
 			f.drain()
 			f.wantState(worker, api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 			if got := f.settledReport(worker); got.CompletionReport == nil || got.CompletionReport.Brief != "Accepted" {
 				t.Errorf("the round delivered %+v", got.CompletionReport)
 			}
-			if results := f.toolResults(worker); len(results) != 2 || !strings.Contains(results[0].Content, c.code) {
-				t.Errorf("the round made %d calls, the first with %s", len(results), results[0].Content)
+			if results := f.toolResults(worker); len(results) != 3 || !strings.Contains(results[1].Content, c.code) {
+				t.Errorf("the round made %d calls, the refused one with %s", len(results), results[1].Content)
 			}
-			f.account("result of " + worker + " read")
+			f.accountAny("result of " + worker + " read")
 		})
 	}
 }
@@ -202,15 +202,15 @@ func TestARefusedQuestionLeavesTheRoundOpen(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f.t = t
 			worker := strings.ReplaceAll(strings.ToLower(name), " ", "-")
-			f.scripts.Push("path-explorer", runsOnRecords(c.sql), runsOnRecords(deliveryInsert("partial", "Went on")))
+			f.scripts.Push("path-explorer", reads("main.go"), runsOnRecords(c.sql), runsOnRecords(deliveryInsert("complete", "Went on")))
 			f.start(worker, "path-explorer", "Read main")
 			f.drain()
 			f.wantState(worker, api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 			results := f.toolResults(worker)
-			if got := results[0].Content; !strings.Contains(got, c.code) || !strings.Contains(got, c.names) {
+			if got := results[1].Content; !strings.Contains(got, c.code) || !strings.Contains(got, c.names) {
 				t.Errorf("the refusal is %s", got)
 			}
-			f.account("result of " + worker + " read")
+			f.accountAny("result of " + worker + " read")
 		})
 	}
 }

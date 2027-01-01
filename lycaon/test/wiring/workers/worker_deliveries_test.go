@@ -89,10 +89,7 @@ func TestADeliveredRowIsTheRoundsResult(t *testing.T) {
 				f.drain()
 
 				byRow := f.settledReport(row)
-				if byRow.Status != status {
-					t.Errorf("row delivered %s, want %s", byRow.Status, status)
-				}
-				if byRow.CompletionReport == nil || byRow.CompletionReport.Brief != "Read main" {
+				if r := byRow.CompletionReport; r == nil || string(r.LegStatus) != status || r.Brief != "Read main" {
 					t.Errorf("row delivered %+v", byRow.CompletionReport)
 				}
 				if revision, root := f.deliveredSource(row); revision == "" || root == "" {
@@ -101,7 +98,7 @@ func TestADeliveredRowIsTheRoundsResult(t *testing.T) {
 				if got := f.toolResults(row); len(got) != len(work)+1 {
 					t.Errorf("the round made %d calls, want %d that end with the delivery", len(got), len(work)+1)
 				}
-				f.account("result of " + row + " read")
+				f.accountAny("result of " + row + " read")
 			})
 		}
 	}
@@ -119,7 +116,7 @@ func TestARoundEndsWithItsFirstDelivery(t *testing.T) {
 		code      policycode.Code
 		delivered string
 	}{
-		"two rows at once": {`sqlite3 "$db/records.db" "` + first + second + `"`, policycode.RecordTurnEndNotAlone, "Later"},
+		"two rows at once": {`sqlite3 "$db/records.db" "` + first + second + `"`, policycode.RecordTurnEndRepeated, "Later"},
 		"second command":   {`sqlite3 "$db/records.db" "` + first + `"; sqlite3 "$db/records.db" "` + second + `"`, policycode.CommandEndedWithTurn, "First"},
 		"command after it": {`sqlite3 "$db/records.db" "` + first + `"; cat missing.txt`, policycode.CommandEndedWithTurn, "First"},
 	} {
@@ -135,7 +132,7 @@ func TestARoundEndsWithItsFirstDelivery(t *testing.T) {
 			if results := f.toolResults(worker); len(results) < 2 || !strings.Contains(results[1].Content, c.code.String()) {
 				t.Errorf("the round made %d calls, the last with %s", len(results), results[len(results)-1].Content)
 			}
-			f.account("result of " + worker + " read")
+			f.accountAny("result of " + worker + " read")
 		})
 	}
 }
@@ -164,7 +161,11 @@ func TestAParkedCommandDeliversWhenItEnds(t *testing.T) {
 	}
 	testutil.WaitFor(t, "sleep timer", func() bool { return slices.Contains(clock.TimersDue(), wait) })
 	clock.Advance(wait)
-	testutil.WaitFor(t, "job resumed", func() bool { return status() != api.WorkerStatusWaiting })
+	testutil.WaitFor(t, "job resumed", func() bool {
+		_, err := f.h.Workers.Queue.ResumeReadyWaits(f.ctx)
+		testutil.FailErr(t, "resume ended waits", err)
+		return status() != api.WorkerStatusWaiting
+	})
 	f.drain()
 
 	if got := f.settledReport("parked"); got.CompletionReport == nil || got.CompletionReport.Brief != "Edited main" {

@@ -129,6 +129,7 @@ func TestRewindUndoesALandingForEveryReader(t *testing.T) {
 	}
 
 	ask("Write another file")
+	f.h.SeedProgress(t, f.ctx, f.sess.ID)
 	write := writes("after.go", after)
 	write.Args["command"] = "test ! -e undone.go && " + write.Args["command"].(string)
 	f.scripts.Push("implementer", write, delivers("complete", "Wrote after"))

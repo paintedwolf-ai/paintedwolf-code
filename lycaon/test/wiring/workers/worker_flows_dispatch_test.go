@@ -156,6 +156,7 @@ func TestFlowBlockingQuestionSuspendsUntilAnswered(t *testing.T) {
 		t.Fatalf("the answer started another round: %+v", answered.Rounds)
 	}
 
+	f.account("fixture read")
 	f.scripts.Push("implementer", asks("Should the fixture cover IPv6?", "decision"))
 	f.start("fixture-v6", "implementer", "Extend the fixture.", "main.go")
 	f.drain()

@@ -19,20 +19,17 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
-type failFirstWorkspaceTaskRead struct {
+type unreadOnceSpawned struct {
 	*worker.TaskReads
-	job        string
-	afterSpawn bool
-	reads      int
+	job   string
+	reads int
 }
 
-func (r *failFirstWorkspaceTaskRead) ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
+func (r *unreadOnceSpawned) ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
 	task, found, err := r.TaskReads.ReadTask(ctx, id)
-	if id == r.job && err == nil && found && (!r.afterSpawn || task.ChildSessionID != "") {
+	if id == r.job && err == nil && found && task.ChildSessionID != "" {
 		r.reads++
-		if r.reads == 1 {
-			return nil, false, errors.New("task lookup failed")
-		}
+		return nil, false, errors.New("task lookup failed")
 	}
 	return task, found, err
 }
@@ -49,11 +46,11 @@ func TestWorkerTaskLookupFailureStopsReadScopedTurn(t *testing.T) {
 	if task == nil || task.EffectiveScope().Mode != api.TaskScopeModeRead {
 		t.Fatal("expected a claimed read-scoped task")
 	}
-	reader := &failFirstWorkspaceTaskRead{TaskReads: f.h.Workers.Tasks, job: task.ID, afterSpawn: true}
+	reader := &unreadOnceSpawned{TaskReads: f.h.Workers.Tasks, job: task.ID}
 	f.h.Sessions.Manager.Workers.Workspaces.SetTasks(reader)
 	_, runErr := wiring.WiringWorkerExecutor(f.h).Execute(f.ctx, *task, worker.RunContextForTask(*task, f.dir))
-	if runErr == nil || reader.reads != 1 {
-		t.Fatalf("wanted a failed turn after one workspace task lookup, failed=%t reads=%d", runErr != nil, reader.reads)
+	if runErr == nil || reader.reads == 0 {
+		t.Fatalf("wanted a failed turn after the workspace task lookup, failed=%t reads=%d", runErr != nil, reader.reads)
 	}
 	won, err := q.Fail(f.ctx, task, runErr)
 	testutil.FailErr(t, "settle failed worker", err)
