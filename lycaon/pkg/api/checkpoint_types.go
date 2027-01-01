@@ -79,6 +79,9 @@ const (
 	ApprovalSecretDestinationProcess ApprovalSecretDestinationKind = "process"
 	// ApprovalSecretDestinationFile is a local file on disk.
 	ApprovalSecretDestinationFile ApprovalSecretDestinationKind = "file"
+	// ApprovalSecretDestinationComparison is nobody: the host compares the value
+	// and the command gets only the answer.
+	ApprovalSecretDestinationComparison ApprovalSecretDestinationKind = "comparison"
 )
 
 // ApprovalSecretLocation is the host-authored secret identity line.

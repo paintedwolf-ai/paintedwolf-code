@@ -22,6 +22,7 @@ const (
 	SurfaceCommand     ScreenSurface = ScreenSurface(api.ApprovalSecretSurfaceCommand)
 	SurfaceTerminal    ScreenSurface = ScreenSurface(api.ApprovalSecretSurfaceTerminal)
 	SurfaceFile        ScreenSurface = ScreenSurface(api.ApprovalSecretSurfaceFile)
+	SurfaceComparison  ScreenSurface = ScreenSurface(api.ApprovalSecretSurfaceComparison)
 )
 
 // DestinationKind names who receives the value on the other side of a seam.
@@ -37,6 +38,9 @@ const (
 	DestinationProcess DestinationKind = "process"
 	// DestinationFile is a local file on disk.
 	DestinationFile DestinationKind = "file"
+	// DestinationComparison is nobody: the host compares the value, and the
+	// command gets only the answer.
+	DestinationComparison DestinationKind = "comparison"
 )
 
 // surfaceFact defines presentation, redaction support, and who receives the send.
@@ -64,6 +68,7 @@ var surfaceFacts = map[ScreenSurface]surfaceFact{
 	SurfaceCommand:     {label: "command", noRedaction: argvNoRedaction, destination: DestinationProcess},
 	SurfaceTerminal:    {label: "terminal input", noRedaction: argvNoRedaction, destination: DestinationProcess},
 	SurfaceFile:        {label: "local file", noRedaction: "The file requires the secret value to function.", destination: DestinationFile, redactionBreaks: true},
+	SurfaceComparison:  {label: "comparison", noRedaction: "Redaction is not offered here: without the value the answer would be wrong.", destination: DestinationComparison},
 }
 
 // ParseScreenSurface returns the declared ScreenSurface for raw, or false when undeclared.

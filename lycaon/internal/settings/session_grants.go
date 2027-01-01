@@ -263,7 +263,7 @@ func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bo
 	}
 	if rule.Category == ApprovalCategoryTool {
 		// An answer about a released tool meant the act that a row now stands for.
-		return rule.Pattern != "" && (rule.Pattern == strings.TrimSpace(action.Invocation.Tool) || rule.Pattern == action.Invocation.Row.StandsFor())
+		return rule.Pattern != "" && (rule.Pattern == strings.TrimSpace(action.Invocation.Tool) || action.Invocation.Row.StandsFor(rule.Pattern))
 	}
 	if rule.Category == ApprovalCategoryCommand {
 		return rule.Pattern == CommandTextFromActionArgs(action.Invocation.Args)
