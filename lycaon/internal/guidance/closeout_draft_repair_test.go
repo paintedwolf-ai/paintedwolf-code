@@ -396,3 +396,36 @@ func TestCitationRepairDirectiveShapeInvariants(t *testing.T) {
 		})
 	}
 }
+
+// Taking a rejected link's destination away is a citation change, whichever way the
+// answer then shows the address. Every other word stays pinned, and so does an
+// address the reader is told to open.
+func TestALinkWrittenAsCodeKeepsTheNarrative(t *testing.T) {
+	const draft = "Built it. See https://example.test/guide, then open http://localhost:8080."
+	for _, tc := range []struct {
+		name, draft, raw string
+		refused          bool
+	}{
+		{name: "code", draft: draft, raw: "Built it. See `https://example.test/guide`, then open http://localhost:8080."},
+		{name: "both as code", draft: draft, raw: "Built it. See `https://example.test/guide`, then open `http://localhost:8080`."},
+		{name: "left out", draft: draft, raw: "Built it. See, then open http://localhost:8080."},
+		{name: "label and code", draft: "Built it per [the guide](https://example.test/guide).", raw: "Built it per the guide `https://example.test/guide`."},
+		{name: "label alone", draft: "Built it per [the guide](https://example.test/guide).", raw: "Built it per the guide."},
+		{name: "another address as code", draft: draft, raw: "Built it. See `https://example.test/other`, then open http://localhost:8080.", refused: true},
+		{name: "another port", draft: draft, raw: "Built it. See `https://example.test/guide`, then open http://localhost:9090.", refused: true},
+		{name: "a remark before it", draft: draft, raw: "Now as code. Built it. See `https://example.test/guide`, then open http://localhost:8080.", refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := repair(retainedFor(tc.draft, false), tc.raw, false)
+			if tc.refused {
+				if len(got.RepairDefects) != 1 || got.RepairDefects[0].Reason != RepairNarrativeChange || got.Draft.Synthesis != tc.draft {
+					t.Fatalf("read = %+v, want the retained answer", got)
+				}
+				return
+			}
+			if len(got.RepairDefects) > 0 || got.Draft.Synthesis != tc.raw {
+				t.Fatalf("defects = %+v, answer %q, want %q", got.RepairDefects, got.Draft.Synthesis, tc.raw)
+			}
+		})
+	}
+}
