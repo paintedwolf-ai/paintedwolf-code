@@ -2104,16 +2104,14 @@
       "summary": "The history request was rejected: {{ paintedwolf.rejection_reason }}."
     },
     "RECALL_LIVE_CODE_NOT_IN_SCOPE": {
-      "branch_instruction": "Use an offered current-source tool, or report the missing evidence",
       "category": "recoverable",
-      "emit": "guard:recall",
-      "summary": "recall reads the record, not the working tree."
+      "emit": "guard:command_composition_redirect",
+      "summary": "A search of the records does not read the files as they are now. The statement did not run."
     },
     "RECALL_QUERY_INVALID": {
-      "branch_instruction": "{% if paintedwolf.recall_query_time_invalid %} Correct the time value, or use history coordinates for transcript paging. {% else %}Correct the rejected query and retry only that call.{% endif %}",
       "category": "recoverable",
-      "emit": "guard:recall",
-      "summary": "The recall query was rejected: {{ paintedwolf.rejection_reason }}."
+      "emit": "guard:command_composition_redirect",
+      "summary": "The value of `query` was not understood: {{ paintedwolf.rejection_reason }}. The statement did not run."
     },
     "RECALL_SCOPE_NOT_PERMITTED": {
       "branch_instruction": "Preserve permitted recall scope and report missing context",

@@ -81,7 +81,7 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 		limit = MaxLimit
 	}
 
-	plan, err := search.CompileQuery(strings.TrimSpace(req.Query), s.compileContext(scope))
+	plan, err := search.CompileQuery(strings.TrimSpace(req.Query), compileContext(scope))
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +177,7 @@ func (s *Service) emptyResult(ctx context.Context, req Request, scope Scope, int
 	return out, nil
 }
 
-func (s *Service) compileContext(scope Scope) search.CompileContext {
+func compileContext(scope Scope) search.CompileContext {
 	return search.CompileContext{
 		OriginProjectID:  scope.ProjectID,
 		ProjectScope:     scope.ProjectID,

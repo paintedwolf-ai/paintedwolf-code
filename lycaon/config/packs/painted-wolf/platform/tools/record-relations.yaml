@@ -26,7 +26,8 @@
 # completeness  delivery_only | retained_body | ledger_window | git_history | inventory_revision |
 #               host_snapshot
 # requires      columns a read must pin by equality, each with the relation and
-#               column a host-built example takes a value from (newest by order)
+#               column a host-built example takes a value from (newest by order),
+#               or with an example of its own when no record holds the value
 # disambiguates columns a query must read when the required values name more than
 #               one record; the example pins them too
 # reads_from    integer column whose lower bound the reader applies itself
@@ -231,6 +232,22 @@ relations:
       - { field: recall.Result.resolution, column: resolution }
     watch:
       unwatchable_reason: feeds_delivery
+  search:
+    database: records
+    kind: session
+    owner: sessions
+    evidence: { kind: none }
+    untrusted: [snippet]
+    persistable: false
+    completeness: delivery_only
+    presentation: { tool: recall, noun: results }
+    subject: messages
+    requires:
+      - { column: query, example: login timeout }
+    reader: none
+    watch:
+      unwatchable_reason: feeds_delivery
+
   observation_lines:
     database: records
     kind: session

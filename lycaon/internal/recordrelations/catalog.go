@@ -131,10 +131,12 @@ type Source struct {
 	Order    string `yaml:"order"`
 }
 
-// Require is a column a read must pin by equality.
+// Require is a column a read must pin by equality. Its value in an example comes
+// from a record, or is Example when no record holds one.
 type Require struct {
-	Column string `yaml:"column"`
-	From   Source `yaml:"from"`
+	Column  string `yaml:"column"`
+	From    Source `yaml:"from,omitempty"`
+	Example string `yaml:"example,omitempty"`
 }
 
 // Field accounts for one field of a reader's typed result that is not a
@@ -270,6 +272,9 @@ func Parse(data []byte) (Catalog, error) {
 	}
 	for _, name := range c.Names() {
 		for _, r := range c.Relations[name].pins() {
+			if r.Example != "" {
+				continue
+			}
 			if _, ok := c.Relations[r.From.Relation]; !ok {
 				return Catalog{}, fmt.Errorf("record relation %s: %s takes values from unknown relation %s", name, r.Column, r.From.Relation)
 			}
@@ -348,8 +353,9 @@ func (e Entry) validate() error {
 		return errors.New("a relation declares evidence or read_columns, not both")
 	}
 	for _, r := range e.pins() {
-		if r.Column == "" || r.From.Relation == "" || r.From.Column == "" || r.From.Order == "" {
-			return errors.New("a pinned column needs a value source with an order")
+		sourced := r.From.Relation != "" && r.From.Column != "" && r.From.Order != ""
+		if r.Column == "" || sourced == (r.Example != "") {
+			return errors.New("a pinned column needs either a value source with an order or an example")
 		}
 	}
 	if e.Reader != "" && e.Reader != ReaderNone {

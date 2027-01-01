@@ -487,7 +487,7 @@ func requires(list []recordrelations.Require) string {
 	}
 	parts := make([]string, len(list))
 	for i, q := range list {
-		parts[i] = fmt.Sprintf("{Column: %q, From: Source{Relation: %q, Column: %q, Order: %q}}", q.Column, q.From.Relation, q.From.Column, q.From.Order)
+		parts[i] = fmt.Sprintf("{Column: %q, From: Source{Relation: %q, Column: %q, Order: %q}, Example: %q}", q.Column, q.From.Relation, q.From.Column, q.From.Order, q.Example)
 	}
 	return "[]Require{" + strings.Join(parts, ", ") + "}"
 }
