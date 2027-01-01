@@ -136,6 +136,7 @@ type ProcessAuthority struct {
 type Records struct {
 	Approvals *Approvals
 	Boundary  *Boundary
+	Secrets   *Secrets
 	writes    RecordWrites
 }
 
@@ -208,7 +209,7 @@ func NewExecutor(policy platform.PolicyEngine, registry *tools.DefaultRegistry, 
 	executor.Boundary = boundary
 	executor.Capabilities = capabilities
 	executor.Process = process
-	executor.Records = &Records{Approvals: approvals, Boundary: boundary}
+	executor.Records = &Records{Approvals: approvals, Boundary: boundary, Secrets: secrets}
 	process.Approvals = approvals
 	process.Boundary = boundary
 	process.Capabilities = capabilities
