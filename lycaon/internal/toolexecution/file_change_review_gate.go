@@ -307,12 +307,13 @@ func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[str
 		}
 		if !program {
 			for _, path := range slices.Compact(slices.Sorted(slices.Values(slices.Concat(reads.Changes, changes())))) {
-				if !asks(path, true) {
+				file := hitl.FoundFile{Path: fspath.CanonicalPath(path), Named: path, Places: projectroot.FilePlaces{Own: placer().Of(path)}}
+				if held, _ := holds.Of(file); held.Rule == "" && !asks(path, true) {
 					continue
 				}
 				action.Invocation.Files = append(action.Invocation.Files, path)
-				action.Invocation.Places = append(action.Invocation.Places, projectroot.FilePlaces{Own: placer().Of(path)})
-				action.Invocation.ResolvedFiles = append(action.Invocation.ResolvedFiles, fspath.CanonicalPath(path))
+				action.Invocation.Places = append(action.Invocation.Places, file.Places)
+				action.Invocation.ResolvedFiles = append(action.Invocation.ResolvedFiles, file.Path)
 				action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, hitl.NativePathTarget{Path: path, Write: true})
 			}
 		}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -14,11 +15,13 @@ import (
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -348,7 +351,7 @@ func (e *Executor) applyPreInvokePolicy(
 	// A file change is asked when it is prepared, with its content. What the
 	// action reads is opened before that, so such an action asks first.
 	asksToRead := decision.RequiresApproval && decision.Approval != nil && decision.Approval.Decision.ReadsFile()
-	if changesFiles && !asksToRead || asksAboutUnlistedFiles(tool, args, *tc, decision.Approval) {
+	if changesFiles && !asksToRead || e.Boundary.asksAboutUnlistedFiles(ctx, tool, args, *tc, decision.Approval) {
 		if capture != nil && decision.RequiresApproval {
 			capture.change = decision.Approval
 		}
@@ -413,8 +416,9 @@ func (e *Executor) applyPreInvokePolicy(
 
 // asksAboutUnlistedFiles reports a question of path rules alone about folders
 // whose files the operation works out and asks about itself. A card for the
-// folder could not say which of its files change.
-func asksAboutUnlistedFiles(tool string, args map[string]any, tc tools.ToolContext, approval *hitl.ApprovalResult) bool {
+// folder could not say which of its files change. A rule about the repository's
+// own state is still asked here, because no later question shows that state.
+func (e *Boundary) asksAboutUnlistedFiles(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, approval *hitl.ApprovalResult) bool {
 	op := tc.Invocation.NativeOperation
 	if op == nil || !op.ReviewsEachFile() || !approval.Required() || approval.Decision == nil || approval.Denied ||
 		slices.ContainsFunc(approval.Decision.Gates(), func(reason api.ApprovalGate) bool { return reason != api.GateUserRule }) ||
@@ -423,6 +427,8 @@ func asksAboutUnlistedFiles(tool string, args map[string]any, tc tools.ToolConte
 		}) {
 		return false
 	}
+	confReq := e.actionConfineRequest(ctx, tc)
+	holds := e.Approvals.approvalGate.ReadHolds(ctx, callAction(tool, args, tc, confReq))
 	changes, folders := changedPaths(tool, args, tc), 0
 	for _, fact := range approval.Decision.Cited {
 		if fact.Key != gate.FactKeyFilePath {
@@ -430,6 +436,14 @@ func asksAboutUnlistedFiles(tool string, args map[string]any, tc tools.ToolConte
 		}
 		if fspath.Revision(fact.Value) != fspath.FolderRevision ||
 			!slices.ContainsFunc(changes, func(change string) bool { return confine.PathAtOrUnder(fact.Value, change) }) {
+			return false
+		}
+		repo, err := gitrepo.Discover(fact.Value)
+		if err != nil {
+			return false
+		}
+		state := filepath.Join(repo.GitDir, "HEAD")
+		if held, _ := holds.Of(hitl.FoundFile{Path: state, Named: state, Places: projectroot.FilePlaces{Own: tools.NewFilePlacer(tc).Of(state)}}); held.Rule != "" {
 			return false
 		}
 		folders++

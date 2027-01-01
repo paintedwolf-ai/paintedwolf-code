@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 )
 
@@ -86,28 +87,17 @@ func (r *fileMutation) remove() error {
 		return nil
 	}
 	if !has(r.p.Argv, "--cached") {
+		var present []trackedEntry
 		for _, entry := range entries {
-			abs := entryAbs(r.repo.Root, entry.path)
-			if _, err := os.Lstat(abs); os.IsNotExist(err) {
-				continue
-			} else if err != nil {
+			if _, err := os.Lstat(entryAbs(r.repo.Root, entry.path)); err == nil {
+				present = append(present, entry)
+			} else if !os.IsNotExist(err) {
 				return err
 			}
-			result, err := r.p.filesystem.Operations.Delete.Delete(r.ctx, native.DeleteInput{Memory: r.p.filesystem.Revisions.Memory, Paths: []string{abs}, FilesOnly: true}, r.reviewContext(map[string]trackedEntry{entry.path: entry}, func() error {
-				if has(r.p.Argv, "-f") {
-					return nil
-				}
-				problem, err := r.removable(entry)
-				if err != nil {
-					return err
-				}
-				if problem != "" {
-					return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "repository_changed_during_review", "path": entry.path}}
-				}
-				return nil
-			}))
-			r.effects = r.effects || len(result.Deleted) > 0
-			if err != nil {
+		}
+		tc := native.ReviewBatch(r.ctx, r.tc, present, r.removeFile)
+		for _, entry := range present {
+			if err := r.removeFile(tc, entry); err != nil {
 				return err
 			}
 		}
@@ -142,6 +132,27 @@ func (r *fileMutation) remove() error {
 		}
 	}
 	return nil
+}
+
+// removeFile deletes the working file of a selected entry under tc's review.
+func (r *fileMutation) removeFile(tc tools.ToolContext, entry trackedEntry) error {
+	step := *r
+	step.tc = tc
+	result, err := r.p.filesystem.Operations.Delete.Delete(r.ctx, native.DeleteInput{Memory: r.p.filesystem.Revisions.Memory, Paths: []string{entryAbs(r.repo.Root, entry.path)}, FilesOnly: true}, step.reviewContext(map[string]trackedEntry{entry.path: entry}, func() error {
+		if has(r.p.Argv, "-f") {
+			return nil
+		}
+		problem, err := r.removable(entry)
+		if err != nil {
+			return err
+		}
+		if problem != "" {
+			return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "repository_changed_during_review", "path": entry.path}}
+		}
+		return nil
+	}))
+	r.effects = r.effects || len(result.Deleted) > 0
+	return err
 }
 
 // --cached may discard the index when either the saved file or HEAD still
