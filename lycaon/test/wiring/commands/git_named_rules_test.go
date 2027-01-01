@@ -51,7 +51,7 @@ var gitChanges = map[string][]gitChange{
 // seed makes the repository that the command changes.
 func (change gitChange) seed(t *testing.T, s *commandProgramSession, link bool) {
 	t.Helper()
-	git := func(args ...string) { gittest.Run(t, s.dir, args...) }
+	git := func(args ...string) string { return gittest.Run(t, s.dir, args...) }
 	put := func(version string) {
 		path := filepath.Join(s.dir, "held.txt")
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
