@@ -116,6 +116,7 @@ func New(d Deps) (*Service, error) {
 	}
 	return &Service{
 		records: d.Records, plans: d.Plans, approvals: d.Approvals, workflowReady: d.WorkflowReady,
+		runs: d.Runs, activeRuns: d.ActiveRuns, headSHA: d.HeadSHA,
 		checks: d.Checks, jobs: d.Jobs, security: d.Security, hostDataDir: d.HostDataDir,
 	}, nil
 }
