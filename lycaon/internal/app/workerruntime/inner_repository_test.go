@@ -269,7 +269,7 @@ func TestACheckpointHoldsTheRepositoryAMountedWorkerMade(t *testing.T) {
 
 // A clone can have any size and the worker's writes wait during the hold, so the checkpoint uses the
 // objects it copied before. Here the view's own files of them are unusable from the start of the hold.
-func TestTheHoldOfACheckpointReadsNoObjectsCopiedBefore(t *testing.T) {
+func TestTheHoldOfACheckpointReadsNothingOfACloneCopiedBefore(t *testing.T) {
 	f := newEngineFixture(t)
 	projectWithInnerRepository(f)
 	task := f.claimMountedWorker()
@@ -277,23 +277,23 @@ func TestTheHoldOfACheckpointReadsNoObjectsCopiedBefore(t *testing.T) {
 	oid := makeRepository(t, tool)
 	view := f.liveView(task.WorkspaceRoot)
 	copyIn(t, view.Core, tool)
-	objects := map[string]bool{}
+	copied := map[string]bool{"made\n": true}
 	testutil.FailErr(t, "list objects", filepath.WalkDir(filepath.Join(tool, ".git", "objects"), func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}
 		data, err := os.ReadFile(name)
-		objects[string(data)] = true
+		copied[string(data)] = true
 		return err
 	}))
 	damaged := 0
 	f.bound.LinuxAdapter.(*adaptertest.Mounted).Held = func(string) {
-		testutil.FailErr(t, "damage the view's objects", filepath.WalkDir(view.BackingDir, func(name string, entry fs.DirEntry, err error) error {
+		testutil.FailErr(t, "damage the view's files", filepath.WalkDir(view.BackingDir, func(name string, entry fs.DirEntry, err error) error {
 			if err != nil || !entry.Type().IsRegular() {
 				return err
 			}
 			data, err := os.ReadFile(name)
-			if err != nil || !objects[string(data)] {
+			if err != nil || !copied[string(data)] {
 				return err
 			}
 			damaged++
@@ -301,13 +301,19 @@ func TestTheHoldOfACheckpointReadsNoObjectsCopiedBefore(t *testing.T) {
 		}))
 	}
 	testutil.FailErr(t, "stop", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
-	git := f.checkpointOf(task).PrivateGit
-	if damaged < len(objects) {
-		t.Fatalf("damaged %d of %d objects", damaged, len(objects))
+	saved := f.checkpointOf(task)
+	git := saved.PrivateGit
+	if damaged < len(copied) {
+		t.Fatalf("damaged %d of %d files", damaged, len(copied))
 	}
-	saved := git.Roots[checkpoint.RepositoryKey(fixtureRootID, "tool")]
-	if !saved.Made || saved.Refs[saved.HeadRef] != oid {
-		t.Errorf("checkpoint holds %+v, unsaved %+v, want %s", saved, git.Unsaved, oid)
+	repo := git.Roots[checkpoint.RepositoryKey(fixtureRootID, "tool")]
+	if !repo.Made || repo.Refs[repo.HeadRef] != oid {
+		t.Errorf("checkpoint holds %+v, unsaved %+v, want %s", repo, git.Unsaved, oid)
+	}
+	made, err := checkpointStore(f).ReadEntryContent(saved.CheckpointID, layeredfs.QualifiedPath{RootID: fixtureRootID, Rel: "tool/made.txt"})
+	testutil.FailErr(t, "read the checked-out file", err)
+	if string(made) != "made\n" {
+		t.Errorf("the checked-out file holds %q", made)
 	}
 }
 
