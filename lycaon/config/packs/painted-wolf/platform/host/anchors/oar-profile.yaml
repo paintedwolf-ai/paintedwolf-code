@@ -631,6 +631,9 @@ host_facts:
    observation: True when the failing SSH stage ran through native Git rather than external ssh.
  - name: paintedwolf.syntax_check_overridden
    type: bool
+ - name: paintedwolf.edit_unmatched
+   type: bool
+   observation: An edit in the call found no match for the text it searched for.
  - name: paintedwolf.http_request_web_page
    type: bool
  - name: paintedwolf.http_request_loopback_other_session
@@ -2600,6 +2603,58 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.paths
    type: list<string>
+   diagnostic: true
+ - name: paintedwolf.searched_all
+   type: list<string>
+   observation: Files in which an edit searched every line and found no match.
+   diagnostic: true
+ - name: paintedwolf.searched_part
+   type: list<string>
+   observation: Files in which a search of an edit saw only some of the lines and found no match.
+   diagnostic: true
+ - name: paintedwolf.searched_reworked_text
+   type: list<string>
+   observation: Files in which an edit searched text that it had changed first, and found no match.
+   diagnostic: true
+ - name: paintedwolf.searched_text_differs
+   type: list<string>
+   observation: Files searched in full, that the edit left as the session last read them.
+   diagnostic: true
+ - name: paintedwolf.changed_by_this_edit
+   type: list<string>
+   observation: Files that an edit changed although its searches found no match in them.
+   diagnostic: true
+ - name: paintedwolf.unchanged_since_read
+   type: list<string>
+   observation: Unmatched files that did not change between the last reading and the edit.
+   diagnostic: true
+ - name: paintedwolf.changed_since_read
+   type: list<string>
+   observation: Unmatched files that changed between the last reading and the edit.
+   diagnostic: true
+ - name: paintedwolf.read_not_recorded
+   type: list<string>
+   observation: Unmatched files of which the session has no recorded reading.
+   diagnostic: true
+ - name: paintedwolf.changed_by_person
+   type: list<string>
+   observation: Unmatched files that a person changed since the last reading.
+   diagnostic: true
+ - name: paintedwolf.changed_by_agents
+   type: list<string>
+   observation: Unmatched files that other agents changed since the last reading.
+   diagnostic: true
+ - name: paintedwolf.changing_agents
+   type: list<string>
+   observation: The other agents that changed unmatched files since the last reading.
+   diagnostic: true
+ - name: paintedwolf.changed_by_self
+   type: list<string>
+   observation: Unmatched files that the session itself changed since the last reading.
+   diagnostic: true
+ - name: paintedwolf.changed_by_programs
+   type: list<string>
+   observation: Unmatched files with a change on disk, since the last reading, that no edit recorded.
    diagnostic: true
  - name: paintedwolf.paths_omitted
    type: int

@@ -249,6 +249,7 @@ type SourceFacts struct {
 	EditorConfigMismatch      bool
 	GitNoRepositoryOnWriteLeg bool
 	SyntaxCheckOverridden     bool
+	EditUnmatched             bool
 	ReproducedSourceLines     int64
 	ReproducedSourceFileLines int64
 	ReproducedSourcePath      string

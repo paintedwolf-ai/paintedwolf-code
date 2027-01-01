@@ -91,14 +91,12 @@ func (v *PassReadView) PassesForScope(ctx context.Context, projectID, rootID, in
 	}
 	out := make([]PassWithScans, 0, len(summaries))
 	for _, sum := range summaries {
-		scans, err := summaryScansFromRows(sum.rec.PassID, sum.scanRows)
-		if err != nil {
-			return nil, err
-		}
+		scans, damaged := summaryScansFromRows(sum.rec.PassID, sum.scanRows)
 		out = append(out, PassWithScans{
 			Pass:       sum.rec,
 			Scans:      scans,
 			OwedOnPath: sum.owedOnPath,
+			Damaged:    errors.Join(sum.damaged, damaged),
 		})
 	}
 	return out, nil
@@ -181,7 +179,7 @@ func (v *PassReadView) PassesForProject(ctx context.Context, projectID string, o
 	// and hydration agree on the exact same set.
 	summaries := make([]passSummary, 0, len(all))
 	for _, sum := range all {
-		if sum.rec.ProjectID == projectID && len(sum.rec.RequiredRoots) > 0 {
+		if sum.damaged != nil || sum.rec.ProjectID == projectID && len(sum.rec.RequiredRoots) > 0 {
 			summaries = append(summaries, sum)
 		}
 	}
@@ -189,21 +187,21 @@ func (v *PassReadView) PassesForProject(ctx context.Context, projectID string, o
 	out := make([]PassWithScans, 0, len(summaries))
 	for i, sum := range summaries {
 		selected := opts.wantsPass(i, current, sum.rec)
-		var scans []api.CodeScan
+		scans, damaged := summaryScansFromRows(sum.rec.PassID, sum.scanRows)
 		hydrated := false
 		if selected {
 			hydrated = opts.HydrateFindings && v.store.reads != nil
 			scans, err = hydratePassScanRows(ctx, qtx, sum.rec.PassID, sum.scanRows, hydrated)
-		} else {
-			scans, err = summaryScansFromRows(sum.rec.PassID, sum.scanRows)
-		}
-		if err != nil {
-			return nil, err
+			if err != nil && !db.IsDamaged(err) {
+				return nil, err
+			}
+			damaged = errors.Join(damaged, err)
 		}
 		out = append(out, PassWithScans{
 			Pass:             sum.rec,
 			Scans:            scans,
 			OwedOnPath:       sum.owedOnPath,
+			Damaged:          errors.Join(sum.damaged, damaged),
 			FindingsHydrated: hydrated,
 		})
 	}

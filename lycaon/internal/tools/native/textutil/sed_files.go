@@ -3,6 +3,8 @@ package textutil
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"path"
@@ -14,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil/sedscript"
 )
 
@@ -57,6 +60,7 @@ func (r *sedRun) inPlace(files commandprogram.Fields, suffix string) error {
 	if err != nil {
 		return err
 	}
+	r.paths = paths
 	if err := inv.reserve(192 << 10); err != nil { // the buffers of one file's text
 		return err
 	}
@@ -77,11 +81,34 @@ func (r *sedRun) inPlace(files commandprogram.Fields, suffix string) error {
 			}
 			continue
 		}
+		r.searched, r.written = sourceview.NewTextDigest(), sha256.New()
 		quit, err := r.editFile(operand, reader, stage, suffix)
 		if err != nil || quit {
 			return err
 		}
 	}
+	// A script over many files is meant to match in some of them.
+	if !r.found {
+		sourceview.ReportUnmatched(inv.ports.ToolContext, r.unmatched...)
+	}
+	return nil
+}
+
+// noteSearch keeps whether the script found what it searched for in the file,
+// before its output is published.
+func (r *sedRun) noteSearch(operand commandprogram.Field) error {
+	search := r.machine.Search()
+	if !search.Missed {
+		r.found = true
+		return nil
+	}
+	bound, err := r.paths.Bind(r.inv.ctx, operand.Value, false)
+	if err != nil {
+		return err
+	}
+	file := sourceview.Searched(r.inv.ctx, r.inv.ports.ToolContext, bound.Resolved.Abs, bound.Resolved.DisplayPath, r.searched, sourceview.Extent{Part: search.Part, Reworked: search.Reworked})
+	file.Rewritten = hex.EncodeToString(r.written.Sum(nil)) != r.searched.Sum()
+	r.unmatched = append(r.unmatched, file)
 	return nil
 }
 
@@ -117,6 +144,9 @@ func (r *sedRun) editFile(operand commandprogram.Field, reader io.ReadCloser, st
 	quit = false
 	if err == nil {
 		quit, err = r.editText(operand.Value, reader, stage)
+		if err == nil && !quit {
+			err = r.noteSearch(operand)
+		}
 	}
 	if backup != nil && backup.stage != nil {
 		err = inv.settleStage(backup.stage, err)
@@ -128,7 +158,7 @@ func (r *sedRun) editFile(operand commandprogram.Field, reader io.ReadCloser, st
 // the encoding; the script sees neither, and the output has both again.
 func (r *sedRun) editText(name string, file io.ReadCloser, stage io.Writer) (quit bool, err error) {
 	inv := r.inv
-	buffered := bufio.NewReaderSize(file, 64<<10)
+	buffered := bufio.NewReaderSize(io.TeeReader(file, r.searched), 64<<10)
 	head, err := buffered.Peek(utf8.UTFMax)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false, err
@@ -147,7 +177,7 @@ func (r *sedRun) editText(name string, file io.ReadCloser, stage io.Writer) (qui
 	if err != nil {
 		return false, err
 	}
-	out, err := textfile.NewUTF8Writer(nativeutility.NewOutput(inv.ctx, stage, "stream_bytes", inv.limit("stream_bytes")), encoding)
+	out, err := textfile.NewUTF8Writer(io.MultiWriter(nativeutility.NewOutput(inv.ctx, stage, "stream_bytes", inv.limit("stream_bytes")), r.written), encoding)
 	if err != nil {
 		return false, err
 	}

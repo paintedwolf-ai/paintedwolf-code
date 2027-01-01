@@ -84,6 +84,8 @@ func sourceDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) bool { return gc.Source.GitNoRepositoryOnWriteLeg }),
 		bindScalar(KeySyntaxCheckOverridden, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Source.SyntaxCheckOverridden }),
+		bindScalar(KeyEditUnmatched, srcEvent, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Source.EditUnmatched }),
 		bindScalar(KeyReproducedSourceLines, srcDeriv, allAnchorsApp, CaptureLazy, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) int64 { return gc.Source.ReproducedSourceLines }),
 		bindScalar(KeyReproducedSourceFileLines, srcDeriv, allAnchorsApp, CaptureLazy, AbsenceZeroDefault, AuthorityAuthoritative,
