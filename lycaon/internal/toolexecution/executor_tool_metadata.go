@@ -147,7 +147,12 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 				}
 			}
 		}
-		meta = ProjectCommandMeta(meta, e.commandEffectsForFilter(ctx, filter), e.externalHidden, e.commandProgramAllowed(ctx, filter, "cat"))
+		effects := e.commandEffectsForFilter(ctx, filter)
+		if e.commandReachesRecordsOnly(ctx, profileID) {
+			// The profile keeps the network effect for the tools that fetch.
+			effects = effects.RestrictClasses(readOnlyEffects)
+		}
+		meta = ProjectCommandMeta(meta, effects, e.externalHidden, e.commandProgramAllowed(ctx, filter, "cat"))
 		if !e.ProfileCanPark(ctx, filter) {
 			meta.ArgsSchema = toolschema.PruneCommandParkSchema(meta.ArgsSchema)
 		}
@@ -218,6 +223,17 @@ func (e *Metadata) ProfileCommandScope(ctx context.Context, tc tools.ToolContext
 		reach.Topology = topology
 	}
 	return RecordsLimit{Reader: reach.ReaderRole(), WithoutFolder: reach.WithoutFolder}, !ok || reach.CommandScope == recordrelations.CommandScopeRecords
+}
+
+// commandReachesRecordsOnly reports whether the profile's commands reach no
+// file, program or network. A profile that the policy cannot resolve says nothing.
+func (e *Metadata) commandReachesRecordsOnly(ctx context.Context, profileID string) bool {
+	source, ok := e.policy.(recordsPolicy)
+	if !ok {
+		return false
+	}
+	reach, ok := source.ProfileRecordsReach(ctx, "", profileID, recordrelations.Topology{})
+	return ok && reach.CommandScope == recordrelations.CommandScopeRecords
 }
 
 type recordsPolicy interface {

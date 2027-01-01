@@ -2,6 +2,7 @@ package native
 
 import (
 	"context"
+	"os"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -20,6 +21,26 @@ func (d *PythonMutationDoor) Preview(ctx context.Context, change pythondocuments
 		return nil, err
 	}
 	target := d.mutationTargetFor(root, change.Target.RelPath)
+	switch change.Operation {
+	case pythonruntime.WorkspaceCreate, pythonruntime.WorkspaceWrite, pythonruntime.WorkspaceDelete, pythonruntime.WorkspaceMove:
+		if change.Source != nil {
+			source := d.mutationTargetFor(root, change.Source.RelPath)
+			same := sameEntry(source.Abs, target.Abs)
+			if change.HasModifiedBytes {
+				if err := d.checkMovedAway(ctx, source, target, same); err != nil {
+					return nil, err
+				}
+			}
+			if same {
+				break
+			}
+		}
+		taken, err := checkTaken(ctx, d.tctx, nil, taking{removes: change.Operation == pythonruntime.WorkspaceDelete}, target)
+		if err != nil {
+			return nil, err
+		}
+		d.taken.Hold(target.Abs, taken)
+	}
 	switch change.Operation {
 	case pythonruntime.WorkspaceCreate, pythonruntime.WorkspaceWrite:
 		return d.previewWrite(ctx, target, change.Data)
@@ -47,6 +68,21 @@ func (d *PythonMutationDoor) Preview(ctx context.Context, change pythondocuments
 		return nil, err
 	}
 	return []tools.FileChange{d.describe(mutation, target.Location, fseffect.Location{}, true)}, nil
+}
+
+// checkMovedAway checks the file that a move with new content leaves behind: what
+// it held goes to no other place. A plain rename takes its content along.
+func (d *PythonMutationDoor) checkMovedAway(ctx context.Context, source, target mutationTarget, same bool) error {
+	taken, err := checkTaken(ctx, d.tctx, nil, taking{removes: !same}, source)
+	if err != nil {
+		return err
+	}
+	published := source.Abs
+	if same {
+		published = target.Abs
+	}
+	d.taken.Hold(published, taken)
+	return nil
 }
 
 func (d *PythonMutationDoor) describe(m agentMutation, target, from fseffect.Location, metadata bool) tools.FileChange {
@@ -117,4 +153,15 @@ func (d *PythonMutationDoor) previewRename(ctx context.Context, from, to mutatio
 		out = append(out, d.describe(displaced, to.Location, fseffect.Location{}, true))
 	}
 	return out, nil
+}
+
+// sameEntry reports whether two paths name one entry, as on a file system that
+// ignores case.
+func sameEntry(a, b string) bool {
+	first, err := os.Lstat(a)
+	if err != nil {
+		return false
+	}
+	second, err := os.Lstat(b)
+	return err == nil && os.SameFile(first, second)
 }

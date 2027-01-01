@@ -7,18 +7,17 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// ReconcileStandingTools checks standing grants against both live binding owners.
-func (m *Service) ReconcileStandingTools(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta, registry tools.ToolRegistry) {
+// ReconcileStandingTools checks standing grants against both live binding
+// owners, then presents the plan of the request about to be built to the ledger.
+func (m *Service) ReconcileStandingTools(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta, plan toolsurface.Plan, registry tools.ToolRegistry) {
 	if m == nil || m.Ledger == nil || sess == nil {
 		return
 	}
 	standing := m.Ledger.Standing(sess.ID)
-	if len(standing.Tools) == 0 {
-		return
-	}
 	ids := make(map[string]string, len(permitted))
 	for _, meta := range permitted {
 		if id, known := meta.BindingIdentity(); known {
@@ -41,6 +40,33 @@ func (m *Service) ReconcileStandingTools(ctx context.Context, sess *api.Session,
 	}
 	m.withdraw(ctx, sess, unavailable, turnload.WithdrawalUnavailability)
 	m.withdraw(ctx, sess, revoked, turnload.WithdrawalPolicyRevocation)
+	m.Ledger.Present(sess.ID, requestSurface(ids, plan, registry))
+}
+
+// requestSurface is what one request's plan offers and can load of the
+// permitted tools whose binding the registry still holds.
+func requestSurface(permitted map[string]string, plan toolsurface.Plan, registry tools.ToolRegistry) turnload.Surface {
+	surf := turnload.Surface{Identities: make(map[string]string, len(permitted))}
+	for name, id := range permitted {
+		if registry != nil {
+			def, ok := registry.Definition(name)
+			if current, known := def.Meta.BindingIdentity(); !ok || !known || current != id {
+				continue
+			}
+		}
+		surf.Authorized = append(surf.Authorized, name)
+		if id != "" {
+			surf.Identities[name] = id
+		}
+		switch plan.Availability(name) {
+		case toolsurface.Immediate:
+			surf.Immediate = append(surf.Immediate, name)
+		case toolsurface.Deferred:
+			surf.Loadable = append(surf.Loadable, name)
+		case toolsurface.Unavailable:
+		}
+	}
+	return surf
 }
 
 func (m *Service) withdraw(ctx context.Context, sess *api.Session, stale []turnload.Load, reason turnload.WithdrawalReason) {

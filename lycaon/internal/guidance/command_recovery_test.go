@@ -24,7 +24,7 @@ func TestCommandRecoveryStateDoesNotComeFromDiagnosticProse(t *testing.T) {
 		if state == "not_started" {
 			details["program_executed_children"], details["program_completed_effects"], details["program_uncertain_effects"] = 0, 0, 0
 		}
-		got, err := RenderUnifiedRejectBlock(t.Context(), "COMMAND_SYNTAX_INVALID", entry, details)
+		got, err := RenderUnifiedRejectBlock(t.Context(), "COMMAND_SYNTAX_INVALID", entry, details, nil)
 		testutil.FailErr(t, "render failure", err)
 		if strings.Contains(got, "No command operation ran") != (state == "not_started") {
 			t.Fatalf("state %s contradicted effects: %s", state, got)
@@ -64,7 +64,7 @@ func TestCommandRecoveryOnlyRendersEffectCountsForEffectOperations(t *testing.T)
 		if view["has_effects"] != effectOperations {
 			t.Fatalf("effect operations fact %v, view = %+v", effectOperations, view)
 		}
-		rendered, err := RenderUnifiedRejectBlock(t.Context(), "COMMAND_SYNTAX_INVALID", hints.HintCodes["COMMAND_SYNTAX_INVALID"], data)
+		rendered, err := RenderUnifiedRejectBlock(t.Context(), "COMMAND_SYNTAX_INVALID", hints.HintCodes["COMMAND_SYNTAX_INVALID"], data, nil)
 		testutil.FailErr(t, "render failure", err)
 		if strings.Contains(rendered, "Completed effects:") != effectOperations {
 			t.Fatalf("effect operations fact %v, result = %q", effectOperations, rendered)
@@ -98,7 +98,7 @@ func TestCommandRecoveryUnstartedMoreProjection(t *testing.T) {
 		if got, ok := view["unstarted_more"].(int64); !ok || got != tc.wantMore {
 			t.Fatalf("unstarted=%d: unstarted_more=%T(%v), want int64(%d)", tc.unstarted, view["unstarted_more"], view["unstarted_more"], tc.wantMore)
 		}
-		rendered, err := RenderUnifiedRejectBlock(t.Context(), "COMMAND_SYNTAX_INVALID", hints.HintCodes["COMMAND_SYNTAX_INVALID"], data)
+		rendered, err := RenderUnifiedRejectBlock(t.Context(), "COMMAND_SYNTAX_INVALID", hints.HintCodes["COMMAND_SYNTAX_INVALID"], data, nil)
 		testutil.FailErr(t, "render unstarted", err)
 		var unstartedLine string
 		for _, line := range strings.Split(rendered, "\n") {

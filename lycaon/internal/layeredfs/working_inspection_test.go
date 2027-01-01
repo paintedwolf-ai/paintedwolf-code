@@ -4,12 +4,22 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+// stored is changes as a later process reads them. Writes are counted only while the view is open.
+func stored(changes []ChangeEntry) []ChangeEntry {
+	changes = slices.Clone(changes)
+	for i := range changes {
+		changes[i].Writes = 0
+	}
+	return changes
+}
 
 func TestInspectDisconnectedWorkingState(t *testing.T) {
 	for _, end := range []string{"exit", "disconnect"} {
@@ -58,7 +68,7 @@ func TestInspectDisconnectedWorkingState(t *testing.T) {
 				got, err := ReadWorkingChanges(f.backing)
 				if damage == "intact" {
 					testutil.FailErr(t, "inspect", err)
-					if diff := cmp.Diff(want, got.Changes); diff != "" {
+					if diff := cmp.Diff(stored(want), got.Changes); diff != "" {
 						t.Fatalf("changed after disconnect (-live +stored):\n%s", diff)
 					}
 				} else if err == nil {
@@ -93,7 +103,7 @@ func TestDisconnectedUnlinkSurvivesCompaction(t *testing.T) {
 		inspected, err := ReadWorkingChanges(f.backing)
 		testutil.FailErr(t, "inspect", err)
 		got := inspected.Changes
-		if len(got) != len(want) || len(want) > 0 && !cmp.Equal(got, want) {
+		if len(got) != len(want) || len(want) > 0 && !cmp.Equal(got, stored(want)) {
 			t.Fatalf("unexpected changes: %+v, want %+v", got, want)
 		}
 	}

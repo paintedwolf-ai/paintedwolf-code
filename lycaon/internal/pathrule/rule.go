@@ -21,6 +21,14 @@ type Rule struct {
 	// Folder is the attached folder that the rule comes from and holds in, or
 	// "" for a rule that holds in every one.
 	Folder string `json:"folder,omitempty"`
+	// Project marks the closed folders of ClosedToChanges.
+	Project bool `json:"project,omitempty"`
+	// Message is what that project rule says, and File the file that holds it.
+	Message string `json:"message,omitempty"`
+	File    string `json:"file,omitempty"`
+	// WritesOpen is a pattern below the folder Below. What it covers stays open
+	// for writing.
+	WritesOpen string `json:"writes_open,omitempty"`
 	// Asks reports that the person can open places in the rule. Otherwise it
 	// stays closed.
 	Asks bool `json:"asks,omitempty"`
@@ -80,16 +88,29 @@ const (
 // Compiled is a Rule ready to decide places.
 type Compiled struct {
 	cover pathglob.Cover
-	rule  Rule
+	// open covers WritesOpen, when the rule has it.
+	open *pathglob.Cover
+	rule Rule
 }
 
 // Compile reads the rule's pattern.
 func (r Rule) Compile() (Compiled, error) {
-	cover, err := pathglob.NewCover(r.Below, r.Pattern)
+	cover, err := r.coverOf(r.Pattern)
+	compiled := Compiled{cover: cover, rule: r}
+	if err == nil && r.WritesOpen != "" {
+		var open pathglob.Cover
+		open, err = r.coverOf(r.WritesOpen)
+		compiled.open = &open
+	}
+	return compiled, err
+}
+
+func (r Rule) coverOf(pattern string) (pathglob.Cover, error) {
+	cover, err := pathglob.NewCover(r.Below, pattern)
 	if err == nil && fspath.NamesIgnoreCase {
 		cover = cover.IgnoringCase()
 	}
-	return Compiled{cover: cover, rule: r}, err
+	return cover, err
 }
 
 // Open adds an approval for a place the rule covers, with everything below it. An approval for a wider
@@ -165,6 +186,15 @@ func (c Compiled) Exact() string { return c.cover.Exact() }
 // Expression is the rule's pattern for the macOS sandbox.
 func (c Compiled) Expression() string { return c.cover.Expression() }
 
+// OpenExpression is the pattern of what stays open for writing, for the macOS
+// sandbox, or "".
+func (c Compiled) OpenExpression() string {
+	if c.open == nil {
+		return ""
+	}
+	return c.open.Expression()
+}
+
 // Folders are the fixed folders above the places the rule covers.
 func (c Compiled) Folders() []string { return c.cover.Folders() }
 
@@ -192,6 +222,9 @@ func (c Compiled) Opened(path string, access Access) bool {
 			return strings.ToLower(place)
 		}
 		return place
+	}
+	if access == Write && c.open != nil && c.open.Covers(path) {
+		return true
 	}
 	same := func(place string) bool { return name(place) == name(path) }
 	return slices.ContainsFunc(c.ApprovedEntries(access), same) || c.OpenedBelow(path, access)

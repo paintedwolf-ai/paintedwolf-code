@@ -1,8 +1,9 @@
 package project
 
 import (
-	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func ToAPI(p *Project) api.Project {

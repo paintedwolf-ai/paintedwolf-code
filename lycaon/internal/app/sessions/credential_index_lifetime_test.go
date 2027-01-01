@@ -140,7 +140,7 @@ func TestCredentialEvidenceConsumersShareOneBuildAcrossCallerCancellation(t *tes
 	files.index.events = activity
 	securityRuntime := &security.Runtime{CredentialFiles: files}
 	registry := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register tool admission probe", registry.Register("wait", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register tool admission probe", registry.Register("skills_read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		return "settled", nil
 	}))
 	executor := toolexecution.NewExecutor(nil, registry, "implement")
@@ -169,7 +169,7 @@ func TestCredentialEvidenceConsumersShareOneBuildAcrossCallerCancellation(t *tes
 	modelDone, modelLease := startWaiter(t.Context(), screen("foreground"))
 	testutil.AwaitClosed(t, "build reaches the credential directory", atDirectory)
 	toolDone, toolLease := startWaiter(t.Context(), func(ctx context.Context) error {
-		_, err := executor.Invoke(ctx, "wait", map[string]any{}, tools.ToolContext{
+		_, err := executor.Invoke(ctx, "skills_read", map[string]any{}, tools.ToolContext{
 			Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "tool", ToolCallID: "tool-call", Agent: "implement"},
 			Effects:  tools.InvocationEffects{CredentialFiles: files},
 		})
@@ -309,10 +309,10 @@ func TestCredentialCoverageDeniedAcrossConsumers(t *testing.T) {
 	rt := &security.Runtime{CredentialFiles: files}
 	registry := tools.NewDefaultRegistry()
 	calls := 0
-	testutil.FailErr(t, "register counter", registry.Register("wait", func(context.Context, map[string]any, tools.ToolContext) (string, error) { calls++; return "ok", nil }))
+	testutil.FailErr(t, "register counter", registry.Register("skills_read", func(context.Context, map[string]any, tools.ToolContext) (string, error) { calls++; return "ok", nil }))
 	executor := toolexecution.NewExecutor(nil, registry, "implement")
 	invoke := func(id string) error {
-		_, err := executor.Invoke(t.Context(), "wait", map[string]any{}, tools.ToolContext{
+		_, err := executor.Invoke(t.Context(), "skills_read", map[string]any{}, tools.ToolContext{
 			Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: id, ToolCallID: id, Agent: "implement"},
 			Effects:  tools.InvocationEffects{CredentialFiles: files}})
 		return err

@@ -41,12 +41,6 @@ async function rowShapes(activity: Locator): Promise<Array<{ key: string; shape:
   }));
 }
 
-async function workers(request: APIRequestContext, projectId: string, sessionId: string) {
-  return (await apiJson<{ workers: WorkerTask[] }>(
-    request, "GET", `/v1/workers?project_id=${projectId}&session_id=${sessionId}`,
-  )).workers;
-}
-
 /** Writes the round's file, tells the coordinator, reads the file back and closes the round citing it. */
 async function runRound(request: APIRequestContext, childSessionId: string, round: Round, note: boolean) {
   const worker = manualHarnessTools(request, childSessionId);
@@ -54,26 +48,15 @@ async function runRound(request: APIRequestContext, childSessionId: string, roun
     command: `printf '%s\\n' ${shellWord(round.line)} > ${shellWord(round.file)}`,
   }));
   if (note) {
-    await worker.completed(await worker.invoke("message_coordinator", { text: `Wrote ${round.file}; checking it next.` }));
+    await worker.insert("notes", { text: `Wrote ${round.file}; checking it next.` });
   }
   await worker.completed(await worker.invoke("command", { command: `cat ${shellWord(round.file)}` }));
-  await worker.completed(await worker.invoke("complete_leg", {
+  await worker.insert("deliveries", {
     leg_status: "complete",
-    brief: `Wrote ${round.file}.`,
+    summary: `Wrote ${round.file}.`,
     findings: [{ path: round.file, line: 1, excerpt: round.line }],
     verification: { method: "inspection", reason: `Read ${round.file} back.` },
-  }));
-}
-
-/** Waits until the worker's round `ordinal` has settled complete. */
-async function roundSettled(request: APIRequestContext, projectId: string, sessionId: string, ordinal: number) {
-  let settled: WorkerTask | undefined;
-  await expect.poll(async () => {
-    settled = (await workers(request, projectId, sessionId))
-      .find((worker) => worker.worker_name === WORKER && worker.round === ordinal);
-    return settled?.status;
-  }, { timeout: 60_000 }).toBe("complete");
-  return settled!;
+  });
 }
 
 const normalized = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, " ").trim();
@@ -112,30 +95,22 @@ webE2e("worker drawer draws two rounds with the chat's rows", async ({ page, req
     await sendChatPrompt(page, "Start a worker that writes one note per round.");
     const coordinator = manualHarnessTools(request, sessionId);
     // A dispatch needs a deliverable row first.
-    await coordinator.completed(await coordinator.invoke("update_progress", { replace: [{ label: "Write one note per round" }] }));
-    await coordinator.completed(await coordinator.invoke("task", {
+    await coordinator.insert("plan", { label: "Write one note per round" });
+    const worker = await coordinator.startWorker(project.id, {
       agent_type: "implementer",
       name: WORKER,
       scope: { mode: "write" },
       brief: { goal: `Write ${ROUNDS[0].file}.`, done_when: [`${ROUNDS[0].file} holds one line.`] },
-    }));
-    let worker: WorkerTask | undefined;
-    await expect.poll(async () => {
-      worker = (await workers(request, project.id, sessionId)).find((row) => row.worker_name === WORKER);
-      return worker?.child_session_id;
-    }).toBeTruthy();
-    const childSessionId = worker!.child_session_id!;
+    });
+    const childSessionId = worker.child_session_id!;
     await runRound(request, childSessionId, ROUNDS[0], true);
-    await roundSettled(request, project.id, sessionId, 1);
-
-    // The coordinator's turn was held at its next call; it starts round 2 there.
-    await coordinator.completed(await coordinator.invoke("instruct_worker", {
-      worker: WORKER, instructions: `Write ${ROUNDS[1].file}.`,
-    }));
+    // The coordinator's turn was held at its next call; it settles round 1 and starts round 2 there.
+    await coordinator.settleWorker(project.id, WORKER);
+    await coordinator.insert("instructions", { worker_id: WORKER, text: `Write ${ROUNDS[1].file}.` });
     await runRound(request, childSessionId, ROUNDS[1], false);
-    finalJob = await roundSettled(request, project.id, sessionId, 2);
-    expect(worker!.worker_record_id).toBeTruthy();
-    expect(finalJob.worker_record_id).toBe(worker!.worker_record_id);
+    finalJob = await coordinator.settleWorker(project.id, WORKER, 2);
+    expect(worker.worker_record_id).toBeTruthy();
+    expect(finalJob.worker_record_id).toBe(worker.worker_record_id);
   } finally {
     await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "Harness reply." });
   }

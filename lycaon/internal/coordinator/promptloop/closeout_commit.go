@@ -382,7 +382,7 @@ func (l *turnCloseout) invalidateCloseoutRepair(
 	}
 	if assistantMessageID != "" {
 		if l.Tools != nil && l.Projection != nil && l.Projection.Deps.AppendDraftVersion != nil {
-			refusal := l.Tools.toolReject(remedyCode, facts)
+			refusal := l.Tools.toolReject(ctx, remedyCode, facts)
 			var err error
 			history, err = l.Tools.retractRejectedAssistantTurn(ctx, sessionID, history, assistantMessageID, closeoutDraftSlotID(st, assistantMessageID), refusal)
 			if err != nil {

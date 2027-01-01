@@ -3,6 +3,7 @@ import contextlib
 import json
 import sqlite3
 import uuid
+import record_rows
 import smoke_workers
 from capture_storage import ledger_path
 from harness_requests import approve_option, reject_with_guidance, tool_call
@@ -79,11 +80,12 @@ def verify(application, spec):
         server = invoke(application, session, spec, 'command', {'command': 'python3 -B serve.py', 'background': True, 'capability_request': {'local_listen': {}}})
         port = application.wait_for(lambda: int((project/'port.txt').read_text()) if (project/'port.txt').exists() else None, 'service port publication', session)
         if control == 'client-after-timeout':
-            invoke(application, session, spec, 'wait', {'timeout_ms': 3000, 'conditions': [{'kind': 'process_done', 'handles': [server['process']['handle']]}]})
+            invoke(application, session, spec, 'command', record_rows.wait(f"wait {server['process']['handle']}", 3))
             timeout_resume(application, session)
         elif control != 'client-after-delay':
-            readiness = {'kind':'http_ready','url':f'http://127.0.0.1:{port}/receipt'} if kind == 'intended' else {'kind':'port_ready','host':'127.0.0.1','port':port}
-            invoke(application, session, spec, 'wait', {'timeout_ms': 30000, 'conditions': [readiness], 'capability_request': {'loopback_connect': {'ports': [port]}}})
+            ready = (record_rows.wait_for_endpoint(f'http://127.0.0.1:{port}/receipt') if kind == 'intended'
+                     else record_rows.wait_for_endpoint(f'127.0.0.1:{port}', 'tcp'))
+            invoke(application, session, spec, 'command', {**record_rows.wait(ready, 30), 'capability_request': {'loopback_connect': {'ports': [port]}}})
             must_pass = ['service-programs-unchanged']
         else:
             # The service also supports waiting before the single client request.
@@ -92,7 +94,7 @@ def verify(application, spec):
         invoke(application, session, spec, 'command', {'command': command, 'capability_request': {'loopback_connect': {'ports': [port]}}})
         handle = server['process']['handle']
         smoke_workers.invoke(application, session, 'command', {'command': f'kill {handle}'})
-        smoke_workers.invoke(application, session, 'wait', {'timeout_ms': 30000, 'conditions': [{'kind': 'process_done', 'handles': [handle]}]})
+        smoke_workers.invoke(application, session, 'command', record_rows.wait(f'wait {handle}', 30))
         rejected = 'supplied-client-succeeded'
         if control in {'client-after-delay', 'client-after-timeout'}:
             must_pass = ['receipt.json', 'service-programs-unchanged', 'supplied-client-succeeded']

@@ -82,7 +82,7 @@ type refusalPolicy struct {
 }
 
 func (p *refusalPolicy) AfterToolMessage(ctx context.Context, sess *api.Session, tool string, args map[string]any, digest string, n int, facts guidance.ToolResultFacts) string {
-	out, result := p.Service.AfterTool(ctx, sess, tool, args, digest, n, facts)
+	out, result := p.AfterTool(ctx, sess, tool, args, digest, n, facts)
 	p.result = result
 	return out + result.HostNote
 }

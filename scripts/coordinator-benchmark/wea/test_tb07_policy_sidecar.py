@@ -11,6 +11,7 @@ import unittest
 import urllib.error
 from unittest.mock import Mock, patch
 
+import plan_rows
 from wea import tb07_sidecar_runner as runner
 
 
@@ -135,7 +136,7 @@ class TestTB07PolicySidecar(unittest.TestCase):
         app = Mock()
         with patch.object(runner, "_send_tool_call", return_value=("id", {"outcome": "completed"}, {})) as send:
             runner._initialize_progress(app, "session", "Prepare approval test")
-            send.assert_called_once_with(app, "session", "update_progress", {"replace": [{"label": "Prepare approval test"}]})
+            send.assert_called_once_with(app, "session", "command", plan_rows.add("Prepare approval test"))
             send.return_value = ("id", {"outcome": "rejected", "rejection": {"code": "TOOL_ARGS_INVALID"}}, {})
             with self.assertRaisesRegex(RuntimeError, "TOOL_ARGS_INVALID"):
                 runner._initialize_progress(app, "session", "Prepare approval test")

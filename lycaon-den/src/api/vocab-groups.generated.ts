@@ -1378,6 +1378,7 @@ export const MESSAGE_KIND_GROUPS = {
   host_secret_redaction_notice: [],
   user_continuation: [],
   worker_assignment: [],
+  worker_card: [],
   worker_continuation: [],
   worker_decision_answer: [],
   person_decision: [],

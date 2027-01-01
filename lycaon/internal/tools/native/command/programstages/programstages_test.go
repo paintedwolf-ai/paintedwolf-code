@@ -296,6 +296,24 @@ func TestAFailedLookKeepsWhatWasSeen(t *testing.T) {
 	}
 }
 
+// A stage that cannot be read does not hold back a server whose ports the other
+// stages show.
+func TestAnUnreadableStageDoesNotDelayTheServerBesideIt(t *testing.T) {
+	tracker := New()
+	ctx := WithTracker(t.Context(), tracker)
+	for _, lease := range []*serverLease{{failed: context.DeadlineExceeded}, {open: []uint16{1}}} {
+		stage := confinedStage(lease)
+		stage.Report.ListenPorts = []uint16{1}
+		Attach(ctx, stage)
+	}
+	tracker.Look(t.Context())
+	select {
+	case <-tracker.Ready():
+	default:
+		t.Fatal("the server listens on its port and was not signaled")
+	}
+}
+
 // What a stage listened on before does not count once it closed the port, and
 // listening again is noticed.
 func TestAClosedPortIsNoLongerListenedOn(t *testing.T) {

@@ -24,7 +24,8 @@ func TestRequestSnapshotContainsNoRowUUIDsOrRevisionHashes(t *testing.T) {
 		Settled:     []string{"`scout` (repo-researcher): survey"},
 		Unaccounted: []UnaccountedResult{{Handle: "scout#1", Worker: "scout", Summary: "survey"}},
 	}
-	view := ForRequest("session-scope", snap)
+	view, err := ForRequest("session-scope", snap)
+	testutil.FailErr(t, "request snapshot", err)
 	raw, err := json.Marshal(view)
 	testutil.FailErr(t, "marshal request snapshot", err)
 
@@ -53,7 +54,8 @@ func TestProgressSummarySeparatesTerminalAndCompleted(t *testing.T) {
 		{"optional remaining", []Row{{ID: "p1", State: "done", Label: "Build"}, {ID: "p2", State: "optional", Label: "Later"}}, Summary{Completed: 1, Optional: 1, AllRequiredItemsTerminal: true, AllRequiredItemsCompleted: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			view := ForRequest("session", NewSnapshot("run", tc.rows...))
+			view, err := ForRequest("session", NewSnapshot("run", tc.rows...))
+			testutil.FailErr(t, "request snapshot", err)
 			if view.Summary != tc.want || AllTerminal(tc.rows) != tc.want.AllRequiredItemsTerminal {
 				t.Fatalf("summary = %+v, want %+v", view.Summary, tc.want)
 			}

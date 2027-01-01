@@ -78,7 +78,7 @@ func (r *Rejections) RenderProgramFailure(ctx context.Context, frame ProgramFram
 			return rejectErr
 		}
 	}
-	return r.renderRejectWithCause(renderClone, prepared.Rejection)
+	return r.renderRejectWithCause(ctx, renderClone, prepared.Rejection)
 }
 
 // renderPolicyCopy keeps the words of the policy that refused, which read facts
@@ -315,7 +315,7 @@ func (r *Rejections) RenderProgramRefusal(ctx context.Context, frame ProgramFram
 		rendered = r.blockPlane.RejectObservation(ctx, frame.lifetime.model.ToolName, tc.Identity.Agent, submitted, renderClone)
 	}
 	if rendered == nil {
-		rendered = r.renderRejectWithCause(renderClone, &clone)
+		rendered = r.renderRejectWithCause(ctx, renderClone, &clone)
 	}
 	refusal, ok := guidance.RefusalFromError(rendered)
 	if !ok {

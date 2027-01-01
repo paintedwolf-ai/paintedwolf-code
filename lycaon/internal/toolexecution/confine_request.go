@@ -182,9 +182,11 @@ func (e *Boundary) readPathRules(ctx context.Context, tc *tools.ToolContext) {
 	if e == nil {
 		return
 	}
+	var rules []pathrule.Rule
 	if e.pathRulesSource != nil {
-		tc.Files.PathRules = e.pathRulesSource(ctx, tc.ApprovalScope())
+		rules = e.pathRulesSource(ctx, tc.ApprovalScope())
 	}
+	tc.Files.PathRules = append(rules, tc.Files.ChangeRule.ClosedFolders(*tc)...)
 	if e.personalPlacesSource != nil {
 		tc.Files.PersonalPlaces = confine.PersonalPlaces{Closed: e.personalPlacesSource(ctx, tc.ApprovalScope())}
 		if len(tc.Files.PersonalPlaces.Closed) > 0 {

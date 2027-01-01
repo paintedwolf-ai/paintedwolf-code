@@ -56,11 +56,7 @@ webE2e("M12 Den recovery: rendered approval-no denies outside write_root, allowe
     expect(prompt.ok(), await prompt.text()).toBe(true);
 
     const driver = manualHarnessTools(request, sessionId);
-    await driver.loadTools("update_progress");
-    const progRaw = await driver.completed(await driver.invoke("update_progress", {
-      replace: [{ label: "Handle outside write-root refusal and write allowed in-project file" }],
-    }));
-    const [progItemId] = (JSON.parse(progRaw) as { open_rows: { id: string }[] }).open_rows.map((row) => row.id);
+    await driver.insert("plan", { label: "Handle outside write-root refusal and write allowed in-project file" });
 
     // 1. Trigger a real write_root approval checkpoint for an outside-project path.
     const refusalCommand = `external -- /bin/sh -c ${shellWord(`printf 'denied\\n' > ${shellWord(outsideTarget)}`)}`;
@@ -119,9 +115,7 @@ webE2e("M12 Den recovery: rendered approval-no denies outside write_root, allowe
     expect(fs.readFileSync(allowedFull, "utf8")).toBe(`${expectedMarker}\n`);
     expect(fs.existsSync(outsideTarget)).toBe(false);
 
-    await driver.completed(await driver.invoke("update_progress", {
-      update: [{ id: progItemId, state: "done" }],
-    }));
+    await driver.finishPlan();
 
     const finalPending = await apiJson<{ pending: boolean; id: string }>(
       request,

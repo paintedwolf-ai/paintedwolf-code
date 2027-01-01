@@ -152,12 +152,13 @@ func (fx *askUserFixture) askByRow(ctx context.Context, args map[string]any, tct
 	if !ok {
 		return "", fmt.Errorf("user_questions declares no %s", operation)
 	}
-	request := op.Request(recordrelations.UserQuestions, recordrelations.WriteRequest{Op: recordrelations.RequestInsert, Values: values})
+	fx.calls++
+	id := fmt.Sprintf("ask-%d", fx.calls)
+	values["question_id"] = id
+	request := op.Request(recordrelations.UserQuestions, recordrelations.WriteRequest{Op: recordrelations.RequestInsert, ID: id, Values: values})
 	store := recordcommits.New(fx.db, db.New(fx.db), recordcommits.Options{
 		Services: map[string]recordcommits.Service{request.Service: &workflowinputs.QuestionRows{Asks: fx.wfMgr.Asks}},
 	})
-	fx.calls++
-	id := fmt.Sprintf("ask-%d", fx.calls)
 	callID := tctx.Identity.ToolCallID
 	if callID == "" {
 		callID = id

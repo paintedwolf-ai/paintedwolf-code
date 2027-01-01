@@ -311,16 +311,17 @@ func TestLoopMixedBatchSerializesWriteAfterParallelReads(t *testing.T) {
 func TestLoopDropsEmptyArgPhantomTaskBeforeExecution(t *testing.T) {
 	var taskInvocations int32
 	reg := toolstest.NewRegistry()
-	_ = reg.Register("task", func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
+	want := startWorkerArgs("implementer", "work")
+	testutil.FailErr(t, "register command", reg.Register("command", func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
 		atomic.AddInt32(&taskInvocations, 1)
-		if args["agent_type"] != "implementer" {
-			t.Fatalf("agent_type = %v", args["agent_type"])
+		if args["command"] != want["command"] {
+			t.Errorf("command = %v", args["command"])
 		}
 		return `{"job_id":"job-1","status":"enqueued"}`, nil
-	})
+	}))
 	client := llm.NewMockProvider(&llm.MockConfig{Responses: mockToolThenDone("spawn worker", []llm.MockToolCall{
-		{ID: "tc_valid", Name: "task", Args: taskCallArgs("implementer", "work")},
-		{ID: "tc_phantom", Name: "task", Args: nil},
+		{ID: "tc_valid", Name: "command", Args: want},
+		{ID: "tc_phantom", Name: "command", Args: nil},
 	})})
 	store := storetest.New(t, testdbseed.DefaultProjectID)
 	deps := promptloop.StoreDeps(store)

@@ -144,14 +144,38 @@ func (s *sessionLoads) activeSet() map[string]bool {
 	}
 	out := make(map[string]bool, len(s.standing))
 	for name, load := range s.standing {
-		if s.surfaceKnown {
-			if !s.loadable[name] || !s.authorized[name] || !identityMatches(load, s.identities[name]) {
-				continue
-			}
+		if s.surfaceKnown && !s.presents(name, load) {
+			continue
 		}
 		out[name] = true
 	}
 	return out
+}
+
+// presents reports whether the current surface offers a standing load. Closed
+// steps keep offering a loaded connected tool, which no step lists by name.
+func (s *sessionLoads) presents(name string, load Load) bool {
+	return s.accepts(name) && identityMatches(load, s.identities[name])
+}
+
+// accepts reports whether a load of name would join the current surface.
+func (s *sessionLoads) accepts(name string) bool {
+	return s.authorized[name] && (s.loadable[name] || s.identities[name] != "" && !s.immediate[name])
+}
+
+// Present sets what the request about to be built offers and can load. Loads
+// that it does not present keep standing for a later request.
+func (l *Ledger) Present(sessionID string, surface Surface) {
+	if l == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s := l.session(sessionID)
+	s.applySurface(surface)
+	if s.fullCatalog {
+		s.exposeCatalog()
+	}
 }
 
 // ReconcileCatalog applies current permission filtering and surface visibility

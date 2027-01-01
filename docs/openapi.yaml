@@ -23453,23 +23453,6 @@ components:
         - rejected
         - failed
         - interrupted
-    CommandProgramProgressState:
-      type: string
-      description: What a command program's progress envelope did to the checklist.
-      enum:
-        - unchanged
-        - committed
-        - rejected
-        - unknown
-    CommandProgressReceiptState:
-      type: string
-      description: State of the progress envelope invocation inside one command program.
-      enum:
-        - running
-        - unchanged
-        - committed
-        - rejected
-        - unknown
     CommandExecutionState:
       type: string
       description: Lifecycle state of one host execution inside a command program.
@@ -24626,6 +24609,11 @@ components:
           items:
             type: string
           description: Relations of the records database in which the call changed a record, such as plan. Absent when it changed none, and for a result stored before the host recorded it.
+        worker_starts:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkerDispatch'
+          description: Workers that records of the call gave a round, one per round, in the order of the records. Absent when it started none.
         file_edits:
           type: array
           maxItems: 64
@@ -33148,7 +33136,6 @@ components:
         - source_digest
         - source_ref
         - state
-        - progress_state
         - detail_ref
         - started_at
       properties:
@@ -33176,10 +33163,6 @@ components:
         stop_code:
           type: string
         detail_ref:
-          type: string
-        progress_state:
-          $ref: '#/components/schemas/CommandProgramProgressState'
-        progress_ref:
           type: string
         started_at:
           type: string
@@ -36811,42 +36794,6 @@ components:
         next_cursor:
           type: string
           description: Opaque cursor for the next search page; absent when the search reached the end of the content.
-    CommandProgramProgressReceipt:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      description: Existing progress owner's envelope invocation, independent of shell effects.
-      required:
-        - execution_id
-        - program_id
-        - root_session_id
-        - state
-        - owner_invoked
-        - arguments_digest
-        - arguments_ref
-        - detail_ref
-      properties:
-        execution_id:
-          type: string
-          format: uuid
-        program_id:
-          type: string
-          format: uuid
-        root_session_id:
-          type: string
-          format: uuid
-        state:
-          $ref: '#/components/schemas/CommandProgressReceiptState'
-        owner_invoked:
-          type: boolean
-        arguments_representation:
-          type: string
-        arguments_digest:
-          type: string
-        arguments_ref:
-          type: string
-        detail_ref:
-          type: string
     CommandExecutionOutput:
       x-go-generate: true
       type: object
@@ -37258,9 +37205,6 @@ components:
       properties:
         program:
           $ref: '#/components/schemas/CommandProgramReceipt'
-        progress:
-          x-go-pointer: true
-          $ref: '#/components/schemas/CommandProgramProgressReceipt'
         executions:
           type: array
           items:

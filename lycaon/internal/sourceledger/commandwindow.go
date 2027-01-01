@@ -93,7 +93,11 @@ type openCommandWindow struct {
 	turn           int
 	toolCallID     string
 	toolName       string
+	ordinal        int64
 	started        time.Time
+	// interrupted means the app stopped during the window, so what differs now
+	// may be anybody's change.
+	interrupted bool
 	// startSnapshotID anchors subsequent changes. It moves when the window
 	// re-anchors and when a pass settles drift the window did not claim.
 	startSnapshotID string
@@ -225,13 +229,13 @@ func (s *Commands) OpenCommandWindow(ctx context.Context, in CommandWindowInput)
 	if err := s.insertWindow(ctx, window, in.CommandLine); err != nil {
 		return nil, err
 	}
-	var starts []string
+	var starts []windowStart
 	if snapshotID != "" {
-		starts = append(starts, snapshotID)
+		starts = append(starts, windowStart{snapshotID: snapshotID})
 	}
 	starts = append(starts, s.baselineOutside(ctx, window, in.Outside)...)
 	if len(starts) > 0 {
-		if err := s.retention.Retain(ctx, window.id, window.retained, starts...); err != nil {
+		if err := s.retention.Retain(ctx, window, starts...); err != nil {
 			// No window opens, so nothing else would end the row.
 			return nil, errors.Join(err, s.finishWindow(context.WithoutCancel(ctx), window, "", nil, time.Now().UTC()))
 		}
@@ -297,6 +301,7 @@ func (s *Commands) insertWindow(ctx context.Context, w *openCommandWindow, comma
 	}); err != nil {
 		return err
 	}
+	w.ordinal = ordinal
 	return tx.Commit()
 }
 
@@ -326,6 +331,10 @@ func (o *OpenCommandWindow) Close(ctx context.Context) error {
 	o.closed.Do(func() { err = o.store.closeCommandWindow(ctx, o.window) })
 	return err
 }
+
+// Ordinal is the window's place in the project's history: what was recorded
+// while it is open comes after it.
+func (o *OpenCommandWindow) Ordinal() int64 { return o.window.ordinal }
 
 // Settled closes once settlement has finished, whether or not it succeeded.
 func (o *OpenCommandWindow) Settled() <-chan struct{} {
@@ -570,6 +579,7 @@ func (s *Commands) notePassCompleted(projectID string, roots []RootSpec) {
 
 // RecoverInterruptedWindows settles rows an earlier process left running:
 // memory is the only record of an open window, so all of them are interrupted.
+// Their starts beyond the project stay for RecordInterruptedFolders.
 // A failure leaves it to be retried; no window opens until it has succeeded.
 func (s *Commands) RecoverInterruptedWindows(ctx context.Context) error {
 	s.windowRecoveryMu.Lock()
@@ -583,7 +593,7 @@ func (s *Commands) RecoverInterruptedWindows(ctx context.Context) error {
 	if err := s.queries.InterruptRunningSourceCommandWindows(ctx, now); err != nil {
 		return err
 	}
-	if _, err := s.queries.DeleteSettledSourceCommandWindowObjects(ctx); err != nil {
+	if err := s.queries.DeleteInterruptedAttachedStarts(ctx); err != nil {
 		return err
 	}
 	if _, err := s.queries.DeleteUnreferencedEndedSourceCommandWindows(ctx); err != nil {
@@ -599,7 +609,8 @@ func (s *Commands) RecoverInterruptedWindows(ctx context.Context) error {
 // file missing from a bulk commit is visible, and another's work staged is not.
 // Within one session the newest running window wins, then the newest settling.
 // An incomplete window claims nothing but still counts as a session in doubt.
-func (s *Commands) attributionWindow(projectID string, roots []RootSpec) *openCommandWindow {
+// inDoubt reports that commands may have made the drift and no window claims it.
+func (s *Commands) attributionWindow(projectID string, roots []RootSpec) (claimant *openCommandWindow, inDoubt bool) {
 	s.windowsMu.Lock()
 	defer s.windowsMu.Unlock()
 	branch := inventoryBranch(roots)
@@ -610,7 +621,7 @@ func (s *Commands) attributionWindow(projectID string, roots []RootSpec) *openCo
 			continue
 		}
 		if seen && window.sessionID != session {
-			return nil
+			return nil, true
 		}
 		session, seen = window.sessionID, true
 		if window.active {
@@ -619,13 +630,13 @@ func (s *Commands) attributionWindow(projectID string, roots []RootSpec) *openCo
 	}
 	for i := len(held) - 1; i >= 0; i-- {
 		if !held[i].closing {
-			return held[i]
+			return held[i], false
 		}
 	}
 	if len(held) == 0 {
-		return nil
+		return nil, seen
 	}
-	return held[len(held)-1]
+	return held[len(held)-1], false
 }
 
 // unclaimedWindows lists every registered window on these roots, for a pass that
@@ -708,6 +719,7 @@ type Commands struct {
 	sqlDB            db.Handle
 	windowRecoveryMu sync.Mutex
 	windowsRecovered bool
+	interrupted      interruptedFolders
 	// windowSettle starts one settle period. Guarded by windowsMu.
 	windowSettle func() <-chan time.Time
 	windowsMu    sync.Mutex

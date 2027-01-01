@@ -17,9 +17,7 @@ from grounding.delivery_log import DeliveryLog, DeliveryRecord, LineRange
 from grounding.sidecar_controls import _refusal_names_rejected_occurrence
 from grounding.sidecar_driver import SidecarRunArtifact
 from grounding.reference_resolver import Citation
-from wait_watch.suite_ww09_parity import run_parity_suite
 from wait_watch.ww03_evidence import _extract_refusal_from_pending
-from wait_watch.ww04_evidence import _settled_watch_message
 from wea.canary import scan_for_canaries
 from wea.checker import check_evidence
 from wea.tb05_edits import evaluate_e02_slot, evaluate_e08_slot
@@ -83,10 +81,6 @@ class TestWeaOutcomeControls(unittest.TestCase):
     def test_strict_selection_rejects_unknown_or_empty(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError):
-                run_parity_suite(tmp, cases=())
-            with self.assertRaises(ValueError):
-                run_parity_suite(tmp, cases=("does_not_exist",))
-            with self.assertRaises(ValueError):
                 run_tb06_sidecar_batch(tmp, families={"E04", "UNKNOWN_FAM"})
             with self.assertRaises(ValueError):
                 run_tb09_sidecar_slots(pathlib.Path(tmp), slot_filter=["A08-01", "NO-SUCH-SLOT"])
@@ -148,21 +142,6 @@ class TestWeaOutcomeControls(unittest.TestCase):
 
 
 class TestWaitWatchAndGroundingOutcomeControls(unittest.TestCase):
-    def test_ww04_whole_handle_and_no_cmd_handle_substitution(self) -> None:
-        msgs = [
-            {"role": "tool", "tool_call_id": "wait-1", "content": "ok"},
-            {"role": "system", "content": "Wait ended: watch_match (matched)\nhandle=watch-170"},
-            {"role": "system", "content": "Wait ended: watch_match (matched)\nhandle=cmd-9"},
-        ]
-        self.assertEqual(
-            _settled_watch_message(msgs, wait_call_id="wait-1", watch_handle="watch-17", cmd_handle="cmd-9"),
-            "",
-        )
-        msgs.append({"role": "system", "content": "Wait ended: watch_match (matched)\nhandle=watch-17"})
-        self.assertIn(
-            "watch-17",
-            _settled_watch_message(msgs, wait_call_id="wait-1", watch_handle="watch-17", cmd_handle="cmd-9"),
-        )
 
     def test_ww03_refusal_ignores_stale_agents_md_and_other_handle(self) -> None:
         payload = {

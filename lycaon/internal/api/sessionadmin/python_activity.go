@@ -152,12 +152,11 @@ func buildPythonProgramReceiptPage(
 
 	return wire.CommandProgramReceiptPage{
 		Program: wire.CommandProgramReceipt{
-			ID:            proj.ExecutionID,
-			State:         state,
-			StatusCode:    &exitCode,
-			StopCode:      stopCode,
-			ProgressState: wire.CommandProgramProgressStateUnknown,
-			Activities:    activities,
+			ID:         proj.ExecutionID,
+			State:      state,
+			StatusCode: &exitCode,
+			StopCode:   stopCode,
+			Activities: activities,
 		},
 		Executions: executions,
 		Nodes:      []wire.CommandProgramNode{},

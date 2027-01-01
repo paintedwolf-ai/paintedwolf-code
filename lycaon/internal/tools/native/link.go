@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -47,6 +48,10 @@ func (t *WriteTool) Link(ctx context.Context, in LinkInput, tc tools.ToolContext
 	}
 	if before.exists && !in.Force {
 		return os.ErrExist
+	}
+	taken, err := checkTaken(ctx, tc, in.Memory, taking{}, resolvedMutationTarget(resolved))
+	if err != nil {
+		return err
 	}
 	content := []byte(in.Target)
 	op := api.SourceChangeOpCreate
@@ -109,6 +114,7 @@ func (t *WriteTool) Link(ctx context.Context, in LinkInput, tc tools.ToolContext
 	if err != nil {
 		return err
 	}
+	sourceview.ReportReplaced(ctx, tc, taken...)
 	afterSuccessfulMutationResolved(ctx, tc, resolved)
 	return nil
 }

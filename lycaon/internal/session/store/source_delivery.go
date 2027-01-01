@@ -101,3 +101,8 @@ func (r *sqlEvidence) LastDeliveredSource(ctx context.Context, sessionID, rootID
 	}
 	return stored.SourceDelivery.Source, true, nil
 }
+
+// DeliveredSourcePaths names the files in one folder that the session read.
+func (r *sqlEvidence) DeliveredSourcePaths(ctx context.Context, sessionID, rootID, folder string) ([]string, error) {
+	return r.core.queries.ListSourceDeliveryPathsUnder(ctx, db.ListSourceDeliveryPathsUnderParams{SessionID: sessionID, RootID: rootID, Folder: folder})
+}

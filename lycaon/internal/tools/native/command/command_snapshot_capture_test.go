@@ -55,7 +55,7 @@ func TestCommandSnapshotCaptureMissingFileRejection(t *testing.T) {
 			if rejected == nil || rejected.Code != policycode.SnapshotFileNotProduced || rejected.Data["env_var"] != envVar {
 				t.Fatalf("snapshot refusal lost its configured input: %v", err)
 			}
-			text, err := formatter.Format(rejected.Code.String(), rejected.Data)
+			text, err := formatter.Format(t.Context(), rejected.Code.String(), rejected.Data)
 			testutil.FailErr(t, "render snapshot observation", err)
 			if !strings.Contains(text, envVar) || strings.Contains(text, "Fix:") || strings.Contains(text, "Next:") || (envVar != "APP_SNAPSHOT" && strings.Contains(text, "APP_SNAPSHOT")) {
 				t.Fatalf("snapshot feedback guessed a contract or repair: %s", text)

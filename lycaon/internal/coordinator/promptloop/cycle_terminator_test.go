@@ -371,7 +371,7 @@ func TestWorkerDecisionSettlesUnattemptedCompletion(t *testing.T) {
 		return "asked", nil
 	}))
 	completed := false
-	testutil.FailErr(t, "register completion", reg.Register("wait", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register completion", reg.Register("skills_read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		completed = true
 		return `{ "recorded": true }`, nil
 	}))
@@ -383,7 +383,7 @@ func TestWorkerDecisionSettlesUnattemptedCompletion(t *testing.T) {
 			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
 		},
 	})
-	calls := []api.ToolCall{{ID: "decision", Name: "command"}, {ID: "completion", Name: "wait"}}
+	calls := []api.ToolCall{{ID: "decision", Name: "command"}, {ID: "completion", Name: "skills_read"}}
 	sess := &api.Session{ID: "worker", ParentSessionID: "parent"}
 	history := []api.Message{{ID: "assistant", Role: api.MessageRoleAssistant, ToolCalls: calls}}
 	batchResult, err := loop.Batch.executeToolCallsInTurn(t.Context(), sess, sess.ID, calls, tools.ToolContext{}, history, "implement", "assistant", "", nil)

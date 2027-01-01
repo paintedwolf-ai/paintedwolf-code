@@ -377,6 +377,7 @@ func TestAProgramStartedByTheStopIsAskedToo(t *testing.T) {
 // A request that a program can answer reaches each program of a command once,
 // wherever the program stands and whoever sends the request.
 func TestARequestReachesEachProgramOnce(t *testing.T) {
+	t.Parallel()
 	const report = `echo $! > "$0.tmp" && mv "$0.tmp" "$0"; `
 	programs := map[string]struct {
 		script string
@@ -489,6 +490,7 @@ func TestAStopReachesACommandThatWasNotIdentifiedAtFirst(t *testing.T) {
 	guard.configure(cmd)
 	identify, members := guard.ops.incarnationOf, guard.ops.sessionMembers
 	listed := make(chan struct{})
+	announce := sync.OnceFunc(func() { close(listed) })
 	guard.ops.awaitExit = func(int) bool { return false }
 	guard.ops.incarnationOf = func(pid int) (osprocess.Incarnation, bool) {
 		select {
@@ -499,13 +501,7 @@ func TestAStopReachesACommandThatWasNotIdentifiedAtFirst(t *testing.T) {
 		}
 	}
 	guard.ops.sessionMembers = func(sid int) ([]osprocess.Incarnation, error) {
-		defer sync.OnceFunc(func() {
-			select {
-			case <-listed:
-			default:
-				close(listed)
-			}
-		})()
+		defer announce()
 		return members(sid)
 	}
 	testutil.FailErr(t, "start", cmd.Start())

@@ -119,6 +119,14 @@ type WriteDecision struct {
 	Refusal error
 }
 
+// HostFills reports whether the host gives col its value for the owner that
+// writes, although another owner names it.
+func (d WriteDecision) HostFills(col string) bool {
+	return slices.ContainsFunc(d.Operation.Owner, func(rule WriteOwnerRule) bool {
+		return rule.Role == d.OwnerRole && slices.Contains(rule.HostColumns, col)
+	})
+}
+
 func refuseWrite(rel Name, reason WriteRefusalReason, col string) WriteDecision {
 	if reason == ReasonHostOwnedColumn {
 		return WriteDecision{Reason: reason, Refusal: &HostOwnedError{Table: string(rel), Column: col}}
@@ -602,10 +610,9 @@ func (top Topology) ownsWriteTarget(role WriteOwnerScope, form WriteFormKind, ta
 		if hasSID {
 			return top.ownsSessionWorkerPair(sid, wid)
 		}
-		if isMutation {
-			return false
-		}
-		return top.ownsWorker(wid)
+		// A new row names its worker by id or name. Its service finds that worker
+		// among the session's own, those that this command started included.
+		return !isMutation
 
 	case OwnerCoordinatorSession:
 		if top.IsWorker || top.SessionID == "" {

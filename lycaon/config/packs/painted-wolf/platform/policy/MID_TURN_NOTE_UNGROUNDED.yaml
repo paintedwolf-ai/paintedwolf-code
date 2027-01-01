@@ -9,7 +9,7 @@ effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:mid_turn_note
 message: Mid-turn text cited nothing and was withheld.
-what: 'Not shown to the user: your text beside the last tool calls cites nothing. Those calls were not affected; their results say what ran.'
+what: 'Not shown to the user: your text beside the last tool calls cites nothing. The results of those calls say what ran.'
 fix: 'The user sees text beside tool calls only when it cites something that your tools returned{% if paintedwolf.observed_handles_sample %}. A printed handle in square brackets does; your newest are {{ paintedwolf.observed_handles_sample }}{% endif %}. In this request, later text that cites nothing stays hidden too.'
 x-paintedwolf-scenarios:
   - id: default

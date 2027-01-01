@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -85,7 +86,6 @@ func ParseReceiptScopes(values []string) ([]ReceiptScope, error) {
 type receiptPart struct {
 	scope      ReceiptScope
 	program    api.CommandProgramReceipt
-	progress   *api.CommandProgramProgressReceipt
 	activity   *api.CommandActivity
 	selection  executionSelection
 	executions int
@@ -106,13 +106,12 @@ type receiptDocument struct {
 }
 
 type receiptProgramRow struct {
-	Type           string                             `json:"type"`
-	Program        api.CommandProgramReceipt          `json:"program"`
-	Progress       *api.CommandProgramProgressReceipt `json:"progress,omitempty"`
-	Activity       *api.CommandActivity               `json:"activity,omitempty"`
-	ExecutionCount int                                `json:"execution_count"`
-	NodeCount      int                                `json:"node_count"`
-	CreditedCount  int                                `json:"credited_count"`
+	Type           string                    `json:"type"`
+	Program        api.CommandProgramReceipt `json:"program"`
+	Activity       *api.CommandActivity      `json:"activity,omitempty"`
+	ExecutionCount int                       `json:"execution_count"`
+	NodeCount      int                       `json:"node_count"`
+	CreditedCount  int                       `json:"credited_count"`
 }
 
 type receiptExecutionRow struct {
@@ -202,9 +201,6 @@ func loadReceiptPart(ctx context.Context, tx *sql.Tx, sessionID string, scope Re
 	if part.program, err = readProgram(ctx, tx, sessionID, scope.ProgramID); err != nil {
 		return part, err
 	}
-	if part.progress, err = readProgramProgress(ctx, tx, scope.ProgramID); err != nil {
-		return part, err
-	}
 	if scope.ActivityID != "" {
 		activities, err := readProgramActivities(ctx, tx, part.program, display)
 		if err != nil {
@@ -252,7 +248,7 @@ func writeReceiptRevision(digest hash.Hash, part receiptPart) error {
 		}
 	}
 	for _, field := range []string{part.scope.String(), string(program.State), status, program.StopCode, program.DetailRef, settled,
-		strconv.FormatInt(program.ActivityRevision, 10), string(program.ProgressState), program.ProgressRef, strconv.Itoa(part.reached), strconv.Itoa(part.credited), activity} {
+		strconv.FormatInt(program.ActivityRevision, 10), strconv.Itoa(part.reached), strconv.Itoa(part.credited), activity} {
 		_, _ = digest.Write([]byte(field))
 		_, _ = digest.Write([]byte{0})
 	}
@@ -270,7 +266,7 @@ func (d receiptDocument) read(ctx context.Context, tx *sql.Tx, from, to int) ([]
 		local := start - part.first
 		localEnd := end - part.first
 		if local == 0 {
-			text, err := receiptLine(receiptProgramRow{Type: "program", Program: part.program, Progress: part.progress, Activity: part.activity, ExecutionCount: part.executions, NodeCount: part.nodes, CreditedCount: part.credited})
+			text, err := receiptLine(receiptProgramRow{Type: "program", Program: part.program, Activity: part.activity, ExecutionCount: part.executions, NodeCount: part.nodes, CreditedCount: part.credited})
 			if err != nil {
 				return nil, err
 			}

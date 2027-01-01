@@ -9,5 +9,6 @@
 {% endif %}
 {% if why and why != cause and why != fix %}Why: {{ why }}
 {% endif %}{% if fix %}Fix: {{ fix }}
+{% endif %}{% if resume %}Script: {{ resume }}
 {% endif %}{% if instead and instead != fix %}Next: {{ instead }}
 {% endif %}Code: {{ code }}

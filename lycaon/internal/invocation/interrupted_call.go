@@ -13,9 +13,8 @@ import (
 
 // whetherProgramRan states whether a command ran, from how far its program came: true
 // once the program gave its answer, false while nothing in it had begun, and
-// nil when it was cut off after that. Progress that a refused command recorded
-// does not make it a command that ran.
-func whetherProgramRan(state api.CommandProgramState, commandBegan, progressBegan bool) *bool {
+// nil when it was cut off after that.
+func whetherProgramRan(state api.CommandProgramState, commandBegan bool) *bool {
 	switch state {
 	case api.CommandProgramStateCompleted, api.CommandProgramStateFailed:
 		return new(true)
@@ -23,7 +22,7 @@ func whetherProgramRan(state api.CommandProgramState, commandBegan, progressBega
 		return new(commandBegan)
 	case api.CommandProgramStateRunning, api.CommandProgramStateWaiting, api.CommandProgramStateInterrupted:
 	}
-	if commandBegan || progressBegan {
+	if commandBegan {
 		return nil
 	}
 	return new(false)
@@ -78,13 +77,12 @@ func (r *SQLRecorder) InterruptedCallRan(ctx context.Context, receiptID string) 
 }
 
 func programRan(ctx context.Context, store db.DBTX, programID string, state api.CommandProgramState) (*bool, error) {
-	var commandBegan, progressBegan bool
+	var commandBegan bool
 	if err := store.QueryRowContext(ctx, `SELECT
-		EXISTS(SELECT 1 FROM invocation_program_executions WHERE program_id=?1 AND (owner_started=1 OR owner_invoked=1)),
-		EXISTS(SELECT 1 FROM invocation_program_progress WHERE program_id=?1 AND state!='rejected')`, programID).Scan(&commandBegan, &progressBegan); err != nil {
+		EXISTS(SELECT 1 FROM invocation_program_executions WHERE program_id=?1 AND (owner_started=1 OR owner_invoked=1))`, programID).Scan(&commandBegan); err != nil {
 		return nil, fmt.Errorf("read what program %s began: %w", programID, err)
 	}
-	return whetherProgramRan(state, commandBegan, progressBegan), nil
+	return whetherProgramRan(state, commandBegan), nil
 }
 
 // settleProgramReceipts states on each open receipt of a command what its

@@ -178,9 +178,6 @@ func (s programSource) Operations(ctx context.Context, receipt api.InvocationRec
 	children := make([]Operation, 0, len(executions))
 	allSettled, allSucceeded := true, true
 	effects := EffectsNone
-	if program.ProgressState == api.CommandProgramProgressStateUnknown {
-		effects = EffectsUnknown
-	}
 	for _, execution := range executions {
 		child := executionOperation(identity, execution, receipt.ID, sessionID)
 		allSettled = allSettled && child.Settlement == Settled
@@ -196,7 +193,7 @@ func (s programSource) Operations(ctx context.Context, receipt api.InvocationRec
 	switch program.State {
 	case api.CommandProgramStateCompleted:
 		parent.SemanticOutcome = OutcomeFailure
-		if program.StatusCode != nil && *program.StatusCode == 0 && allSucceeded && program.ProgressState != api.CommandProgramProgressStateUnknown {
+		if program.StatusCode != nil && *program.StatusCode == 0 && allSucceeded {
 			parent.SemanticOutcome = OutcomeSuccess
 		}
 	case api.CommandProgramStateFailed, api.CommandProgramStateRejected:

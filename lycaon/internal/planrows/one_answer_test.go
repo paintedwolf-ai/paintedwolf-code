@@ -82,8 +82,9 @@ func TestTheSurfaceOfATurnDecidesWhatItMayChange(t *testing.T) {
 				f.must(f.item("first", "pending", nil), f.item("second", "pending", nil), f.item("third", "pending", nil))
 				f.must(f.update(1, map[string]any{"state": "done"}), f.update(2, map[string]any{"state": "na"}))
 				f.surface = surface
+				rows := c.rows(f) // A new row takes its number here, for good.
 				before := f.snapshot()
-				err := f.commit(c.rows(f)...)
+				err := f.commit(rows...)
 				if reports && !c.closing {
 					if reason(err) != string(progress.WriteReportTurn) || !f.snapshot().Equal(before) {
 						t.Errorf("%s: %v left %v", c.name, err, labels(f.snapshot()))

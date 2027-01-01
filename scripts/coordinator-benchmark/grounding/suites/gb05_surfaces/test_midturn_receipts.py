@@ -98,7 +98,7 @@ class MidturnReceipts(unittest.TestCase):
         client = Mock()
         client.send_prompt.return_value = {"submission_id": "operation"}
         client.wait_pending.side_effect = [
-            {"id": "load", "tools": ["request_tools"]}, {"id": "progress", "tools": ["update_progress"]},
+            {"id": "load", "tools": ["request_tools"]}, {"id": "progress", "tools": ["command"]},
             {"id": "dispatch", "tools": ["task"]}, {"id": "child-report"},
             {"id": "resume", "messages": []}, {"id": "closeout"},
         ]

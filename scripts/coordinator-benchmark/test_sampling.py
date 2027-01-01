@@ -10,9 +10,13 @@ from test_orchestration_evidence import LedgerCase
 
 class StructureTests(LedgerCase):
     def test_counts_come_from_the_ledger_and_the_operator_record(self):
-        self.message(1, [{'name': 'task', 'args': {}}, {'name': 'task', 'args': {}}])
-        self.message(2, [{'name': 'wait', 'args': {}}])
-        self.message(3, [{'name': 'promote_overlay', 'args': {}}])
+        self.message(1, [{'name': 'command', 'args': {}}, {'name': 'command', 'args': {}}])
+        self.message(2, [{'name': 'python', 'args': {}}])
+        self.message(3, [{'name': 'command', 'args': {}}])
+        self.record('landings', status='refused')
+        self.record('landings', outcome='requested')
+        self.record('user_questions', outcome='asked')
+        self.session['waits'].append({'id':'w','tool_call_id':'x','status':'resolved','created_at':'2026-09-09T10:00:00Z'})
         self.result(4,'command','cmd',outcome='rejected',codes=['COMMAND_NOT_ARGV'])
         self.session['checkpoints'].append({'id':'c','kind':'tool_approval','status':'approved',
             'issued_at':'2026-09-09T10:00:00Z','tool_approval':{'tool_call_id':'cmd','plan':{'subject':{'kind':'local_listen'}}}})
@@ -21,10 +25,11 @@ class StructureTests(LedgerCase):
                 'automatic_responses': [{'kind': 'approval_rejected'}, {'kind': 'fixture_rule_denied'}, {'kind': 'fixture_rule_denied'}]}
         observed = sampling.observe(self.root, case)
         self.assertEqual(observed['tool_calls'], 4)
-        self.assertEqual(observed['tool_calls_by_name'], {'promote_overlay': 1, 'task': 2, 'wait': 1})
+        self.assertEqual(observed['tool_calls_by_name'], {'command': 3, 'python': 1})
         self.assertEqual(observed['rejected_by_family'], {'guard:command_surface': 1})
         self.assertEqual(observed['approval_cards_by_subject'], {'local_listen': 1})
         self.assertEqual(observed['interventions'], 2)
+        self.assertEqual((observed['landing_requests'], observed['questions'], observed['waits']), (2, 1, 1))
         self.assertTrue({'prompt_tokens', 'completion_tokens', 'model_calls'}.isdisjoint(observed))
         summary = sampling.summarize([observed, {**observed, 'tool_calls': 2}])
         self.assertEqual(summary['tool_calls'], 3)

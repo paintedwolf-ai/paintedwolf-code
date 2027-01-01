@@ -58,8 +58,8 @@ class BB10I13SourceBindingTests(unittest.TestCase):
         db.commit(); db.close()
         (proj / 'other.txt').unlink()  # Remove extra file for clean Q05 grade check unless testing path mismatch
         turns = [
-            {'program': CASES['literal-delivery-edit']['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c1'], 'envelope_mode': 'command_only'},
-            {'program': CASES['literal-delivery-edit']['turns'][1]['program'], 'command_call_id': 'c2', 'call_ids': ['c2'], 'envelope_mode': 'command_only'},
+            {'program': CASES['literal-delivery-edit']['turns'][0]['program'], 'command_call_id': 'c1', 'call_ids': ['c1']},
+            {'program': CASES['literal-delivery-edit']['turns'][1]['program'], 'command_call_id': 'c2', 'call_ids': ['c2']},
         ]
         return proj, base, db_path, log_path, turns
 
@@ -162,8 +162,8 @@ class BB10I13SourceBindingTests(unittest.TestCase):
             'invocation_program_revision_pins': [{'execution_id': 'e1', 'role': 'source', 'mode': 'published_disk', 'path': 'input.txt', 'content_sha256': sha, 'disk_sha256': sha}],
         }
         good_bind = {'input.txt': {'injected': True, 'document_id': 'd1', 'revision': 2, 'alias': 'draft-r1', 'sha256': sha}}
-        rows, _, _ = receipt_rows(base_audit, [], draft_bindings=good_bind)
+        rows, _, _ = receipt_rows(base_audit, draft_bindings=good_bind)
         self.assertEqual(rows[0].get('input_revision'), 'draft-r1')
         bad_bind = {'input.txt': {**good_bind['input.txt'], 'sha256': '0' * 64}}
-        rows_bad, _, _ = receipt_rows(base_audit, [], draft_bindings=bad_bind)
+        rows_bad, _, _ = receipt_rows(base_audit, draft_bindings=bad_bind)
         self.assertNotIn('input_revision', rows_bad[0])

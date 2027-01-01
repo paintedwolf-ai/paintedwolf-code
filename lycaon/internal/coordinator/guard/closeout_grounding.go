@@ -154,7 +154,7 @@ func FormatCloseoutGroundingReject(
 		if rejectFmt == nil {
 			return "", fmt.Errorf("reject formatter required")
 		}
-		reject, err = rejectFmt.Format(decision.Code.String(), decision.Data)
+		reject, err = rejectFmt.Format(ctx, decision.Code.String(), decision.Data)
 	}
 	data := decision.Data
 	if err != nil {
