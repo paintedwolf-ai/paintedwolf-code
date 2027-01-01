@@ -174,6 +174,11 @@ func (c *composer) term(t *gojq.Term, held bool) error {
 	switch t.Type {
 	case gojq.TermTypeIdentity, gojq.TermTypeRecurse, gojq.TermTypeNull, gojq.TermTypeTrue, gojq.TermTypeFalse, gojq.TermTypeNumber:
 		return nil
+	case gojq.TermTypeUnary:
+		if signedNumber(t) {
+			return nil
+		}
+		return c.reject(problemInspects, t)
 	case gojq.TermTypeIndex:
 		return c.index(t.Index, t, held)
 	case gojq.TermTypeFunc:
@@ -225,8 +230,10 @@ func constant(q *gojq.Query) bool {
 		return false
 	}
 	switch q.Term.Type {
-	case gojq.TermTypeNumber, gojq.TermTypeUnary:
+	case gojq.TermTypeNumber:
 		return true
+	case gojq.TermTypeUnary:
+		return signedNumber(q.Term)
 	case gojq.TermTypeString:
 		return q.Term.Str.Queries == nil
 	case gojq.TermTypeFunc:
@@ -234,6 +241,15 @@ func constant(q *gojq.Query) bool {
 	default:
 		return false
 	}
+}
+
+// signedNumber reports a sign before a number. Before anything else it is a
+// calculation.
+func signedNumber(t *gojq.Term) bool {
+	for t.Type == gojq.TermTypeUnary && len(t.SuffixList) == 0 {
+		t = t.Unary.Term
+	}
+	return t.Type == gojq.TermTypeNumber && len(t.SuffixList) == 0
 }
 
 func (c *composer) function(t *gojq.Term, held bool) error {
