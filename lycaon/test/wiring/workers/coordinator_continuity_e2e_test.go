@@ -329,8 +329,8 @@ func requireWorkerStarts(t *testing.T, ctx context.Context, h *wiring.Harness, s
 		messages, err := h.Store.Transcript.GetMessages(ctx, sess.ID)
 		testutil.FailErr(t, "read worker start results", err)
 		for _, m := range messages {
-			if r := m.ToolResult; r != nil && r.Tool == "command" && r.Outcome != api.ToolResultOutcomeCompleted {
-				t.Logf("%s call %s ended as %s with codes %v", r.Tool, r.ToolCallID, r.Outcome, r.Codes)
+			if r := m.ToolResult; r != nil && r.Tool == "command" {
+				t.Logf("command %s ended as %s with codes %v: %s", r.ToolCallID, r.Outcome, r.Codes, r.Content)
 			}
 		}
 		t.Fatalf("worker %s did not start round %d", name, round)
