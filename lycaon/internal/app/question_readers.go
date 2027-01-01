@@ -68,7 +68,7 @@ func workerCycleIsIdle(ctx context.Context, snapshot db.Handle, sessionID string
 		Facts: workeroutcomes.WorkerFactsPort{
 			Records:   reader.Records,
 			Decisions: reader.Decisions,
-			Readiness: workeroutcomes.WorkerReadiness(reader.Readiness),
+			Readiness: reader.Readiness,
 		},
 	})
 	if unknown, ok := workeroutcomes.IsReadUnknown(err); ok && unknown.Kind == workeroutcomes.ReadUnknownRecoveryRequired {

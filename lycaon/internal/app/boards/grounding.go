@@ -297,7 +297,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	r.deps.Sessions.Manager.SetWorkerFacts(workeroutcomes.WorkerFactsPort{
 		Records:      reader.Records,
 		Decisions:    reader.Decisions,
-		Readiness:    workeroutcomes.WorkerReadiness(reader.Readiness),
+		Readiness:    reader.Readiness,
 		ApprovalWait: reader.ApprovalWait,
 	})
 	r.deps.Sessions.Manager.SetDeliveredWorkers(func(ctx context.Context, sessionID string) (int, error) {

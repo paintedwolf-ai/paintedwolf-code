@@ -28,9 +28,6 @@ type Decisions interface {
 	Get(ctx context.Context, childSessionID string) (api.WorkerDecisionRequest, bool, error)
 }
 
-// Readiness reports why a worker's lane or latest landing needs recovery.
-type Readiness func(ctx context.Context, actor workerrecords.Actor, workerID string) (workerstate.RecoveryCause, error)
-
 // Landings finds landings that have not settled.
 type Landings interface {
 	// LandingUnsettled reports one, besides a job's own, that shares changes
@@ -43,7 +40,7 @@ type Reader struct {
 	Records   *workerrecords.Store
 	Jobs      Jobs
 	Decisions Decisions
-	Readiness Readiness
+	Readiness workeroutcomes.WorkerReadiness
 	// Landings finds landings under way. Nil knows only the job's own.
 	Landings Landings
 	// ApprovalWait reports a tool approval pending in the child session.

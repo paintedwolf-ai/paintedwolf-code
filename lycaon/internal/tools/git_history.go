@@ -3,11 +3,9 @@ package tools
 import (
 	"context"
 	"errors"
-	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -36,11 +34,11 @@ func PrepareGitView(ctx context.Context, tc ToolContext, manager *privategit.Man
 		return GitView{}, nil, gitViewUnavailable(privategit.ErrIdentityMismatch)
 	}
 	if len(tc.Source.Roots) > 1 {
-		rel, _, err := projectroot.WorkerBranchRelative(tc.Source.Roots, tc.Source.ActiveRootID, ".")
+		folder, err := ApprovalFilePath(tc, ".")
 		if err != nil {
 			return GitView{}, nil, gitViewUnavailable(err)
 		}
-		root = filepath.Join(root, rel)
+		root = folder
 	}
 	dir, finish, managed, err := privategit.PrepareManagerViewOperation(ctx, manager, root, tc.Source.WorkerBranchID)
 	if err != nil {
