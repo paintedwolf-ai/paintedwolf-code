@@ -37,9 +37,9 @@ func recordCall(writes RecordWrites) (tools.ToolContext, *Records) {
 	}, records
 }
 
-// A call that changes the plan by rows reports it to
-// the turn: work moved on, or an item was completed. Rows of other
-// relations say nothing about the plan, whatever became of them.
+// A call that changes the plan reports that work moved on, or that an item was
+// completed. Rows of other relations say nothing about the plan, whatever became
+// of them.
 func TestACommitTellsItsCallWhatItDidToThePlan(t *testing.T) {
 	relations := []recordrelations.Name{recordrelations.Plan, recordrelations.ResultAcknowledgements, recordrelations.SharedFindings}
 	for outcome, want := range map[progress.WriteOutcome]struct{ advanced, completed bool }{
@@ -54,7 +54,7 @@ func TestACommitTellsItsCallWhatItDidToThePlan(t *testing.T) {
 			tc, records := recordCall(RecordWrites{})
 			records.requests(tc).Applied(recordcommits.Record{CommitOutcome: &recordcommits.Outcome{
 				Status: recordcommits.StatusApplied,
-				Rows:   []recordcommits.RowResult{{Relation: relation, Outcome: string(outcome), Changed: outcome != progress.WriteUnchanged}},
+				Rows:   []recordcommits.RowResult{{Relation: relation, Outcome: string(outcome)}},
 			}})
 			expected := want
 			if relation == recordrelations.SharedFindings {

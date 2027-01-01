@@ -48,8 +48,6 @@ func TestWorkerCopyBranchCoverageAndMissingFacts(t *testing.T) {
 		t.Fatalf("worker-round conditional branches collapsed to %d distinct renders", len(roundBranches))
 	}
 
-	reader, err := prompts.DeclaredReader(nil, prompts.CoordinatorProfileID)
-	contractcheck.FailErr(t, "DeclaredReader coordinator", err)
 	msgBranches := map[string]bool{}
 	for recipient, scope := range map[inject.WorkerMessageRecipient]string{inject.RecipientCoordinator: prompts.CoordinatorProfileID, inject.RecipientWorker: "implementer"} {
 		reader, err := prompts.DeclaredReader(nil, scope)

@@ -18,7 +18,7 @@ func TestBundledAgentToolProfilesRuntimeRules(t *testing.T) {
 	fmt := guidance.NewStaticRejectFormatter(hints)
 	sess := &api.Session{ID: "s1", AgentType: "coordinator"}
 
-	err = rules.EvaluateCoordinator(sess, "task", map[string]any{"agent_type": "repo-researcher"}, fmt)
+	err = rules.EvaluateCoordinator(t.Context(), sess, "task", map[string]any{"agent_type": "repo-researcher"}, fmt)
 	if err != nil {
 		t.Fatalf("repo-researcher task should be allowed for coordinator: %v", err)
 	}

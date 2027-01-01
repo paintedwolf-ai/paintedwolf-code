@@ -25,5 +25,5 @@ func FormatCoordinatorNudge(ctx context.Context, f *StaticRejectFormatter, code 
 		return "", err
 	}
 	entry.Effect = string(oarcore.EffectNudge)
-	return RenderUnifiedRejectBlock(ctx, code, entry, data)
+	return RenderUnifiedRejectBlock(ctx, code, entry, data, f.nextSteps)
 }

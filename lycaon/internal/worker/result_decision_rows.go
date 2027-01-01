@@ -122,13 +122,15 @@ func sameFiles(stated, now []recordcommits.ActFile) bool {
 	})
 }
 
-// shape checks a landing's columns, so a refusal names the exact field that is wrong.
+// shape checks the columns that the agent wrote, so a refusal names the exact
+// field that is wrong.
 func (d *ResultDecisionRows) shape(ctx context.Context, sessionID string, r recordrelations.WriteRequest) error {
 	if r.Relation != recordrelations.Landings || d.Shape == nil {
 		return nil
 	}
 	columns := map[string]any{}
-	for name, value := range r.Values {
+	for _, name := range r.Columns {
+		value := r.Values[name]
 		if value == nil {
 			continue
 		}

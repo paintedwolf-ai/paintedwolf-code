@@ -83,7 +83,7 @@ func (e *Network) expandHostResourceConnections(
 				return nil, &resolution, err
 			}
 		}
-		return nil, &resolution, e.Rejections.renderReject(&toolrejection.ToolReject{
+		return nil, &resolution, e.Rejections.renderReject(ctx, &toolrejection.ToolReject{
 			Code:        policycode.HostResourcePolicyDenied,
 			Observation: "host_resource_policy_denied",
 			Data:        map[string]any{"host_resources": resolution.Deny, "action_host_resource_denials": resolution.Deny},

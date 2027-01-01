@@ -35,7 +35,7 @@ func TestRecoverableHintCodesRenderFullRejectBlock(t *testing.T) {
 			t.Fatalf("hint %q missing scenarios", code)
 		}
 		assertBlock := func(label string, vars map[string]any) {
-			raw, err := f.Format(code, vars)
+			raw, err := f.Format(t.Context(), code, vars)
 			if err != nil {
 				t.Fatalf("hint %q (%s) Format: %v", code, label, err)
 			}

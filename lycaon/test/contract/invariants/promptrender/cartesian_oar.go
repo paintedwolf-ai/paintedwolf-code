@@ -713,5 +713,5 @@ func runBoundedWorkerRejectionMatrix(
 	if err != nil {
 		return fmt.Errorf("load stock hints: %w", err)
 	}
-	return runBatchNotRunMatrix(s, guidance.NewStaticRejectFormatter(cfg), cells, sum)
+	return runBatchNotRunMatrix(ctx, s, guidance.NewStaticRejectFormatter(cfg), cells, sum)
 }

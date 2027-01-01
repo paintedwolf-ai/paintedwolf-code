@@ -225,16 +225,16 @@ func TestRequestNoMatchDiscoveryReachesADeferredTool(t *testing.T) {
 	for i := 0; i < 22; i++ {
 		names = append(names, fmt.Sprintf("mcp_fixture_%02d", i))
 	}
-	names = append(names, "web_search")
+	names = append(names, "view_image")
 	registerRequestFixtureTools(t, reg, append(names, "write")...)
 	enlargeDiscoveryFixtureCards(t, reg, names)
-	searchContract, ok := toolcontract.Lookup("web_search")
+	contract, ok := toolcontract.Lookup("view_image")
 	if !ok {
-		t.Fatal("web_search contract missing")
+		t.Fatal("tool contract missing")
 	}
 	testutil.FailErr(t, "register described tool", reg.RegisterDefinition(tools.Definition{
-		Meta:     tools.ToolMeta{Name: "web_search", Description: "Search the public web for pages", ArgsSchema: map[string]any{"type": "object"}},
-		Contract: searchContract, Handler: func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil },
+		Meta:     tools.ToolMeta{Name: "view_image", Description: "Look at a picture of the project", ArgsSchema: map[string]any{"type": "object"}},
+		Contract: contract, Handler: func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil },
 	}))
 	formatter := guidance.NewStaticRejectFormatter(moduleHintConfig(t))
 	ranks := 0
@@ -244,7 +244,7 @@ func TestRequestNoMatchDiscoveryReachesADeferredTool(t *testing.T) {
 			ranks++
 			scores := make([]float64, len(cards))
 			for i, card := range cards {
-				if card.Name == "web_search" {
+				if card.Name == "view_image" {
 					scores[i] = 1.2
 				} else {
 					scores[i] = 0.1
@@ -257,13 +257,13 @@ func TestRequestNoMatchDiscoveryReachesADeferredTool(t *testing.T) {
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "no-match", Agent: "coordinator"}, Turn: tools.InvocationTurn{
 		TurnSurfaceID: "fixture", TurnToolPlan: toolsurface.Compile([]string{"request_tools"}, names),
 	}}
-	_, err := reg.Run(t.Context(), "request_tools", map[string]any{"need": "Look up the newest release notes"}, tctx)
+	_, err := reg.Run(t.Context(), "request_tools", map[string]any{"need": "Compare the drawing with the page"}, tctx)
 	reject := requireUnmatchedToolRequest(t, err)
 	page, ok := reject.Data["discovery"].(*turnload.Discovery)
 	if !ok || page.Total != len(names) || page.NextNeed == "" || page.Failure != "" || page.Status != "no_match" {
 		t.Fatalf("missing no-match catalog: %+v", reject.Data)
 	}
-	if len(page.Entries) == 0 || page.Entries[0].Name != "web_search" {
+	if len(page.Entries) == 0 || page.Entries[0].Name != "view_image" {
 		t.Fatalf("expected top-ranked sub-threshold candidate first on page 1, got %+v", page.Entries)
 	}
 	if !strings.Contains(err.Error(), "discovery.entries") || !strings.Contains(err.Error(), "discovery.next_need") || strings.Contains(err.Error(), "ranking_unavailable") {
@@ -276,7 +276,7 @@ func TestRequestNoMatchDiscoveryReachesADeferredTool(t *testing.T) {
 	for {
 		for _, entry := range page.Entries {
 			seen = append(seen, entry.Name)
-			if entry.Name == "web_search" && !strings.Contains(entry.Description, "public web") {
+			if entry.Name == "view_image" && !strings.Contains(entry.Description, "picture") {
 				t.Fatal("discovery lost the selection description")
 			}
 		}
@@ -292,20 +292,20 @@ func TestRequestNoMatchDiscoveryReachesADeferredTool(t *testing.T) {
 			t.Fatal("continuation lost catalog")
 		}
 	}
-	wantOrder := append([]string{"web_search"}, names[:len(names)-1]...)
+	wantOrder := append([]string{"view_image"}, names[:len(names)-1]...)
 	if !slices.Equal(seen, wantOrder) || ranks != 1 {
 		t.Fatalf("catalog = %v, want %v, ranks = %d", seen, wantOrder, ranks)
 	}
-	_, err = reg.Run(t.Context(), "request_tools", map[string]any{"need": "web_search"}, tctx)
-	testutil.FailErr(t, "load the tool by exact identity", err)
-	if !activation.Active("no-match")["web_search"] || len(activation.Active("no-match")) != 1 || ranks != 1 {
+	_, err = reg.Run(t.Context(), "request_tools", map[string]any{"need": "view_image"}, tctx)
+	testutil.FailErr(t, "load a tool by exact identity", err)
+	if !activation.Active("no-match")["view_image"] || len(activation.Active("no-match")) != 1 || ranks != 1 {
 		t.Fatal("exact selection changed unrelated activation or reranked")
 	}
 }
 
 func TestRequestNoMatchLongNeedPreservesProviderDiscovery(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	registerRequestFixtureTools(t, reg, "web_search")
+	registerRequestFixtureTools(t, reg, "view_image")
 	need := strings.Repeat("界", 14000)
 	var resolvedNeed, recordedNeed, resultNeed string
 	formatter := guidance.NewStaticRejectFormatter(moduleHintConfig(t))
@@ -323,11 +323,11 @@ func TestRequestNoMatchLongNeedPreservesProviderDiscovery(t *testing.T) {
 	args := map[string]any{"need": need}
 	_, err := reg.Run(t.Context(), "request_tools", args, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "long-need", Agent: "coordinator"},
-		Turn:     tools.InvocationTurn{TurnToolPlan: toolsurface.Compile([]string{"request_tools"}, []string{"web_search"})},
+		Turn:     tools.InvocationTurn{TurnToolPlan: toolsurface.Compile([]string{"request_tools"}, []string{"view_image"})},
 	})
 	reject := toolrejection.CompleteFailureMetadata(requireUnmatchedToolRequest(t, err), "request_tools", "turnload")
 	page, ok := reject.Data["discovery"].(*turnload.Discovery)
-	if !ok || page.NextNeed != "" || len(page.Entries) != 1 || page.Entries[0].Name != "web_search" {
+	if !ok || page.NextNeed != "" || len(page.Entries) != 1 || page.Entries[0].Name != "view_image" {
 		t.Fatalf("missing last discovery page: %+v", reject.Data)
 	}
 	if args["need"] != need || resolvedNeed != need || recordedNeed != need || resultNeed != need {
@@ -344,7 +344,7 @@ func TestRequestNoMatchLongNeedPreservesProviderDiscovery(t *testing.T) {
 		if projected.Role != api.MessageRoleTool {
 			continue
 		}
-		if strings.Contains(projected.Content, "details_omitted") || !strings.Contains(projected.Content, `"name":"web_search"`) || !strings.Contains(projected.Content, `"status":"no_match"`) || !strings.Contains(projected.Content, "discovery.entries") {
+		if strings.Contains(projected.Content, "details_omitted") || !strings.Contains(projected.Content, `"name":"view_image"`) || !strings.Contains(projected.Content, `"status":"no_match"`) || !strings.Contains(projected.Content, "discovery.entries") {
 			t.Fatalf("provider lost actionable recovery: %s", projected.Content)
 		}
 		return

@@ -217,7 +217,7 @@ func TestOwnerSeamTerminalRefusalKeepsInvokedIsolationRejection(t *testing.T) {
 		t.Fatal("missing contract for write")
 	}
 	loop := NewPromptLoopForTest(PromptLoopDeps{})
-	runErr := toolrejection.RenderReject(&toolrejection.ToolReject{
+	runErr := toolrejection.RenderReject(t.Context(), &toolrejection.ToolReject{
 		Code: policycode.SandboxControlPlaneDenied, Data: map[string]any{"path": "/state/approvals.yaml", "tool": "write"},
 	}, nil)
 	run := loop.Tools.finalizeToolRun(t.Context(), &api.Session{ID: "session"}, completedToolRun{

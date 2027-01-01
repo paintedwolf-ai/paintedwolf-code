@@ -15,7 +15,7 @@ message: A search of the records does not read the files as they are now.
 what: A search of the records does not read the files as they are now. The statement did not run.
 cause: The query asked for kind:code or kind:file.
 why: A record is dated and can be older than the file. One answer with both would not show which is which.
-fix: 'Leave `kind` out to find what was recorded.{% if paintedwolf.can_grep %} Use grep for the text of files as they are now.{% endif %}{% if paintedwolf.can_find %} Use find for paths.{% endif %}'
+fix: 'Leave `kind` out to search what was recorded.{% if paintedwolf.can_grep %} Use grep for the text of files as they are now.{% endif %}{% if paintedwolf.can_find %} Use find for paths.{% endif %}'
 instead: ''
 x-paintedwolf-scenarios:
   - id: default

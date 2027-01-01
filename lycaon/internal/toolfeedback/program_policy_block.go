@@ -101,5 +101,5 @@ func (b *ProgramPolicyBlock) RenderSettled(ctx context.Context, renderer *oar.Re
 	if block, ok := oar.FirstBlock(rendered); ok && block.Text != "" {
 		return guidance.NewRefusal(reject.Code, block.Text).WithPolicyCopy(decision.Copy).WithDetails(oar.PolicyDecisionDetails(b.anchor, decision.Rule, reject.Data, decision.Data), nil).WithCause(reject)
 	}
-	return toolrejection.RenderReject(reject, nil)
+	return toolrejection.RenderReject(ctx, reject, nil)
 }

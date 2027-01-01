@@ -123,7 +123,7 @@ func (t requestTools) run(ctx context.Context, args map[string]any, tctx ToolCon
 		if t.deps.Record != nil {
 			t.deps.Record(ctx, tctx, outcome, result, time.Since(started))
 		}
-		return "", FormatRequestToolsReject(t.deps, profileID, need, available, discovery)
+		return "", FormatRequestToolsReject(ctx, t.deps, profileID, need, available, discovery)
 	}
 	if !result.FullCatalog && (browsing || outcome.Failure != "") {
 		status := "ranking_unavailable"
@@ -217,7 +217,7 @@ func (t requestTools) activationResult(ctx context.Context, tctx ToolContext, pr
 	return result
 }
 
-func FormatRequestToolsReject(deps RequestToolsDeps, profileID, need string, available []string, discovery *turnload.Discovery) error {
+func FormatRequestToolsReject(ctx context.Context, deps RequestToolsDeps, profileID, need string, available []string, discovery *turnload.Discovery) error {
 	sort.Strings(available)
 	var fmtr *guidance.StaticRejectFormatter
 	if deps.RejectFmt != nil {
@@ -231,7 +231,7 @@ func FormatRequestToolsReject(deps RequestToolsDeps, profileID, need string, ava
 		data["tool_discovery_status"] = discovery.Status
 		data["tool_discovery_has_more"] = discovery.NextNeed != ""
 	}
-	return toolrejection.FormatDecisionReject(policycode.ToolRequestUnmatched, data, fmtr)
+	return toolrejection.FormatDecisionReject(ctx, policycode.ToolRequestUnmatched, data, fmtr)
 }
 
 func liveRequestableMetas(deps RequestToolsDeps, reg *DefaultRegistry, profileID string, access sandbox.ToolAccess, plan toolsurface.Plan, constrained bool) []ToolMeta {
