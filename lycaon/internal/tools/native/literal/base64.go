@@ -48,7 +48,7 @@ func runBase64(inv *invocation) error {
 			return err
 		}
 		if held && !inv.flag("-d") && len(text) < markedBase64Input {
-			line := marks.Derive(text, func(value string) (string, error) {
+			line := marks.Encode(text, func(value string) (string, error) {
 				var out strings.Builder
 				err := encodeBase64(&out, strings.NewReader(value), width, nil)
 				return strings.TrimSuffix(out.String(), "\n"), err

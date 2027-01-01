@@ -172,3 +172,41 @@ func TestAProgramsFileHoldsTheValueOrStopsIt(t *testing.T) {
 		t.Fatalf("the closed file ended with %v", err)
 	}
 }
+
+// Joined, the lines of a key would be a text that no screen knows; the breaks
+// of an encoding say nothing of the secret.
+func TestDeletingBreaksKeepsASecretRecognizable(t *testing.T) {
+	refusal := io.ErrNoProgress
+	for name, tc := range map[string]struct {
+		value   string
+		encoded bool
+		want    string
+	}{
+		"one line":    {value: "value", want: "a=value;"},
+		"its end":     {value: "value\r\n", want: "a=value;"},
+		"a key":       {value: "first\nsecond\n"},
+		"an encoding": {value: "Zmlyc3Q\nc2Vjb25k", encoded: true, want: "a=Zmlyc3Qc2Vjb25k;"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			marks := NewSecretMarks()
+			mark := marks.Mark(secretmatch.ReferenceToken("01234567-89ab-4cde-8f01-23456789abcd"))
+			if tc.encoded {
+				mark = marks.Encode(mark, func(string) (string, error) { return tc.value, nil })
+			}
+			text := marks.Public(marks.DeleteBreaks("a=\n"+mark+";\r\n", "\r\n", refusal))
+			var failed error
+			got := secretmatch.ReplaceReferenceTokens(text, func(id string) string {
+				derived, ok := marks.Derived(id)
+				if !ok {
+					t.Fatalf("no derived text for %q", text)
+				}
+				made, err := derived.Make(tc.value)
+				failed = err
+				return made
+			})
+			if tc.want == "" && failed != refusal || tc.want != "" && (failed != nil || got != tc.want) {
+				t.Fatalf("joined %q, %v; want %q", got, failed, tc.want)
+			}
+		})
+	}
+}

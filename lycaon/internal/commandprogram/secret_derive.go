@@ -3,6 +3,7 @@ package commandprogram
 import (
 	"io"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -23,6 +24,42 @@ func (m *SecretMarks) Derive(text string, build func(string) (string, error)) st
 	m.derived[id] = secretmatch.DerivedText{Source: source, Make: build}
 	m.marks[reference], m.references[mark] = mark, reference
 	return mark
+}
+
+// Encode is Derive for an encoding whose line breaks are its own, not the
+// secret's.
+func (m *SecretMarks) Encode(text string, build func(string) (string, error)) string {
+	mark := m.Derive(text, build)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.encoded == nil {
+		m.encoded = map[string]bool{}
+	}
+	m.encoded[mark] = true
+	return mark
+}
+
+// DeleteBreaks deletes the bytes of breaks, which are line breaks, from text
+// and from what its marks stand for. A secret that has line breaks inside
+// fails with refusal: nothing would recognize its joined lines afterwards.
+func (m *SecretMarks) DeleteBreaks(text, breaks string, refusal error) string {
+	remove := func(text string) string {
+		for _, c := range []byte(breaks) {
+			text = strings.ReplaceAll(text, string(rune(c)), "")
+		}
+		return text
+	}
+	return secretMarkPattern.ReplaceAllStringFunc(remove(text), func(mark string) string {
+		m.mu.RLock()
+		encoded := m.encoded[mark]
+		m.mu.RUnlock()
+		return m.Derive(mark, func(value string) (string, error) {
+			if !encoded && strings.ContainsAny(strings.TrimRight(value, "\r\n"), breaks) {
+				return "", refusal
+			}
+			return remove(value), nil
+		})
+	})
 }
 
 // Derived finds a text that this program made from secrets.

@@ -36,6 +36,8 @@ func HoldsSecretMark(text string) bool {
 // A nil *SecretMarks marks nothing.
 type SecretMarks struct {
 	comparison SecretComparison
+	// encoded are the marks of encodings that break lines themselves.
+	encoded    map[string]bool
 	used       atomic.Bool
 	mu         sync.RWMutex
 	marks      map[string]string
@@ -484,7 +486,7 @@ type secretTextUse struct{ arguments, input bool }
 // is. Every other command would compute on a mark.
 var secretTextCommands = map[string]secretTextUse{
 	"echo": {arguments: true}, "printf": {arguments: true}, "printenv": {arguments: true}, "export": {arguments: true},
-	"cat": {input: true}, "base64": {input: true}, "tee": {input: true},
+	"cat": {input: true}, "base64": {input: true}, "tee": {input: true}, "tr": {input: true},
 	"xargs": {arguments: true, input: true}, "env": {arguments: true, input: true},
 	"timeout": {arguments: true, input: true}, "nohup": {arguments: true, input: true},
 }

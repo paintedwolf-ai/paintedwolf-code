@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/textsearch"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func isAlpha(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
@@ -222,6 +226,13 @@ func runTr(inv *invocation) error {
 			squeezed[c] = true
 		}
 	}
+	breaks := ""
+	if del && !squeeze && !slices.ContainsFunc(sets[0], func(c byte) bool { return c != '\n' && c != '\r' }) {
+		breaks = string(sets[0])
+	}
+	if done, err := inv.trMarked(breaks, operands[0].Value); done || err != nil {
+		return err
+	}
 	return transformBytes(inv, func(in []byte, out []byte, last *int) []byte {
 		for _, c := range in {
 			if deleted[c] {
@@ -236,6 +247,39 @@ func runTr(inv *invocation) error {
 		}
 		return out
 	})
+}
+
+// markedTrInput bounds a text with secrets whose line breaks tr deletes.
+const markedTrInput = 1 << 20
+
+// trMarked deletes the bytes of breaks around and inside secrets. Every other
+// tr with a secret in its input stops: it would change or measure the value.
+func (inv *invocation) trMarked(breaks, set string) (bool, error) {
+	marks := inv.request.Marks
+	if !marks.Used() {
+		return false, nil
+	}
+	operation := "tr"
+	if inv.flag("-d") {
+		operation = "tr -d '" + set + "'"
+	}
+	refusal := toolrejection.RejectInvalidArguments(policycode.SecretValueOpaque, map[string]any{"opaque_operation": operation})
+	if breaks != "" {
+		if err := inv.reserve(markedTrInput); err != nil {
+			return false, err
+		}
+		text, held, err := commandprogram.MarkedText(inv.streams.Input, markedTrInput)
+		if err != nil {
+			return false, err
+		}
+		if held && len(text) < markedTrInput {
+			_, err = io.WriteString(inv.out, marks.DeleteBreaks(text, breaks, refusal))
+			return true, err
+		}
+		inv.streams.SetReader(0, io.MultiReader(strings.NewReader(text), inv.streams.Input))
+	}
+	inv.streams = marks.GuardInput(inv.streams, refusal)
+	return false, nil
 }
 
 // complementBytes is every byte not in set, in ascending order.
