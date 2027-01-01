@@ -25,8 +25,6 @@ type writeLegWorkspace struct{}
 
 func (writeLegWorkspace) ValidateMeta(context.Context) error { return nil }
 
-func (writeLegWorkspace) EnsureParents(context.Context, string) error { return nil }
-
 // newWriteLegProgram runs commands as a worker whose folder came from sources
 // without a repository. The worker has its managed Git view, as every worker has.
 func newWriteLegProgram(t *testing.T, job string, configure func(*tools.ToolContext)) *programtest.Fixture {

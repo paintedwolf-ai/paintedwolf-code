@@ -436,11 +436,17 @@ func TestExtractArchiveToolRefusesMissingAndMisshapenPaths(t *testing.T) {
 	writeTestZip(t, filepath.Join(tmpDir, "sdk.zip"), map[string]string{"a.txt": "a"})
 	testutil.FailErr(t, "mkdir dir.zip", os.MkdirAll(filepath.Join(tmpDir, "dir.zip"), 0o755))
 	testutil.FailErr(t, "write file dest", os.WriteFile(filepath.Join(tmpDir, "file"), []byte("x"), 0o644))
+	for _, name := range []string{"text.zip", "text.tar", "text.tar.gz"} {
+		testutil.FailErr(t, "write unreadable archive", os.WriteFile(filepath.Join(tmpDir, name), []byte("not an archive"), 0o644))
+	}
 	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
 	for _, tc := range []struct {
 		path, dest string
 		code       policycode.Code
 	}{
+		{"text.zip", "out", policycode.ToolOwnerFailed},
+		{"text.tar", "out", policycode.ToolOwnerFailed},
+		{"text.tar.gz", "out", policycode.ToolOwnerFailed},
 		{"missing.zip", "out", policycode.ExtractNotFound},
 		{"dir.zip", "out", policycode.ExtractIsDirectory},
 		{"sdk.zip", "file", policycode.ExtractDestNotDir},

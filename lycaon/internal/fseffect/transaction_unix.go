@@ -68,6 +68,7 @@ func OpenWrite(loc Location, appendMode bool, mode os.FileMode) (*os.File, error
 	}
 	fd, err := unix.Openat(parent.fd, parent.name, flags, uint32(mode.Perm()))
 	if err != nil {
+		parent.removeMade()
 		if errors.Is(err, unix.ELOOP) {
 			return nil, fmt.Errorf("%w: %s", ErrSymlink, parent.name)
 		}
@@ -105,6 +106,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 	}
 	tmpName, tmpFD, held, err := createTempAt(parent, initialMode)
 	if err != nil {
+		parent.removeMade()
 		parent.close()
 		return nil, Result{}, err
 	}
@@ -116,6 +118,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		}
 		if !committed {
 			_ = unix.Unlinkat(parent.fd, tmpName, 0)
+			parent.removeMade()
 		}
 		held.retire()
 		parent.close()
@@ -492,6 +495,12 @@ func relocateEntryWithSync(source, destination Location, replace bool, expected 
 		}
 		defer to.close()
 	}
+	moved := false
+	defer func() {
+		if !moved {
+			to.removeMade()
+		}
+	}()
 	var sourceStat unix.Stat_t
 	if err := unix.Fstatat(from.fd, from.name, &sourceStat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return err
@@ -512,6 +521,7 @@ func relocateEntryWithSync(source, destination Location, replace bool, expected 
 	if err := rename(from.fd, from.name, to.fd, to.name); err != nil {
 		return err
 	}
+	moved = true
 	if sync == nil {
 		return nil
 	}
