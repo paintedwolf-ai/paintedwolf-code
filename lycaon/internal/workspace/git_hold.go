@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"io"
 	"maps"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -16,8 +17,8 @@ import (
 type gitHold struct {
 	mgr                            *privategit.Manager
 	viewID, checkpointID, storeDir string
-	// copied is a folder of files. Nothing holds it, unlike a mounted view.
-	copied bool
+	// core has the files of a mounted view. It is nil for a copied folder, which nothing holds.
+	core *layeredfs.Core
 
 	projects []projectRepository
 	made     []*privategit.MadeRepository
@@ -32,7 +33,7 @@ type projectRepository struct {
 // BeforeHold reads the project's repositories of a copied folder. With them read before the files, a
 // program that still runs can leave files newer than its last commit, but no commit without its files.
 func (h *gitHold) BeforeHold(ctx context.Context) error {
-	if !h.copied {
+	if h.core != nil {
 		return nil
 	}
 	return h.readProjects(ctx)
@@ -40,13 +41,20 @@ func (h *gitHold) BeforeHold(ctx context.Context) error {
 
 // Hold reads the rest.
 func (h *gitHold) Hold(ctx context.Context, left []layeredfs.ChangeEntry) error {
-	if h.copied {
+	if h.core == nil {
 		return h.readMade(ctx, privategit.MadeSource{Copied: adapter.CapturedRepositories(h.viewID)})
 	}
 	if err := h.readProjects(ctx); err != nil {
 		return err
 	}
-	return h.readMade(ctx, privategit.MadeSource{Held: left})
+	return h.readMade(ctx, heldRepositories(h.core, left))
+}
+
+// heldRepositories gives the files below .git that a mounted view changed.
+func heldRepositories(core *layeredfs.Core, changes []layeredfs.ChangeEntry) privategit.MadeSource {
+	return privategit.MadeSource{Held: changes, Open: func(entry layeredfs.ChangeEntry) (io.ReadCloser, error) {
+		return core.OpenBackingReader(entry.NodeID, entry.Generation)
+	}}
 }
 
 func (h *gitHold) close() {
