@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flosch/pongo2/v6"
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/config"
@@ -19,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -33,16 +33,16 @@ func queriesInTexts(t *testing.T, text string) []string {
 	t.Helper()
 	var out []string
 	for _, match := range recordsQueryInText.FindAllStringSubmatch(text, -1) {
-		template, err := pongo2.FromString(match[1])
+		template, err := pongoplain.Compile(match[1])
 		testutil.FailErr(t, "parse "+match[1], err)
-		for _, facts := range []pongo2.Context{
-			{"message_id": "m1", "sibling_notes_after": 0, "commands_omitted_since": "2026-01-01T00:00:00Z", "through_ord": 9},
+		for _, facts := range []map[string]any{
+			{"message_id": "m1", "sibling_notes_after": 0, "commands_omitted_since": "2026-01-01T00:00:00Z", "through_ord": 9, "worker_result": map[string]any{}},
 			{
 				"message_id": "m1", "sibling_notes_after": 0, "commands_omitted_since": "2026-01-01T00:00:00Z", "omitted_from_ord": 1, "omitted_through_ord": 9,
 				"worker_result": map[string]any{"leg_id": "leg-1"},
 			},
 		} {
-			query, err := template.Execute(facts)
+			query, err := pongoplain.Execute(t.Context(), template, facts)
 			testutil.FailErr(t, "render "+match[1], err)
 			out = append(out, query)
 		}
