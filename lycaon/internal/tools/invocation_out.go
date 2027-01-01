@@ -102,6 +102,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	}
 	o.FileEdits, o.FileEditsOmitted = o.omittedFileEdits.Merge(o.FileEdits, o.FileEditsOmitted, &child.omittedFileEdits, child.FileEditsOmitted)
 	o.written.Merge(child.written.Take())
+	o.writtenSecrets, child.writtenSecrets = append(o.writtenSecrets, child.writtenSecrets...), nil
 	if context := child.SourceContext; context != nil {
 		for _, target := range context.Locations {
 			o.recordSourceLocation(target)
@@ -192,6 +193,8 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.FileEditsOmitted, o.FileEditsOmitted = o.FileEditsOmitted, 0
 	taken.omittedFileEdits = o.omittedFileEdits.TakeCommitted()
 	taken.written = o.written.Take()
+	// A later part can quote a file that this one wrote.
+	taken.writtenSecrets = slices.Clone(o.writtenSecrets)
 	taken.SourceContext, o.SourceContext = o.SourceContext, nil
 	taken.sourceLocations, o.sourceLocations = o.sourceLocations, nil
 	taken.ChangedFiles = o.ChangedFiles

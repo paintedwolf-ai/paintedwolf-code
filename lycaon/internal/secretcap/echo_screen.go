@@ -19,8 +19,8 @@ type EchoScreen struct {
 
 func (*EchoScreen) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, "<echo screen>") }
 
-// Add makes newly resolved versions visible on subsequent reads, including bytes
-// buffered while deciding a partial match.
+// Add makes newly resolved versions, and the texts a call made from them, visible
+// on subsequent reads, including bytes buffered while deciding a partial match.
 func (s *EchoScreen) Add(r *Resolution) {
 	bindings := r.echoBindings()
 	if len(bindings) == 0 {
@@ -38,6 +38,14 @@ func (s *EchoScreen) Add(r *Resolution) {
 		}
 		s.known[key] = true
 		s.add(key)
+	}
+	for id, texts := range r.spellings {
+		for _, text := range texts {
+			if noted := (echoBinding{id, text}); !s.known[noted] {
+				s.known[noted] = true
+				s.note(id, text)
+			}
+		}
 	}
 	if len(s.known) != previous {
 		s.ready()

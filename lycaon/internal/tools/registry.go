@@ -125,7 +125,9 @@ type ToolInvocationOut struct {
 	omittedFileEdits fileedit.Omitted
 	// written follows the call's text files for the syntax check.
 	written syntaxhealth.Written
-	Visual  *VisualCapture
+	// writtenSecrets are the values that those texts were written with.
+	writtenSecrets []*secretcap.Resolution
+	Visual         *VisualCapture
 	// ExternalAccess is Den UI metadata for exceptional external-access on this result.
 	ExternalAccess *api.ExternalAccess
 	// Skill is Den UI metadata for the skill a skills_read activation resolved to.
