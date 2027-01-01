@@ -573,13 +573,6 @@ tools:
     running_label: "Spawning worker…"
     visibility: long_running
     activity: {headline: "delegating work", salience: defining, role: coordination}
-  workers_insert:
-    label: "Start worker"
-    title_keys: [name]
-    title_fallback: "Worker"
-    running_label: "Spawning worker…"
-    visibility: long_running
-    activity: {headline: "delegating work", salience: defining, role: coordination}
   terminal_close:
     label: "Terminal session"
     title_keys: []
