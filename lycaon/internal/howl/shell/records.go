@@ -224,7 +224,7 @@ func recordFailure(err error) error {
 	case errors.Is(err, recordcommits.ErrCallRequired), errors.Is(err, recordcommits.ErrStopped), errors.As(err, &missing):
 		return classify(Admission, err)
 	default:
-		return classify(Execution, err)
+		return classify(RecordsFailed, err)
 	}
 }
 

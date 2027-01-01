@@ -44,6 +44,8 @@ func TestAProgramEditsThePlanInOneCommit(t *testing.T) {
 		{name: "committed", program: recordsProgram("BEGIN; " + editsPlan + readsPlan + "; COMMIT; " + readsPlan), plan: edited, stdout: read + read},
 		{name: "in Ask without a workflow", program: recordsProgram("INSERT INTO plan(label) VALUES ('answer the question')"), request: wire.CreateSessionRequest{Mode: new(wire.SessionModeAsk)}, code: `"change_without_workflow":true`},
 		{name: "rolled back", program: recordsProgram("BEGIN; " + editsPlan + "ROLLBACK; " + readsPlan), plan: []string{seededPlan}, stdout: "1|pending||\n"},
+		{name: "with a state that no item has", program: recordsProgram("UPDATE plan SET state = 'finished' WHERE id = 1"), plan: []string{seededPlan}, code: `"database_allowed_values":["pending","done","na","optional"]`},
+		{name: "with a position in words", program: recordsProgram("UPDATE plan SET position = 'first' WHERE id = 1"), plan: []string{seededPlan}, code: `"reason":"whole_number_required"`},
 		{
 			name: "with an unknown result", plan: []string{seededPlan}, code: policycode.CommandPlanInvalid.String(),
 			program: recordsProgram("BEGIN; " + editsPlan + "INSERT INTO result_acknowledgements(result_ref) VALUES ('no-such-result'); COMMIT"),
