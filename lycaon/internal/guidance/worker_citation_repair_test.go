@@ -53,6 +53,36 @@ func TestQuotedPlaceIsCreditedToTheReadingThatHoldsIt(t *testing.T) {
 	}
 }
 
+// Two readings of a file that changed between them show the same text on
+// different lines. A quoted place belongs to the one that showed it there.
+func TestAQuotedPlaceIsNotCreditedToAReadingThatShowedItElsewhere(t *testing.T) {
+	const path = "fixture.go"
+	const excerpt = "return &tls.Config{InsecureSkipVerify: true}"
+	reading := func(handle string, lines ...string) evidence.Record {
+		rec := sourceObservation(handle, path, 6, strings.Join(lines, "\n"))
+		rec.LineRanges = []evidence.LineRange{{Start: 6, End: 5 + len(lines)}}
+		rec.Body = []string{hostmarker.FormatNumberedLines(lines, 6)}
+		return rec
+	}
+	before := reading("read#1", "func config() {", excerpt, "}", "// end")
+	after := reading("read#2", "func config() {", "// unsafe", excerpt, "}")
+	other := sourceObservation("read#3", "auth.go", 1, "package auth")
+	for _, order := range [][]evidence.Record{{before, after, other}, {after, before, other}} {
+		for _, cited := range []string{"", "read#3"} {
+			for _, tc := range []struct {
+				line, end int
+				want      string
+			}{{7, 0, "read#1"}, {8, 0, "read#2"}, {7, 7, "read#1"}, {8, 9, "read#2"}} {
+				finding := WorkerFindingInput{Path: path, Line: tc.line, EndLine: tc.end, Excerpt: excerpt, Evidence: cited}
+				eval := EvaluateWorkerCitations(evidence.CitationRoots{}, []WorkerFindingInput{finding}, nil, WorkerNarrativeInput{}, evidence.AssembleLedger(order))
+				if eval.Code != "" || eval.Resolutions[0].Handle != tc.want || eval.Resolutions[0].Line != tc.line {
+					t.Errorf("%s first, cited %q at %d-%d: %+v, want %s", order[0].Handle, cited, tc.line, tc.end, eval, tc.want)
+				}
+			}
+		}
+	}
+}
+
 // A worker that gets every wrong citation at once can correct them in one go.
 func TestEveryRefusedCitationIsNamedWithWhatWasObserved(t *testing.T) {
 	ev := evidence.AssembleLedger([]evidence.Record{
