@@ -104,8 +104,8 @@ func TestYqParseRejectsQueryMetadataBeforeResolution(t *testing.T) {
 				t.Fatalf("expected rejection for unsupported query metadata %q, got req=%+v err=%v", expr, req, err)
 			}
 			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != policycode.SecretReferenceOutsideSink {
-				t.Fatalf("expected SECRET_REFERENCE_OUTSIDE_SINK, got %+v", err)
+			if reject == nil || reject.Code != policycode.SecretValueOpaque {
+				t.Fatalf("expected SECRET_VALUE_OPAQUE, got %+v", err)
 			}
 		})
 	}

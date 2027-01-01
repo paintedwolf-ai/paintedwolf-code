@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 997 |
+| OAR host facts | 1004 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 103 |
 | Reader fact families | 7 |
@@ -861,6 +861,13 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.scout_survey_evidence_present` | `bool` | `internal/oar.GroundingFacts` (`lycaon/internal/oar/context_facts.go`, `ledger_record`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `WORKER_SCOUT_NO_SURVEY_EVIDENCE` |
 | `paintedwolf.scratch_available` | `bool` | `internal/oar.SessionFacts` (`lycaon/internal/oar/context_facts.go`, `typed_event`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `GIT_BISECT_DIRTY_TREE (copy)`, `SANDBOX_TERMINAL_PATH_REFUSED (copy)` |
 | `paintedwolf.search_provider_statuses` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `WEB_SEARCH_PROVIDERS_FAILED (copy)` |
+| `paintedwolf.secret_expression` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SECRET_VALUE_OPAQUE (copy)` |
+| `paintedwolf.secret_expression_defines` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SECRET_VALUE_OPAQUE (copy)` |
+| `paintedwolf.secret_expression_encoding` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SECRET_VALUE_OPAQUE (copy)` |
+| `paintedwolf.secret_expression_guess` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SECRET_VALUE_OPAQUE (copy)` |
+| `paintedwolf.secret_expression_key` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SECRET_VALUE_OPAQUE (copy)` |
+| `paintedwolf.secret_expression_structure` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SECRET_VALUE_OPAQUE (copy)` |
+| `paintedwolf.secret_expression_unused` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `SECRET_VALUE_OPAQUE (copy)` |
 | `paintedwolf.secret_external_command_admitted` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | `SECRET_REFERENCE_OUTSIDE_SINK (copy)` |
 | `paintedwolf.secret_forms_loadable_without_schema` | `bool` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | `SECRET_REFERENCE_OUTSIDE_SINK (copy)` |
 | `paintedwolf.secret_jq_edit_call` | `string` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | `SECRET_REFERENCE_OUTSIDE_SINK (copy)` |

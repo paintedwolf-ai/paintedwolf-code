@@ -3044,10 +3044,10 @@
       "summary": "This invocation declares secret_use but uses no secret variable or managed reference."
     },
     "SECRET_VALUE_OPAQUE": {
-      "branch_instruction": "Do not measure, slice, compare, or split a secret variable",
+      "branch_instruction": "{% if paintedwolf.secret_expression %}Do not measure, cut, match or sort a secret in the expression{% else %}Do not measure, slice, compare, or split a secret variable{% endif %}",
       "category": "recoverable",
       "emit": "guard:secret",
-      "summary": "{% if paintedwolf.secret_variable %}Secret variable `${{ paintedwolf.secret_variable }}`{% else %}A secret value{% endif %} cannot be used in {% if paintedwolf.opaque_operation %}`{{ paintedwolf.opaque_operation }}`{% else %}an inspection or transformation operation{% endif %}."
+      "summary": "{% if paintedwolf.secret_expression %}The yq expression {% if paintedwolf.secret_expression_defines %}defines or imports a function: `{{ paintedwolf.secret_expression }}`.{% else %}{% if paintedwolf.secret_expression_guess %}`{{ paintedwolf.secret_expression }}` compares a secret with something other than a place in the file.{% else %}{% if paintedwolf.secret_expression_key %}`{{ paintedwolf.secret_expression }}` uses a secret as a key, a position or a path.{% else %}{% if paintedwolf.secret_expression_encoding %}`{{ paintedwolf.secret_expression }}` rewrites a secret in a form that the host does not recognize afterwards.{% else %}{% if paintedwolf.secret_expression_structure %}`{{ paintedwolf.secret_expression }}` encodes a list or an object that holds a secret.{% else %}{% if paintedwolf.secret_expression_unused %}never uses the secret bound to `{{ paintedwolf.secret_expression }}`.{% else %}needs the text of a secret at `{{ paintedwolf.secret_expression }}`.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% else %}{% if paintedwolf.secret_variable %}Secret variable `${{ paintedwolf.secret_variable }}`{% else %}A secret value{% endif %} cannot be used in {% if paintedwolf.opaque_operation %}`{{ paintedwolf.opaque_operation }}`{% else %}an inspection or transformation operation{% endif %}.{% endif %}"
     },
     "SECRET_VARIABLE_INVALID": {
       "category": "recoverable",

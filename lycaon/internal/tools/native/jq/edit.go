@@ -39,15 +39,13 @@ func Edit(ctx context.Context, req EditRequest, quote docedit.Quoter) (string, e
 	doc.SpellWith(quote)
 	program, err := CompileProgram(req.Query, ProgramOptions{Variables: req.Variables})
 	if err != nil {
-		return "", safecmd.Reject(policycode.JqQueryInvalid, map[string]any{
-			"query": req.Query, "detail": err.Error(),
-		})
+		return "", RejectQuery(req.Query, err)
 	}
 	inputs, err := doc.Inputs()
 	if err != nil {
 		return "", err
 	}
-	found, err := runEditQuery(ctx, program, inputs, req)
+	found, err := doc.Run(ctx, program, req.Query, inputs)
 	if err != nil {
 		return "", err
 	}
@@ -134,9 +132,14 @@ func plainValue(v *docedit.Value) (*docedit.Value, error) {
 	return resultValue(input)
 }
 
-// runEditQuery keeps every result; a stream past the scan cap is refused
-// rather than written short.
-func runEditQuery(ctx context.Context, program *Program, inputs []any, req EditRequest) ([]Output, error) {
+// RejectQuery is the refusal of a query that is no jq program.
+func RejectQuery(query string, err error) error {
+	return safecmd.Reject(policycode.JqQueryInvalid, map[string]any{"query": query, "detail": err.Error()})
+}
+
+// Run keeps every result of program over inputs; a stream past the scan cap is
+// refused rather than written short. query names the program in refusals.
+func (d *Document) Run(ctx context.Context, program *Program, query string, inputs []any) ([]Output, error) {
 	caps := safecmd.JQCaps()
 	runCtx, cancel := caps.WithTimeout(ctx)
 	defer cancel()
@@ -144,17 +147,17 @@ func runEditQuery(ctx context.Context, program *Program, inputs []any, req EditR
 	for i, input := range inputs {
 		halt, err := program.Run(runCtx, input, func(v any) error {
 			if len(results) >= safecmd.JQScanCap {
-				return safecmd.Reject(policycode.JqEditStreamCap, map[string]any{"path": req.Path, "cap": safecmd.JQScanCap})
+				return safecmd.Reject(policycode.JqEditStreamCap, map[string]any{"path": d.path, "cap": safecmd.JQScanCap})
 			}
 			results = append(results, Output{Value: v, Input: i})
 			return nil
 		})
 		if runCtx.Err() != nil && ctx.Err() == nil {
-			return nil, safecmd.Reject(policycode.JqTimeout, map[string]any{"query": req.Query, "timeout_ms": caps.Timeout.Milliseconds()})
+			return nil, safecmd.Reject(policycode.JqTimeout, map[string]any{"query": query, "timeout_ms": caps.Timeout.Milliseconds()})
 		}
 		var queryErr *QueryError
 		if errors.As(err, &queryErr) {
-			return nil, safecmd.Reject(policycode.JqQueryError, map[string]any{"query": req.Query, "detail": queryErr.Error()})
+			return nil, safecmd.Reject(policycode.JqQueryError, map[string]any{"query": query, "detail": queryErr.Error()})
 		}
 		if err != nil {
 			return nil, err

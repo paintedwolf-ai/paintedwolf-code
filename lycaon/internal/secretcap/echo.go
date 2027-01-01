@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding/base64"
 	"iter"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -24,8 +25,22 @@ func (r *Resolution) ReferenceEchoes(text string) string {
 	if r == nil || len(r.values) == 0 || text == "" {
 		return text
 	}
+	text = r.notedEncodings(text)
 	text = base64Run.ReplaceAllStringFunc(text, r.decodedEcho)
 	return r.maskLines(r.ReferenceValues(text))
+}
+
+// notedEncodings names the encodings this call made, which would else be
+// masked as any other.
+func (r *Resolution) notedEncodings(text string) string {
+	for _, id := range slices.Sorted(maps.Keys(r.spellings)) {
+		for _, noted := range r.spellings[id] {
+			if base64Run.FindString(noted) == noted {
+				text = strings.ReplaceAll(text, noted, secretmatch.ReferenceToken(id))
+			}
+		}
+	}
+	return text
 }
 
 // maskLines hides the single lines of a value, as a diff or an excerpt shows

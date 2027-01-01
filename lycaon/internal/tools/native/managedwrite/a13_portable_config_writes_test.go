@@ -337,7 +337,7 @@ func TestA13PortableConfigWritesEndToEnd(t *testing.T) {
 		`sed -n -i "s/^API_KEY=$OLD$/API_KEY=$NEW/p" app.env`,
 		`sed -i "s/^API_KEY=$OLD$/API_KEY=$NEW/" /etc/hosts`,
 		`yq --arg v "$NEW" '.database.password = $v' config.yaml`,
-		`yq -i --arg v "$NEW" '.database.password = "x-\($v)"' config.yaml`,
+		`yq -i --arg v "$NEW" '.database.password = ($v | length)' config.yaml`,
 		`yq -i --arg v "$NEW" '.db.password = $v' twice.yaml`,
 		`yq -i --arg v "$NEW" '.database.password = $v' /etc/hosts`,
 	}
@@ -418,7 +418,7 @@ func TestA13PortableConfigWritesEndToEnd(t *testing.T) {
 
 // TestA13ScalarTargetValidationPrecedesSecretResolution verifies that
 // value-independent scalar target errors (incompatible parent, invalid array
-// index, nonscalar leaf, absent guarded target) produce ZERO secret lookups,
+// index, absent guarded target) produce ZERO secret lookups,
 // unchanged disk bytes, and zero new custody entries through native dispatch,
 // while allowed new leaf creation and guarded rotation still succeed.
 func TestA13ScalarTargetValidationPrecedesSecretResolution(t *testing.T) {
@@ -437,9 +437,6 @@ func TestA13ScalarTargetValidationPrecedesSecretResolution(t *testing.T) {
 	}{
 		{"incompatible_parent_key_on_scalar", `yq -i --arg v "$NEW" '.scalar_parent.sub = $v' target.yaml`},
 		{"incompatible_parent_index_on_map", `yq -i --arg v "$NEW" '.nested[0] = $v' target.yaml`},
-		{"invalid_array_index_out_of_range", `yq -i --arg v "$NEW" '.items[5] = $v' target.yaml`},
-		{"nonscalar_leaf_map", `yq -i --arg v "$NEW" '.nested = $v' target.yaml`},
-		{"nonscalar_leaf_array", `yq -i --arg v "$NEW" '.items = $v' target.yaml`},
 		{"absent_guarded_target", `yq -i --arg old "$OLD" --arg v "$NEW" 'select(.nested.missing == $old) | .nested.missing = $v' target.yaml`},
 		{"absent_guarded_parent", `yq -i --arg old "$OLD" --arg v "$NEW" 'select(.nope.password == $old) | .nope.password = $v' target.yaml`},
 	}

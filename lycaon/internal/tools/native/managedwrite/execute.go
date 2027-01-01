@@ -18,7 +18,6 @@ import (
 	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil/sedscript"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/tools/safecmd"
 	"github.com/lycaon/lycaon/internal/toolsecrets"
 )
 
@@ -64,27 +63,16 @@ func prevalidateTarget(ctx context.Context, deps ExecuteDeps, req *Request, disp
 	var state prevalidatedTarget
 	var err error
 	switch req.Kind {
-	case KindScalarAssign:
-		if req.ScalarAssign == nil {
-			return state, errors.New("managed scalar assignment details missing")
+	case KindDocumentEdit:
+		if req.DocumentEdit == nil {
+			return state, errors.New("managed document edit details missing")
 		}
-		state.doc, err = nativejq.OpenDocument(displayPath, req.ScalarAssign.ExplicitFormat, content)
+		state.doc, err = nativejq.OpenDocument(displayPath, req.DocumentEdit.ExplicitFormat, content)
 		if err != nil {
 			return state, err
 		}
-		if state.doc.DocumentCount() != 1 {
-			return state, safecmd.Reject(policycode.JqEditResultCount, map[string]any{
-				"path": displayPath, "count": state.doc.DocumentCount(),
-			})
-		}
-		matched, err := state.doc.ValidateScalarTarget(req.ScalarAssign.Path, req.ScalarAssign.OldRefID != "")
-		if err != nil {
+		if _, err := req.DocumentEdit.edit(ctx, state.doc, content, nil); err != nil {
 			return state, err
-		}
-		if !matched {
-			return state, safecmd.Reject(policycode.JqEditEmpty, map[string]any{
-				"path": displayPath, "query": req.ScalarAssign.Query,
-			})
 		}
 	case KindGuardedLineReplace:
 		if req.GuardedLine == nil {
@@ -204,8 +192,8 @@ func Execute(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *R
 
 	var newText string
 	switch req.Kind {
-	case KindScalarAssign:
-		newText, err = applyScalarAssign(validated.doc, source.Content, displayPath, req.ScalarAssign, resolution)
+	case KindDocumentEdit:
+		newText, err = req.DocumentEdit.edit(ctx, validated.doc, source.Content, resolution)
 	case KindGuardedLineReplace:
 		newText, err = applyGuardedLineReplace(ctx, validated, displayPath, req.GuardedLine, resolution)
 	}
@@ -248,40 +236,6 @@ func Execute(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *R
 
 func resolveOperandValue(resolution *secretcap.Resolution, id string) (string, error) {
 	return resolution.Substitute(secretmatch.ReferenceToken(id))
-}
-
-// applyScalarAssign sets the value in the one spelling every later screen of
-// the file knows, and tells the resolution how the file spelled the old one.
-func applyScalarAssign(doc *nativejq.Document, content, displayPath string, assign *ScalarAssignment, resolution *secretcap.Resolution) (string, error) {
-	newVal, err := resolveOperandValue(resolution, assign.NewRefID)
-	if err != nil {
-		return "", err
-	}
-	var oldPtr *string
-	if assign.OldRefID != "" {
-		oldVal, err := resolveOperandValue(resolution, assign.OldRefID)
-		if err != nil {
-			return "", err
-		}
-		oldPtr = &oldVal
-	}
-	updated, matched, err := doc.AssignScalar(assign.Path, newVal, oldPtr, resolution.QuoteForFile)
-	if err != nil {
-		return "", err
-	}
-	if !matched {
-		return "", safecmd.Reject(policycode.JqEditEmpty, map[string]any{
-			"path": displayPath, "query": assign.Query,
-		})
-	}
-	if oldPtr != nil {
-		named, _, err := doc.AssignScalar(assign.Path, secretmatch.ReferenceToken(assign.OldRefID), nil, nil)
-		if err != nil {
-			return "", err
-		}
-		resolution.NoteSpelling(assign.OldRefID, replacedText(content, named))
-	}
-	return updated, nil
 }
 
 // replacedText is the part of before that differs in after.

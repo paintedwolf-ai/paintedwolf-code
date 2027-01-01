@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/tools"
-	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
 )
 
 // RequestKind identifies the two typed managed-file-write shapes.
@@ -22,9 +21,8 @@ const (
 	// KindGuardedLineReplace is a single-site or exact-old-value guarded line
 	// replacement compiled from native sed -i.
 	KindGuardedLineReplace RequestKind = "guarded_line_replace"
-	// KindScalarAssign is a structured scalar assignment with an optional
-	// equality guard on the same path, compiled from native yq -i --arg.
-	KindScalarAssign RequestKind = "scalar_assign"
+	// KindDocumentEdit is a jq edit of a structured file that places secrets.
+	KindDocumentEdit RequestKind = "document_edit"
 )
 
 // SecretRole identifies whether an opaque reference acts as the guarded old
@@ -49,7 +47,7 @@ type Request struct {
 	Command      string
 	Target       string
 	GuardedLine  *GuardedLineReplace
-	ScalarAssign *ScalarAssignment
+	DocumentEdit *DocumentEdit
 }
 
 // LegacyDeniedTools returns the legacy tool identities whose explicit profile
@@ -63,7 +61,7 @@ func (r *Request) LegacyDeniedTools() ([]string, bool) {
 	switch {
 	case r.Kind == KindGuardedLineReplace && r.Command == "sed":
 		return []string{"write", "edit", "replace_lines"}, true
-	case r.Kind == KindScalarAssign && r.Command == "yq":
+	case r.Kind == KindDocumentEdit && r.Command == "yq":
 		return []string{"write", "jq_edit"}, true
 	default:
 		return nil, false
@@ -93,9 +91,13 @@ func (r *Request) Operands() []SecretOperand {
 			}
 		}
 	}
-	if r.ScalarAssign != nil {
-		add(r.ScalarAssign.OldRefID, RoleOld)
-		add(r.ScalarAssign.NewRefID, RoleNew)
+	if r.DocumentEdit != nil {
+		for _, id := range r.DocumentEdit.compared {
+			add(id, RoleOld)
+		}
+		for _, id := range r.DocumentEdit.written {
+			add(id, RoleNew)
+		}
 	}
 	return out
 }
@@ -167,15 +169,6 @@ type GuardedLineReplace struct {
 	// line. It never holds a secret reference.
 	Address     string
 	Replacement []ReplacementPiece
-}
-
-// ScalarAssignment is a restricted native yq -i --arg assignment request.
-type ScalarAssignment struct {
-	Query          string
-	Path           []nativejq.ScalarPathStep
-	NewRefID       string
-	OldRefID       string
-	ExplicitFormat string
 }
 
 // InspectArgvSecrets reports whether any word in argv contains a complete or

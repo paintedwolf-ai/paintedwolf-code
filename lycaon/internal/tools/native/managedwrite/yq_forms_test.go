@@ -1,0 +1,202 @@
+package managedwrite_test
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/exposure"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
+)
+
+const formSecret = `pa ss/Kp9+Tr2"zz-PartQ1w2E3r4`
+
+var formParts = []string{"Kp9+Tr2", "PartQ1w2E3r4", "Kp9%2BTr2"}
+
+func percent(text string) string { return strings.ReplaceAll(url.QueryEscape(text), "+", "%20") }
+
+// Every ordinary way to put a secret into a structured file writes the value
+// there, and shows its reference to the person who approves.
+func TestYqPlacesASecretInEveryOrdinaryForm(t *testing.T) {
+	const plain = "plain-replacement-value"
+	basic := base64.StdEncoding.EncodeToString([]byte("user:" + formSecret))
+	for name, form := range map[string]struct {
+		words []string
+		// want is the value of db afterwards.
+		want map[string]any
+	}{
+		"whole":             {[]string{"--arg", "v", "$SECRET", ".db.key = $v"}, map[string]any{"key": formSecret}},
+		"text around":       {[]string{"--arg", "v", "$SECRET", `.db.key = "Bearer " + $v`}, map[string]any{"key": "Bearer " + formSecret}},
+		"interpolated":      {[]string{"--arg", "v", "$SECRET", `.db.key = "a-\($v)-\(.db.port)"`}, map[string]any{"key": "a-" + formSecret + "-1"}},
+		"text in argument":  {[]string{"--arg", "v", "Bearer $SECRET", ".db.key = $v"}, map[string]any{"key": "Bearer " + formSecret}},
+		"in the expression": {[]string{`.db.key = "Bearer $SECRET"`}, map[string]any{"key": "Bearer " + formSecret}},
+		"ordinary argument": {[]string{"--arg", "u", "app", "--arg", "v", "$SECRET", `.db.user = $u | .db.key = $u + ":" + $v`}, map[string]any{"user": "app", "key": "app:" + formSecret}},
+		"several secrets":   {[]string{"--arg", "a", "$SECRET", "--arg", "b", "$PLAIN", `.db.key = $a | .db.user = $b`}, map[string]any{"key": formSecret, "user": plain}},
+		"two in one text":   {[]string{"--arg", "a", "$SECRET", "--arg", "b", "$PLAIN", `.db.key = $b + "/" + $a`}, map[string]any{"key": plain + "/" + formSecret}},
+		"list append":       {[]string{"--arg", "v", "$SECRET", ".db.list += [$v]"}, map[string]any{"list": []any{"x", formSecret}}},
+		"new list":          {[]string{"--arg", "v", "$SECRET", `.db.list = ["a", $v]`}, map[string]any{"list": []any{"a", formSecret}}},
+		"object":            {[]string{"--arg", "v", "$SECRET", `.db.key = {"$v": $v, b: "c"}.b + $v`}, map[string]any{"key": "c" + formSecret}},
+		"default":           {[]string{"--arg", "v", "$SECRET", ".db.key //= $v | .db.missing //= $v"}, map[string]any{"missing": formSecret}},
+		"update":            {[]string{"--arg", "v", "$SECRET", `.db.user |= . + "-" + $v`}, map[string]any{"user": "a-" + formSecret}},
+		"base64":            {[]string{"--arg", "v", "$SECRET", `.db.key = "Basic " + ("user:" + $v | @base64)`}, map[string]any{"key": "Basic " + basic}},
+		"base64 text":       {[]string{"--arg", "v", "$SECRET", `.db.key = @base64 "Basic \("user:" + $v)"`}, map[string]any{"key": "Basic " + basic}},
+		"uri":               {[]string{"--arg", "v", "$SECRET", `.db.key = "postgres://app:\($v|@uri)@db/x"`}, map[string]any{"key": "postgres://app:" + percent(formSecret) + "@db/x"}},
+		"uri text":          {[]string{"--arg", "v", "$SECRET", `.db.key = @uri "postgres://app:\($v)@db/x"`}, map[string]any{"key": "postgres://app:" + percent(formSecret) + "@db/x"}},
+		"encoded twice":     {[]string{"--arg", "v", "$SECRET", `.db.key = ("u:" + ($v | @uri) | @base64)`}, map[string]any{"key": base64.StdEncoding.EncodeToString([]byte("u:" + percent(formSecret)))}},
+		"json text":         {[]string{"--arg", "v", "$SECRET", `.db.key = "{\"t\":" + ($v | tojson) + "}"`}, map[string]any{"key": `{"t":` + quoted(formSecret) + `}`}},
+		"chosen item":       {[]string{"--arg", "v", "$SECRET", `(.db | select(.user | test("^a")) | .key) = $v`}, map[string]any{"key": formSecret}},
+		"public work first": {[]string{"--arg", "v", "$SECRET", `.db.port += 1 | .db.key = $v | del(.db.user)`}, map[string]any{"key": formSecret, "user": nil}},
+		"named":             {[]string{"--arg", "v", "$SECRET", `("user:" + $v) as $pair | .db.key = $pair`}, map[string]any{"key": "user:" + formSecret}},
+	} {
+		for format, file := range secretFiles {
+			t.Run(format+"/"+name, func(t *testing.T) {
+				run := newSecretRun(t, format, formSecret)
+				run.write(t, strings.Replace(strings.Replace(file.text, "VALUE", `"placeholder"`, 1), "port = 1", "port = 1\nlist = [\"x\"]", 1))
+				if format != "toml" {
+					run.yq(t, "--arg", "unused", "", "--arg", "v", run.plain, `.db.list = ["x"] | .db.seen = $v`)
+				}
+				words := make([]string, len(form.words))
+				for i, word := range form.words {
+					words[i] = strings.NewReplacer("$SECRET", run.unusual, "$PLAIN", run.plain).Replace(word)
+				}
+				run.shown.Reset()
+				run.yq(t, words...)
+				var held map[string]map[string]any
+				testutil.FailErr(t, "decode the file", file.decode(run.disk(t), &held))
+				for key, want := range form.want {
+					got, _ := json.Marshal(held["db"][key])
+					expected, _ := json.Marshal(want)
+					if string(got) != string(expected) {
+						t.Errorf("db.%s holds another value (%d bytes for %d)", key, len(got), len(expected))
+					}
+				}
+				shown := run.seen(t)
+				exposure.Absent(t, shown, append(formParts, basic, basic[8:20])...)
+				if !strings.Contains(shown, run.unusual) {
+					t.Error("the approval does not name the secret")
+				}
+				exposure.Absent(t, run.matcher.RedactString(t.Context(), string(run.disk(t))), append(formParts, basic[8:20])...)
+			})
+		}
+	}
+}
+
+func quoted(text string) string {
+	out, _ := json.Marshal(text)
+	return string(out)
+}
+
+// A comparison with the value in the file changes the file only where it
+// holds, in one document or in several.
+func TestYqComparesAPlaceWithASecret(t *testing.T) {
+	for name, tc := range map[string]struct {
+		text, query, want string
+		code              policycode.Code
+	}{
+		"same":            {"key: SECRET\nb: 1\n", "select(.key == $old) | .key = $new", "key: PLAIN\nb: 1\n", policycode.Code{}},
+		"another place":   {"key: SECRET\nb: 1\n", "select($old == .key) | .b = $new", "key: SECRET\nb: PLAIN\n", policycode.Code{}},
+		"other value":     {"key: different\n", "select(.key == $old) | .key = $new", "", policycode.JqEditEmpty},
+		"list item":       {"l:\n  - k: x\n  - k: SECRET\n", "(.l[] | select(.k == $old) | .k) = $new", "l:\n  - k: x\n  - k: PLAIN\n", policycode.Code{}},
+		"other items":     {"l:\n  - k: x\n  - k: SECRET\n", "(.l[] | select(.k != $old) | .k) = $new", "l:\n  - k: PLAIN\n  - k: SECRET\n", policycode.Code{}},
+		"with text":       {"key: \"T SECRET\"\n", `select(.key == "T " + $old) | .key = $new`, "key: \"PLAIN\"\n", policycode.Code{}},
+		"every document":  {"a: 1\n---\na: 2\n", ".a = $new", "a: PLAIN\n---\na: PLAIN\n", policycode.Code{}},
+		"missing place":   {"key: 1\n", "select(.none == $old) | .key = $new", "", policycode.JqEditEmpty},
+		"no such program": {"key: 1\n", ".key = $new + (", "", policycode.JqQueryInvalid},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := newSecretRun(t, "yaml", "old-secret-PartQ1w2E3r4")
+			fill := strings.NewReplacer("SECRET", "old-secret-PartQ1w2E3r4", "PLAIN", "plain-replacement-value")
+			run.write(t, fill.Replace(tc.text))
+			words := []string{"yq", "-i"}
+			if strings.Contains(tc.query, "$old") {
+				words = append(words, "--arg", "old", run.unusual)
+			}
+			bound, fields := bindCommand(t, "yq", append(words, "--arg", "new", run.plain, tc.query, filepath.Base(run.path))...)
+			request, err := managedwrite.ParseYqRequest(bound, fields)
+			if err == nil {
+				_, err = managedwrite.Execute(t.Context(), run.deps, run.tc, request)
+			}
+			want := tc.want
+			if tc.code != (policycode.Code{}) {
+				want = tc.text
+				if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != tc.code {
+					t.Fatalf("refused with %v, want %s", err, tc.code)
+				}
+				exposure.Absent(t, err.Error(), "PartQ1w2E3r4")
+			} else {
+				testutil.FailErr(t, "run yq", err)
+			}
+			if got := string(run.disk(t)); got != fill.Replace(want) {
+				t.Errorf("the file has other text (%d bytes for %d)", len(got), len(fill.Replace(want)))
+			}
+		})
+	}
+}
+
+// What an expression could tell about a secret is refused before the secret is
+// looked up, and the refusal names the part that asks for it.
+func TestYqRefusesToLookIntoASecret(t *testing.T) {
+	env := newManagedWriteTestEnv(t)
+	path := filepath.Join(env.root, "c.yaml")
+	const text = "a: x\nb: {c: y}\n"
+	testutil.FailErr(t, "write the file", os.WriteFile(path, []byte(text), 0o600))
+	for query, want := range map[string]struct{ problem, expression string }{
+		".a = ($v | length)":               {"inspects", "length"},
+		".a = ($v | .[0:4])":               {"inspects", ".[0:4]"},
+		".a = $v[0:4]":                     {"inspects", "$v[0:4]"},
+		`.a = ($v | test("^a"))`:           {"inspects", `test("^a")`},
+		".a = ($v | ascii_upcase)":         {"inspects", "ascii_upcase"},
+		`.a = ($v | split(":") | .[0])`:    {"inspects", `split(":")`},
+		".a = $v | .n = (.a | length)":     {"inspects", "length"},
+		".a = ($v > \"m\")":                {"inspects", `$v > "m"`},
+		".a = ([$v, \"m\"] | sort)":        {"inspects", "sort"},
+		"def f: length; .a = ($v | f)":     {"defines", "def f: length; .a = ($v | f)"},
+		`select($v == "guess") | .a = "x"`: {"guess", `$v == "guess"`},
+		`.a = ($v | . == "guess")`:         {"", ""},
+		".[$v] = 1":                        {"key", ".[$v]"},
+		".b = {($v): 1}":                   {"key", "($v)"},
+		".a = $v | .b[.a] = 1":             {"key", ".b[.a]"},
+		".a = ($v | @base64d)":             {"encoding", "@base64d"},
+		".a = ($v | @sh)":                  {"encoding", "@sh"},
+		".a = ([$v] | @json)":              {"structure", ".a = ([$v] | @json)"},
+		`.a = "x"`:                         {"unused", "$v"},
+	} {
+		t.Run(query, func(t *testing.T) {
+			calls := env.resolveCalls.Load()
+			bound, fields := bindCommand(t, "yq", "yq", "-i", "--arg", "v", env.newRef, query, "c.yaml")
+			request, err := managedwrite.ParseYqRequest(bound, fields)
+			if err == nil {
+				_, err = managedwrite.Execute(t.Context(), env.deps, env.tc, request)
+			}
+			disk, readErr := os.ReadFile(path)
+			testutil.FailErr(t, "read the file", readErr)
+			if want.problem == "" {
+				// The answer is about the stand-in, so it says nothing.
+				testutil.FailErr(t, "compare with a guess", err)
+				if !strings.Contains(string(disk), "a: false") {
+					t.Error("a guess was answered")
+				}
+				testutil.FailErr(t, "restore the file", os.WriteFile(path, []byte(text), 0o600))
+				return
+			}
+			var reject *toolrejection.ToolReject
+			if !errors.As(err, &reject) || reject.Code != policycode.SecretValueOpaque {
+				t.Fatalf("refused with %v, want SECRET_VALUE_OPAQUE", err)
+			}
+			if want.problem != "inspects" && reject.Data["secret_expression_"+want.problem] != true || reject.Data["secret_expression"] != want.expression {
+				t.Errorf("the refusal says %v, want %q (%s)", reject.Data, want.expression, want.problem)
+			}
+			if string(disk) != text || env.resolveCalls.Load() != calls {
+				t.Errorf("changed the file or looked up the secret (%d times)", env.resolveCalls.Load()-calls)
+			}
+		})
+	}
+}

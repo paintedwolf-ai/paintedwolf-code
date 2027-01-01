@@ -123,23 +123,14 @@ func TestYqSecretSinkParserRejectsDisallowedForms(t *testing.T) {
 		code string
 	}{
 		{"missing_in_place", []string{"yq", "--arg", "v", newRef, ".a = $v", "cfg.yaml"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"secret_in_expression", []string{"yq", "-i", `.a = "` + newRef + `"`, "cfg.yaml"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
 		{"secret_in_path", []string{"yq", "-i", "--arg", "v", newRef, ".a = $v", newRef}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"computed_path_var", []string{"yq", "-i", "--arg", "v", newRef, ".[$v] = $v", "cfg.yaml"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"computed_path_expr", []string{"yq", "-i", "--arg", "v", newRef, ".[0+1] = $v", "cfg.yaml"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"string_interpolation", []string{"yq", "-i", "--arg", "v", newRef, `.a = "prefix-\($v)"`, "cfg.yaml"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"concat_expression", []string{"yq", "-i", "--arg", "v", newRef, `.a = ($v + "x")`, "cfg.yaml"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"user_function", []string{"yq", "-i", "--arg", "v", newRef, "def f: .; .a = $v", "cfg.yaml"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"diagnostic_debug", []string{"yq", "-i", "--arg", "v", newRef, "debug | .a = $v", "cfg.yaml"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
+		{"computed_path_var", []string{"yq", "-i", "--arg", "v", newRef, ".[$v] = $v", "cfg.yaml"}, "SECRET_VALUE_OPAQUE"},
+		{"user_function", []string{"yq", "-i", "--arg", "v", newRef, "def f: .; .a = $v", "cfg.yaml"}, "SECRET_VALUE_OPAQUE"},
 		{"extra_input_files", []string{"yq", "-i", "--arg", "v", newRef, ".a = $v", "a.yaml", "b.yaml"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
 		{"eval_all", []string{"yq", "eval-all", "-i", "--arg", "v", newRef, ".a = $v", "cfg.yaml"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
 		{"format_conversion", []string{"yq", "-i", "-o", "json", "--arg", "v", newRef, ".a = $v", "cfg.yaml"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
 		{"argjson", []string{"yq", "-i", "--argjson", "v", newRef, ".a = $v", "cfg.yaml"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"mismatched_guard_path", []string{"yq", "-i", "--arg", "old", oldRef, "--arg", "v", newRef, "select(.a == $old) | .b = $v", "cfg.yaml"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"same_var_guard_and_new", []string{"yq", "-i", "--arg", "v", newRef, "select(.a == $v) | .a = $v", "cfg.yaml"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"arbitrary_filter", []string{"yq", "-i", "--arg", "v", newRef, `select(.env == "prod") | .a = $v`, "cfg.yaml"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"unused_extra_secret_arg", []string{"yq", "-i", "--arg", "old", oldRef, "--arg", "v", newRef, ".a = $v", "cfg.yaml"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
-		{"mixed_arg_value", []string{"yq", "-i", "--arg", "v", "prefix-" + newRef, ".a = $v", "cfg.yaml"}, "SECRET_REFERENCE_OUTSIDE_SINK"},
+		{"unused_extra_secret_arg", []string{"yq", "-i", "--arg", "old", oldRef, "--arg", "v", newRef, ".a = $v", "cfg.yaml"}, "SECRET_VALUE_OPAQUE"},
 		{"malformed_ref", []string{"yq", "-i", "--arg", "v", malformedRef, ".a = $v", "cfg.yaml"}, "SECRET_REFERENCE_MALFORMED"},
 	}
 
@@ -359,21 +350,6 @@ func TestManagedWriteExecuteYqGuardedRotationAndInvariants(t *testing.T) {
 	if env.resolveCalls.Load() != callsBefore {
 		t.Fatalf("twice.yaml triggered %d secret resolution(s), want 0", env.resolveCalls.Load()-callsBefore)
 	}
-
-	// Multi-document YAML refuses BEFORE secret resolution.
-	multiDocYAML := filepath.Join(env.root, "multi.yaml")
-	testutil.FailErr(t, "write multi.yaml", os.WriteFile(multiDocYAML, []byte("a: 1\n---\na: 2\n"), 0o600))
-	callsBefore = env.resolveCalls.Load()
-	bound, fields = bindCommand(t, "yq", "yq", "-i", "--arg", "v", env.newRef, ".a = $v", "multi.yaml")
-	req, err = managedwrite.ParseYqRequest(bound, fields)
-	testutil.FailErr(t, "parse multi.yaml", err)
-	_, err = managedwrite.Execute(t.Context(), env.deps, env.tc, req)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.JqEditResultCount {
-		t.Fatalf("multi.yaml err = %v, want JQ_EDIT_RESULT_COUNT", err)
-	}
-	if env.resolveCalls.Load() != callsBefore {
-		t.Fatalf("multi.yaml triggered %d secret resolution(s), want 0", env.resolveCalls.Load()-callsBefore)
-	}
 }
 
 var _ = sandbox.Boundary{}
@@ -384,13 +360,13 @@ func TestLegacyDeniedToolsAndUnsupportedVariantFailClosed(t *testing.T) {
 	if got, ok := (&managedwrite.Request{Kind: managedwrite.KindGuardedLineReplace, Command: "sed"}).LegacyDeniedTools(); !ok || len(got) != 3 || got[0] != "write" || got[1] != "edit" || got[2] != "replace_lines" {
 		t.Fatalf("sed guarded line replace = (%v, %v), want ([write edit replace_lines], true)", got, ok)
 	}
-	if got, ok := (&managedwrite.Request{Kind: managedwrite.KindScalarAssign, Command: "yq"}).LegacyDeniedTools(); !ok || len(got) != 2 || got[0] != "write" || got[1] != "jq_edit" {
-		t.Fatalf("yq scalar assign = (%v, %v), want ([write jq_edit], true)", got, ok)
+	if got, ok := (&managedwrite.Request{Kind: managedwrite.KindDocumentEdit, Command: "yq"}).LegacyDeniedTools(); !ok || len(got) != 2 || got[0] != "write" || got[1] != "jq_edit" {
+		t.Fatalf("yq document edit = (%v, %v), want ([write jq_edit], true)", got, ok)
 	}
 	for _, bad := range []*managedwrite.Request{
 		nil,
 		{Kind: managedwrite.KindGuardedLineReplace, Command: "yq"},
-		{Kind: managedwrite.KindScalarAssign, Command: "sed"},
+		{Kind: managedwrite.KindDocumentEdit, Command: "sed"},
 		{Kind: managedwrite.KindGuardedLineReplace, Command: "awk"},
 		{Kind: "unknown_kind", Command: "sed"},
 	} {

@@ -1318,6 +1318,27 @@ host_facts:
  - name: paintedwolf.opaque_operation
    type: string
    diagnostic: true
+ - name: paintedwolf.secret_expression
+   type: string
+   diagnostic: true
+ - name: paintedwolf.secret_expression_defines
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_expression_guess
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_expression_key
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_expression_encoding
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_expression_structure
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_expression_unused
+   type: bool
+   diagnostic: true
  - name: paintedwolf.secret_variable_holder
    type: string
    diagnostic: true
