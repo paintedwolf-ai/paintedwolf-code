@@ -97,8 +97,6 @@ type viewState struct {
 	primaryRoot     string
 	mounts          map[string]*rootMount
 	denySourcePaths []string
-	quiesceHook     func(ctx context.Context, viewID string) error
-	flushHook       func(ctx context.Context, viewID string) error
 	privateGitMgr   *privategit.Manager
 	flushStatsMu    sync.Mutex
 	lastFilesSynced int

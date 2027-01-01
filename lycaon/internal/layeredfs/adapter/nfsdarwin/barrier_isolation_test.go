@@ -80,7 +80,6 @@ func runBoundedFlushPublishPass(t *testing.T, tmp, trunkDir, label string) (file
 	viewID := "view-bounded-" + label
 	prep, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: viewID, BackingDir: filepath.Join(tmp, "backing-"+label), RuntimeDir: filepath.Join(tmp, "runtime-"+label),
-		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
 	})
 	if err != nil {
@@ -96,12 +95,6 @@ func runBoundedFlushPublishPass(t *testing.T, tmp, trunkDir, label string) (file
 	wantMapped := []byte("mmap-bound-" + label[:5] + "\n")
 	if err := mapping.Write(wantMapped); err != nil {
 		t.Fatalf("write mapping: %v", err)
-	}
-
-	if err := adp.SetBarrierHooks(viewID, adaptertest.NoHook, func(_ context.Context, _ string) error {
-		return mapping.Sync()
-	}); err != nil {
-		t.Fatalf("SetBarrierHooks: %v", err)
 	}
 
 	cpStore, err := checkpoint.NewStore(filepath.Join(tmp, "cp-store-"+label))
@@ -157,7 +150,6 @@ func TestBarrierDrainCancellationAndPerViewIsolationAndGateRetention(t *testing.
 	const viewA = "view-cancel-A"
 	_, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: viewA, BackingDir: filepath.Join(tmp, "backing-A"), RuntimeDir: filepath.Join(tmp, "runtime-A"),
-		QuiesceHook: adaptertest.NoHook, FlushClientHook: adaptertest.NoHook,
 		Grants: []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunkDir, IsPrimary: true}},
 	})
 	if err != nil {
@@ -234,8 +226,8 @@ func TestBarrierDrainCancellationAndPerViewIsolationAndGateRetention(t *testing.
 	if st := sendTestNFSWrite(t, connA, fileFHA, 0, []byte("post-cancel\n"), uint32(nfsserver.Unstable), uid, gid); st != nfs.NFSStatusOk {
 		t.Fatalf("expected write on viewA to succeed after barrier cancellation cleared gate, got %v", st)
 	}
-	recRetry, relRetry, err := adp.CheckpointBarrier(t.Context(), viewA)
-	if err != nil || !recRetry.OperationsDrained {
+	_, relRetry, err := adp.CheckpointBarrier(t.Context(), viewA)
+	if err != nil {
 		t.Fatalf("expected retry CheckpointBarrier on viewA to succeed, got %v", err)
 	}
 	_ = relRetry()
@@ -282,9 +274,9 @@ func verifySharedServerPerViewIsolation(
 		t.Fatalf("expected held write on %s, got %s", viewB, gotView)
 	}
 
-	recA, relA, err := adp.CheckpointBarrier(t.Context(), viewA)
-	if err != nil || !recA.OperationsDrained {
-		t.Fatalf("expected CheckpointBarrier on viewA to succeed while viewB write is in flight, got rec=%+v err=%v", recA, err)
+	_, relA, err := adp.CheckpointBarrier(t.Context(), viewA)
+	if err != nil {
+		t.Fatalf("expected CheckpointBarrier on viewA to succeed while viewB write is in flight, got %v", err)
 	}
 	_ = relA()
 	close(releaseHeldWrite)

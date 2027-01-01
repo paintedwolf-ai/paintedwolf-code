@@ -831,6 +831,10 @@ type Invocation struct {
 	ContractDigest       string
 	Contract             toolcontract.Contract
 	DeferredManagedWrite *FileSecretWriteRequest
+	// TextPlace is where the text a file write carries begins and ends.
+	TextPlace secretcap.TextPlace
+	// SubmittedCommand is the whole command this operation is a step of.
+	SubmittedCommand string
 	// markStarted records on the receipt that the call reaches its handler.
 	markStarted func(context.Context) error
 }

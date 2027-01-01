@@ -172,7 +172,7 @@ type SeededRepo struct {
 type MaterializedRepoAt struct {
 	RepoRel     string            `json:"repo_rel"`
 	InitialHead string            `json:"initial_head,omitempty"`
-	InitialRefs map[string]string `json:"initial_refs,omitempty"`
+	InitialRefs map[string]string `json:"initial_refs,omitzero"`
 	Metrics     InitMetrics       `json:"metrics"`
 }
 

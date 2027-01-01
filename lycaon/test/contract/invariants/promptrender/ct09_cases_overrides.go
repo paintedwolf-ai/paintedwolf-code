@@ -128,7 +128,8 @@ func ambientBuildSeeds() ([]hoststate.CustomizationSeed, error) {
 }
 
 // pathScopeSeeds are one turn for each surface template that states path scopes:
-// the postures' own, investigate, synthesis, compose and plan.
+// the postures' own, investigate, synthesis, compose and plan, and the turn that
+// lands results.
 func pathScopeSeeds() ([]hoststate.CustomizationSeed, error) {
 	out := []hoststate.CustomizationSeed{
 		ambientSeed(api.SessionPostureBuild, hoststate.WorkflowAmbientIdle, hoststate.RootsSingleGit, hoststate.LoadingFloorOnly),
@@ -136,6 +137,7 @@ func pathScopeSeeds() ([]hoststate.CustomizationSeed, error) {
 	for _, posture := range api.AllSessionPostureValues() {
 		out = append(out, ambientSeed(posture, hoststate.WorkflowWorkersInFlight, hoststate.RootsSingleGit, hoststate.LoadingFloorOnly))
 	}
+	out = append(out, ambientSeed(api.SessionPostureBuild, hoststate.WorkflowPendingOverlays, hoststate.RootsSingleGit, hoststate.LoadingFloorOnly))
 	active := ambientSeed(api.SessionPostureBuild, hoststate.WorkflowActivePhase, hoststate.RootsSingleGit, hoststate.LoadingFloorOnly)
 	for _, surfaceID := range []string{spawn.SurfaceImplementSynthesis, "workflow_compose"} {
 		active.SurfaceID = surfaceID

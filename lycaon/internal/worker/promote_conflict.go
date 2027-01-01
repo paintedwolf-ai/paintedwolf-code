@@ -10,7 +10,7 @@ import (
 )
 
 // promoteConflictMaxFileBytes bounds the text that a conflict compares and
-// shows. A larger file still lands.
+// shows. A larger file that only one side changed still lands.
 const promoteConflictMaxFileBytes = 2 << 20 // 2 MiB
 
 // PromoteConflict explains why a path needs coordinator reconcile.
@@ -39,11 +39,10 @@ func (c PromoteConflict) baseDelta() string {
 // promoteReasonUnreadable marks a path whose versions could not all be read.
 const promoteReasonUnreadable = "unreadable merge inputs"
 
-// PromoteMergeResult is a clean 3-way merge product for one path.
+// PromoteMergeResult is the exact content one path gets without a conflict.
 type PromoteMergeResult struct {
-	Path     string
-	Content  string
-	Encoding string
+	Path    string
+	Content string
 }
 
 type promotePrimarySnapshot struct {

@@ -159,7 +159,7 @@ var volatilePromptVars = map[string]bool{
 	"workers_delivered": true, "workers_failed": true, "workers_idle": true,
 	"delivered_nothing_to_land": true, "failed_workers_to_send_on": true,
 	"workers_to_correct_changes": true, "workers_to_correct_findings": true,
-	"write_workers_to_return_to": true, "read_workers_to_return_to": true,
+	"write_workers_to_return_to": true, "read_workers_to_return_to": true, "working_workers_to_redirect": true,
 	"worker_result": true, "last_worker_decision_request": true,
 	"message_count": true, "has_needs_reply": true, "round_instructions": true,
 	"quiet_minutes": true, "model_calls": true, "estimated_spend_usd": true,

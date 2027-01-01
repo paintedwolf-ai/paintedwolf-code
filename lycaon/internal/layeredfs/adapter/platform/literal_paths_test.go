@@ -111,8 +111,7 @@ func landNames(t *testing.T, trunk string, view *adapter.PreparedView, adp adapt
 		SelectedRoots: []layeredfs.RootSpec{{ID: "primary", TrunkPath: trunk, IsPrimary: true}},
 		Callbacks: checkpoint.BarrierCallbacks{
 			AcquireAdapterBarrier: func(ctx context.Context) (layeredfs.BarrierToken, func() error, error) {
-				receipt, release, err := adp.CheckpointBarrier(ctx, view.ViewID)
-				return receipt.Token, release, err
+				return adp.CheckpointBarrier(ctx, view.ViewID)
 			},
 		},
 	})

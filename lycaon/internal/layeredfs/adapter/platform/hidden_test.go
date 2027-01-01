@@ -32,7 +32,6 @@ func TestMountedViewOfAHomeRootHidesTheStateFolder(t *testing.T) {
 	chosen, _ := overBudgetChoice(t, selector, filepath.Join(tmp, "probe"), home)
 	view, err := chosen.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID: "view-hidden", BackingDir: filepath.Join(tmp, "backing"), RuntimeDir: filepath.Join(tmp, "runtime"),
-		QuiesceHook: func(context.Context, string) error { return nil }, FlushClientHook: func(context.Context, string) error { return nil },
 		Grants:      []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: home, IsPrimary: true}},
 		HiddenPaths: []string{state},
 	})

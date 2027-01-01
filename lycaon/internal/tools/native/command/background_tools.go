@@ -65,7 +65,7 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 		return "", fmt.Errorf("command_output encode: %w", err)
 	}
 	if snapshot.Output.ExitCode != nil {
-		tctx.Effects.Out.AddShownEnd(owedresults.KindProcess.End(handle))
+		tctx.Effects.Out.AddLastingEnd(owedresults.KindProcess.End(handle))
 	}
 	return string(encoded), nil
 }

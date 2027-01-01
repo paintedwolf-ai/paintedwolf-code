@@ -129,9 +129,9 @@ func verifyFixedSourceVisibilityAndCheckpoint(t *testing.T, ctx context.Context,
 		t.Fatalf("direct edit in workspace failed: %v", err)
 	}
 
-	receipt, releaseBarrier, err := adp.CheckpointBarrier(ctx, view.ViewID)
-	if err != nil || !receipt.DirtyDataFlushed {
-		t.Fatalf("CheckpointBarrier failed: receipt=%+v err=%v", receipt, err)
+	_, releaseBarrier, err := adp.CheckpointBarrier(ctx, view.ViewID)
+	if err != nil {
+		t.Fatalf("CheckpointBarrier failed: %v", err)
 	}
 	changes, err := view.Core.EnumerateChanges(true)
 	if err != nil {
@@ -290,13 +290,13 @@ func verifyPreservedModesAndIntentionalRoDirChmod(
 		t.Fatalf("expected seeded script.sh mode 0750 on disk, err=%v mode=%v", err, fileInfo.Mode())
 	}
 
-	receipt, relBarrier, err := adp.CheckpointBarrier(ctx, view.ViewID)
+	_, relBarrier, err := adp.CheckpointBarrier(ctx, view.ViewID)
 	if err != nil {
 		t.Fatalf("unchanged CheckpointBarrier failed: %v", err)
 	}
-	if !receipt.DirtyDataFlushed || view.Core.Stats().LogicalChanges != 0 {
+	if view.Core.Stats().LogicalChanges != 0 {
 		_ = relBarrier()
-		t.Fatalf("expected DirtyDataFlushed and 0 LogicalChanges on unchanged capture, receipt=%+v stats=%+v", receipt, view.Core.Stats())
+		t.Fatalf("expected 0 LogicalChanges on unchanged capture, stats=%+v", view.Core.Stats())
 	}
 	changes, err := view.Core.EnumerateChanges(false)
 	if err != nil || len(changes) != 0 {
