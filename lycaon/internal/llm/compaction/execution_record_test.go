@@ -43,6 +43,21 @@ func TestContinuationRetainsFailedExecutionWithoutSummary(t *testing.T) {
 	}
 }
 
+func TestOnlyAStatedCheckCarriesAVerdict(t *testing.T) {
+	for command, want := range map[string]string{
+		"curl -s http://localhost:3000": "",
+		"go test ./... | verify":        "passed",
+	} {
+		exec := ContextMessageFromAPI(api.Message{ID: "result", Role: api.MessageRoleTool, Content: "done", ToolResult: &api.ToolResult{
+			Tool: "command", ToolCallID: "call", ToolArgs: map[string]any{"command": command},
+			Invocation: &api.InvocationReceipt{ID: "receipt", Tool: "command", ToolCallID: "call", Invoked: true, Status: "completed", SourceVerdict: "passed"},
+		}}).Execution
+		if exec == nil || exec.SourceVerdict != want {
+			t.Errorf("%s: recorded execution = %+v, want verdict %q", command, exec, want)
+		}
+	}
+}
+
 func TestSummaryPartsKeepIdentityAndHandles(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	row := ContextMessage{ID: "write-message", Ord: 4, Role: "assistant", ToolCalls: []api.ToolCall{{ID: "call", Name: "command", Args: map[string]any{"command": strings.Repeat("source", 200)}}}, EvidenceHandles: []string{"command#1"}}
