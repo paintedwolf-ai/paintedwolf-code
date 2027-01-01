@@ -379,7 +379,7 @@ func TestToolPropertyBindingsIgnoreConflictingAndAbsentObservationMetadata(t *te
 	gcAbsent := NewGuardContext()
 	gcAbsent.Anchor = AnchorToolPreInvoke
 	gcAbsent.ObservationData = map[string]any{
-		"tool":                           toolcontract.ToolTask,
+		"tool":                           toolcontract.ToolWrite,
 		"tool_is_task":                   true,
 		"paintedwolf.tool_changes_files": true,
 	}

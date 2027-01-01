@@ -157,6 +157,46 @@ func TestCommandFileSinksResolveAChatGeneratedReference(t *testing.T) {
 	}
 }
 
+// An edit keeps what was approved for its file when the new text names a secret,
+// so the file outside the project is written and asked about once.
+func TestCommandFileSinkKeepsTheApprovalOfItsFile(t *testing.T) {
+	run, sess := newSecretSinkRun(t)
+	reference := run.generatedReference(t, sess, secretcap.ScopeChat)
+	target := filepath.Join(outsideCommandFolder(t), "config.env")
+	testutil.FailErr(t, "seed the file", os.WriteFile(target, []byte("TOKEN=old\n"), 0o644))
+	run.script.Steps = []wiring.CitableStep{{Command: "sed -i 's/^TOKEN=old$/TOKEN=" + reference + "/' " + target}}
+	done := make(chan error, 1)
+	go func() {
+		_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write the token")
+		done <- err
+	}()
+	var cards []string
+	testutil.WaitFor(t, "the edit settles", func() bool {
+		select {
+		case err := <-done:
+			testutil.FailErr(t, "prompt", err)
+			return true
+		default:
+		}
+		pending, err := run.h.Sessions.Checkpoints.ListPending(t.Context(), run.session, nil)
+		if err != nil {
+			return false
+		}
+		for _, card := range pending {
+			if !slices.Contains(cards, card.ID) {
+				cards = append(cards, card.ID)
+				_, err := run.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(run.h.OwnerCtx(t, t.Context()), run.session, card.ID, card.ToolApproval.Plan.RecommendedOptionID)
+				testutil.FailErr(t, "allow the edit", err)
+			}
+		}
+		return false
+	})
+	if got := run.file(t, target); got != "TOKEN="+sinkSentinel+"\n" || len(cards) != 1 {
+		run.logResults(t)
+		t.Fatalf("after %d cards the file has %d bytes: %+v", len(cards), len(got), run.outcomes(t))
+	}
+}
+
 // A value a person holds leaves only while their chat is unlocked, so a host that
 // cannot verify presence stops at the file screen with the file untouched.
 func TestCommandFileSinkKeepsAHeldValueWithoutPresence(t *testing.T) {

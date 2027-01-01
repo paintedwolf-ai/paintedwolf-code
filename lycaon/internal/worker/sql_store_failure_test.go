@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
@@ -213,6 +214,7 @@ func TestTerminalWorkerFailureRetainsCommittedFindings(t *testing.T) {
 	id, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{Prompt: "review", Brief: "fixture", ParentSessionID: parent.ID, AgentType: "reviewer", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "enqueue", err)
 	store := findings.NewSQLStore(q.store.db)
+	recorded := findingstest.Over(q.store.db, store)
 	child, err := repos.Sessions.CreateChild(t.Context(), parent, api.SpawnChildRequest{WorkerJobID: id, AgentType: "reviewer", Prompt: "review"})
 	testutil.FailErr(t, "create real worker child", err)
 	testutil.FailErr(t, "bind worker to child", q.SetChildSessionID(t.Context(), id, child.ID))
@@ -244,7 +246,7 @@ func TestTerminalWorkerFailureRetainsCommittedFindings(t *testing.T) {
 			}
 		}
 		for _, note := range []string{"first committed observation", "second committed observation"} {
-			_, err := store.Append(t.Context(), parent.ID, id, note, "fixture.go:2", "")
+			_, err := recorded.Append(t.Context(), parent.ID, id, note, "fixture.go:2", "")
 			testutil.FailErr(t, "commit finding", err)
 		}
 		before := providerCalls.Load()

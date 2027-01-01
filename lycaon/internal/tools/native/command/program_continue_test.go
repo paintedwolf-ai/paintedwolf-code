@@ -387,11 +387,11 @@ func (l *listenerLease) OnListening(changed func()) bool {
 	return l.complete
 }
 
-func (l *listenerLease) Listening(context.Context) []uint16 {
+func (l *listenerLease) Listening(context.Context) ([]uint16, error) {
 	if open := l.open.Load(); open != nil {
-		return *open
+		return *open, nil
 	}
-	return nil
+	return nil, nil
 }
 
 // A program that listens on every port approved for it is handed over at once.

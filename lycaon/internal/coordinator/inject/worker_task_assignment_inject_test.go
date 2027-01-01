@@ -99,7 +99,7 @@ func TestWorkerAssignmentPagesLargeSubjects(t *testing.T) {
 	data := BuildWorkerTaskAssignmentData(t.Context(), WorkerTaskAssignmentInput{CoverageAssignment: &binding})
 	var page reviewcoverage.BindingPage
 	testutil.FailErr(t, "decode paged prompt context", json.Unmarshal([]byte(data.CoverageAssignment), &page))
-	if page.ID != "job" || page.NextCursor != "50" || len(page.Subject.Facts.Obligations) != 50 || page.Subject.Facts.Revision != "retained" {
+	if page.ID != "job" || page.MoreFacts != 1 || len(page.Subject.Facts.Obligations) != 50 || page.Subject.Facts.Revision != "retained" {
 		t.Fatalf("invalid paged context: %+v", page)
 	}
 	if len(binding.Subject.Facts.Obligations) != 51 {

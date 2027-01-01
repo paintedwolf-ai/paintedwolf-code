@@ -739,7 +739,7 @@ func TestPromoteKeepsTheSelectedNames(t *testing.T) {
 				rootID = extra[0].ID
 			}
 			want := map[sourcefeed.Address]string{}
-			var choices []any
+			var choices []api.WorkerPromoteResolution
 			for i, name := range names {
 				if !seen[prefix+name] {
 					t.Fatalf("missing conflict for %q in %v", prefix+name, seen)
@@ -750,12 +750,12 @@ func TestPromoteKeepsTheSelectedNames(t *testing.T) {
 				} else {
 					want[sourcefeed.Address{RootID: rootID, Path: name}] = "worker" + name + "\n"
 				}
-				choices = append(choices, map[string]any{"path": prefix + name, "action": string(action)})
+				choices = append(choices, api.WorkerPromoteResolution{Path: prefix + name, Action: action})
 			}
 			checkEditor := openPromotedSiblings(t, database, service, rootID, id, want)
 			roots := append([]projectroot.RootRef{{ID: "root", Path: primary, IsPrimary: true}}, extra...)
 			events := landingEvents(t, roots)
-			result, err := service.PromoteOverlay(t.Context(), "parent", id, api.PromoteOverlayInput{Resolutions: parsePromoteResolutions(choices)})
+			result, err := service.PromoteOverlay(t.Context(), "parent", id, api.PromoteOverlayInput{Resolutions: choices})
 			testutil.FailErr(t, "promote neighbors", err)
 			if result.Status != api.WorkerMergeStatusMerged {
 				t.Fatalf("promotion = %+v", result)
@@ -894,14 +894,14 @@ func TestPromoteFolderNamedLikeRoot(t *testing.T) {
 			service.Documents = doc
 			events := landingEvents(t, roots)
 			const displayed = "./@root/a"
-			preview, err := service.PreviewForSession(t.Context(), "parent", id, "full", parseOverlayPathFilter(displayed))
+			preview, err := service.PreviewForSession(t.Context(), "parent", id, "full", []string{displayed})
 			testutil.FailErr(t, "preview", err)
 			if len(preview.Paths) != 1 || preview.Paths[0] != displayed || len(preview.CleanPaths) != 1 || preview.CleanPaths[0] != displayed {
 				t.Errorf("selected paths %q, clean %q", preview.Paths, preview.CleanPaths)
 			}
 			var in api.PromoteOverlayInput
 			if mode == "drop" {
-				in.Resolutions = parsePromoteResolutions([]any{map[string]any{"path": displayed, "action": string(api.WorkerPromoteResolutionActionDrop)}})
+				in.Resolutions = []api.WorkerPromoteResolution{{Path: displayed, Action: api.WorkerPromoteResolutionActionDrop}}
 			}
 			result, err := service.PromoteOverlay(t.Context(), "parent", id, in)
 			testutil.FailErr(t, "promote", err)
