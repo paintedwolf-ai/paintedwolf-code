@@ -181,7 +181,7 @@ func TestAVerdictRowAccountsForTheInventory(t *testing.T) {
 	}
 }
 
-// A verdict with three separate mistakes is refused for one after the other.
+// A verdict with separate mistakes is refused for one after the other.
 // Each repair sends only its own part, and the last one settles the review.
 func TestEachMistakeOfAVerdictIsRepairedAlone(t *testing.T) {
 	mgr, blueprints, database := receiptManager(t)
@@ -208,12 +208,15 @@ func TestEachMistakeOfAVerdictIsRepairedAlone(t *testing.T) {
 	_, err := rows.Insert(t.Context(), "sess-1", runrows.GiveVerdict, row)
 
 	held := map[string]any{"id": "c1", "title": "Tokens stay local", "statement": "The reader's token is never sent", "status": "held", "scan_group_ids": []any{}}
+	scanNamed := maps.Clone(held)
+	scanNamed["scan_group_ids"] = []any{"scan"}
 	aside := []any{map[string]any{"scanner": "secrets", "paths": []any{"src/**"}, "reason": "The value is a sample"}}
 	for _, step := range []struct {
 		refused policycode.Code
 		repair  map[string]any
 	}{
-		{policycode.SubmitVerdictInvalid, map[string]any{"verdict": verdict([]any{held}, []any{})}},
+		{policycode.SubmitVerdictInvalid, map[string]any{"verdict": verdict([]any{scanNamed}, []any{})}},
+		{policycode.SubmitVerdictScanGroupUnknown, map[string]any{"verdict": verdict([]any{held}, []any{})}},
 		{policycode.SubmitVerdictInventoryUnaccounted, map[string]any{"verdict": verdict([]any{held}, aside)}},
 		{policycode.SubmitVerdictCitationUngrounded, map[string]any{"cited_evidence": []any{map[string]any{"handle": observed}}}},
 	} {
