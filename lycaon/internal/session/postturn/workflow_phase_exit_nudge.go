@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func (m *Service) WorkflowExit(
@@ -42,7 +43,7 @@ func (m *Service) WorkflowExit(
 
 func turnDefersWorkflowPhaseExit(turnTools []string) bool {
 	return slices.ContainsFunc(turnTools, func(name string) bool {
-		op, ok := recordrelations.OperationNamed(name)
-		return ok && op.Is(recordrelations.FactDefersPhaseExit)
+		op, _ := recordrelations.OperationNamed(name)
+		return op.Is(recordrelations.FactDefersPhaseExit) || toolcontract.IsClass(name, toolcontract.ClassDefersPhaseExit)
 	})
 }

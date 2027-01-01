@@ -243,45 +243,42 @@ const (
 )
 
 var compiledClasses = map[string]Class{
-	"answer_decision":     ClassResumesWorker | ClassWorkerLifecycle,
-	"ask_user":            ClassDefersPhaseExit,
-	"capture_page":        ClassPageView | ClassProducesVisual,
-	"command":             ClassAskReadOnlySurface | ClassCommandSurface | ClassExecutionReceipt | ClassInlineSurvey | ClassProgramExecution,
-	"command_output":      ClassExecutionReceipt | ClassPollsWork,
-	"complete_leg":        ClassEndsWorkerCycle,
-	"instruct_worker":     ClassDelegation | ClassStartsWorkerRound,
-	"measure_page":        ClassStaticPageTarget,
-	"pack_board":          ClassInlineSurvey | ClassWorkerLifecycle,
-	"page_open":           ClassPageView | ClassStaticPageTarget,
-	"preview_overlay":     ClassOverlayPromote | ClassWorkerLifecycle,
-	"process_list":        ClassProcessControl,
-	"promote_overlay":     ClassOverlayPromote | ClassWorkerLifecycle,
-	"python":              ClassPythonExecution,
-	"recall":              ClassSourceExcerptProjection,
-	"reject_overlay":      ClassOverlayPromote | ClassWorkerLifecycle,
-	"render_view":         ClassProducesVisual,
-	"request_decision":    ClassEndsWorkerCycle,
-	"scan_list":           ClassScanDrilldown,
-	"scan_query":          ClassScanDrilldown,
-	"scan_summary":        ClassScanDrilldown,
-	"shelve_overlay":      ClassWorkerLifecycle,
-	"source_history":      ClassSourceExcerptProjection,
-	"task":                ClassStartsWorkerRound | ClassTaskDispatch,
-	"terminal_open":       ClassCommandSurface | ClassExecutionReceipt | ClassHeldTerminalView | ClassProducesVisual | ClassTerminalProgram,
-	"terminal_read":       ClassExecutionReceipt | ClassPollsWork,
-	"terminal_send":       ClassTerminalProgram,
-	"terminal_snapshot":   ClassHeldTerminalView | ClassPollsWork | ClassProducesVisual,
-	"wait":                ClassPollsWork | ClassWorkerLifecycle,
-	"worker_history":      ClassWorkerLifecycle,
-	"code_rewrite":        ClassPartialFileChange,                                              // retired
-	"delegate_dispatch":   ClassStartsWorkerRound,                                              // retired
-	"edit":                ClassPartialFileChange,                                              // retired
-	"jq_edit":             ClassPartialFileChange,                                              // retired
-	"replace_lines":       ClassPartialFileChange,                                              // retired
-	"submit_verdict":      ClassDefersPhaseExit,                                                // retired
-	"verify":              ClassCommandSurface | ClassExecutionReceipt | ClassProgramExecution, // retired
-	"workflow_advance":    ClassDefersPhaseExit,                                                // retired
-	"workflow_transition": ClassDefersPhaseExit,                                                // retired
+	"answer_decision":   ClassResumesWorker | ClassWorkerLifecycle,
+	"ask_user":          ClassDefersPhaseExit,
+	"capture_page":      ClassPageView | ClassProducesVisual,
+	"command":           ClassAskReadOnlySurface | ClassCommandSurface | ClassExecutionReceipt | ClassInlineSurvey | ClassProgramExecution,
+	"command_output":    ClassExecutionReceipt | ClassPollsWork,
+	"complete_leg":      ClassEndsWorkerCycle,
+	"instruct_worker":   ClassDelegation | ClassStartsWorkerRound,
+	"measure_page":      ClassStaticPageTarget,
+	"pack_board":        ClassInlineSurvey | ClassWorkerLifecycle,
+	"page_open":         ClassPageView | ClassStaticPageTarget,
+	"preview_overlay":   ClassOverlayPromote | ClassWorkerLifecycle,
+	"process_list":      ClassProcessControl,
+	"promote_overlay":   ClassOverlayPromote | ClassWorkerLifecycle,
+	"python":            ClassPythonExecution,
+	"recall":            ClassSourceExcerptProjection,
+	"reject_overlay":    ClassOverlayPromote | ClassWorkerLifecycle,
+	"render_view":       ClassProducesVisual,
+	"request_decision":  ClassEndsWorkerCycle,
+	"scan_list":         ClassScanDrilldown,
+	"scan_query":        ClassScanDrilldown,
+	"scan_summary":      ClassScanDrilldown,
+	"shelve_overlay":    ClassWorkerLifecycle,
+	"source_history":    ClassSourceExcerptProjection,
+	"task":              ClassStartsWorkerRound | ClassTaskDispatch,
+	"terminal_open":     ClassCommandSurface | ClassExecutionReceipt | ClassHeldTerminalView | ClassProducesVisual | ClassTerminalProgram,
+	"terminal_read":     ClassExecutionReceipt | ClassPollsWork,
+	"terminal_send":     ClassTerminalProgram,
+	"terminal_snapshot": ClassHeldTerminalView | ClassPollsWork | ClassProducesVisual,
+	"wait":              ClassPollsWork | ClassWorkerLifecycle,
+	"worker_history":    ClassWorkerLifecycle,
+	"code_rewrite":      ClassPartialFileChange,                                              // retired
+	"delegate_dispatch": ClassStartsWorkerRound,                                              // retired
+	"edit":              ClassPartialFileChange,                                              // retired
+	"jq_edit":           ClassPartialFileChange,                                              // retired
+	"replace_lines":     ClassPartialFileChange,                                              // retired
+	"verify":            ClassCommandSurface | ClassExecutionReceipt | ClassProgramExecution, // retired
 }
 
 var compiledClassMembers = map[Class][]string{

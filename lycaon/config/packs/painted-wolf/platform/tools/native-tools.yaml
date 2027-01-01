@@ -436,9 +436,6 @@ retired_tool_classes:
   code_rewrite: [partial_file_change]
   delegate_dispatch: [starts_worker_round]
   verify: [command_surface, execution_receipt, program_execution]
-  workflow_advance: [defers_phase_exit]
-  workflow_transition: [defers_phase_exit]
-  submit_verdict: [defers_phase_exit]
 
 # Subsystem owners whose records no native tool serves.
 # Codegen: ./task codegen:record-relations
