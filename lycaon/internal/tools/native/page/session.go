@@ -279,6 +279,20 @@ func mapBrowserReject(err error) error {
 	return err
 }
 
+// notePendingNavigation says that the page was still loading another document when the
+// result was taken.
+func notePendingNavigation(tctx tools.ToolContext, evidence browser.PageEvidence) {
+	pending := evidence.PendingNavigation
+	if pending == nil || tctx.Effects.Out == nil {
+		return
+	}
+	tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		out.Facts = out.Facts.WithFeedback(policycode.PageNavigationPending, map[string]any{
+			"navigation_pending": true, "navigation_method": pending.Method, "navigation_url": pending.URL,
+		}, nil)
+	})
+}
+
 // recordedFailure carries a drive's rejection with any recording or completed
 // downloads it still produced: the archive becomes the call's visual and the
 // rejection names the timeline and downloads so saved files stay visible.

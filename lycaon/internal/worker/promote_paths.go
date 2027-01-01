@@ -268,7 +268,6 @@ func projectConflictForSpill(c PromoteConflict) api.WorkerMergeConflict {
 		Base:              c.Base,
 		Primary:           c.Primary,
 		Branch:            c.Branch,
-		Summary:           append([]string(nil), c.Summary...),
 		Hunks:             append([]api.WorkerMergeHunk(nil), c.Hunks...),
 		BranchDelta:       BranchDelta(c.Primary, c.Branch),
 		BaseDelta:         c.baseDelta(),
@@ -283,7 +282,7 @@ func buildPromoteSpillResult(out api.WorkerMergeResult, assessment PromoteAssess
 	for i, c := range assessment.Conflicts {
 		conflict := projectConflictForSpill(c)
 		if i < len(out.Conflicts) {
-			conflict.OverlapOverlayIDs = out.Conflicts[i].OverlapOverlayIDs
+			conflict.OverlapOverlayIDs, conflict.Summary = out.Conflicts[i].OverlapOverlayIDs, out.Conflicts[i].Summary
 		}
 		spill.Conflicts = append(spill.Conflicts, conflict)
 	}

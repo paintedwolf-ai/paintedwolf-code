@@ -242,6 +242,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveGrepStoppedFiles(gc, raised)
 	ObserveLeftOut(gc, raised)
 	ObserveSnapshotProgramRunning(gc, raised)
+	ObservePageNavigationPending(gc, raised)
 	ObserveRelatedCheck(gc, raised)
 	ObserveDatabaseLimitedFiles(gc, raised)
 	ObserveGitStashUnfinished(gc, raised)
