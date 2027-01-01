@@ -34,7 +34,7 @@ type recordWriter struct {
 }
 
 // bindRecordWrites makes the record relations writable.
-func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
+func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows, decided *worker.ResultDecisionRows) error {
 	plan := &planrows.Service{Plans: b.boards.Progress, Deliver: b.events.Outbox.Notify}
 	closure := b.sessions.Manager.Coordinator.ProgressClosure
 	reservations := call.NewReservationRows(b.boards.Calls, b.events.Agents)
@@ -57,6 +57,7 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 			return progressclosure.AcknowledgementPreparer{Closure: closure, Database: b.storage.Database}
 		}},
 		{relation: recordrelations.Deliveries, service: workerdeliveries.NewRows(b.storage.Sessions.Deliveries), preparer: b.deliveryRowPreparer},
+		{relation: recordrelations.Landings, service: decided, preparer: func(tools.ToolContext) recordcommits.Preparer { return decided }},
 		{relation: recordrelations.DecisionRequests, service: requests, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
 			return decisions.RequestPreparer{Artifacts: b.boards.Visual, Tool: tc}
 		}},
@@ -71,10 +72,12 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 		return watch.ProposalPreparer{Rows: proposals, Tool: tc, ProjectChat: b.projectChat}
 	}})
 	writes := toolexecution.RecordWrites{
-		Store:     b.sessions.Records,
-		Profiles:  b.execution.Host.Boundary,
-		Current:   b.sessions.Manager.ToolContext.Current,
-		Settled:   b.reportDelivered,
+		Store:    b.sessions.Records,
+		Profiles: b.execution.Host.Boundary,
+		Current:  b.sessions.Manager.ToolContext.Current,
+		Settled: func(ctx context.Context, tc tools.ToolContext, records []recordcommits.Record) error {
+			return errors.Join(b.reportDelivered(ctx, tc, records), decided.Settled(ctx, tc, records))
+		},
 		Preparers: map[string]func(tools.ToolContext) recordcommits.Preparer{},
 		Minters: map[recordrelations.Name]func(context.Context, string) (int64, error){
 			recordrelations.Plan:       b.boards.Progress.MintItem,

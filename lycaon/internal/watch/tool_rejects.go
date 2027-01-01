@@ -95,13 +95,6 @@ func mapToolReject(err error) error {
 			Data: map[string]any{"watch_reclaimable_handles": handles, "reason": capErr.Error()},
 		}
 	}
-	var termErr *TerminalError
-	if errors.As(err, &termErr) {
-		return &toolrejection.ToolReject{
-			Code: policycode.WatchTerminal,
-			Data: map[string]any{"handle": termErr.Handle},
-		}
-	}
 	var valErr *ValidationError
 	if errors.As(err, &valErr) {
 		fields := valErr.InvalidFields()

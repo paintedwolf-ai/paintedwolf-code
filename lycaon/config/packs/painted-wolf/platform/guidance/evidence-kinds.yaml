@@ -79,7 +79,6 @@ tools:
         - when_arg_present: terminal_capture
           kind: tui
   python:        { produces_evidence: { kind: command } }
-  command_output: { produces_evidence: { kind: command } }
   verify:        { produces_evidence: { kind: command } }
   preview_overlay: { produces_evidence: { kind: overlay_receipt } }
   promote_overlay: { produces_evidence: { kind: overlay_receipt } }
@@ -129,9 +128,6 @@ tools:
   terminal_snapshot: { produces_evidence: { kind: terminal_session } }
   terminal_close:  { produces_evidence: { kind: terminal_session } }
   request_tools: { without_evidence: "Changes the host's own state, which its card shows." }
-  wait: { without_evidence: "Changes the host's own state, which its card shows." }
-  watch: { without_evidence: "Changes the host's own state, which its card shows." }
-  watch_control: { without_evidence: "Changes the host's own state, which its card shows." }
   worker_cancel: { without_evidence: "Changes the host's own state, which its card shows." }
   fanout_plan: { without_evidence: "Changes the host's own state, which its card shows." }
   plan_from_blueprint: { without_evidence: "Changes the host's own state, which its card shows." }

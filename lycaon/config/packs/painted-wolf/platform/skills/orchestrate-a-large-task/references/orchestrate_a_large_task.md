@@ -24,7 +24,7 @@ Dispatch steps are coordinator-only: workers apply decomposition, dependency, an
 8. Add a recommended procedure to the `constraints` of the brief when one listed skill clearly fits: `Recommended procedure: use the <name> skill.` This does not replace a complete brief. Do not prescribe a skill because its name is adjacent to the topic.{% else %}7. Report likely starting paths, focus hints, and any producer this work must follow to the parent.
 8. Name a fitting skill in your report when the parent should recommend one.{% endif %}
 9. Keep dependent stages sequential{% if can_write.workers_insert %}; when a consumer must start only after a producer's changes land, name the producer workers in `after_workers`{% endif %}. Workers can share findings with one another, but one that arrives after a design choice is no prerequisite.
-10. Wait for every dispatched worker, read each result's report and change summary, open what needs a closer look{% if profile_has_preview_overlay %} with `preview_overlay`{% endif %}, integrate write overlays explicitly, send partial work back{% if can_write.instructions_insert %} with an instruction{% endif %}, and verify the combined result once no worker is running.
+10. Wait for every dispatched worker, read each result's report and change summary, open what needs a closer look{% if can_read.result_changes %} in `result_changes` of the session records{% endif %}, integrate write overlays explicitly, send partial work back{% if can_write.instructions_insert %} with an instruction{% endif %}, and verify the combined result once no worker is running.
 
 ## Sizing by shape
 
@@ -47,7 +47,7 @@ A long round is not a failed one. A worker that cannot finish reports what remai
 
 ## Stopping rule
 
-Orchestration ends when every checklist row is closed by an integrated overlay, an explicit rejection{% if profile_has_shelve_overlay %} or shelved result{% endif %}, or a named blocker — not when the last worker returns. Send a partial worker back{% if can_write.instructions_insert %} with an instruction{% endif %} at most once; work that fails twice is a decomposition problem, so re-scope it or take it inline rather than sending a third round. Do not add a wave to chase a deliverable no one claimed: put it on the checklist and decide it deliberately.
+Orchestration ends when every checklist row is closed by an integrated overlay, an explicit rejection{% if can_write.shelvings_insert %} or shelved result{% endif %}, or a named blocker — not when the last worker returns. Send a partial worker back{% if can_write.instructions_insert %} with an instruction{% endif %} at most once; work that fails twice is a decomposition problem, so re-scope it or take it inline rather than sending a third round. Do not add a wave to chase a deliverable no one claimed: put it on the checklist and decide it deliberately.
 
 {% if can_write.workers_insert %}## The statement
 

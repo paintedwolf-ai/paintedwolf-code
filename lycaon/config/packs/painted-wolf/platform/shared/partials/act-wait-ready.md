@@ -1,0 +1,1 @@
+`wait {{ session_records }} "SELECT status FROM endpoint_readiness WHERE target = '{% if ready_target %}{{ ready_target }}{% else %}http://127.0.0.1:PORT/{% endif %}' AND ready = 1"`

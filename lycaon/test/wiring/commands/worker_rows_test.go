@@ -275,6 +275,7 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 	const (
 		reserved = `SELECT path FROM call_reservations WHERE agent = (SELECT id FROM worker_jobs WHERE child_session_id = ?) ORDER BY path`
 		released = `SELECT 'one' WHERE NOT EXISTS (SELECT 1 FROM call_reservations WHERE agent = (SELECT id FROM worker_jobs WHERE child_session_id = ?) AND path = 'one')`
+		asked    = `SELECT 'one' FROM workflow_runs WHERE session_id = ? AND json_extract(vars_json, '$.coordinator_ask') IS NOT NULL`
 		planned  = `SELECT label FROM session_progress_items WHERE session_id = ? AND label = 'one'`
 	)
 	cases := map[string]struct {
@@ -319,6 +320,18 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 			program: recordsProgram(recordRows["plan_checks.insert"].sql),
 			applied: `SELECT 'one' FROM event_log WHERE session_id = ? AND kind = 'objective_declared'`,
 		},
+		"decision_requests.insert": {
+			workerLeg: true,
+			program:   recordsProgram(recordRows["decision_requests.insert"].sql),
+			applied:   `SELECT 'one' FROM worker_decision_log WHERE child_session_id = ? AND transition = 'opened'`,
+		},
+		answersAWorker: {
+			prepare: func(t *testing.T, s *commandProgramSession) { s.helper(t, false); s.helperAsks(t) },
+			program: recordsProgram(recordRows[answersAWorker].sql),
+			applied: `SELECT 'one' FROM worker_decision_log WHERE parent_session_id = ? AND transition = 'answered'`,
+		},
+		"user_questions.insert":        {program: recordsProgram(recordRows["user_questions.insert"].sql), applied: asked},
+		"user_questions.insert_secret": {program: recordsProgram(recordRows["user_questions.insert_secret"].sql), applied: asked},
 		"result_acknowledgements.insert": {
 			prepare: func(t *testing.T, s *commandProgramSession) { s.helper(t, true) },
 			program: recordsProgram(recordRows["result_acknowledgements.insert"].sql),

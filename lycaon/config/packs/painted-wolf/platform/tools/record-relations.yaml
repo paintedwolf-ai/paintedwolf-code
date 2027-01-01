@@ -973,6 +973,11 @@ relations:
     reader: none
     write:
       own_rows: true
+      outcome_notices:
+        landed: "landed in the project"
+        conflicts: "not landed; nothing changed in the project. result_changes names the paths that need a choice"
+        refused: "not landed; nothing changed in the project"
+        interrupted: "the landing did not finish; read decide_with in worker_rounds for what the result still takes"
       columns:
         landing_id: host
         overlay_id: { authority: agent, references: { relation: worker_rounds, column: overlay_id } }
@@ -1019,6 +1024,10 @@ relations:
     reader: none
     write:
       own_rows: true
+      outcome_notices:
+        rejected: "rejected; its changes will not land"
+        refused: "not rejected; the result stands as it was"
+        interrupted: "the rejection did not finish; read decide_with in worker_rounds for what the result still takes"
       columns:
         rejection_id: host
         overlay_id: { authority: agent, references: { relation: worker_rounds, column: overlay_id } }
@@ -1059,6 +1068,10 @@ relations:
     reader: none
     write:
       own_rows: true
+      outcome_notices:
+        shelved: "left unlanded, with the reason kept"
+        refused: "not shelved; the result stands as it was"
+        interrupted: "the decision did not finish; read decide_with in worker_rounds for what the result still takes"
       columns:
         shelving_id: host
         overlay_id: { authority: agent, references: { relation: worker_rounds, column: overlay_id } }

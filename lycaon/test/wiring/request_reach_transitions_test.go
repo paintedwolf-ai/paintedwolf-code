@@ -371,7 +371,7 @@ func verifyAskUpgradeInvariants(
 }
 
 // Ask requests expose read-only command and Python, offer task only for read-only
-// agents, and project ask_user without secret responses.
+// agents.
 func TestAskModeProjectedRequests(t *testing.T) {
 	oracle := newReachOracle(t)
 	var round atomic.Int32
@@ -438,26 +438,16 @@ func TestAskModeProjectedRequests(t *testing.T) {
 		}
 	}
 
-	// A read-only workflow surfaces ask_user in Ask mode.
+	// A read-only workflow in Ask mode.
 	_, err = h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
 		WorkflowID: "recon-pack", WorkflowVersion: activeWorkflowVersion(t, h, "recon-pack"),
 	})
 	testutil.FailErr(t, "start recon-pack in Ask", err)
-	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect Ask workflow ask_user projection.")
+	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect Ask workflow.")
 	testutil.FailErr(t, "prompt Ask workflow", err)
 	WaitForSessionIdleGate(t, h, ctx, sess.ID)
 
 	reqs = conversationRequests(rec)
-	wfReq := reqs[len(reqs)-1]
-	askSchema, hasAsk := toolMetaSchemaInRequest(wfReq, "ask_user")
-	if !hasAsk {
-		t.Fatalf("Ask workflow request missing ask_user schema: %v", wfReq.Tools)
-	}
-	for p, vals := range toolvocabtest.SchemaEnums(askSchema) {
-		if strings.HasSuffix(p, "response_type") && slices.Contains(vals, "secret") {
-			t.Fatalf("Ask ask_user schema retained secret response_type: %v", vals)
-		}
-	}
 	stored, err := h.Store.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "reload Ask session", err)
 	profiles := sessionToolProfiles(t, ctx, h, stored)

@@ -13,7 +13,7 @@ import (
 
 func TestBlockedLandingOffersRecoveryWithoutDiscard(t *testing.T) {
 	bp := stockBlockPlane(t)
-	offered := []string{"preview_overlay", "promote_overlay", "ask_user", "reject_overlay", "task"}
+	offered := []string{"preview_overlay", "promote_overlay", "reject_overlay", "task"}
 	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(offered))
 	code := policycode.OverlayPromoteBlocked
 	for _, reason := range []string{"transaction_unfinished", "unknown_spelling", "git_boundary"} {
@@ -34,7 +34,7 @@ func TestBlockedLandingOffersRecoveryWithoutDiscard(t *testing.T) {
 			}
 			for _, call := range calls {
 				switch call.Tool {
-				case "preview_overlay", "promote_overlay", "ask_user":
+				case "preview_overlay", "promote_overlay":
 				default:
 					t.Errorf("unsafe action for a kept result: %+v", call)
 				}

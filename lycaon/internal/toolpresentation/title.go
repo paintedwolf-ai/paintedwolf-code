@@ -5,6 +5,9 @@ import (
 	"strings"
 )
 
+// waitTool names the stored calls of the released wait tool.
+const waitTool = "wait"
+
 // Title prepares the bounded subtitle while the original arguments are resident.
 func Title(tool string, args map[string]any) string {
 	tool = PresentedName(strings.ToLower(strings.TrimSpace(tool)))

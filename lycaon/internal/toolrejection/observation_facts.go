@@ -24,7 +24,6 @@ var rejectCodeObservation = map[string]string{
 	policycode.AskUserReviewOptions.String():                 "user_review_options",
 	policycode.BackgroundCapReached.String():                 "resource_limit",
 	policycode.BackgroundHandleNotFound.String():             "not_found",
-	policycode.BackgroundHandleRequired.String():             "id_required",
 	policycode.CommandExecDenied.String():                    "command_exec_denied",
 	policycode.CommandOutputNoLiveJob.String():               "no_live_job",
 	policycode.CommandArgvRequired.String():                  "argv_required",

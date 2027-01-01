@@ -2612,7 +2612,7 @@ host_facts:
  - name: paintedwolf.regressed_group_ids
    type: list<string>
    diagnostic: true
- - name: paintedwolf.cited_handle_ranges
+ - name: paintedwolf.citation_faults
    type: string
    diagnostic: true
  - name: paintedwolf.offset

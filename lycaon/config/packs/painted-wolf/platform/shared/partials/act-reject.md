@@ -1,0 +1,1 @@
+`sqlite3 {{ coordination_records }} "INSERT INTO rejections(overlay_id, reason) VALUES ('{% if result %}{{ result }}{% else %}<result handle>{% endif %}', '<why>')"`

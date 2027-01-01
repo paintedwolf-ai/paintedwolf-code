@@ -288,6 +288,9 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 			deps.Secrets = capabilities
 		}
 	}
+	if r.workers != nil && r.workers.Merge != nil && r.stored != nil && !top.IsWorker {
+		deps.Results = appResultSource{merge: r.workers.Merge, results: r.workers.Ops, stored: r.stored.ResultDecisions}
+	}
 	if roster := r.newWorkerRosterSource(tctx.Identity.ProjectID, rootSession); roster != nil {
 		deps.Workers = roster
 	}
