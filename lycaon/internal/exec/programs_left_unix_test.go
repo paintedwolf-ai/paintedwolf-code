@@ -213,3 +213,37 @@ func TestAServiceOutlivesTheEngine(t *testing.T) {
 		t.Fatal("the service ended with the engine's companion")
 	}
 }
+
+// The result names the service only when the host ended it.
+func TestAResultNamesTheServiceThatTheHostEnded(t *testing.T) {
+	testutil.RequireConfinement(t, confine.Available())
+	t.Setenv(configdir.EnvDev, "1")
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	for _, sandboxed := range []bool{false, true} {
+		for _, stopped := range []bool{false, true} {
+			t.Run(fmt.Sprintf("sandboxed %t/stopped %t", sandboxed, stopped), func(t *testing.T) {
+				stage, opts, dir := serviceCommand(t, sandboxed, stopped)
+				pidFile := filepath.Join(dir, "service.pid")
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if stopped {
+					go func() {
+						testutil.WaitFor(t, "the service starts", func() bool { return exists(pidFile) })
+						cancel()
+					}()
+				}
+				result, err := RunPipeline(ctx, []Stage{stage}, opts)
+				if result == nil {
+					t.Fatalf("no result: %v", err)
+				}
+				left := !sandboxed && !stopped
+				if left {
+					t.Cleanup(func() { _ = syscall.Kill(waitForPIDFile(t, pidFile), syscall.SIGKILL) })
+				}
+				if ended := result.SettledProcesses; left != (ended.Count == 0) || left != (len(ended.Names) == 0) {
+					t.Errorf("the result tells of %+v", ended)
+				}
+			})
+		}
+	}
+}

@@ -11,11 +11,11 @@ import (
 )
 
 // waitWithLaunchMark reaps cmd and ends what still runs under its mark. It
-// returns how many processes that were, what it could not end, and the wait's own
+// returns who that was, what it could not end, and the wait's own
 // error.
-func waitWithLaunchMark(cmd *exec.Cmd, mark sandboxmark.Launch) (ended int, stopErr, waitErr error) {
+func waitWithLaunchMark(cmd *exec.Cmd, mark sandboxmark.Launch) (ended osprocess.Ended, stopErr, waitErr error) {
 	if mark == (sandboxmark.Launch{}) || cmd.Process == nil {
-		return 0, nil, cmd.Wait()
+		return osprocess.Ended{}, nil, cmd.Wait()
 	}
 	if !osprocess.Exited(cmd.Process.Pid) {
 		// A failed observation cannot authorize settling a still-running launch.
@@ -37,16 +37,19 @@ func launchMark(cmd *exec.Cmd) sandboxmark.Launch {
 }
 
 // endMarked ends what runs under mark, within the time any end has.
-func (ops reaperOps) endMarked(mark sandboxmark.Launch) (int, error) {
+func (ops reaperOps) endMarked(mark sandboxmark.Launch) (osprocess.Ended, error) {
+	var ended osprocess.Ended
 	killed := map[osprocess.Incarnation]bool{}
 	signal := ops.signalProcess
 	ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+		name, _ := osprocess.CommandName(inc.PID)
 		err := signal(inc, sig)
-		if err == nil {
+		if err == nil && !killed[inc] {
 			killed[inc] = true
+			ended.Add(name)
 		}
 		return err
 	}
 	err := awaitEnd([]func() error{func() error { return ops.killMarked(mark) }}, ops.endLimit)
-	return len(killed), err
+	return ended, err
 }

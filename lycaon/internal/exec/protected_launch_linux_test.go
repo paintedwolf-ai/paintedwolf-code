@@ -18,6 +18,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/launchbroker"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -403,7 +404,8 @@ func TestARelayedSupervisorThatNeverReportedIsAnIncompleteStop(t *testing.T) {
 			raw, err := newRunGuard(ProcessPriorityNormal)
 			testutil.FailErr(t, "newRunGuard", err)
 			guard, end := raw.(*unixGuard), supervisorStart{read: read}.takeEnd(relay, json.NewDecoder(read))
-			guard.supervised, guard.supervisorEnd = true, end.err
+			guard.supervised = true
+			guard.supervisorEnd = func(state *os.ProcessState) (osprocess.Ended, error) { return end.ended, end.err(state) }
 
 			mirror := exec.Command("sh", "-c", script)
 			testutil.FailErr(t, "start the relay's exit", mirror.Start())

@@ -620,7 +620,7 @@
     "COMMAND_SETTLED_PROCESSES": {
       "category": "informational",
       "emit": "guard:command_settled_processes",
-      "summary": "Processes left running when the command exited and stopped with it: {{ paintedwolf.settled_processes }}."
+      "summary": "The host ended {% if paintedwolf.settled_programs %}programs that the command had left running: {{ paintedwolf.settled_programs }}. Processes ended: {{ paintedwolf.settled_processes }}.{% else %}processes that the command had left running. Processes ended: {{ paintedwolf.settled_processes }}.{% endif %}"
     },
     "COMMAND_SYNTAX_INVALID": {
       "branch_instruction": "{% if paintedwolf.diagnostic_top_level %}Resubmit the complete corrected command.{% else %}Inspect completed and uncertain operations before submitting the remaining work.{% endif %}",
@@ -3947,7 +3947,7 @@
     },
     "WORKER_PROGRAMS_LEFT_RUNNING": {
       "category": "recoverable",
-      "summary": "A program this worker started may still be running, because the host could not stop it. The worker's folder is kept until that program has ended."
+      "summary": "A program this worker started may still be running. The worker's folder is kept until that program has ended."
     },
     "WORKER_REPORT_REQUIRED": {
       "branch_instruction": "Reuse completed work and its evidence.",

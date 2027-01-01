@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 // ProgramStage is the confinement of one external process a program job launched.
@@ -155,7 +156,7 @@ func (c JobConfinement) GitTransports() []confine.GitTransportObservation {
 }
 
 // RefusalContext is what the job observed that attributes a denial.
-func (c JobConfinement) RefusalContext(running bool, reason TerminationReason, settledProcesses int) confine.RefusalContext {
+func (c JobConfinement) RefusalContext(running bool, reason TerminationReason, settledProcesses osprocess.Ended) confine.RefusalContext {
 	return confine.RefusalContext{
 		MediatedNetwork:        c.Network(),
 		RemotePackageExecution: c.Report.RemotePackageExecution,

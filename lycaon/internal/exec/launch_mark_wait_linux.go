@@ -6,10 +6,11 @@ import (
 	"os/exec"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/sandboxmark"
 )
 
-func waitWithLaunchMark(cmd *exec.Cmd, _ sandboxmark.Launch) (ended int, stopErr, waitErr error) {
+func waitWithLaunchMark(cmd *exec.Cmd, _ sandboxmark.Launch) (ended osprocess.Ended, stopErr, waitErr error) {
 	waitErr = cmd.Wait()
 	return confine.SettledProcesses(cmd), nil, waitErr
 }

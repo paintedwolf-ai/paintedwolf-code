@@ -55,11 +55,11 @@ type supervision struct {
 
 // settle ends the tree once the primary finishes, unless that leaves it running, or
 // once the engine asks, without further delay on a kill request. Engine loss starts
-// the same grace as a stop. It returns the primary's outcome and what it could not
-// end. Without an engine nobody hears of that, so it returns only once everything
+// the same grace as a stop. It returns the primary's outcome, the programs that the
+// command had left running and that are ended now, and what it could not end. Without an engine nobody hears of that, so it returns only once everything
 // has ended: until then the engine's companion sees the supervisor and keeps the
 // directories that its programs may use.
-func (s supervision) settle() (result, left error) {
+func (s supervision) settle() (result error, ended osprocess.Ended, left error) {
 	// The primary is known without a look at the process table.
 	var known []osprocess.Incarnation
 	if inc, ok := osprocess.IncarnationOf(s.primary); ok {
@@ -69,7 +69,7 @@ func (s supervision) settle() (result, left error) {
 	select {
 	case result = <-s.finished:
 		if s.leaves {
-			return result, nil
+			return result, ended, nil
 		}
 		collected = true
 	case sig := <-s.events:
@@ -88,6 +88,10 @@ func (s supervision) settle() (result, left error) {
 			}
 		}
 		return childless()
+	}
+	if s.leaves {
+		members, _ := s.ops.sessionMembers(s.root) // whoever was listed is named
+		ended = osprocess.LeftBehind(s.primary, members)
 	}
 	end := s.ops.newSessionEnd(osprocess.Incarnation{PID: s.root}, true, known)
 	if !collected && !hard {
@@ -111,14 +115,14 @@ func (s supervision) settle() (result, left error) {
 			result = <-s.finished
 		}
 		reapChildren(0)
-		return result, nil
+		return result, ended, nil
 	default:
 	}
 	if collected {
-		return result, left
+		return result, ended, left
 	}
 	if len(known) > 0 && end.mayRun(known[0]) {
-		return errPrimaryRuns, left
+		return errPrimaryRuns, ended, left
 	}
-	return <-s.finished, left
+	return <-s.finished, ended, left
 }

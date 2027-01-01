@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -181,30 +182,30 @@ func observeBackgroundOutput(
 	out commandOutput,
 	confinement bgprocess.JobConfinement,
 	terminationReason bgprocess.TerminationReason,
-	settledProcesses int,
+	settledProcesses osprocess.Ended,
 ) commandOutputResult {
 	report := confinement.Report
 	network := confinement.Network()
 	refusals := confinement.Refusals()
+	observed := confinement.RefusalContext(out.Running, terminationReason, settledProcesses)
 	if out.Running {
-		settledProcesses = 0
+		observed.RunningHandle = out.Handle
 	}
+	stamped := confine.StampRefusal("command_output", tctx.Identity.SessionID, confinement.Boundary, observed)
+	merged := confinement.MergedObservation(stamped.Observation)
+	stamped.Observation = confine.Observation{Settled: merged.Settled}
 	if confinement.Boundary.Applied {
-		observed := confinement.RefusalContext(out.Running, terminationReason, settledProcesses)
-		if out.Running {
-			observed.RunningHandle = out.Handle
-		}
-		stamped := confine.StampRefusal("command_output", tctx.Identity.SessionID, confinement.Boundary, observed)
-		stamped.Observation = confinement.MergedObservation(stamped.Observation)
-		if !out.Running {
-			settledProcesses = stamped.Observation.SettledProcesses
-		}
+		stamped.Observation = merged
 		report.BoundaryRefusal = string(stamped.Attribution)
-		if tctx.Effects.Out != nil {
-			tctx.Effects.Out.Facts = tools.ApplyRefusalFacts(tctx.Effects.Out.Facts, stamped)
-		}
 	}
-	return commandOutputResult{commandOutput: out, SettledProcesses: settledProcesses, Network: network, Report: report.WithSandboxRefusals(refusals)}
+	if out.Running {
+		stamped.Observation.Settled = confine.Settled{}
+	}
+	settledProcesses = stamped.Observation.Settled.Ended
+	if tctx.Effects.Out != nil {
+		tctx.Effects.Out.Facts = tools.ApplyRefusalFacts(tctx.Effects.Out.Facts, stamped)
+	}
+	return commandOutputResult{commandOutput: out, SettledProcesses: settledProcesses.Count, Network: network, Report: report.WithSandboxRefusals(refusals)}
 }
 
 // missingCommandHandleReject picks COMMAND_OUTPUT_NO_LIVE_JOB when nothing is running.

@@ -74,9 +74,10 @@ type runGuard interface {
 	// below signals them any more.
 	// Its error is the command's own outcome; release tells what a stop left.
 	wait(*exec.Cmd) error
-	// settledProcesses reports how many processes the host ended when the
-	// launch settled after the command's own process exited.
-	settledProcesses() int
+	// settledProcesses reports the programs that the command had left running and
+	// that the host ended: those a sandboxed command left at its end, and those
+	// whose starter was gone when an unsandboxed command was stopped.
+	settledProcesses() osprocess.Ended
 	// servedPID is the supervisor's PID in its execution namespace once the
 	// launch is confirmed, or 0 for an unsupervised command.
 	servedPID() int

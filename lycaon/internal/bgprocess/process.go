@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/indexwatch"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -48,7 +49,7 @@ type processRuntimeState struct {
 	exitCode          int
 	exitSignal        string
 	hasExit           bool
-	settledProcesses  int
+	settledProcesses  osprocess.Ended
 	activityState     api.CommandActivityState
 	startedAt         time.Time
 	finishedAt        time.Time

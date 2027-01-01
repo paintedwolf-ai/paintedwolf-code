@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/argv"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -36,7 +37,7 @@ type sequenceRun struct {
 	waitErrs []error
 	// cpu is each waited stage's user and system processor time.
 	cpu     [][2]time.Duration
-	settled []int
+	settled []osprocess.Ended
 	skipped []bool
 	started time.Time
 	timeout *TimeoutError
@@ -71,7 +72,7 @@ func newSequenceRun(
 		waitErrs:  make([]error, len(stages)),
 		closures:  make([]bool, len(stages)),
 		cpu:       make([][2]time.Duration, len(stages)),
-		settled:   make([]int, len(stages)),
+		settled:   make([]osprocess.Ended, len(stages)),
 		skipped:   skipped,
 	}
 }
@@ -394,9 +395,9 @@ func (s *sequenceRun) finalize(buf []byte, truncated bool, maxOut int) (*Pipelin
 			}
 		}
 	}
-	var settledTotal int
+	var settledTotal osprocess.Ended
 	for _, stage := range stageRuns {
-		settledTotal += stage.SettledProcesses
+		settledTotal = settledTotal.Merge(stage.SettledProcesses)
 	}
 	res := &PipelineResult{
 		Stages:           stageRuns,

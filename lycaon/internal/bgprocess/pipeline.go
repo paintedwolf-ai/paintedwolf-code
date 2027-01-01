@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
 // StartPipeline admits and launches one command job.
@@ -194,7 +195,7 @@ func (r *Registry) waitProcess(ctx context.Context, proc *Process, stages []exec
 	res, runErr := proc.async.Wait()
 	failure := hostcmd.ExecFailureOf(runErr)
 	exitCode, exitSignal := -1, ""
-	settledProcesses := 0
+	var settledProcesses osprocess.Ended
 	finalStages := hostcmd.StagePlaceholders(stages)
 	if res != nil {
 		exitCode, exitSignal = res.ExitCode, res.Signal

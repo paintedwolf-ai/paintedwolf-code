@@ -395,6 +395,19 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 				}
 			}
 		}
+		for _, tool := range []string{"command", "command_output"} {
+			if !slices.Contains(cell.Auth.Offered, tool) {
+				continue
+			}
+			for sIdx, settled := range SettledStates() {
+				_ = h.takeAdvisories()
+				_, _ = h.Policy.AfterTool(cctx, sess, tool, map[string]any{"command": "run"}, "ok", 1, guidance.ToolResultFacts{
+					Confine: confine.Observation{Applied: settled.Sandboxed, Settled: settled},
+				})
+				h.EvalCount++
+				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/%s settled[%d]", tool, sIdx), cell, true)
+			}
+		}
 		if hasCmd || cell.IsBoundary {
 			for _, code := range []policycode.Code{policycode.GitNoRepositoryOnWriteLeg, policycode.HttpRequestWebPage, policycode.SourceAnalysisUnavailable, policycode.GitChangeNotInHistory} {
 				_ = h.takeAdvisories()
