@@ -20,7 +20,7 @@ func TestStandingDriftFindsAPromptThatCountsWorkers(t *testing.T) {
 	}{
 		"surface only": {render: func(s hoststate.CoordinatorState) (string, error) { return s.TurnProfile.SurfaceID, nil }},
 		"counts workers": {drifts: true, render: func(s hoststate.CoordinatorState) (string, error) {
-			return fmt.Sprint(s.ImplementState.WorkersInFlight), nil
+			return fmt.Sprint(s.ImplementState.WorkersDelivered), nil
 		}},
 	} {
 		got, err := standingDrift(st, tc.render)
