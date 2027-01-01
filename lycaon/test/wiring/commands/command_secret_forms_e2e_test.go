@@ -175,6 +175,8 @@ func TestASecretOfTheProjectLeavesOnlyAfterItsCard(t *testing.T) {
 		{name: "input", command: `echo "$TK" | sh -c 'cat > out.txt'`, file: value + "\n", asksAlone: true},
 		{name: "input_file", command: `sh -c 'cat "$1" > out.txt' x <(echo "$TK")`, file: value + "\n", asksAlone: true},
 		{name: "header", command: `curl -s -H "Authorization: Bearer $TK" URL/`, seen: "Bearer " + value},
+		{name: "quoted_under_ifs", command: `IFS=:-; curl -s -u "admin:$TK" URL/`, seen: "Basic(decoded) admin:" + value},
+		{name: "unquoted_under_ifs", command: `IFS=" "; curl -s -u admin:$TK URL/`, seen: "Basic(decoded) admin:" + value},
 		{name: "encoded_header", command: `B=$(printf 'user:%s' "$TK" | base64); curl -s -H "Authorization: Basic $B" URL/`, seen: "Basic(decoded) user:" + value},
 	}
 	for _, exit := range exits {
