@@ -163,6 +163,29 @@ func TestRestoreBringsBackADeletedFolder(t *testing.T) {
 	}
 }
 
+// Git removes a file that stands where a restored folder belongs.
+func TestRestoreReviewsAnUntrackedFileInTheFoldersPlace(t *testing.T) {
+	t.Parallel()
+	for _, argv := range [][]string{{"restore", "sub"}, {"restore", "sub/b.txt"}, {"restore", "-s", "HEAD", "."}} {
+		t.Run(strings.Join(argv, " "), func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.git("reset", "-q", "--hard")
+			h.git("mv", "sub", "elsewhere")
+			h.write("sub", "typed\n")
+			h.git("reset", "-q")
+			reviewed := h.reviewed()
+			r := h.exec(append([]string{"git"}, argv...)...)
+			if r.err != nil || r.result.Status != 0 || h.read("sub/b.txt") != "bee\n" {
+				t.Fatalf("restore: %+v err=%v stderr=%q", r.result, r.err, r.stderr)
+			}
+			if !slices.Contains(*reviewed, ":sub") {
+				t.Fatalf("the file was lost without a review: %q", *reviewed)
+			}
+		})
+	}
+}
+
 // Git itself deletes or empties a file recorded with git add -N.
 func TestIntendedFileIsKeptOrReviewed(t *testing.T) {
 	t.Parallel()
