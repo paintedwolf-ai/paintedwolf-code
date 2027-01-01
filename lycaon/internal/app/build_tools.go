@@ -532,11 +532,3 @@ func (derivedCommandWatchAdapter) HandoffBound(commandHandle string, outputCurso
 	h := watch.DerivedCommandHandoffBound(commandHandle, outputCursor)
 	return command.DerivedCommandHandoff{Handle: h.Handle, WatchHandle: h.WatchHandle, WaitCondition: h.WaitCondition, OutputCursor: h.OutputCursor}
 }
-
-func (a derivedCommandWatchAdapter) ReconcileShellJoin(ctx context.Context, tc tools.ToolContext, commandHandle string) error {
-	if !a.store.Configured() {
-		return nil
-	}
-	owner := watch.ScopeOwner(tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.WorkerJobID)
-	return a.store.ReconcileShellJoin(ctx, owner, commandHandle)
-}

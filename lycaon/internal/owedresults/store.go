@@ -181,8 +181,17 @@ func CloseTx(ctx context.Context, tx *sql.Tx, sessionID string, by ClosedBy, ref
 		if err != nil {
 			return nil, fmt.Errorf("close owed %s %s: %w", occurrence.Kind, occurrence.SourceID, err)
 		}
-		if rows == 1 {
-			closed = append(closed, occurrence)
+		if rows != 1 {
+			continue
+		}
+		closed = append(closed, occurrence)
+		if occurrence.Kind != KindProcess {
+			continue
+		}
+		if err := q.SettleShownCommandWatch(ctx, db.SettleShownCommandWatchParams{
+			ShownBy: db.NullString(ref), SessionID: db.NullString(sessionID), Handle: db.NullString(occurrence.SourceID),
+		}); err != nil {
+			return nil, fmt.Errorf("settle the watch of command %s: %w", occurrence.SourceID, err)
 		}
 	}
 	return closed, nil
