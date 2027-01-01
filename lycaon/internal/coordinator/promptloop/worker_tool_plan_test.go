@@ -685,7 +685,7 @@ func TestJoinedToolsExtendTheOfferedPrefix(t *testing.T) {
 		})
 	})
 	t.Run("worker", func(t *testing.T) {
-		metas := []tools.ToolMeta{{Name: "command"}, {Name: "edit"}}
+		metas := []tools.ToolMeta{{Name: "command"}, {Name: "restore_version"}}
 		for _, name := range []string{"alpha_lookup", "command_output", "git_commit", "scan_query", "web_search"} {
 			metas = append(metas, tools.ToolMeta{Name: name, Deferred: true})
 		}
