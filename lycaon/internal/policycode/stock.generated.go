@@ -7,6 +7,7 @@ package policycode
 import "github.com/lycaon/lycaon/pkg/api"
 
 var stock = map[string]Code{
+	"AGENT_LANE_MISMATCH":                              {"AGENT_LANE_MISMATCH", api.ToolResultUiVisibilityBenign},
 	"AMBIENT_GROUNDING_ESCALATED":                      {"AMBIENT_GROUNDING_ESCALATED", api.ToolResultUiVisibilityBenign},
 	"AMBIENT_UNGROUNDED_COMPLETION":                    {"AMBIENT_UNGROUNDED_COMPLETION", api.ToolResultUiVisibilityBenign},
 	"APPROVAL_RULE_DENIED":                             {"APPROVAL_RULE_DENIED", api.ToolResultUiVisibilityNormal},
@@ -360,6 +361,7 @@ var stock = map[string]Code{
 	"MUTATION_PARSE_INCOMPLETE":                        {"MUTATION_PARSE_INCOMPLETE", api.ToolResultUiVisibilityBenign},
 	"MUTATION_REPAIR_NOT_IMPROVED":                     {"MUTATION_REPAIR_NOT_IMPROVED", api.ToolResultUiVisibilityBenign},
 	"NOTE_REPLY_UNKNOWN":                               {"NOTE_REPLY_UNKNOWN", api.ToolResultUiVisibilityBenign},
+	"NOT_A_WORKER":                                     {"NOT_A_WORKER", api.ToolResultUiVisibilityBenign},
 	"OPERATION_ADDRESSED_SESSION_ONLY":                 {"OPERATION_ADDRESSED_SESSION_ONLY", api.ToolResultUiVisibilityBenign},
 	"OPTIONAL_PROTECTED_READ_WITHHELD":                 {"OPTIONAL_PROTECTED_READ_WITHHELD", api.ToolResultUiVisibilityBenign},
 	"ORCHESTRATE_POSTURE_NO_PLAN_WRITER":               {"ORCHESTRATE_POSTURE_NO_PLAN_WRITER", api.ToolResultUiVisibilityNormal},
