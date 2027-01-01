@@ -253,7 +253,7 @@ func policyRefusal(err error) (policycode.Code, map[string]any) {
 	return policycode.Code{}, nil
 }
 
-// Act states the task or worker_cancel call that a request stands for. Changing
+// Act states the start or stop that a request stands for. Changing
 // how far a worker runs ahead stands for neither.
 func (w *WorkerRows) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
 	switch r.Operation {
