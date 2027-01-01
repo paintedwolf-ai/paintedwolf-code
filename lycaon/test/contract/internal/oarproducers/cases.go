@@ -136,6 +136,8 @@ const fruitlessSearchFact = "paintedwolf.fruitless_search_run"
 var confineFacts = []string{
 	"paintedwolf.network_mode", "paintedwolf.denial_subject", "paintedwolf.confine_signals",
 	"paintedwolf.failed_stages", "paintedwolf.process_running",
+	"paintedwolf.refused_failed_commands", "paintedwolf.refused_failed_operations",
+	"paintedwolf.refused_stopped_commands", "paintedwolf.refused_stopped_operations", "paintedwolf.sandbox_advice_applies",
 	"paintedwolf.refused_credential_store_paths", "paintedwolf.refused_socket_paths",
 	"paintedwolf.own_socket_reference_available", "paintedwolf.refused_own_socket_paths",
 	"paintedwolf.refused_connect_ports", "paintedwolf.refused_listen_ports", "paintedwolf.refused_listen_any_port",
@@ -148,6 +150,21 @@ var confineFacts = []string{
 	"paintedwolf.refused_capability_families",
 	"paintedwolf.git_transport_cause", "paintedwolf.git_transport_outside_sandbox",
 	"paintedwolf.ssh_failure_cause", "paintedwolf.ssh_failure_outside_sandbox", "paintedwolf.ssh_agent_socket",
+}
+
+// refusedProgramEnds are the ways a program that the sandbox refused something
+// can have ended so that its command reports it.
+var refusedProgramEnds = []any{"", "failed", "stopped"}
+
+// endRefusedProgram puts what obs was refused to one program that ended so.
+func endRefusedProgram(obs *confine.Observation, end string) {
+	programs := confine.RefusedPrograms{{Program: "run", Commands: []string{"run"}, Refusals: obs.Refusals}}
+	switch end {
+	case "failed":
+		obs.FailedStages, obs.RefusedFailed = []string{"run"}, programs
+	case "stopped":
+		obs.RefusedStopped = programs
+	}
 }
 
 // runningJob is the session job of an invocation observed while it runs.
@@ -220,6 +237,9 @@ var generatedRefusalSets = append(slices.Clone(sandboxRefusalSets),
 	[]confine.SandboxRefusal{{Operation: "file-write-create", Target: "/work/project/.agents", Process: "mkdir", Count: 1, Recovery: confine.RecoverNone, CreatesDirectory: true, ProjectFolder: &confine.ProjectFolderRefusal{Made: []string{"/work/project/.agents"}}}},
 	[]confine.SandboxRefusal{{Operation: "file-write-create", Target: "/work/project/.agents", Process: "git", Count: 1, Recovery: confine.RecoverNone, CreatesDirectory: true, ProjectFolder: &confine.ProjectFolderRefusal{Made: []string{"/work/project/.agents"}, UnfinishedClone: "/work/project"}}},
 )
+
+// anyRefusal stands for a refusal no rule of its own reads the kind of.
+var anyRefusal = []confine.SandboxRefusal{{Operation: "system-info", Target: "net.link.addr", Process: "run", Count: 1, Recovery: confine.RecoverNone}}
 
 // credentialValues are assigned literals whose secretmint measurements
 // differ in length, word count, character runs and listing.
@@ -751,7 +771,12 @@ func confineKnobs(sources []string, sshCauses []confine.SSHFailureCause) []caseg
 	}
 	knobs := []casegen.Knob{
 		{Name: "confine.applied", Facts: append([]string{"paintedwolf.confine_applied"}, confineFacts...), Values: []any{true, false}},
-		{Name: "confine.running", Facts: []string{"paintedwolf.process_running"}, Values: []any{false, true}},
+		{Name: "confine.running", Facts: []string{"paintedwolf.process_running", "paintedwolf.sandbox_advice_applies"}, Values: []any{false, true}},
+		{Name: "confine.refused_program", Facts: []string{
+			"paintedwolf.refused_failed_commands", "paintedwolf.refused_failed_operations",
+			"paintedwolf.refused_stopped_commands", "paintedwolf.refused_stopped_operations",
+			"paintedwolf.sandbox_advice_applies", "paintedwolf.failed_stages",
+		}, Values: refusedProgramEnds},
 		{Name: "confine.settled", Facts: settledFacts, Values: settledValues()},
 		{Name: "confine.output_open", Facts: []string{"paintedwolf.output_left_open"}, Values: []any{false, true}},
 		{Name: "confine.failed", Facts: []string{"paintedwolf.failed_stages"}, Values: []any{[]string{}, []string{"run"}}},
@@ -891,6 +916,7 @@ type fieldValue struct {
 func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []casegen.Knob, s casegen.Setting) *occurrence {
 	o := &occurrence{rule: rule, recipient: recipient, data: map[string]any{}, count: 1, repeat: 1, content: credentialValues[0], args: map[string]any{"command": "run"}}
 	o.confine.Applied = true
+	refusedProgram := ""
 	for _, k := range knobs {
 		if k.Name == "cell" {
 			o.cell = p.cells[recipient][s.Value(k).(int)]
@@ -931,6 +957,8 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			if o.confine.Running = v.(bool); o.confine.Running {
 				o.confine.RunningHandle = runningJob
 			}
+		case name == "confine.refused_program":
+			refusedProgram = v.(string)
 		case name == "confine.settled":
 			o.confine.Settled = v.(confine.Settled)
 		case name == "confine.output_open":
@@ -1002,6 +1030,12 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 	}
 	for _, i := range o.refusals {
 		o.confine.Refusals.Refusals = append(o.confine.Refusals.Refusals, generatedRefusalSets[i]...)
+	}
+	if refusedProgram != "" {
+		if len(o.refusals) == 0 {
+			o.confine.Refusals.Refusals = slices.Clone(anyRefusal)
+		}
+		endRefusedProgram(&o.confine, refusedProgram)
 	}
 	return o
 }

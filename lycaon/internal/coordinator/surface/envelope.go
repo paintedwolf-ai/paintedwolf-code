@@ -134,21 +134,3 @@ func WorkerTaskFinishedTurn(history []api.Message) bool {
 func HostCycleTurn(history []api.Message) bool {
 	return HostLoopWakeTurn(history) || WorkerTaskFinishedTurn(history)
 }
-
-// settledNonContinuingSummary reports whether msg is the finished summary of a
-// worker that does not carry on after it.
-func settledNonContinuingSummary(msg api.Message) bool {
-	meta := msg.WorkerSummary
-	return meta != nil && meta.Status.IsFinished() && !api.WorkerCarriesOn(meta.NextRound, meta.NextRefused)
-}
-
-// TerminalWorkerCompletionSince finds a settled non-continuing worker summary
-// after sinceIdx.
-func TerminalWorkerCompletionSince(history []api.Message, sinceIdx int) bool {
-	for i := sinceIdx; i < len(history); i++ {
-		if settledNonContinuingSummary(history[i]) {
-			return true
-		}
-	}
-	return false
-}

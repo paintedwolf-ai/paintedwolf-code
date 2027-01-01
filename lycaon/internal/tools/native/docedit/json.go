@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // jsonReader finds the places of a JSON text that encoding/json accepts.
@@ -184,13 +186,11 @@ func newJSONWriter(s source, places []*place) *jsonWriter {
 var separators = strings.NewReplacer(`\\`, `\\`, `\u2028`, "\u2028", `\u2029`, "\u2029")
 
 func jsonString(s string) (string, error) {
-	var b strings.Builder
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(s); err != nil {
+	raw, err := literaljson.Marshal(s)
+	if err != nil {
 		return "", err
 	}
-	return separators.Replace(strings.TrimSuffix(b.String(), "\n")), nil
+	return separators.Replace(string(raw)), nil
 }
 
 func (w *jsonWriter) inlineKey(m Member) (string, error) {

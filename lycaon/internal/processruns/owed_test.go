@@ -118,7 +118,7 @@ func TestAnEndIsOwedOnceToTheSessionThatDoesNotKnowIt(t *testing.T) {
 					check("repeated reports")
 
 					testutil.FailErr(t, "show", db.InTx(t.Context(), database, db.New(database), nil, func(_ *db.Queries, tx *sql.Tx) error {
-						_, err := owedresults.CloseSourcesTx(t.Context(), tx, session, owedresults.ClosedByRead, "message",
+						_, err := owedresults.CloseSourcesTx(t.Context(), tx, session, "message",
 							map[owedresults.Kind][]string{owedresults.KindProcess: {handle}})
 						return err
 					}))

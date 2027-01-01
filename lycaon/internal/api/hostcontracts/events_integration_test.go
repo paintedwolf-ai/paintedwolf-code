@@ -187,7 +187,7 @@ func TestSSEStreamEndReleasesTheClientsLeases(t *testing.T) {
 	}
 }
 
-func TestSSERejectsEmptyClientQuery(t *testing.T) {
+func TestSSERejectsAMalformedClientID(t *testing.T) {
 	sessionFixture := storetest.New(t)
 
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{
@@ -197,13 +197,13 @@ func TestSSERejectsEmptyClientQuery(t *testing.T) {
 		Events: events.NewMemoryHub()}}), nil, hostapi.TestAPIToken)
 	contractfixture.StopBackgroundOnCleanup(t, srv)
 
-	req := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/events?client_id=", nil)
-	w := httptest.NewRecorder()
-
-	srv.ServeHTTP(w, req)
-
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status=%d want %d", w.Code, http.StatusBadRequest)
+	for name, id := range map[string]string{"empty": "", "with a space": "window+a", "too long": strings.Repeat("w", 257)} {
+		req := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/events?client_id="+id, nil)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s: status=%d want %d", name, w.Code, http.StatusBadRequest)
+		}
 	}
 }
 
