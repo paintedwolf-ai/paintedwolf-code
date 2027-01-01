@@ -19,6 +19,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -51,7 +52,7 @@ func (c *stubCards) Project(_ context.Context, _, _ string, meta *api.WorkerSumm
 	return nil
 }
 
-func (c *stubCards) ProjectOccurrence(ctx context.Context, parentID, jobID, _ string, meta *api.WorkerSummaryMeta) error {
+func (c *stubCards) ProjectOccurrence(ctx context.Context, parentID, jobID, _ string, meta *api.WorkerSummaryMeta, _ ...workerresults.ProjectOption) error {
 	return c.Project(ctx, parentID, jobID, meta)
 }
 

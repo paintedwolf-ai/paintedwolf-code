@@ -1,0 +1,134 @@
+package workerresults_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/datamark"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerresults"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/zstdcodec"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+type memoryCardStore struct {
+	messages []api.Message
+}
+
+func (s *memoryCardStore) GetMessages(_ context.Context, _ string) ([]api.Message, error) {
+	return append([]api.Message(nil), s.messages...), nil
+}
+
+func (s *memoryCardStore) Append(_ context.Context, _ string, msgs ...api.Message) error {
+	s.messages = append(s.messages, msgs...)
+	return nil
+}
+
+func TestOversizedWorkerReportSpillsAndReadsBackThroughProjectPaths(t *testing.T) {
+	ctx := t.Context()
+	hostDataDir := t.TempDir()
+	projectDir := t.TempDir()
+
+	var findings []workercompletion.WorkerFinding
+	for i := range 25 {
+		marker := "MIDDLE_MARKER"
+		if i == 0 {
+			marker = "START_MARKER"
+		} else if i == 24 {
+			marker = "END_MARKER"
+		}
+		findings = append(findings, workercompletion.WorkerFinding{
+			Note: marker + " " + strings.Repeat("detailed observation text ", 10),
+			Cite: "[fetch#1]",
+		})
+	}
+	env := workercompletion.WorkerCompletionEnvelope{
+		Worker:    "web-1",
+		AgentType: "web-researcher",
+		State:     string(api.WorkerSummaryStatusComplete),
+		Summary:   "Large research report",
+		Report: workercompletion.WorkerCompletionReport{
+			LegStatus: "complete",
+			Brief:     "Large research report",
+			Findings:  findings,
+		},
+	}
+	rawEnvelope := workercompletion.FormatWorkerCompletionEnvelope(env)
+	store := &memoryCardStore{}
+	cards := workerresults.NewCards(store, store, nil, nil)
+	ws := &api.WorkerSummaryMeta{
+		WorkerID:       "job-1",
+		ChildSessionID: "child-1",
+		AgentType:      "web-researcher",
+		Status:         api.WorkerSummaryStatusComplete,
+		Envelope:       rawEnvelope,
+	}
+
+	const maxChars = 400
+	testutil.FailErr(t, "project oversized report", cards.ProjectOccurrence(
+		ctx, "parent-1", "job-1", "", ws,
+		workerresults.WithReportBudget(maxChars, hostDataDir),
+	))
+
+	var completion api.Message
+	for _, m := range store.messages {
+		if m.WorkerSummary != nil {
+			completion = m
+		}
+	}
+	if completion.TrustTier != api.ContentTrustTierUntrusted {
+		t.Fatalf("trust tier = %q, want untrusted", completion.TrustTier)
+	}
+	if len(completion.ContentParts) != 2 {
+		t.Fatalf("content parts = %d, want 2", len(completion.ContentParts))
+	}
+	hostPart, workerPart := completion.ContentParts[0], completion.ContentParts[1]
+	if hostPart.Origin != api.MessageOriginHost || workerPart.Origin != api.MessageOriginPeerAgent || workerPart.TrustTier != api.ContentTrustTierUntrusted {
+		t.Fatalf("unexpected provenance: host=%+v worker=%+v", hostPart, workerPart)
+	}
+
+	spillPaths := tooloutput.SpillPaths(hostPart.Content)
+	if len(spillPaths) != 1 {
+		t.Fatalf("expected 1 spill path in host notice, got %v:\n%s", spillPaths, hostPart.Content)
+	}
+	if !strings.Contains(hostPart.Content, "@output/"+spillPaths[0]) {
+		t.Fatalf("host notice should advertise @output/%s:\n%s", spillPaths[0], hostPart.Content)
+	}
+	excerpt, ok := datamark.Unwrap(workerPart.Content)
+	if !ok {
+		t.Fatalf("worker part is not datamark-framed: %s", workerPart.Content)
+	}
+	if !strings.Contains(excerpt, "START_MARKER") || strings.Contains(excerpt, "END_MARKER") {
+		t.Fatalf("excerpt should carry start and omit tail:\n%s", excerpt)
+	}
+
+	// Read the advertised @output/... path through the real path resolver and decompressor.
+	tctx := tools.ToolContext{
+		Host:   tools.InvocationHost{HostDataDir: hostDataDir},
+		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: projectDir, IsPrimary: true}}, ActiveRootID: "r1"},
+	}
+	resolved, err := projectpaths.ResolveRead(ctx, nil, tctx, "@output/"+spillPaths[0])
+	testutil.FailErr(t, "resolve spilled report path", err)
+	if filepath.Clean(resolved.Path) != filepath.Clean(tooloutput.DiskPath(hostDataDir, spillPaths[0])) {
+		t.Fatalf("resolved path = %q, want %q", resolved.Path, tooloutput.DiskPath(hostDataDir, spillPaths[0]))
+	}
+	f, err := os.Open(resolved.Path)
+	testutil.FailErr(t, "open spilled report", err)
+	defer func() { _ = f.Close() }()
+	fullBytes, err := zstdcodec.ReadBounded(f, 1<<20)
+	testutil.FailErr(t, "decompress spilled report", err)
+	full := string(fullBytes)
+	for _, want := range []string{"START_MARKER", "MIDDLE_MARKER", "END_MARKER"} {
+		if !strings.Contains(full, want) {
+			t.Fatalf("spilled report missing %q", want)
+		}
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,7 +40,7 @@ type RuntimeStop interface {
 }
 type ParentCards interface {
 	Project(context.Context, string, string, *api.WorkerSummaryMeta) error
-	ProjectOccurrence(context.Context, string, string, string, *api.WorkerSummaryMeta) error
+	ProjectOccurrence(context.Context, string, string, string, *api.WorkerSummaryMeta, ...workerresults.ProjectOption) error
 }
 type GroundingReset interface{ Reset(string) }
 

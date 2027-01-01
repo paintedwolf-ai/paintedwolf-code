@@ -11,15 +11,18 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type workerSummaryDraft struct {
 	input         SummaryInput
+	parent        *api.Session
 	task          *api.WorkerTask
 	childMessages []api.Message
 	report        workercompletion.WorkerCompletionReport
@@ -124,7 +127,7 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 		body = strings.TrimSpace(formatted)
 	}
 	return m.completeWorkerSummary(ctx, parentID, workerSummaryDraft{
-		input: in, task: task, childMessages: childMessages, report: report, proof: proof,
+		input: in, parent: parent, task: task, childMessages: childMessages, report: report, proof: proof,
 		summary: summary, hintCode: hintCode, status: status, body: body,
 	})
 }
@@ -279,7 +282,15 @@ func (m *Summaries) completeWorkerSummary(
 		}
 		occurrenceID = fmt.Sprintf("decision:attempt:%d", draft.input.Attempt)
 	}
-	if err := m.cards.ProjectOccurrence(ctx, parentID, draft.input.JobID, occurrenceID, ws); err != nil {
+	var opts []workerresults.ProjectOption
+	if m.dataDir != "" && draft.parent != nil && m.limits != nil {
+		if maxChars, err := m.limits.WorkerSummaryMaxChars(ctx, draft.parent); err == nil && maxChars > 0 {
+			if hostDataDir := project.HostDataDir(m.dataDir, draft.parent.ProjectID); hostDataDir != "" {
+				opts = append(opts, workerresults.WithReportBudget(maxChars, hostDataDir))
+			}
+		}
+	}
+	if err := m.cards.ProjectOccurrence(ctx, parentID, draft.input.JobID, occurrenceID, ws, opts...); err != nil {
 		return "", err
 	}
 	if err := MergeWorkerUntrustedIntoParent(ctx, m.sessionStore, m.transcriptStore, m.evidenceStore, parentID, draft.input.ChildSessionID); err != nil {
