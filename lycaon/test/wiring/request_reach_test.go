@@ -564,8 +564,8 @@ func TestRequestReachFailsOnSeededRequests(t *testing.T) {
 			},
 		},
 	}
-	askUserMeta := tools.ToolMeta{
-		Name: "ask_user",
+	asking := tools.ToolMeta{
+		Name: "message_coordinator",
 		ArgsSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -575,7 +575,7 @@ func TestRequestReachFailsOnSeededRequests(t *testing.T) {
 	}
 	offered := []tools.ToolMeta{
 		tool("update_progress", "replace", "update", "acknowledge_results"),
-		askUserMeta,
+		asking,
 		tool("command", "command"),
 		waitNarrowed,
 	}
@@ -595,7 +595,7 @@ func TestRequestReachFailsOnSeededRequests(t *testing.T) {
 		"guide gives command its own argument":           {message: system("Run it with `command(command=…)`."), want: 0},
 		"guide call reworded":                            {message: system("Retry with `update_progress(update=…, acknowledge_results=…)`."), want: 0},
 		"cross-tool questions attributed to command":     {message: system("Run `command(command=\"ls\", questions=[\"proceed?\"])`."), want: 1},
-		"cross-tool questions reworded":                  {message: system("Run `command(command=\"ls\")` and ask via `ask_user(questions=[…])`."), want: 0},
+		"cross-tool questions reworded":                  {message: system("Run `command(command=\"ls\")` and ask via `message_coordinator(questions=[…])`."), want: 0},
 		"narrowed wait enum process_done":                {message: system("Await completion via `wait(timeout_ms=5000, conditions=[{\"kind\":\"process_done\"}])`."), want: 1},
 		"narrowed wait enum http_ready reworded":         {message: system("Await service via `wait(timeout_ms=5000, conditions=[{\"kind\":\"http_ready\",\"url\":\"http://127.0.0.1:8080\"}])`."), want: 0},
 	} {

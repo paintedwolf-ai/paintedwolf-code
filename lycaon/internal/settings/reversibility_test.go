@@ -137,7 +137,7 @@ func TestClassifyTierCommandUsesContainmentFact(t *testing.T) {
 
 func TestCoordinatorInternalToolsNeverGate(t *testing.T) {
 	internal := []string{
-		"update_progress", "record_finding", "request_decision", "answer_decision",
+		"update_progress", "record_finding",
 		"worker_cancel",
 		"preview_overlay", "promote_overlay", "reject_overlay", "shelve_overlay",
 		"instruct_worker", "worker_history",
