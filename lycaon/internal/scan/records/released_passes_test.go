@@ -286,3 +286,33 @@ func TestADamagedPassLeavesTheOthersReadable(t *testing.T) {
 		})
 	}
 }
+
+// The newest pass does not say for which project it scanned the folder, so its
+// scans stay in view and every answer about them says that this is not known.
+func TestPassWithUnreadableRootsStaysWithItsFolder(t *testing.T) {
+	store, scope := upgradedPassStore(t, earlierPass)
+	_, err := store.DB().ExecContext(t.Context(), `UPDATE security_full_passes SET required_roots_json = '{"not":"an-array"}' WHERE id = 'pass-1'`)
+	testutil.FailErr(t, "damage roots", err)
+	prov := &scanrecords.Provider{Coordinator: scanbase.NewCoordinator(store, nil, nil), Passes: store.FullPasses}
+	readers := &recordrelations.Readers{}
+	prov.BindRoot(readers, scope, "session")
+	prov.BindSession(readers, sessionScope(scanrecords.SessionSummaryScope{ProjectID: scope.ProjectID, SessionID: "session", Authorized: true, Folders: []scanfindings.InventoryScope{{RootPath: releasedFolder}}}))
+	for _, tc := range []struct {
+		query, rows string
+		reason      recordrelations.IncompleteReason
+	}{
+		{"SELECT pass_id FROM scan_passes", "pass-0", recordrelations.ReasonUnreadable},
+		{"SELECT pass_id FROM scan_latest_attempt", "", recordrelations.ReasonUnreadable},
+		{"SELECT group_concat(scan_id) FROM (SELECT scan_id FROM scan_runs ORDER BY 1)", "scan-0,scan-1", recordrelations.ReasonUnrecordedHistory},
+		{releasedStatusQuery, "1", recordrelations.ReasonUnrecordedHistory},
+	} {
+		out, res, err := recordtest.Query(t.Context(), readers, tc.query == releasedStatusQuery, tc.query)
+		testutil.FailErr(t, tc.query, err)
+		if got := strings.TrimSpace(out); got != tc.rows {
+			t.Errorf("%s = %q, want %q", tc.query, got, tc.rows)
+		}
+		if len(res.Coverage) != 1 || res.Coverage[0].Reason != tc.reason || res.Coverage[0].Count != 1 {
+			t.Errorf("%s lacks %+v, want one pass: %s", tc.query, res.Coverage, tc.reason)
+		}
+	}
+}

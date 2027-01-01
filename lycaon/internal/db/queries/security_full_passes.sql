@@ -16,8 +16,9 @@ ORDER BY requested_at DESC, rowid DESC
 LIMIT sqlc.arg(max_passes);
 
 -- The one definition of which passes a project or folder has, and of their order,
--- newest first. No project selects every pass. A pass recorded without its roots
--- belongs to its folder. A scan id selects through the indexes of that scan alone.
+-- newest first. A pass whose roots are not recorded or not readable belongs to the
+-- folder it was requested for, and an empty project selects those alone. A scan id
+-- selects through the indexes of that scan alone.
 -- name: ListFullPassesInOrder :many
 SELECT p.id, p.scanners_json, p.required_roots_json, p.start_order,
        CAST(CASE WHEN p.started_at != '' THEN p.started_at ELSE p.requested_at END AS TEXT) AS effective_at
@@ -37,7 +38,13 @@ WHERE p.id IN (
           AND (CAST(sqlc.arg(root_id) AS TEXT) = '' OR CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.root_id') END = CAST(sqlc.arg(root_id) AS TEXT))
           AND (CAST(sqlc.arg(incarnation) AS TEXT) = '' OR CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.incarnation') END = CAST(sqlc.arg(incarnation) AS TEXT))
       ))
-    OR p.canonical_path = sqlc.arg(canonical_path) AND p.required_roots_json = '[]')
+    OR p.canonical_path = sqlc.arg(canonical_path) AND (p.required_roots_json = '[]'
+      OR NOT json_valid(p.required_roots_json)
+      OR json_type(p.required_roots_json) != 'array'
+      OR EXISTS (
+        SELECT 1 FROM json_each(CASE WHEN json_valid(p.required_roots_json) THEN p.required_roots_json ELSE '[]' END) AS root
+        WHERE root.type != 'object'
+      )))
 ORDER BY effective_at DESC, p.start_order DESC, p.id DESC;
 
 -- Scans of one folder, or one scan by id, each with the first of the given passes
@@ -84,11 +91,6 @@ WHERE passes.id IS NOT NULL
 ORDER BY COALESCE(passes.effective_at, selected.created_at) DESC, passes.place IS NULL, passes.place,
          selected.created_at DESC, selected.id DESC
 LIMIT sqlc.arg(max_scans);
-
--- name: ListFullPassIDsWithoutRoots :many
-SELECT id FROM security_full_passes
-WHERE canonical_path = sqlc.arg(canonical_path) AND required_roots_json = '[]'
-ORDER BY id;
 
 -- name: ListFullPassesForWorkflowRun :many
 SELECT pass.id, pass.canonical_path, pass.scanners_json, pass.trigger, pass.requested_at, pass.started_at, pass.required_roots_json, pass.start_order

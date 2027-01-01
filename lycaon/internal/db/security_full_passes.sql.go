@@ -123,35 +123,6 @@ func (q *Queries) InsertFullPass(ctx context.Context, arg InsertFullPassParams) 
 	return err
 }
 
-const listFullPassIDsWithoutRoots = `-- name: ListFullPassIDsWithoutRoots :many
-SELECT id FROM security_full_passes
-WHERE canonical_path = ?1 AND required_roots_json = '[]'
-ORDER BY id
-`
-
-func (q *Queries) ListFullPassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listFullPassIDsWithoutRoots, canonicalPath)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listFullPassMemberObligations = `-- name: ListFullPassMemberObligations :many
 WITH filter AS (
   SELECT
@@ -754,7 +725,13 @@ WHERE p.id IN (
           AND (CAST(?3 AS TEXT) = '' OR CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.root_id') END = CAST(?3 AS TEXT))
           AND (CAST(?4 AS TEXT) = '' OR CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.incarnation') END = CAST(?4 AS TEXT))
       ))
-    OR p.canonical_path = ?5 AND p.required_roots_json = '[]')
+    OR p.canonical_path = ?5 AND (p.required_roots_json = '[]'
+      OR NOT json_valid(p.required_roots_json)
+      OR json_type(p.required_roots_json) != 'array'
+      OR EXISTS (
+        SELECT 1 FROM json_each(CASE WHEN json_valid(p.required_roots_json) THEN p.required_roots_json ELSE '[]' END) AS root
+        WHERE root.type != 'object'
+      )))
 ORDER BY effective_at DESC, p.start_order DESC, p.id DESC
 `
 
@@ -775,8 +752,9 @@ type ListFullPassesInOrderRow struct {
 }
 
 // The one definition of which passes a project or folder has, and of their order,
-// newest first. No project selects every pass. A pass recorded without its roots
-// belongs to its folder. A scan id selects through the indexes of that scan alone.
+// newest first. A pass whose roots are not recorded or not readable belongs to the
+// folder it was requested for, and an empty project selects those alone. A scan id
+// selects through the indexes of that scan alone.
 func (q *Queries) ListFullPassesInOrder(ctx context.Context, arg ListFullPassesInOrderParams) ([]ListFullPassesInOrderRow, error) {
 	rows, err := q.db.QueryContext(ctx, listFullPassesInOrder,
 		arg.ScanID,

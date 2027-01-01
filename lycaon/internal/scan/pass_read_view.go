@@ -362,8 +362,8 @@ func (v *PassReadView) ResolveScanPass(ctx context.Context, projectID, rootID, i
 	return "", len(outside) > 0 && err == nil, err
 }
 
-// PassIDsWithoutRoots lists legacy passes without frozen roots on canonicalPath
-// using the pinned snapshot.
+// PassIDsWithoutRoots lists the passes on canonicalPath of which no project is
+// known, using the pinned snapshot.
 func (v *PassReadView) PassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error) {
 	canonicalPath = strings.TrimSpace(canonicalPath)
 	if v == nil || canonicalPath == "" {
@@ -375,5 +375,13 @@ func (v *PassReadView) PassIDsWithoutRoots(ctx context.Context, canonicalPath st
 	if err != nil {
 		return nil, err
 	}
-	return qtx.ListFullPassIDsWithoutRoots(ctx, canonicalPath)
+	passes, err := qtx.ListFullPassesInOrder(ctx, db.ListFullPassesInOrderParams{CanonicalPath: canonicalPath})
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(passes))
+	for _, pass := range passes {
+		ids = append(ids, pass.ID)
+	}
+	return ids, nil
 }

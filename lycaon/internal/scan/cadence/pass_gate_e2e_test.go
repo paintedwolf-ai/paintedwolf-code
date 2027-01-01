@@ -139,12 +139,20 @@ func (f *gatedPassFixture) listed(t *testing.T) map[string]scanbase.PassWithScan
 func (f *gatedPassFixture) insertHistoricalPass(t *testing.T, requiredRoots string) {
 	t.Helper()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := f.database.ExecContext(t.Context(),
+	// The column refuses invalid JSON, so only a damaged file holds it.
+	tx, err := f.database.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "begin", err)
+	_, err = tx.ExecContext(t.Context(), `PRAGMA ignore_check_constraints = ON`)
+	testutil.FailErr(t, "allow a damaged value", err)
+	_, err = tx.ExecContext(t.Context(),
 		`INSERT INTO security_full_passes (id, canonical_path, scanners_json, trigger, requested_at, started_at, required_roots_json, start_order)
 		 VALUES ('hist-1', ?, '["lycaon-sast"]', 'manual', ?, ?, ?, 0)`,
 		f.canonical, now, now, requiredRoots,
 	)
 	testutil.FailErr(t, "insert historical row", err)
+	_, err = tx.ExecContext(t.Context(), `PRAGMA ignore_check_constraints = OFF`)
+	testutil.FailErr(t, "refuse damaged values again", err)
+	testutil.FailErr(t, "commit", tx.Commit())
 }
 
 func TestFullPassFreezesTheLogicalRootItCovers(t *testing.T) {
@@ -234,6 +242,9 @@ func TestDamagedPassIsListedBesideReadableOnes(t *testing.T) {
 	const root = `{"root_id":"root-app","project_id":"` + testdbseed.DefaultProjectID + `",`
 	for _, tc := range []struct{ name, roots string }{
 		{"wrong shape", `[` + root + `"incarnation":"inc-1","scanners":"lycaon-sast"}]`},
+		{"not a list", `{"not":"an-array"}`},
+		{"a list of no roots", `[1]`},
+		{"invalid JSON", `[{"root_id"`},
 		{"contradictory incarnations", `[` + root + `"incarnation":"inc-1","scanners":["lycaon-sast"]},` + root + `"incarnation":"inc-2","scanners":["lycaon-sast"]}]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

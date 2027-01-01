@@ -480,14 +480,15 @@ func (s *FullPassStore) ListPassesWithScansForProject(ctx context.Context, proje
 	return view.PassesForProject(ctx, projectID, opts)
 }
 
-// PassIDsWithoutRoots names the passes over a folder that were recorded without
-// their roots, so the project they were made for is not known.
+// PassIDsWithoutRoots names the passes over a folder whose roots are not
+// recorded or not readable, so the project they were made for is not known.
 func (s *FullPassStore) PassIDsWithoutRoots(ctx context.Context, canonicalPath string) ([]string, error) {
-	canonicalPath = strings.TrimSpace(canonicalPath)
-	if s == nil || s.tx.db == nil || canonicalPath == "" {
-		return nil, nil
+	view, err := s.OpenReadView(ctx)
+	if err != nil || view == nil {
+		return nil, err
 	}
-	return s.tx.queries.ListFullPassIDsWithoutRoots(ctx, canonicalPath)
+	defer view.Close()
+	return view.PassIDsWithoutRoots(ctx, canonicalPath)
 }
 
 // ListScopedScans lists scans authorized for (projectID, rootID, incarnation,
