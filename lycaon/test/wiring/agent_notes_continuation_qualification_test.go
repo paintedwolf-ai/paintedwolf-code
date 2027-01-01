@@ -1100,9 +1100,8 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	}
 
 	// --- Phase 4: Full-summary eviction + evicted page sources marked `reference` ---
-	// Seed enough exchanges to span >= 3 pages of 8 facts (>= 24 facts total,
-	// exceeding the 16-fact cap) with empty completed/reacquire arrays so evicted
-	// pages keep zero surviving items in any array.
+	// Seed more pages than the record has room for long facts, with empty
+	// completed/reacquire arrays so evicted pages keep no surviving item.
 	evictWorkspace, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "eval eviction workspace symlinks", err)
 	evictSess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{
@@ -1145,7 +1144,6 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	evictCfg.SummaryMessageTokens = 550
 	evictCfg.ChunkMaxPerPass = 12
 	var evictMu sync.Mutex
-	var allEvictFacts []string
 	var evictPageInputs []string
 	var evictCallCount atomic.Int32
 	evictSummarizer := &controlledQualSummarizer{
@@ -1154,10 +1152,9 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			evictCallCount.Add(1)
 			facts := make([]string, 8)
 			for j := range 8 {
-				facts[j] = fmt.Sprintf("Eviction page %d fact %d", callIdx+1, j+1)
+				facts[j] = fmt.Sprintf("Eviction page %d fact %d %s", callIdx+1, j+1, strings.Repeat("f", 120))
 			}
 			evictMu.Lock()
-			allEvictFacts = append(allEvictFacts, facts...)
 			evictPageInputs = append(evictPageInputs, input)
 			evictMu.Unlock()
 			raw, err := json.Marshal(map[string][]string{
@@ -1178,24 +1175,24 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	}
 	evictPages := int(evictCallCount.Load())
 	if evictPages < 3 {
-		t.Fatalf("eviction pass used %d pages, want >= 3 to exceed the 16-fact cap", evictPages)
+		t.Fatalf("eviction pass used %d pages, want >= 3", evictPages)
 	}
-	wantRetainedEvictFacts := allEvictFacts[len(allEvictFacts)-16:]
-	gotEvictFacts := make([]string, 0, len(evictView.Continuation.Summary.Facts))
+	survivingPages := map[int]bool{}
 	for _, it := range evictView.Continuation.Summary.Facts {
-		gotEvictFacts = append(gotEvictFacts, it.Text)
+		var page, fact int
+		_, err := fmt.Sscanf(it.Text, "Eviction page %d fact %d", &page, &fact)
+		testutil.FailErr(t, "read the page of a surviving fact", err)
+		survivingPages[page-1] = true
 	}
-	if !slices.Equal(gotEvictFacts, wantRetainedEvictFacts) {
-		t.Fatalf("after full-summary merge, facts = %v, want retained tail %v", gotEvictFacts, wantRetainedEvictFacts)
+	if !survivingPages[0] || !survivingPages[evictPages-1] || len(survivingPages) == evictPages {
+		t.Fatalf("pages with a fact = %v of %d, want both ends and not every page", survivingPages, evictPages)
 	}
-	// Pages [0 .. evictPages-3] had all 8 of their facts evicted; pages [evictPages-2 .. evictPages-1] survive.
-	firstSurvivingPage := evictPages - 2
 	var sawEvictedReference, sawSurvivingSummary bool
 	for _, src := range evictView.Continuation.Sources {
 		inEvicted, inSurviving := false, false
 		for pageIdx, pageText := range evictPageInputs {
 			if strings.Contains(pageText, src.MessageID) {
-				if pageIdx < firstSurvivingPage {
+				if !survivingPages[pageIdx] {
 					inEvicted = true
 				} else {
 					inSurviving = true

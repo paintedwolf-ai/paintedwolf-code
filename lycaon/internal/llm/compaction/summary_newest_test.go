@@ -126,9 +126,9 @@ func TestSummaryWithoutRoomForEveryPageKeepsBothEnds(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	rows := []ContextMessage{
 		{ID: "m1", Ord: 1, Role: string(api.MessageRoleAssistant), Content: "row-1 " + strings.Repeat("a", 1394)},
-		{ID: "m2", Ord: 2, Role: string(api.MessageRoleAssistant), Content: "row-2 " + strings.Repeat("b", 1304)},
-		{ID: "m3", Ord: 3, Role: string(api.MessageRoleAssistant), Content: "row-3 " + strings.Repeat("c", 1214)},
-		{ID: "m4", Ord: 4, Role: string(api.MessageRoleAssistant), Content: "row-4 " + strings.Repeat("d", 1094)},
+		{ID: "m2", Ord: 2, Role: string(api.MessageRoleAssistant), Content: "row-2 " + strings.Repeat("b", 1124)},
+		{ID: "m3", Ord: 3, Role: string(api.MessageRoleAssistant), Content: "row-3 " + strings.Repeat("c", 974)},
+		{ID: "m4", Ord: 4, Role: string(api.MessageRoleAssistant), Content: "row-4 " + strings.Repeat("d", 974)},
 	}
 	call := 0
 	c := savingsCompactor(t, continuationTestSummarizer(func(context.Context, string, string, int) (string, error) {
@@ -380,8 +380,8 @@ func TestSummaryTwoGenerationsRecomputePriorDispositionsAndCoverage(t *testing.T
 	c2.cfg.ChunkMaxPerPass = 8
 
 	gen2Rows := []ContextMessage{
-		{ID: "m3", Ord: 3, Role: string(api.MessageRoleAssistant), Content: "g2-row-3 " + strings.Repeat("c", 1141)},
-		{ID: "m4", Ord: 4, Role: string(api.MessageRoleAssistant), Content: "g2-row-4 " + strings.Repeat("d", 1091)},
+		{ID: "m3", Ord: 3, Role: string(api.MessageRoleAssistant), Content: "g2-row-3 " + strings.Repeat("c", 971)},
+		{ID: "m4", Ord: 4, Role: string(api.MessageRoleAssistant), Content: "g2-row-4 " + strings.Repeat("d", 971)},
 	}
 	sum2, src2, _, err := c2.summarizePrefix(t.Context(), SessionInfo{ID: "s-two-gen", PriorContinuation: gen1Record}, gen2Rows, nil)
 	testutil.FailErr(t, "summarize generation 2", err)

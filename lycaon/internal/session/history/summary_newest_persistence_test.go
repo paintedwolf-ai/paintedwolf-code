@@ -261,7 +261,7 @@ func TestSummaryOversizedSplitSourceDowngradesAcrossSQLiteReopen(t *testing.T) {
 
 	// One oversized row split across 3 actual pages (all with [1,1], distinct PageIDs 1, 2, 3).
 	testutil.FailErr(t, "append gen1 messages", st1.Transcript.AppendMessages(t.Context(), sess.ID,
-		api.Message{ID: "big-row", Role: api.MessageRoleAssistant, Content: strings.Repeat("x", 4000)},
+		api.Message{ID: "big-row", Role: api.MessageRoleAssistant, Content: strings.Repeat("x", 3000)},
 		api.Message{ID: "g1-tail", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Continue.", ContextPinned: true},
 	))
 	rows1, err := st1.Transcript.GetMessages(t.Context(), sess.ID)
@@ -296,7 +296,7 @@ func TestSummaryOversizedSplitSourceDowngradesAcrossSQLiteReopen(t *testing.T) {
 	// Generation 2: a fourth page takes the room of PageID 3 while PageID 1 and 2
 	// survive, so big-row must downgrade to partial_summary_and_reference.
 	testutil.FailErr(t, "append gen2 messages", st2.Transcript.AppendMessages(t.Context(), sess.ID,
-		api.Message{ID: "g2-row", Role: api.MessageRoleAssistant, Content: strings.Repeat("y", 900)},
+		api.Message{ID: "g2-row", Role: api.MessageRoleAssistant, Content: strings.Repeat("y", 780)},
 		api.Message{ID: "g2-tail", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Next.", ContextPinned: true},
 	))
 	rows2, err := st2.Transcript.GetMessages(t.Context(), sess.ID)
@@ -318,8 +318,8 @@ func TestSummaryOversizedSplitSourceDowngradesAcrossSQLiteReopen(t *testing.T) {
 	// Generation 3: two more pages leave room for the newest one beside PageID 1
 	// and 2; the pages between lose their facts.
 	testutil.FailErr(t, "append gen3 messages", st3.Transcript.AppendMessages(t.Context(), sess.ID,
-		api.Message{ID: "g3-row-a", Role: api.MessageRoleAssistant, Content: strings.Repeat("z", 980)},
-		api.Message{ID: "g3-row-b", Role: api.MessageRoleAssistant, Content: strings.Repeat("w", 900)},
+		api.Message{ID: "g3-row-a", Role: api.MessageRoleAssistant, Content: strings.Repeat("z", 780)},
+		api.Message{ID: "g3-row-b", Role: api.MessageRoleAssistant, Content: strings.Repeat("w", 780)},
 		api.Message{ID: "g3-tail", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Finish.", ContextPinned: true},
 	))
 	rows3, err := st3.Transcript.GetMessages(t.Context(), sess.ID)
