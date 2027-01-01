@@ -76,7 +76,6 @@ var (
 	ChownUserUnknown                            = Code{"CHOWN_USER_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	CitationRepairInvalid                       = Code{"CITATION_REPAIR_INVALID", api.ToolResultUiVisibilityBenign}
 	CitationSyntaxInvalid                       = Code{"CITATION_SYNTAX_INVALID", api.ToolResultUiVisibilityBenign}
-	CommandArgvConflict                         = Code{"COMMAND_ARGV_CONFLICT", api.ToolResultUiVisibilityBenign}
 	CommandArgvRequired                         = Code{"COMMAND_ARGV_REQUIRED", api.ToolResultUiVisibilityBenign}
 	CommandChangesIncomplete                    = Code{"COMMAND_CHANGES_INCOMPLETE", api.ToolResultUiVisibilityBenign}
 	CommandConcurrencyCapReached                = Code{"COMMAND_CONCURRENCY_CAP_REACHED", api.ToolResultUiVisibilityBenign}

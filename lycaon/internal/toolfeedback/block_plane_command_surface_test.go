@@ -110,7 +110,7 @@ func TestCommandSurfaceRejectsRenderGuidance(t *testing.T) {
 func TestWriteScopeRedirectNotStolenBySandboxCapability(t *testing.T) {
 	bp := stockBlockPlane(t)
 	err := bp.RejectObservation(context.Background(), "command", "coordinator", map[string]any{
-		"command": "python3", "stdout_to": "detection-packs-catalog.json",
+		"command": "python3 > detection-packs-catalog.json",
 	}, &toolrejection.ToolReject{
 		Code: policycode.WriteScopeDenied,
 		Data: map[string]any{
@@ -131,7 +131,7 @@ func TestWriteScopeRedirectNotStolenBySandboxCapability(t *testing.T) {
 	if strings.Contains(msg, "SANDBOX_") {
 		t.Fatalf("WRITE_SCOPE_DENIED was stolen by a SANDBOX_* unit:\n%s", msg)
 	}
-	if !strings.Contains(msg, "stdout_to") && !strings.Contains(msg, "redirect") && !strings.Contains(msg, "tail") {
+	if !strings.Contains(msg, "redirect") && !strings.Contains(msg, "tail") {
 		t.Fatalf("want redirect/write-scope guidance, got:\n%s", msg)
 	}
 }

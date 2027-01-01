@@ -15,14 +15,22 @@ import (
 
 const maxExecutionStateRows = 3
 
+// ExecutionStateScope is what the projection knows of the chat beyond its messages.
+type ExecutionStateScope struct {
+	// Check is the declared check command.
+	Check string
+	// RootID is the chat's active folder, which bare paths are relative to.
+	RootID string
+}
+
 // RenderExecutionStateMessage separates host instructions from receipt data.
 // It does not infer completion or execute a rejected operation. The window comes
 // from ReadExecutionStateWindow.
-func RenderExecutionStateMessage(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, window []api.Message, declared string) api.Message {
+func RenderExecutionStateMessage(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, window []api.Message, scope ExecutionStateScope) api.Message {
 	if renderer == nil {
 		return api.Message{}
 	}
-	vars := executionStateVars(ctx, window, declared)
+	vars := executionStateVars(ctx, window, scope)
 	if vars == nil {
 		return api.Message{}
 	}
@@ -46,8 +54,8 @@ func RenderExecutionStateMessage(ctx context.Context, renderer *prompts.InjectRe
 		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted, ContentParts: parts}
 }
 
-func executionStateVars(ctx context.Context, window []api.Message, declared string) map[string]any {
-	projection := projectExecutionState(ctx, window, declared)
+func executionStateVars(ctx context.Context, window []api.Message, scope ExecutionStateScope) map[string]any {
+	projection := projectExecutionState(ctx, window, scope)
 	if len(projection.Operations) == 0 && !projection.Recovery {
 		return nil
 	}
@@ -55,7 +63,7 @@ func executionStateVars(ctx context.Context, window []api.Message, declared stri
 		"operations": executionRowVars(projection.Operations), "executions": executionRowVars(projection.Executions),
 		"operations_omitted": projection.OperationsOmitted,
 		"executions_omitted": projection.ExecutionsOmitted,
-		"declared_command":   quotedExecutionValue(declared),
+		"declared_command":   quotedExecutionValue(scope.Check),
 	}
 }
 

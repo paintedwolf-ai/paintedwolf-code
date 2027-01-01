@@ -29,10 +29,10 @@ type heldProgramEffects struct {
 	failed bool
 }
 
-// AppendProgramEffects adds a detached program's later file edits to the
+// AppendProgramEffects adds a detached program's later file changes to the
 // stored result of the call that started it, and publishes the changed row.
 func (m *Service) AppendProgramEffects(ctx context.Context, sessionID, toolCallID string, late tools.ProgramEffects) {
-	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) || (len(late.FileEdits) == 0 && late.Omitted == 0 && late.OmittedEdits.Len() == 0 && late.Observation == nil && late.SourceContext == nil) {
+	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) || (!late.FilesChanged && len(late.FileEdits) == 0 && late.Omitted == 0 && late.OmittedEdits.Len() == 0 && late.Observation == nil && late.SourceContext == nil) {
 		return
 	}
 	m.storeProgramEffects(ctx, sessionID, toolCallID, late)
@@ -122,6 +122,9 @@ func (m *Service) applyProgramEffects(ctx context.Context, sessionID, messageID 
 		return nil
 	}
 	result := *message.ToolResult
+	if late.FilesChanged {
+		result.FilesChanged = new(true)
+	}
 	result.FileEdits = append([]api.FileEditSnapshot(nil), result.FileEdits...)
 	var omitted fileedit.Omitted
 	result.FileEdits, result.FileEditsOmitted = omitted.Merge(

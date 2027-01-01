@@ -131,6 +131,7 @@ func runCommandForeground(
 	budget time.Duration,
 	confineJob bool,
 	extraWriteRoots []string,
+	hostEnv map[string]string,
 	toolName string,
 ) (RunOutcome, error) {
 	if runner == nil {
@@ -141,7 +142,7 @@ func runCommandForeground(
 		return RunOutcome{}, err
 	}
 	stages := plan.Stages
-	ioParams, err := CommandIO(ctx, boundary, tctx, plan, args, toolName)
+	ioParams, err := CommandIO(ctx, boundary, tctx, plan, hostEnv, toolName)
 	if err != nil {
 		return RunOutcome{}, err
 	}
@@ -153,7 +154,7 @@ func runCommandForeground(
 	if err := tools.ValidateWorkerBranch(ctx, tctx); err != nil {
 		return RunOutcome{}, err
 	}
-	if tr := rejectPwdEnvMismatch(tctx, args, CanonicalCommandKey(tctx, args), cwd, cwdDisplay); tr != nil {
+	if tr := rejectPwdEnvMismatch(tctx, hostEnv, CanonicalCommandKey(tctx, args), cwd, cwdDisplay); tr != nil {
 		return RunOutcome{}, tr
 	}
 	cmdKey := CanonicalCommandKey(tctx, args)
@@ -511,17 +512,9 @@ func bindCommandForegroundConfine(
 }
 
 // rejectPwdEnvMismatch rejects conflicting working-directory inputs.
-func rejectPwdEnvMismatch(tctx tools.ToolContext, args map[string]any, canonicalCommand, cwd, cwdDisplay string) *toolrejection.ToolReject {
-	env, ok := args["env"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	v, ok := env["PWD"]
-	if !ok {
-		return nil
-	}
-	pwd, ok := v.(string)
-	if !ok || pwd == "" {
+func rejectPwdEnvMismatch(tctx tools.ToolContext, env map[string]string, canonicalCommand, cwd, cwdDisplay string) *toolrejection.ToolReject {
+	pwd := env["PWD"]
+	if pwd == "" {
 		return nil
 	}
 	if !filepath.IsAbs(pwd) {

@@ -90,7 +90,7 @@ func TestBundledTerminalOpenBranchesOnContainmentNotCommandText(t *testing.T) {
 	}
 }
 
-func TestTerminalOpenRejectsShellStringAndPipeline(t *testing.T) {
+func TestTerminalOpenRejectsShellStrings(t *testing.T) {
 	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 	reg := tools.NewDefaultRegistry()
 	contractcheck.FailErr(t, "register", native.RegisterTerminalSessionTools(reg, bg))
@@ -117,17 +117,6 @@ func TestTerminalOpenRejectsShellStringAndPipeline(t *testing.T) {
 	}, tctx)
 	if !errors.Is(err, commandsurface.ErrSequenceUnsupported) {
 		t.Fatalf("err = %v, want ErrSequenceUnsupported", err)
-	}
-	_, err = reg.Run(context.Background(), "terminal_open", map[string]any{
-		"command":  "printf hi",
-		"pipeline": []any{map[string]any{"command": "cat"}},
-	}, tctx)
-	if err == nil {
-		t.Fatal("expected pipeline reject")
-	}
-	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != policycode.ToolArgsInvalid {
-		t.Fatalf("err = %v, want TOOL_ARGS_INVALID for pipeline", err)
 	}
 }
 

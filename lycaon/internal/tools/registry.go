@@ -104,6 +104,7 @@ type ToolInvocationOut struct {
 	// ChangedFiles tracks observed completed file effect paths in effect order,
 	// capped in memory at MaxChangedFiles with overflow spilled to an anonymous spool.
 	ChangedFiles ChangedFilesState
+	filesChanged bool
 	// OwnerInvoked is set at the handler boundary.
 	OwnerInvoked bool
 	// OwnerRef identifies a concrete resource of the selected subsystem.

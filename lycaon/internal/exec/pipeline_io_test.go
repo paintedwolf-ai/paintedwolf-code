@@ -71,69 +71,6 @@ func TestRunPipelineInlineEnv(t *testing.T) {
 	}
 }
 
-func TestRunPipelineRedirectStdoutTruncateAndAppend(t *testing.T) {
-	dir := t.TempDir()
-	outPath := filepath.Join(dir, "out.log")
-
-	res, err := RunPipeline(context.Background(), []Stage{
-		{Name: "echo", Args: []string{"first"}},
-	}, ExecOpts{Launch: HostLaunch("exec test"),
-		Dir:            dir,
-		Timeout:        10 * time.Second,
-		MaxOutputBytes: 4096,
-		Redirect:       &RedirectSpec{Stdout: testOutputTarget(outPath, false)},
-	})
-	testutil.FailErr(t, "RunPipeline redirect truncate", err)
-	if !strings.Contains(string(res.Output), "first") {
-		t.Fatalf("capture tail missing output: %q", res.Output)
-	}
-	body, err := os.ReadFile(outPath)
-	testutil.FailErr(t, "ReadFile out.log", err)
-	if string(body) != "first\n" {
-		t.Fatalf("file = %q", body)
-	}
-
-	_, err = RunPipeline(context.Background(), []Stage{
-		{Name: "echo", Args: []string{"second"}},
-	}, ExecOpts{Launch: HostLaunch("exec test"),
-		Dir:            dir,
-		Timeout:        10 * time.Second,
-		MaxOutputBytes: 4096,
-		Redirect:       &RedirectSpec{Stdout: testOutputTarget(outPath, true)},
-	})
-	testutil.FailErr(t, "RunPipeline redirect append", err)
-	body, err = os.ReadFile(outPath)
-	testutil.FailErr(t, "ReadFile appended", err)
-	if !strings.Contains(string(body), "first") || !strings.Contains(string(body), "second") {
-		t.Fatalf("appended file = %q", body)
-	}
-}
-
-func TestRunPipelineRedirectWithPipelineLastStage(t *testing.T) {
-	dir := t.TempDir()
-	outPath := filepath.Join(dir, "pipe.out")
-
-	res, err := RunPipeline(context.Background(), []Stage{
-		{Name: "echo", Args: []string{"piped"}},
-		{Name: "cat", Args: nil},
-	}, ExecOpts{Launch: HostLaunch("exec test"),
-		Dir:            dir,
-		Timeout:        10 * time.Second,
-		MaxOutputBytes: 4096,
-		Stdin:          &StdinSpec{Literal: []byte("ignored\n")},
-		Redirect:       &RedirectSpec{Stdout: testOutputTarget(outPath, false)},
-	})
-	testutil.FailErr(t, "RunPipeline pipeline redirect", err)
-	if !strings.Contains(string(res.Output), "piped") {
-		t.Fatalf("tail = %q", res.Output)
-	}
-	body, err := os.ReadFile(outPath)
-	testutil.FailErr(t, "ReadFile pipe.out", err)
-	if !strings.Contains(string(body), "piped") {
-		t.Fatalf("redirect file = %q", body)
-	}
-}
-
 func TestRunPipelineStdinLiteralTooLarge(t *testing.T) {
 	_, err := RunPipeline(context.Background(), []Stage{
 		{Name: "cat", Args: nil},

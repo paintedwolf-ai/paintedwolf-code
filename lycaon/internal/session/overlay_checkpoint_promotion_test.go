@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -361,16 +362,9 @@ func TestOverlayPromoteConsultsLayeredConsumerDivergenceWithoutFullBaseline(t *t
 		t.Fatalf("WriteFile feature.go: %v", err)
 	}
 
-	eng, err := consumer.NewEngine(consumer.EngineConfig{
-		ViewID:           "view-session-promote",
-		Roots:            roots,
-		MountedRootPaths: map[string]string{"code": mountDir},
-		BackingDir:       backingDir,
-		Core:             core,
-	})
-	if err != nil {
-		t.Fatalf("NewEngine: %v", err)
-	}
+	eng := consumer.NewEngine(&adapter.PreparedView{
+		ViewID: "view-session-promote", Core: core, Roots: []adapter.PreparedRoot{{RootID: "code", WorkspacePath: mountDir}},
+	}, nil)
 	t.Cleanup(func() { consumer.UnregisterEngine(eng) })
 
 	task := &api.WorkerTask{

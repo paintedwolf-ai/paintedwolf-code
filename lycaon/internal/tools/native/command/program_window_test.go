@@ -139,11 +139,30 @@ func (f *windowFixture) forcePass(t *testing.T, paths ...string) {
 
 func TestProgramWindowACCW01UntrustedTokenSettlesBeforeTheResult(t *testing.T) {
 	f := newWindowFixture(t, sourceledger.Timing{})
+	out := &tools.ToolInvocationOut{}
+	configure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		configure(tc)
+		tc.Effects.Out = out
+	}
+	if outcome := f.run(t, `external -- /bin/sh -c true`); outcome.Status != 0 || out.FilesChanged() {
+		t.Fatalf("outcome = %+v, files changed = %t after a program that wrote nothing", outcome, out.FilesChanged())
+	}
 	outcome := f.run(t, writeGen)
 	if outcome.Status != 0 || outcome.SourceWindow == nil || outcome.SourceWindow.ID == "" || !outcome.SourceWindow.Settled {
 		t.Fatalf("outcome = %+v, want a settled source window", outcome)
 	}
+	if !out.FilesChanged() {
+		t.Fatal("the program's write does not count as a change of its call")
+	}
 	f.wantWindowEffect(t, "gen.txt", outcome.SourceWindow.ID)
+}
+
+// lateEffects passes on what a program adds to its call after the result.
+type lateEffects struct{ arrived chan tools.ProgramEffects }
+
+func (e lateEffects) AppendProgramEffects(_ context.Context, _, _ string, effects tools.ProgramEffects) {
+	e.arrived <- effects
 }
 
 func TestProgramWindowACCW02TrustedTokenSettlesAfterTheResult(t *testing.T) {
@@ -155,6 +174,8 @@ func TestProgramWindowACCW02TrustedTokenSettlesAfterTheResult(t *testing.T) {
 		configure(tc)
 		tc.Effects.Out = out
 	}
+	late := lateEffects{arrived: make(chan tools.ProgramEffects, 1)}
+	f.Runtime.Effects = late
 	f.continuousCoverage.Store(true)
 	repochangetest.Watch(t, f.Dir)
 	t.Cleanup(func() { repochange.CloseRoot(f.Dir) })
@@ -173,6 +194,9 @@ func TestProgramWindowACCW02TrustedTokenSettlesAfterTheResult(t *testing.T) {
 	repochange.Notify(t.Context(), repochange.Event{ProjectDir: f.Dir, Kind: repochange.WorktreeChanged, Paths: []string{"gen.txt"}, Source: repochange.SourceWatcher})
 	close(gate)
 	testutil.AwaitClosed(t, "window settles", listed[0].Settled)
+	if effects := testutil.Receive(t, "the settled window's change", late.arrived); !effects.FilesChanged {
+		t.Fatalf("late effects = %+v, want a change", effects)
+	}
 	if listed := f.ledger.Commands.OpenSessionWindows(testdbseed.DefaultProjectID, f.Session); len(listed) != 0 {
 		t.Fatalf("settled window still listed: %+v", listed)
 	}

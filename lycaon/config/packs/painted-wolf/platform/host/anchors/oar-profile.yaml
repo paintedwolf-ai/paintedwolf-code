@@ -135,8 +135,6 @@ host_facts:
    type: string
  - name: paintedwolf.operation
    type: string
- - name: paintedwolf.command_form
-   type: string
  - name: paintedwolf.response_tools_callable
    type: bool
    observation: True when terminal-empty recovery may request an offered native tool on the frozen request.
@@ -2302,8 +2300,6 @@ host_facts:
    type: bool
  - name: paintedwolf.can_write
    type: bool
- - name: paintedwolf.can_edit
-   type: bool
  - name: paintedwolf.can_list_dir
    type: bool
  - name: paintedwolf.can_find
@@ -2744,9 +2740,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.redirection_issue
    type: string
-   diagnostic: true
- - name: paintedwolf.redirection_conflict
-   type: bool
    diagnostic: true
  - name: paintedwolf.redirection_pipe
    type: bool

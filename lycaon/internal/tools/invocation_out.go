@@ -121,6 +121,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 			o.truncateSourceContext()
 		}
 	}
+	o.filesChanged = o.filesChanged || child.filesChanged
 	if child.ChangedFiles.Incomplete {
 		o.ChangedFiles.Incomplete = true
 		o.truncateSourceContext()
@@ -206,6 +207,7 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.writtenSecrets = slices.Clone(o.writtenSecrets)
 	taken.ChangedFiles = o.ChangedFiles
 	o.ChangedFiles = ChangedFilesState{}
+	taken.filesChanged, o.filesChanged = o.filesChanged, false
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.RecordDeliveries, o.RecordDeliveries = o.RecordDeliveries, RecordDeliveries{}
@@ -456,6 +458,17 @@ func (o *ToolInvocationOut) spillChangedFile(ctx context.Context, absPath string
 	if _, err := o.ChangedFiles.spool.WriteContext(ctx, append(encoded, '\n')); err != nil {
 		o.ChangedFiles.Incomplete = true
 	}
+}
+
+// NoteFilesChanged states that the call changed a file beyond the chat's scratch folder.
+func (o *ToolInvocationOut) NoteFilesChanged() {
+	o.WithLock(func(o *ToolInvocationOut) { o.filesChanged = true })
+}
+
+// FilesChanged reports whether the call changed a file beyond the chat's scratch folder.
+func (o *ToolInvocationOut) FilesChanged() (changed bool) {
+	o.WithLock(func(o *ToolInvocationOut) { changed = o.filesChanged })
+	return changed
 }
 
 // WalkSpilledChangedFiles invokes fn only for entries spilled past
