@@ -164,13 +164,6 @@ retired_tools:
     title_keys: []
     activity: {headline: "recording review", salience: primary, role: coordination}
     noun: phase
-  workers_insert:
-    label: "Start worker"
-    title_keys: [name]
-    title_fallback: "Worker"
-    running_label: "Spawning worker…"
-    visibility: long_running
-    activity: {headline: "delegating work", salience: defining, role: coordination}
   workflow_advance:
     label: "Workflow step"
     running_label: "Moving to the next phase…"
@@ -280,6 +273,24 @@ retired_tools:
     activity: {headline: "scanning security", salience: primary, role: security_scan}
     title_fallback: "Baseline → current scan"
     noun: scan
+  ask_user:
+    label: "Ask you"
+    running_label: "Asking you…"
+    title_keys: [prompt]
+    # The question is a workflow_feedback card, not this row.
+    activity: {headline: "coordinating", salience: incidental, role: coordination}
+  answer_decision:
+    label: "Answer decision"
+    running_label: "Answering a worker…"
+    title_keys: [answer]
+    # The reader needs to see which way a worker's question went.
+    activity: {headline: "resolving decisions", salience: defining, role: coordination}
+    title_fallback: "Worker decision"
+    suppress_subject_detail: true
+  request_decision:
+    label: "Decision"
+    title_keys: [question]
+    activity: {headline: "resolving decisions", salience: defining, role: coordination}
 tools:
   instruct_worker:
     label: "Instruct worker"
@@ -297,20 +308,6 @@ tools:
     title_keys: []
     running_label: "Signaling processes…"
     activity: {headline: "signaling processes", salience: primary, role: process}
-  answer_decision:
-    label: "Answer decision"
-    running_label: "Answering a worker…"
-    title_keys: [answer]
-    # The reader needs to see which way a worker's question went.
-    activity: {headline: "resolving decisions", salience: defining, role: coordination}
-    title_fallback: "Worker decision"
-    suppress_subject_detail: true
-  ask_user:
-    label: "Ask you"
-    running_label: "Asking you…"
-    title_keys: [prompt]
-    # The question is a workflow_feedback card, not this row.
-    activity: {headline: "coordinating", salience: incidental, role: coordination}
   command:
     label: "Run command"
     kind: command
@@ -580,10 +577,6 @@ tools:
     title_keys: [text]
     chat_item: note
     activity: {headline: "messaging the coordinator", salience: supporting, role: coordination}
-  request_decision:
-    label: "Decision"
-    title_keys: [question]
-    activity: {headline: "resolving decisions", salience: defining, role: coordination}
   request_tools:
     label: "Request tools"
     title_keys: [need]

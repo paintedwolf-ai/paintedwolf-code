@@ -2336,6 +2336,7 @@ relations:
           permanent_rows: true
           immutable_rows: true
           defaults: { categories: '["all"]' }
+          facts: [needs_folder]
           approval:
             tier: reversible
             title: Scan the project's code
