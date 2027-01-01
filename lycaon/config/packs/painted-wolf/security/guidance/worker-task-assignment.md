@@ -1,7 +1,7 @@
 <!-- lycaon-worker-task-assignment:v1 -->
-{% if profile_has_record_finding %}Use `record_finding(summary, ref, body?)` to publish interfaces, assumptions, and corrections peers need; keep the summary short and put exact signatures or examples in body.{% if profile_has_read_findings %} Read detail with `read_findings(finding_id)`; page older notes with `read_findings(findings_after: 0)`.{% endif %}
+{% if can_write.shared_findings_insert %}Tell the other workers the interfaces, assumptions and corrections that they need: {% include "partials/act-note-finding.md" %}. Keep `summary` to one line; exact signatures and examples go into `body`.
 
-{% elif profile_has_read_findings %}Read peer detail with `read_findings(finding_id)`; page older notes with `read_findings(findings_after: 0)`.
+{% endif %}{% if can_read.shared_findings %}Read what they told: `sqlite3 -readonly {{ coordination_records }} "SELECT seq, agent, summary, body, ref FROM shared_findings ORDER BY seq"`.
 
 {% endif %}{% if worker_check_ins %}Reach the coordinator with {% for check_in in worker_check_ins %}{% include "partials/coordinator-reach-tool.md" %}{% if not forloop.Last %}, {% endif %}{% endfor %}.
 

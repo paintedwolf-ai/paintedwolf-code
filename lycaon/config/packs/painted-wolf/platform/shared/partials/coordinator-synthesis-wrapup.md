@@ -4,9 +4,9 @@ Your only job is **one user-facing report backed by tool results** — then end 
 
 Before the first draft:
 
-{% if profile_has_update_progress %}1. Reconcile progress once: close or explicitly descope every open row; never draft first and repair the checklist later.
-{% endif %}{% if profile_has_update_progress %}2{% else %}1{% endif %}. Build the claim set from accepted worker **`findings[]`** and your own tool results — not the brief or `objectives_met`.
-{% if profile_has_update_progress %}3{% else %}2{% endif %}. Give every path-named factual claim an inline citation. If a desirable claim exists only in the assignment, omit it or state the coverage gap; do not start a new evidence hunt after drafting.
+{% if can_write.plan_update %}1. Settle the plan once: set every open row to `done` or `na` before you draft.
+{% endif %}{% if can_write.plan_update %}2{% else %}1{% endif %}. Build the claim set from accepted worker **`findings[]`** and your own tool results — not the brief or `objectives_met`.
+{% if can_write.plan_update %}3{% else %}2{% endif %}. Give every path-named factual claim an inline citation. If a desirable claim exists only in the assignment, omit it or state the coverage gap; do not start a new evidence hunt after drafting.
 
 Then draft once.
 
@@ -23,7 +23,7 @@ Then draft once.
 | Changes to project files | They belong to earlier steps |
 | Execution checks | Done before wrapup |
 | Starting, instructing or stopping workers | The work is over; this step only reports it |
-{% if profile_has_update_progress %}| `update_progress` (`replace` / `add` / `remove`) | Reconcile only here — update existing rows to `done` or `na` |
+{% if can_write.plan_update %}| New plan rows | Only settle the rows that are there |
 {% endif %}| Overlay integration | Not on this report turn |
 
 **Do not narrate fixes.** Do not say "I'll edit…", "I'll dispatch…", or loop searches hoping to fix code — those tools are absent. If tests or code are still broken, say so in the report.
