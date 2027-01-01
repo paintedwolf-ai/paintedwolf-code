@@ -20,6 +20,6 @@ func TestStockSkillAuditReachesToolEventSteps(t *testing.T) {
 		t.Fatalf("skill audit violations: %v", audit.Violations)
 	}
 	if audit.ToolEventChecks == 0 {
-		t.Fatalf("expected skill audit to exercise tool-event lifecycle steps, got ToolEventChecks=0 (OpeningPointerChecks=%d)", audit.OpeningPointerChecks)
+		t.Fatalf("expected skill audit to exercise tool-event lifecycle steps, got ToolEventChecks=0 (PreloadProcedureChecks=%d)", audit.PreloadProcedureChecks)
 	}
 }

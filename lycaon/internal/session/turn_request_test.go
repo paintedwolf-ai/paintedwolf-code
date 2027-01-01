@@ -208,7 +208,7 @@ func TestTurnOptimizationFailureClearsTheStaleSkill(t *testing.T) {
 	testutil.FailErr(t, "persist opening message", st.Transcript.AppendMessages(t.Context(), sess.ID, api.Message{ID: "u1", Role: api.MessageRoleUser, Content: "inspect the logs"}))
 	mgr.Coordinator.Loading.SetDecider(&decidetest.Fake{Err: errors.New("engine failed")})
 	ledger := turnload.NewLedger()
-	ledger.Restore(sess.ID, turnload.Standing{Pointer: &turnload.SkillPointer{Name: "old"}}, nil)
+	ledger.Restore(sess.ID, turnload.Standing{Skill: &turnload.SkillPreload{Name: "old", Body: "old"}}, nil)
 	mgr.Coordinator.Loading.SetLedger(ledger)
 	mgr.Coordinator.Nudges.SetLedger(ledger)
 	decision, err := mgr.Coordinator.Loading.Begin(t.Context(), sess, promptinput.Input{TurnKind: turnkind.User, Text: "inspect the logs"}, nil, nil, "implement_investigate", "coordinator", "u1")
@@ -219,7 +219,7 @@ func TestTurnOptimizationFailureClearsTheStaleSkill(t *testing.T) {
 	mgr.Coordinator.Loading.Finish(t.Context(), sess, sess.ID, tools.ToolContext{}, decision)
 	receipt, found, err := st.Turns.LatestTurnLoadReceipt(t.Context(), sess.ID)
 	testutil.FailErr(t, "read failed decision", err)
-	if !found || !receipt.Abstained || ledger.Pointer(sess.ID) != nil {
+	if !found || !receipt.Abstained || ledger.Preload(sess.ID) != nil {
 		t.Fatalf("failed decision left stale prompt selection: %+v", decision)
 	}
 }

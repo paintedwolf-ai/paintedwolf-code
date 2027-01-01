@@ -142,7 +142,7 @@ func skillTexts(renders []SkillRender) []SkillText {
 	return out
 }
 
-// SkillSurfaceAudit summarizes skill discovery, pointers, exclusion, and schema-narrowing checks.
+// SkillSurfaceAudit summarizes skill discovery, preload, exclusion, and schema-narrowing checks.
 type SkillSurfaceAudit struct {
 	Renders                        []SkillRender
 	AllStockSkillNames             []string
@@ -152,8 +152,8 @@ type SkillSurfaceAudit struct {
 	AdmittedChecks                 int
 	ExcludedChecks                 int
 	DiscoveryChecks                int
-	OpeningPointerChecks           int
-	ToolPointerChecks              int
+	PreloadProcedureChecks         int
+	PreloadPointerChecks           int
 	ToolEventChecks                int
 	WarmColdNarrowingChecks        int
 	Violations                     []string
@@ -176,7 +176,7 @@ func RenderStockSkills(stock *Stock) ([]SkillRender, error) {
 }
 
 // AuditStockSkillSurfaces evaluates skill admission, exclusion, discovery
-// listings, pointers, warm/cold projected-schema narrowing, and body/resource
+// listings, preloads, warm/cold projected-schema narrowing, and body/resource
 // renders across CoordinatorStates, WorkerStates and the editor turns. Its
 // renders hold recipient authorities, so a caller keeps them only while it
 // checks them.
@@ -194,7 +194,7 @@ func AuditStockSkillSurfaces(ctx context.Context, stock *Stock, cache *hoststate
 	injRenderer := prompts.NewInjectRenderer(stock.Engine())
 	seenRenderAuth := map[string]bool{}
 	seenReaderFP := map[string]bool{}
-	seenPointerFP := map[string]bool{}
+	seenPreloadFP := map[string]bool{}
 	unconditionalSkills := map[string]bool{}
 	emptyReader, err := toolvocabtest.ReaderHolding(nil)
 	if err != nil {
@@ -240,6 +240,7 @@ func AuditStockSkillSurfaces(ctx context.Context, stock *Stock, cache *hoststate
 
 		authority := auth
 		var admitted []skills.Skill
+		renderedBody := make(map[string]string, len(activeSkills))
 		for _, sk := range activeSkills {
 			if sk.Project {
 				continue
@@ -271,6 +272,9 @@ func AuditStockSkillSurfaces(ctx context.Context, stock *Stock, cache *hoststate
 			if rErr != nil {
 				return rErr
 			}
+			if len(parts) > 0 {
+				renderedBody[sk.Name] = parts[0].Text
+			}
 			pairKey := fmt.Sprintf("%s\x00%s\x00%s\x00%v/%v/%v/%v/%v/%v/%v/%v/%v/%v",
 				catalogRev, sk.Name, auth.Digest, vars["can_git_read"], vars["can_any_git_read"], vars["can_git_commit"],
 				vars["has_git"], vars["has_any_git_root"], vars["root_count"], vars["can_ask_user_secret"],
@@ -286,12 +290,12 @@ func AuditStockSkillSurfaces(ctx context.Context, stock *Stock, cache *hoststate
 			}
 		}
 
-		pointerKey := profileID + "|" + auth.Digest + "|" + auth.Reader.Fingerprint() + "|" + catalogRev + "|" + skillNamesKey(admitted)
-		checkInjections := !seenPointerFP[pointerKey]
+		preloadKey := profileID + "|" + auth.Digest + "|" + auth.Reader.Fingerprint() + "|" + catalogRev + "|" + skillNamesKey(admitted)
+		checkInjections := !seenPreloadFP[preloadKey]
 		if checkInjections {
-			seenPointerFP[pointerKey] = true
+			seenPreloadFP[preloadKey] = true
 		}
-		verifySkillDiscoveryAndPointers(ctx, injRenderer, label, profileID, auth, admitted, checkInjections, &audit)
+		verifySkillDiscoveryAndPreloads(ctx, injRenderer, label, profileID, auth, admitted, renderedBody, checkInjections, &audit)
 		return nil
 	}
 
@@ -377,7 +381,7 @@ func AuditStockSkillSurfaces(ctx context.Context, stock *Stock, cache *hoststate
 	if err := verifyWarmColdSkillSchemaNarrowing(stock, loaded, &audit); err != nil {
 		return audit, err
 	}
-	if audit.OpeningPointerChecks > 0 && audit.ToolEventChecks == 0 {
+	if audit.PreloadProcedureChecks > 0 && audit.ToolEventChecks == 0 {
 		audit.Violations = append(audit.Violations, "skill injection audit never exercised tool-event lifecycle steps")
 	}
 	return audit, nil
@@ -526,12 +530,13 @@ func renderSkillCachedWithDigest(
 	return parts, nil
 }
 
-func verifySkillDiscoveryAndPointers(
+func verifySkillDiscoveryAndPreloads(
 	ctx context.Context,
 	injRenderer *prompts.InjectRenderer,
 	label, profileID string,
 	auth hoststate.TurnAuthority,
 	admitted []skills.Skill,
+	renderedBody map[string]string,
 	checkInjections bool,
 	audit *SkillSurfaceAudit,
 ) {
@@ -574,7 +579,7 @@ func verifySkillDiscoveryAndPointers(
 		return
 	}
 	verifySkillInjections(label, auth, admitted, audit)
-	instrumentSkillGuidanceBranches(ctx, injRenderer, label, profileID, auth, admitted, audit)
+	instrumentSkillGuidanceBranches(ctx, injRenderer, label, profileID, auth, admitted, renderedBody, audit)
 }
 
 // StockSkills loads the stock pack skills with their bundled resources; a

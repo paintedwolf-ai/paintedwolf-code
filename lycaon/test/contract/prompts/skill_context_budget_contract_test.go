@@ -12,7 +12,7 @@ import (
 )
 
 // Every bundled skill loads, its description fits the skill index, and its body
-// and resources fit the context a skill or resource read spends beside a small
+// and resources fit the context a preload or resource read spends beside a small
 // model's standing prompt.
 func TestBundledSkillsLoadWithinContextBudgets(t *testing.T) {
 	contractcheck.ActivateStockCatalog(t)

@@ -258,7 +258,7 @@ func sampleStringForVar(name string) string {
 		return "ls -la"
 	case "skill_name":
 		return "verify-before-reporting"
-	case "skill_purpose":
+	case "skill_body":
 		return "Check observed results before reporting."
 	case "workflow", "workflow_id":
 		return "implement"

@@ -18,8 +18,8 @@ import (
 func TestPromptSurfaceNamesEachToolsSourceAndTheUnitsItAttached(t *testing.T) {
 	ledger := turnload.NewLedger()
 	ledger.Restore("session", turnload.Standing{
-		Tools:   []turnload.Load{{Tool: "edit", Source: turnload.SourcePredicted}, {Tool: "update_progress", Source: turnload.SourceCompanion, With: "edit"}},
-		Pointer: &turnload.SkillPointer{Name: "review", Tool: "edit"},
+		Tools: []turnload.Load{{Tool: "edit", Source: turnload.SourcePredicted}, {Tool: "update_progress", Source: turnload.SourceCompanion, With: "edit"}},
+		Skill: &turnload.SkillPreload{Name: "review", Tool: "edit"},
 	}, nil)
 	m := &Context{
 		Prompts: prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()}),
@@ -32,7 +32,7 @@ func TestPromptSurfaceNamesEachToolsSourceAndTheUnitsItAttached(t *testing.T) {
 	if !slices.Equal(surface.Tools, want) {
 		t.Fatalf("tools = %+v", surface.Tools)
 	}
-	if surface.Skill == nil || *surface.Skill != (trainingcapture.NamedSkill{Name: "review", Tool: "edit"}) {
+	if surface.Skill == nil || *surface.Skill != (trainingcapture.SkillRead{Name: "review", Tool: "edit"}) {
 		t.Fatalf("skill = %+v", surface.Skill)
 	}
 	if surface.TurnLoadReceiptID != 0 || len(surface.Units) == 0 {

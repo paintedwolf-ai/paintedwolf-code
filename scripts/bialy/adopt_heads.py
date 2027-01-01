@@ -114,13 +114,14 @@ def scalars(text):
 
 FROZEN_THRESHOLDS = (
     "turn.tools.load_at",
-    "turn.skills.pointer_at",
+    "turn.skills.preload_at",
     "turn.skills.margin",
     "request.load_at",
     "request.max_loads",
     "request.nearest_loads",
     "lookup.read_at",
     "lookup.margin",
+    "tool_event.read_at",
     "tool_event.pointer_at",
     "tool_event.margin",
 )

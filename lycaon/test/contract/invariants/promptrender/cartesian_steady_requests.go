@@ -60,11 +60,15 @@ func checkSteadyRequests(ctx context.Context, s *Stock, states []hoststate.Coord
 				}
 			}
 		}
-		var rows []string
-		for _, tool := range []string{"", "command"} {
-			pointer, err := inject.RenderSkillPointerBlock(ctx, injects, idle.Reader, "sess-steady", prompts.CoordinatorProfileID, turnload.SkillPointer{
-				Name: "verify-a-change", Purpose: "Check a change.", Tool: tool,
-			})
+		procedure, err := inject.RenderSkillProcedureBlock(ctx, injects, idle.Reader, "sess-steady", prompts.CoordinatorProfileID, turnload.SkillPreload{
+			Name: "verify-a-change", Body: "Run the declared project check.", Resources: []string{"references/checks.md"},
+		})
+		if err != nil {
+			return err
+		}
+		rows := []string{procedure}
+		for _, above := range []bool{false, true} {
+			pointer, err := inject.RenderSkillPointerBlock(ctx, injects, idle.Reader, "sess-steady", prompts.CoordinatorProfileID, turnload.SkillRank{Name: "verify-a-change"}, above)
 			if err != nil {
 				return err
 			}

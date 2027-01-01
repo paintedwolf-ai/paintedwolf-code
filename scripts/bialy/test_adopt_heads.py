@@ -11,10 +11,10 @@ from pathlib import Path
 
 import adopt_heads
 
-THRESHOLDS = {"turn.tools.load_at": 0.55, "turn.skills.pointer_at": 2.6, "turn.skills.margin": 0.3,
+THRESHOLDS = {"turn.tools.load_at": 0.55, "turn.skills.preload_at": 2.6, "turn.skills.margin": 0.3,
               "request.load_at": 2.1, "request.max_loads": 3, "request.nearest_loads": 1,
               "lookup.read_at": 2.8, "lookup.margin": 0.3,
-              "tool_event.pointer_at": 2.4, "tool_event.margin": 0.3}
+              "tool_event.read_at": 2.8, "tool_event.pointer_at": 2.4, "tool_event.margin": 0.3}
 
 
 PRELOAD = {"catalog_revision": "c0ffee", "encoding": "independent", "option_words": 60, "max_len": 1024, "head_tokens": 512,

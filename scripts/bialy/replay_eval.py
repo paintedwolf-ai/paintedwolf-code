@@ -18,7 +18,7 @@ the answers are compared with the labels:
            of turns whose first-read skill the pruned roster listed (score at
            or above list_at within roster_max), and against judged
            skill_scores the precision of preloads (the top skill clears
-           pointer_at and the judge scored it 3 or more), the preload rate,
+           preload_at and the judge scored it 3 or more), the preload rate,
            and the share of turns whose roster lists a judged skill
   requests for each request_tools need: the share of the tools the turn
            then used that its spelled-out names already load, and over the
@@ -188,21 +188,21 @@ def prf(tp, fp, fn):
 RANK_SCORE_CEILING = 4.0
 
 
-def select_named_skill(roster, scores, pointer_at, margin):
-    """Match turnload.Ranking.Select: require pointer_at > 0, top score in [pointer_at, 4.0],
+def select_skill_preload(roster, scores, preload_at, margin):
+    """Match turnload.Ranking.Select: require preload_at > 0, top score in [preload_at, 4.0],
     and top - runner_up >= margin when more than one skill is scored."""
-    if not roster or not scores or pointer_at <= 0:
+    if not roster or not scores or preload_at <= 0:
         return None
     order = sorted(range(len(scores)), key=lambda i: -scores[i])
     top_score = scores[order[0]]
-    if not (pointer_at <= top_score <= RANK_SCORE_CEILING):
+    if not (preload_at <= top_score <= RANK_SCORE_CEILING):
         return None
     if len(order) > 1 and top_score - scores[order[1]] < margin:
         return None
     return roster[order[0]]
 
 
-def score(examples, engine, corpus, schema_bytes, pointer_at, tool_truth, timed=True):
+def score(examples, engine, corpus, schema_bytes, preload_at, tool_truth, timed=True):
     q = corpus.spec
     load_at = float(q["tools"]["load_at"])
     kind_floor = float(q["kind"]["confidence_floor"])
@@ -215,8 +215,8 @@ def score(examples, engine, corpus, schema_bytes, pointer_at, tool_truth, timed=
     roster_sizes = []
     list_at = float(q.get("skills", {}).get("list_at", 1.0))
     roster_max = int(q.get("skills", {}).get("roster_max", 6))
-    if pointer_at is None:
-        pointer_at = float(q.get("skills", {}).get("pointer_at", 3.0))
+    if preload_at is None:
+        preload_at = float(q.get("skills", {}).get("preload_at", 3.0))
     preload_margin = float(q.get("skills", {}).get("margin", 0.0))
     saved_turns = eligible_turns = 0
     bytes_saved = []
@@ -326,7 +326,7 @@ def score(examples, engine, corpus, schema_bytes, pointer_at, tool_truth, timed=
             scores = engine.call(rank_request(ex["state"]["user"], roster, cards))["scores"]
             order = sorted(range(len(scores)), key=lambda i: -scores[i])
             listed = [roster[i] for i in order[:roster_max] if scores[i] >= list_at]
-            preloaded = select_named_skill(roster, scores, pointer_at, preload_margin)
+            preloaded = select_skill_preload(roster, scores, preload_at, preload_margin)
             roster_sizes.append(len(listed))
             if read:
                 skill_total += 1
@@ -362,7 +362,7 @@ def score(examples, engine, corpus, schema_bytes, pointer_at, tool_truth, timed=
     report["skills"] = {"top1": round(skill_hits / skill_total, 3) if skill_total else 0.0,
                         "listed": round(skill_listed / skill_total, 3) if skill_total else 0.0,
                         "roster_size": round(statistics.mean(roster_sizes), 1) if roster_sizes else 0,
-                        "roster_max": roster_max, "list_at": list_at, "pointer_at": pointer_at, "support": skill_total,
+                        "roster_max": roster_max, "list_at": list_at, "preload_at": preload_at, "support": skill_total,
                         "judged": {"preload_precision": round(preload_hits / preloads, 3) if preloads else None,
                                    "preload_rate": round(preloads / judged_total, 3) if judged_total else 0.0,
                                    "listed_relevant": round(judged_listed / judged_total, 3) if judged_total else 0.0,
@@ -405,7 +405,7 @@ def main():
     ap.add_argument("--engine", default=os.environ.get("LYCAON_DECIDE_ENGINE"), help="a bialy launcher: `bialy serve --model ... --head turn-load=...` (default $LYCAON_DECIDE_ENGINE)")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--tool-truth", choices=rowfile.TOOL_TRUTH, default="consensus", help="how a turn's tool labels are read (rows.py)")
-    ap.add_argument("--preload-at", dest="pointer_at", type=float, default=None, help="threshold of the skill named at turn start (default: the corpus's turn.skills.pointer_at)")
+    ap.add_argument("--preload-at", type=float, default=None, help="skill preload threshold (default: the corpus's turn.skills.preload_at)")
     ap.add_argument("--json", default="")
     args = ap.parse_args()
     if not args.engine:
@@ -419,13 +419,13 @@ def main():
     engine = Engine(args.engine)
     try:
         report = {"engine": engine.hello.get("engine"), "corpus": corpus.revision, "tool_truth": args.tool_truth,
-                  "overall": score(examples, engine, corpus, schema_bytes, args.pointer_at, args.tool_truth)}
+                  "overall": score(examples, engine, corpus, schema_bytes, args.preload_at, args.tool_truth)}
         for key, field in (("by_host", "host"), ("by_surface", "surface"), ("by_lang", "lang"), ("by_project", "project"), ("by_model", "model")):
             groups = collections.defaultdict(list)
             for ex in examples:
                 groups[ex[field]].append(ex)
             if len(groups) > 1:
-                report[key] = {name: score(exs, engine, corpus, schema_bytes, args.pointer_at, args.tool_truth, timed=False)
+                report[key] = {name: score(exs, engine, corpus, schema_bytes, args.preload_at, args.tool_truth, timed=False)
                                for name, exs in sorted(groups.items())}
     finally:
         engine.close()

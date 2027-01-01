@@ -22,12 +22,12 @@ class ReplayEval(unittest.TestCase):
         self.assertNotIn("guides", report)
         self.assertIn("tools", report)
 
-    def test_select_named_skill_enforces_margin_ceiling_and_zero_limit(self):
-        self.assertIsNone(replay_eval.select_named_skill(["a", "b"], [3.5, 1.0], pointer_at=0.0, margin=0.5))
-        self.assertIsNone(replay_eval.select_named_skill(["a", "b"], [3.5, 3.2], pointer_at=3.0, margin=0.5))
-        self.assertIsNone(replay_eval.select_named_skill(["a", "b"], [4.5, 1.0], pointer_at=3.0, margin=0.5))
+    def test_select_skill_preload_enforces_margin_ceiling_and_zero_limit(self):
+        self.assertIsNone(replay_eval.select_skill_preload(["a", "b"], [3.5, 1.0], preload_at=0.0, margin=0.5))
+        self.assertIsNone(replay_eval.select_skill_preload(["a", "b"], [3.5, 3.2], preload_at=3.0, margin=0.5))
+        self.assertIsNone(replay_eval.select_skill_preload(["a", "b"], [4.5, 1.0], preload_at=3.0, margin=0.5))
         self.assertEqual(
-            replay_eval.select_named_skill(["a", "b"], [3.5, 2.9], pointer_at=3.0, margin=0.5),
+            replay_eval.select_skill_preload(["a", "b"], [3.5, 2.9], preload_at=3.0, margin=0.5),
             "a",
         )
 
@@ -39,7 +39,7 @@ class ReplayEval(unittest.TestCase):
             "questions": {
                 "tools": {"question": "Which tools?", "load_at": 0.5, "options": {"command": "run"}},
                 "kind": {"confidence_floor": 0.5, "instructions": "", "options": {}},
-                "skills": {"list_at": 1.0, "pointer_at": 3.0, "margin": 0.5, "roster_max": 6},
+                "skills": {"list_at": 1.0, "preload_at": 3.0, "margin": 0.5, "roster_max": 6},
             },
             "tools": [{"name": "command", "description": "run", "card": "run"}],
             "skills": [
@@ -121,7 +121,7 @@ class ReplayEval(unittest.TestCase):
             ([3.5, 3.4], set()),        # wrong if preloaded, but blocked by margin 0.3
             ([3.6, 3.0], {"alpha"}),    # right and passes margin 0.3
         ]
-        chosen = calibrate.choose_skill_pointer_at(roster, skill_rows, margin=0.3, min_precision=0.9)
+        chosen = calibrate.choose_skill_preload_at(roster, skill_rows, margin=0.3, min_precision=0.9)
         self.assertIsNotNone(chosen)
         count, thr, precision = chosen
         self.assertEqual(count, 1)
@@ -129,7 +129,7 @@ class ReplayEval(unittest.TestCase):
         self.assertLessEqual(thr, 3.6)
 
         # Top score above ceiling (4.5 > 4.0) must not preload.
-        chosen_over = calibrate.choose_skill_pointer_at(roster, [([4.5, 1.0], {"alpha"})], margin=0.3, min_precision=0.9)
+        chosen_over = calibrate.choose_skill_preload_at(roster, [([4.5, 1.0], {"alpha"})], margin=0.3, min_precision=0.9)
         self.assertIsNone(chosen_over)
 
     def test_gguf_export_rejects_unquantized_float_type_change(self):

@@ -636,17 +636,29 @@ anchors:
     envelope:
       vars: {}
 
-  - id: inject.skill_pointer
-    title: Skill pointer
-    description: One line naming the skill that matched the turn and what it is for.
+  - id: inject.skill_procedure
+    title: Preloaded skill procedure
+    description: The procedure selected for a turn.
     trigger_class: assembly_inject
     surface: agent
     planes: [inform]
     envelope:
       vars:
         skill_name: { type: "string", required: true }
-        skill_purpose: { type: "string", required: true }
+        skill_body: { type: "string", required: true }
         trigger_tool: { type: "string", required: false }
+        skill_resources: { type: "string[]", required: false }
+
+  - id: inject.skill_pointer
+    title: Skill pointer
+    description: One line naming a skill that fits the turn, when the host did not read it or its procedure stands above.
+    trigger_class: assembly_inject
+    surface: agent
+    planes: [inform]
+    envelope:
+      vars:
+        skill_name: { type: "string", required: true }
+        procedure_above: { type: "bool", required: false }
 
   - id: inject.tool_procedures
     title: Available tool procedures

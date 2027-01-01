@@ -104,10 +104,11 @@ type SelectionSource interface {
 	FullCatalog(string) bool
 }
 
-// SkillSource answers which skill the session's turn is told about.
+// SkillSource answers which skill the session's turn was given.
 type SkillSource interface {
-	SkillPointer(sessionID string) *turnload.SkillPointer
-	// SkillTurn names the message that opened the turn the skill was named in.
+	SkillPreload(sessionID string) *turnload.SkillPreload
+	SkillPointer(sessionID string) *turnload.SkillRank
+	// SkillTurn names the message that opened the turn the skill was given to.
 	SkillTurn(sessionID string) string
 }
 

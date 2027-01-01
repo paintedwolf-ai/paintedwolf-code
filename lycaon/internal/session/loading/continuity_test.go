@@ -281,11 +281,11 @@ func TestBeginKeepsTheLedgerWhileToolsAreUnread(t *testing.T) {
 	unread := errors.New("store cannot be read")
 	ledger := turnload.NewLedger()
 	sess := &api.Session{ID: "unread", WorkspacePath: "/repo"}
-	ledger.Restore(sess.ID, turnload.Standing{Pointer: &turnload.SkillPointer{Name: "kept"}}, nil)
+	ledger.Restore(sess.ID, turnload.Standing{Skill: &turnload.SkillPreload{Name: "kept", Body: "kept"}}, nil)
 	svc := &Service{Ledger: ledger, policy: func() toolpolicy.Engine { return unreadPolicy{err: unread} }}
 	decision, err := svc.Begin(t.Context(), sess, promptinput.Input{Text: "go"}, nil, nil, "implement_investigate", "coordinator", "u1")
-	if decision != nil || !errors.Is(err, unread) || ledger.Pointer(sess.ID) == nil || ledger.TurnMessageID(sess.ID) != "" {
-		t.Fatalf("unread turn = %+v, %v; pointer %+v", decision, err, ledger.Pointer(sess.ID))
+	if decision != nil || !errors.Is(err, unread) || ledger.Preload(sess.ID) == nil || ledger.TurnMessageID(sess.ID) != "" {
+		t.Fatalf("unread turn = %+v, %v; preload %+v", decision, err, ledger.Preload(sess.ID))
 	}
 }
 

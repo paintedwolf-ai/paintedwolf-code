@@ -14,7 +14,7 @@ metadata:
 
 1. Create a folder named for the skill id: lowercase letters, numbers, and single hyphens.
 2. Add `SKILL.md` with YAML frontmatter. `name` matches the folder. `description` is one sentence of at most 180 characters saying what the skill handles and when, using nouns a user would type. The host ranks skills by `Skill: <name>` plus this description, so generic verbs ("run", "debug", "create") match everything; name the artifacts and tools. Put `Do not` guidance and workflow coaching in the body.
-3. Keep the body under 4 KiB. The host names the best match at the start of a turn or at its first loadable tool call; the agent then reads the body, which stays in history.
+3. Keep the body under 4 KiB. The host preloads the top-ranked skill at turn start or first loadable tool call, and the body rides every call of that turn.
 4. Move detail into `references/` files of at most 8 KiB each, linked by relative path.{% if profile_has_skills_read %} The agent opens one with `skills_read` (`need` = skill name, `resource` = path) when needed.{% endif %} Optional `assets/` hold specimens.
 5. Field table, host bounds, and template rules: [FORMAT.md](references/FORMAT.md).
 

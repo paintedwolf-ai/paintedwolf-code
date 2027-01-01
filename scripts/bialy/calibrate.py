@@ -17,10 +17,11 @@ meet the experiment's bars, printing a decisions.yaml fragment:
                              scored 3 or more), replaying the fallback: a
                              need nothing reaches load_at loads its nearest
                              tools
-  turn.skills.pointer_at     the lowest top score that names a skill in the most
-                             turns while the named skill was judged relevant
+  turn.skills.preload_at     the lowest top score that preloads the most turns
+                             while the preloaded skill was judged relevant
                              (skill_scores of 3 or more) at or above
-                             --preload-precision; a wrong name costs a line
+                             --preload-precision; a wrong preload steers the
+                             whole turn
 
 Each is reported with its support; tools also with the expected calibration
 error, and the tool threshold also per host (coordinator turns and worker
@@ -39,18 +40,18 @@ import sys
 sys.path.insert(0, os.path.dirname(__file__))
 import rows as rowfile  # noqa: E402
 from corpus import Corpus  # noqa: E402
-from replay_eval import Engine, decide_request, ece, option_answer, rank_request, select_named_skill  # noqa: E402
+from replay_eval import Engine, decide_request, ece, option_answer, rank_request, select_skill_preload  # noqa: E402
 
 
-def choose_skill_pointer_at(roster, skill_rows, margin, min_precision):
-    """Choose the lowest pointer_at in [1.00, 4.00] meeting min_precision under the host's
+def choose_skill_preload_at(roster, skill_rows, margin, min_precision):
+    """Choose the lowest preload_at in [1.00, 4.00] meeting min_precision under the host's
     margin and score-ceiling rules."""
     chosen = None
     for step in range(100, 401):
         thr = step / 100
         preloads = []
         for scores, relevant in skill_rows:
-            picked = select_named_skill(roster, scores, thr, margin)
+            picked = select_skill_preload(roster, scores, thr, margin)
             if picked is not None:
                 preloads.append(picked in relevant)
         if not preloads:
@@ -145,13 +146,13 @@ def main():
         print("    # %s alone: load_at %.2f, F%g=%.3f, support=%d" % (host, thr, args.tool_beta, score, sum(1 for _, y, _ in pairs if y)))
 
     preload_margin = float(corpus.spec.get("skills", {}).get("margin", 0.0))
-    chosen = choose_skill_pointer_at(roster, skill_tops, preload_margin, args.preload_precision)
+    chosen = choose_skill_preload_at(roster, skill_tops, preload_margin, args.preload_precision)
     if not skill_tops:
-        print("  skills:\n    # no judged skill_scores in the examples; pointer_at unchanged")
+        print("  skills:\n    # no judged skill_scores in the examples; preload_at unchanged")
     elif chosen is None:
-        print("  skills:\n    # no top score reaches preload precision %.2f over %d judged turns; keep pointer_at above every top score until the head improves" % (args.preload_precision, len(skill_tops)))
+        print("  skills:\n    # no top score reaches preload precision %.2f over %d judged turns; keep preload_at above every top score until the head improves" % (args.preload_precision, len(skill_tops)))
     else:
-        print("  skills:\n    pointer_at: %.2f  # names a skill in %d of %d judged turns at precision %.3f" % (chosen[1], chosen[0], len(skill_tops), chosen[2]))
+        print("  skills:\n    preload_at: %.2f  # preloads %d of %d judged turns at precision %.3f" % (chosen[1], chosen[0], len(skill_tops), chosen[2]))
 
     ranked = [sorted(pairs, key=lambda x: -x[0]) for pairs in request_pairs]
     best = None

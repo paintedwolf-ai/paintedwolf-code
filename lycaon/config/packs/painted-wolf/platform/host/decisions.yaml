@@ -24,10 +24,10 @@ turn:
     independent: true
     option_words: 60
     load_at: 0.6
-  # Name at most one skill, in one line, when the top score reaches pointer_at
-  # and leads the runner-up by margin.
+  # Preload at most one skill when the top score reaches preload_at and leads
+  # the runner-up by margin.
   skills:
-    pointer_at: 2.8
+    preload_at: 2.8
     margin: 0.3
   # Joint heads only: a confident answer_only kind can veto tool loading.
   kind:
@@ -57,6 +57,7 @@ lookup:
 # Ranked once per turn on the first non-skipped loadable tool call.
 tool_event:
   deadline_ms: 10000
+  read_at: 2.8
   pointer_at: 2.4
   margin: 0.3
   skip: [write, restore_version]

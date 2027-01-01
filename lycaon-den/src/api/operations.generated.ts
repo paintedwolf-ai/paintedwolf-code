@@ -842,7 +842,7 @@ export const API_OPERATIONS = {
   submitEditorDocumentUpdate: { method: "POST", path: "/v1/projects/{id}/editor-documents/{document_id}/updates" },
   subscribeEvents: { method: "GET", path: "/v1/events", query: [
     {"name":"after","type":"string"},
-    {"name":"client_id","type":"string","minLength":1,"maxLength":256},
+    {"name":"client_id","type":"string"},
     {"name":"project_id","type":"string"},
   ] },
   syncEditorDocument: { method: "POST", path: "/v1/projects/{id}/editor-documents/{document_id}/sync" },
