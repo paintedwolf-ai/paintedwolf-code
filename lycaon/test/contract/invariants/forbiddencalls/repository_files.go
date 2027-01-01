@@ -45,7 +45,6 @@ var repositoryFiles = []invariants.Invariant{{
 	Claim:   "Readers use gitrepo to open files controlled by a repository.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/gitrepo", "OpenFileIn")},
 	Exempt: []invariants.Exemption{
-		{Call: "check", Finding: "violation", Key: "internal/git/local_store.go:localStore.ReadDir", Reason: "opens a repository directory with DirectoryOpenFlags"},
 		{Call: "check", Finding: "violation", Key: "internal/gitexec/env.go:firstReadableFile", Reason: "probes system CA bundle files, not repository files"},
 		{Call: "check", Finding: "violation", Key: "internal/gitexec/hostconfig.go:fileFingerprint", Reason: "hashes the user's host Git configuration, not a repository file"},
 		{Call: "check", Finding: "violation", Key: "internal/gitrepo/repository_file.go:File.Open", Reason: "the safe repository-file reader itself"},
@@ -56,8 +55,6 @@ var repositoryFiles = []invariants.Invariant{{
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/store_stock.go:scanStoreDiskState", Reason: "objects of the retained store, which only the host writes"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/privategit/worker_objects.go:(*checkRepo).requireLooseNames", Reason: "an index the host's own Git wrote into the host's own folder"},
 		{Call: "check", Finding: "violation", Key: "internal/repochange/repochangetest/settle.go:Settle", Reason: "test helper settling its own fixture folder"},
-		{Call: "check", Finding: "violation", Key: "internal/repochange/watcher.go:openWatchDirectory", Reason: "opens only a directory to observe the watched volume and its change floor"},
-		{Call: "check", Finding: "violation", Key: "internal/repochange/watcher_adopt.go:(*worktreeWatcher).adoptCreatedTreeMeasured", Reason: "opens a watched directory with DirectoryOpenFlags"},
 	},
 	Check: func(r *invariants.Run) {
 		eachUse(r, repositoryReaders, func(f *invariants.GoFile, call *ast.CallExpr, ident *ast.Ident, name string, info *types.Info) {
@@ -167,7 +164,7 @@ func eachUse(r *invariants.Run, dirs []string, visit func(*invariants.GoFile, *a
 	r.Expect(uses, "function uses in the repository readers")
 }
 
-// opensNoFileContent accepts an opened folder listing itself and a file opened only to write it.
+// opensNoFileContent accepts an open that only a folder answers, a folder listing itself and a file opened only to write it.
 func opensNoFileContent(info *types.Info, name string, call *ast.CallExpr) bool {
 	if call == nil {
 		return false
@@ -178,6 +175,11 @@ func opensNoFileContent(info *types.Info, name string, call *ast.CallExpr) bool 
 	}
 	if name != "os.OpenFile" && name != "(*os.Root).OpenFile" {
 		return false
+	}
+	if folderOnly, ok := ast.Unparen(call.Args[1]).(*ast.SelectorExpr); ok {
+		if flag := info.Uses[folderOnly.Sel]; flag != nil && flag.Name() == "DirectoryOpenFlags" && flag.Pkg() != nil && strings.HasSuffix(flag.Pkg().Path(), "/internal/fspath") {
+			return true
+		}
 	}
 	flags := info.Types[call.Args[1]].Value
 	if flags == nil {
