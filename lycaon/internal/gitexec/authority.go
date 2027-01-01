@@ -68,18 +68,34 @@ func AgentLaunchFrom(ctx context.Context) (AgentLaunch, bool) {
 	return *a.agent, true
 }
 
-// MakeScratch creates a private staging directory for Git and its host-side preparation.
-func MakeScratch(ctx context.Context, pattern string) (string, error) {
+// MakeScratch creates a private staging directory for Git and its host-side
+// preparation, closed to every other command, and the call that removes it. What
+// a crash leaves is removed as well.
+func MakeScratch(ctx context.Context, pattern string) (string, func(), error) {
 	plan, err := launchPlan(ctx, "git")
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	launch, _ := AgentLaunchFrom(ctx)
-	root := launch.Workspace.Path()
-	if root == "" && plan.Kind == exec.LaunchAgentCommand {
-		return "", errors.New("git operation workspace unavailable")
+	if root := launch.Workspace.Path(); root != "" {
+		// Whoever made the workspace has it removed after a crash.
+		dir, err := os.MkdirTemp(root, pattern)
+		return dir, func() { _ = os.RemoveAll(dir) }, err
 	}
-	return os.MkdirTemp(root, pattern)
+	if plan.Kind == exec.LaunchAgentCommand {
+		return "", nil, errors.New("git operation workspace unavailable")
+	}
+	workspace, err := confine.NewActionWorkspace()
+	if err != nil {
+		return "", nil, err
+	}
+	remove := exec.TrackScratchDir(workspace.Path())
+	dir, err := os.MkdirTemp(workspace.Path(), pattern)
+	if err != nil {
+		remove()
+		return "", nil, err
+	}
+	return dir, remove, nil
 }
 
 // InCopy runs every Git process under ctx for folder, a copy of a repository that

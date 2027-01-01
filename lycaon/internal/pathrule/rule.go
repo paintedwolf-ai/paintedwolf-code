@@ -126,7 +126,7 @@ func (r Rule) OpenEntry(place string, access Access) Rule {
 // files that the host judges by where they come from. Only a rule that names an
 // entry wherever it lies would hold for the names in a copy.
 func (r Rule) LeaveCopy(folder string) Rule {
-	if r.Below != "/" || strings.Contains(strings.TrimSuffix(r.Pattern, "/"), "/") {
+	if compiled, err := r.Compile(); err != nil || !compiled.cover.Anywhere() {
 		return r
 	}
 	r.Writes = append(slices.Clone(r.Writes), folder)

@@ -66,14 +66,14 @@ func gitFileMode(mode os.FileMode) os.FileMode {
 
 type restoreReview struct {
 	source, indexTree, scratch string
-	files                      []RestoreFile
-	inputs                     map[string]RestoreContent
-	previewBytes               int64
+	// close removes scratch.
+	close        func()
+	files        []RestoreFile
+	inputs       map[string]RestoreContent
+	previewBytes int64
 	// replacedLink is the last linked folder listed; files are visited in order.
 	replacedLink string
 }
-
-func (r *restoreReview) close() { _ = os.RemoveAll(r.scratch) }
 
 func restoreGit(ctx context.Context, dir string, opts gitexec.Opts, args ...string) ([]byte, error) {
 	out, code, err := gitexec.Run(ctx, dir, args, opts)
@@ -106,11 +106,11 @@ func prepareRestoreReview(ctx context.Context, dir, source string, staged, workt
 	if err != nil {
 		return nil, err
 	}
-	scratch, err := gitexec.MakeScratch(ctx, "restore-review-*")
+	scratch, remove, err := gitexec.MakeScratch(ctx, "restore-review-*")
 	if err != nil {
 		return nil, err
 	}
-	r := &restoreReview{scratch: scratch, inputs: make(map[string]RestoreContent)}
+	r := &restoreReview{scratch: scratch, close: remove, inputs: make(map[string]RestoreContent)}
 	if r.indexTree, err = r.readIndexTree(ctx, dir); err != nil {
 		r.close()
 		return nil, err
@@ -158,11 +158,11 @@ func (r *restoreReview) readIndexTree(ctx context.Context, dir string) (string, 
 }
 
 func checkRestoreTargetLimit(ctx context.Context, dir, source string, paths []string) (string, error) {
-	scratch, err := gitexec.MakeScratch(ctx, "restore-limit-*")
+	scratch, remove, err := gitexec.MakeScratch(ctx, "restore-limit-*")
 	if err != nil {
 		return "", err
 	}
-	r := &restoreReview{scratch: scratch}
+	r := &restoreReview{scratch: scratch, close: remove}
 	defer r.close()
 	indexSHA, err := r.readIndexTree(ctx, dir)
 	if err != nil {

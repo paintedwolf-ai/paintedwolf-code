@@ -31,7 +31,10 @@ func TestTheBoundaryForACopyDiffersOnlyInTheCopy(t *testing.T) {
 			places = append(places, filepath.Join(root, name))
 		}
 	}
-	for _, pattern := range []string{"held.txt", "held.*", "data", "data/", "./held.txt", "data/**", "**/held.txt", "/**/held.txt", filepath.Join(room, "copy", "held.txt")} {
+	for pattern, anywhere := range map[string]bool{
+		"held.txt": true, "held.*": true, "data": true, "data/": true, "/**/held.txt": true, "/**/**/held.*": true, "/**/sub/held.txt": true,
+		"./held.txt": false, "data/**": false, "**/held.txt": false, project + "/**/held.txt": false, filepath.Join(room, "copy", "held.txt"): false,
+	} {
 		for _, asks := range []bool{true, false} {
 			rules := pathrule.For(pattern, pathrule.FoldersIn(nil, project))
 			for i := range rules {
@@ -51,7 +54,6 @@ func TestTheBoundaryForACopyDiffersOnlyInTheCopy(t *testing.T) {
 				for operation, access := range map[string]FilesystemAccess{"file-read-data": AccessRead, "file-write-create": AccessWrite} {
 					_, was := admitted.heldBy(access, place)
 					_, is := derived.heldBy(access, place)
-					anywhere := rules[0].LeaveCopy(folder).Writes != nil
 					want := was && (!anywhere || !PathAtOrUnder(place, filepath.Join(room, "copy")))
 					if is != want {
 						t.Errorf("rule %q, %s of %s: held %t, admitted %t, want %t", pattern, operation, place, is, was, want)
