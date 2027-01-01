@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"github.com/fsnotify/fsnotify"
+
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/workscope"
