@@ -124,17 +124,29 @@ const toolSchemas = "config/" + string(config.ToolSchemasDir)
 // one is not seen here.
 func everyToolSaysWhatItsResultProves(r *invariants.Run) {
 	tools := invariants.YAML(r, "lycaon/config/"+config.EvidenceKinds.String()).Child(r, "tools")
-	declared := map[string]bool{}
+	declared, silent := map[string]bool{}, map[string]int{}
 	for i := 0; i < len(tools.Node.Content); i += 2 {
-		declared[tools.Node.Content[i].Value] = true
+		key := tools.Node.Content[i]
+		declared[key.Value] = true
+		var tool struct {
+			Without string `yaml:"without_evidence"`
+		}
+		r.Must(tools.Node.Content[i+1].Decode(&tool))
+		if tool.Without != "" {
+			silent[key.Value] = key.Line
+		}
 	}
 	schemas := r.Glob("lycaon/" + toolSchemas + "/*.yaml")
 	r.Expect(len(schemas), "tool schemas")
 	for _, schema := range schemas {
 		name := strings.TrimSuffix(path.Base(schema), ".yaml")
+		delete(silent, name)
 		if !declared[name] {
 			r.ReportInput(snib.InputSite{File: schema, Line: 1, Key: name}, invariants.ID{Call: "check", Finding: "violation", Key: name}, "evidence-kinds.yaml does not say what a result of %s proves", name)
 		}
+	}
+	for name, line := range silent {
+		r.ReportInput(snib.InputSite{File: tools.File, Line: line, Key: name}, invariants.ID{Call: "check", Finding: "violation", Key: name}, "%s is no tool a model can call", name)
 	}
 }
 

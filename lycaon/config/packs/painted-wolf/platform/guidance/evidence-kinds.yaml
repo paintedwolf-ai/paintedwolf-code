@@ -36,8 +36,6 @@ evidence_kinds:
   page:   { shape: surface_snapshot }
   # An image or video that was looked at: what it shows, not how a surface runs.
   view:   { shape: artifact }
-  # The state or settled result of a call that outlived its turn.
-  held:   { shape: opaque, transcript_diet: shape_bounded }
   tui:    { shape: surface_snapshot }
   # Page geometry is a text measurement.
   page_geometry: { shape: page_geometry }
@@ -81,7 +79,6 @@ tools:
         - when_arg_present: terminal_capture
           kind: tui
   python:        { produces_evidence: { kind: command } }
-  held_result:   { produces_evidence: { kind: held } }
   command_output: { produces_evidence: { kind: command } }
   verify:        { produces_evidence: { kind: command } }
   preview_overlay: { produces_evidence: { kind: overlay_receipt } }
@@ -136,6 +133,7 @@ tools:
   wait: { without_evidence: "Changes the host's own state, which its card shows." }
   watch: { without_evidence: "Changes the host's own state, which its card shows." }
   watch_control: { without_evidence: "Changes the host's own state, which its card shows." }
+  held_result: { without_evidence: "Repeats how an earlier call stands or ended." }
   held_stop: { without_evidence: "Changes the host's own state, which its card shows." }
   worker_cancel: { without_evidence: "Changes the host's own state, which its card shows." }
   fanout_plan: { without_evidence: "Changes the host's own state, which its card shows." }

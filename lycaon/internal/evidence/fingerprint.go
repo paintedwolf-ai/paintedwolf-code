@@ -155,9 +155,6 @@ func buildEvidenceRecord(roots CitationRoots, toolName string, args map[string]a
 	case "python":
 		rec.Fidelity = FidelityOpaque
 		populatePythonRecord(&rec, content)
-	case "held_result":
-		rec.Fidelity = FidelityOpaque
-		captureRecordBody(&rec, content)
 	case "view_image", "view_video":
 		rec.Fidelity = FidelityStructured
 		addRecordPath(roots, &rec, stringArg(args, "path"), FidelityStructured)

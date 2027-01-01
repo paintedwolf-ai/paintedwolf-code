@@ -393,12 +393,11 @@ func TestWaitAfterDispatchCannotLoop(t *testing.T) {
 // that came from.
 func TestAnUpdateRestsOnTheResultBeforeIt(t *testing.T) {
 	for tool, result := range map[string]string{
-		"python":      `{"execution_id":"e1","exit_code":0,"stdout":"pages: 1\n"}`,
-		"view_image":  `{"format":"png","width":40,"height":20,"text":"Total"}`,
-		"view_video":  `{"duration_ms":900,"frames":[0,300]}`,
-		"page_act":    `{"id":"p1","action_results":[{"effect":{"requests":1}}]}`,
-		"page_close":  `{"id":"p1","closed":true}`,
-		"held_result": `{"state":"settled","result":"done"}`,
+		"python":     `{"execution_id":"e1","exit_code":0,"stdout":"pages: 1\n"}`,
+		"view_image": `{"format":"png","width":40,"height":20,"text":"Total"}`,
+		"view_video": `{"duration_ms":900,"frames":[0,300]}`,
+		"page_act":   `{"id":"p1","action_results":[{"effect":{"requests":1}}]}`,
+		"page_close": `{"id":"p1","closed":true}`,
 	} {
 		t.Run(tool, func(t *testing.T) {
 			h := newMidTurnHarness(t, publishingSurface)
