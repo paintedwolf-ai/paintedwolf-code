@@ -3,6 +3,7 @@
 package worker
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -82,7 +83,7 @@ func checkOpenRoundBackup(t *testing.T, mode string, selector *adapter.Selector)
 		_, err := f.records.AdmitRound(ctx, f.coord, workerrecords.Op{ID: "admit"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-first", ExecutionTarget: "local"})
 		testutil.FailErr(t, "admit first round", err)
 	})
-	t.Cleanup(func() { _ = f.manager.SettleBranchRuntime(t.Context(), first.WorkspaceRoot, nil) })
+	t.Cleanup(func() { _ = f.manager.SettleBranchRuntime(context.WithoutCancel(ctx), first.WorkspaceRoot, nil) })
 	write(first, "first.txt")
 	f.finish(t, first)
 	second := f.claim(t, "job-second", func() {
@@ -138,10 +139,11 @@ func openRounds(t *testing.T, database *db.Store, state string, selector *adapte
 	services := NewSQLServices(database, 4)
 	q := services.Queue
 	q.Branches.SetBaselineStore(sourceledger.New(database, filepath.Join(state, "source-content"), sourceledger.Timing{}).Baselines)
-	manager := workspace.NewManager(enginepaths.WorkerBranchesRootUnder(state), selector, workspace.Filesystem{})
-	recovery, err := manager.CheckpointCoordinator()
-	testutil.FailErr(t, "open worker recovery", err)
-	manager.WithRecovery(recovery)
+	branches := enginepaths.WorkerBranchesRootUnder(state)
+	privateGit, err := workspace.OpenPrivateGit(branches)
+	testutil.FailErr(t, "open private Git", err)
+	recovery := openEngineRecovery(t, state, privateGit)
+	manager := workspace.NewManager(branches, selector, workspace.Filesystem{}).WithPrivateGit(privateGit).WithRecovery(recovery)
 	_, err = manager.RecoverWorkerViews(t.Context())
 	testutil.FailErr(t, "read earlier views", err)
 	q.Branches.SetWorkerWorkspaceManager(manager)
