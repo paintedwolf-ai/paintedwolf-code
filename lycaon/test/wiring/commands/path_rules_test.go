@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -34,14 +33,6 @@ func (s *commandProgramSession) add(t *testing.T, files map[string]string) {
 
 func pathRule(pattern, effect string) string {
 	return fmt.Sprintf("  - category: path\n    pattern: %q\n    effect: %s\n", pattern, effect)
-}
-
-// answer approves this one action, or declines it.
-func answer(approve bool) *hitl.DecisionResult {
-	if !approve {
-		return &hitl.DecisionResult{}
-	}
-	return &hitl.DecisionResult{Approved: true, OptionID: hitl.CurrentActionOption().ID}
 }
 
 // A built-in command that walks a folder comes to files that it does not name.
@@ -105,7 +96,7 @@ func TestPathRulesHoldForFilesThatAWalkComesTo(t *testing.T) {
 				unchanged(t, c)
 				if tc.walks {
 					leftOut(t, got)
-				} else if !strings.Contains(got, policycode.ApprovalRuleDenied.String()) || strings.Contains(got, closedText) {
+				} else if !strings.Contains(got, policycode.ApprovalRuleDenied.String()) || !strings.Contains(got, filepath.Join(c.dir, "box", "private")) || !strings.Contains(got, pattern) || strings.Contains(got, closedText) {
 					t.Errorf("the refusal is %s", got)
 				}
 			})
@@ -118,8 +109,7 @@ func TestPathRulesHoldForFilesThatAWalkComesTo(t *testing.T) {
 						testutil.FailErr(t, "encode the card", err)
 						cards = append(cards, string(raw))
 						unchanged(t, c)
-						_, err = c.h.Sessions.Checkpoints.ResolveCheckpoint(c.h.OwnerCtx(t, t.Context()), card.SessionID, card.ID, card.Kind, answer(approve), nil)
-						testutil.FailErr(t, "answer", err)
+						c.answer(t, card, approve)
 						return true
 					})
 					testutil.FailErr(t, "run", <-done)
@@ -131,8 +121,12 @@ func TestPathRulesHoldForFilesThatAWalkComesTo(t *testing.T) {
 						leftOut(t, got)
 						return
 					}
-					if len(cards) != 1 || !strings.Contains(cards[0], "private") {
-						t.Fatalf("%d cards, want one that names the closed place: %v\nresult: %s", len(cards), cards, got)
+					wanted := 1
+					if approve && tc.name == "copy of the file" && pattern == "key.txt" {
+						wanted = 2 // The rule covers the file it reads and the one it makes.
+					}
+					if len(cards) != wanted || !strings.Contains(cards[0], "private") {
+						t.Fatalf("%d cards, want %d that name the closed place: %v\nresult: %s", len(cards), wanted, cards, got)
 					}
 					if !approve {
 						unchanged(t, c)
@@ -183,8 +177,7 @@ func TestPathRulesHoldForFilesThatAWorkersWalkComesTo(t *testing.T) {
 					cards := 0
 					done := c.cards(t, func(card wire.CheckpointEvent) bool {
 						cards++
-						_, err := c.h.Sessions.Checkpoints.ResolveCheckpoint(c.h.OwnerCtx(t, t.Context()), card.SessionID, card.ID, card.Kind, answer(approve), nil)
-						testutil.FailErr(t, "answer", err)
+						c.answer(t, card, approve)
 						return true
 					})
 					testutil.FailErr(t, "run", <-done)

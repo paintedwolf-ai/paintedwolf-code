@@ -5,7 +5,7 @@ id: APPROVAL_RULE_DENIED
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.command, paintedwolf.rejection_code, paintedwolf.rule_category, paintedwolf.rule_pack_id, paintedwolf.rule_pattern, paintedwolf.rule_scope, paintedwolf.rule_unit_id, paintedwolf.worker_leg]
+requires_facts: [paintedwolf.command, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.rule_category, paintedwolf.rule_pack_id, paintedwolf.rule_pattern, paintedwolf.rule_scope, paintedwolf.rule_unit_id, paintedwolf.worker_leg]
 when: paintedwolf.rejection_code == "APPROVAL_RULE_DENIED"
 effect: block
 x-paintedwolf-category: blocked
@@ -13,7 +13,7 @@ message: Approval rule denied this action
 what: >-
   {% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}This {{ tool }} call{% endif %} was refused by an approval rule before it ran.
 cause: >-
-  {% if paintedwolf.rule_unit_id %}Rule `{{ paintedwolf.rule_unit_id }}`{% if paintedwolf.rule_pack_id %} from pack `{{ paintedwolf.rule_pack_id }}`{% endif %}{% if paintedwolf.rule_scope %} ({{ paintedwolf.rule_scope }} scope){% endif %} matches {{ paintedwolf.rule_category }} `{{ paintedwolf.rule_pattern }}` with effect deny.{% else %}An approval rule denied this action.{% endif %}
+  {% if paintedwolf.rule_unit_id %}Rule `{{ paintedwolf.rule_unit_id }}`{% if paintedwolf.rule_pack_id %} from pack `{{ paintedwolf.rule_pack_id }}`{% endif %}{% if paintedwolf.rule_scope %} ({{ paintedwolf.rule_scope }} scope){% endif %} matches {{ paintedwolf.rule_category }} `{{ paintedwolf.rule_pattern }}` with effect deny.{% elif paintedwolf.rule_pattern %}The {{ paintedwolf.rule_category }} rule `{{ paintedwolf.rule_pattern }}` in the approval settings denies it.{% else %}An approval rule denied this action.{% endif %}{% if paintedwolf.path %} The rule covers `{{ paintedwolf.path }}`.{% endif %}
 why: >-
   A deny is enforcement, not a question. There is no card and no grant that clears it — the person who installed the rule decided this action does not run here.
 fix: >-
@@ -42,3 +42,10 @@ x-paintedwolf-scenarios:
       rule_category: command
       rule_pattern: npm publish*
       worker_leg: true
+  - id: file_in_a_folder
+    vars:
+      tool: command
+      profile: implement
+      path: /work/project/box/private/key.txt
+      rule_category: path
+      rule_pattern: box/private

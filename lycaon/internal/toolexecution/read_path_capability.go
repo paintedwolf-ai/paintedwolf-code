@@ -91,6 +91,8 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 		Execution: hitl.ActionExecution{Contained: hitl.ContainedForRequest(confReq)},
 	}
 	action.Presentation.Command = args["command"].(string)
+	call, _ := ctx.Value(callApprovalsKey{}).(*callApprovals)
+	action.Invocation.CurrentActionReview = call.wholeCallReview(action)
 	result, err := e.Approvals.approvalGate.Evaluate(ctx, action)
 	if err != nil {
 		return nil, err

@@ -2,8 +2,8 @@ package toolexecution
 
 import (
 	"context"
-	"maps"
 
+	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/pathrule"
@@ -41,7 +41,7 @@ func (e *Boundary) openNamedPlaces(ctx context.Context, tool string, args map[st
 		// A change is reviewed with its content later; a file it only reads is
 		// asked about here.
 		if rule, closed := tc.Files.ClosedPlaces.At(path, access); changes && !target.Write && closed && rule.Asks {
-			if err := e.reviewNamedRead(ctx, args, tc, path); err != nil {
+			if err := e.reviewNamedRead(ctx, tc, path); err != nil {
 				return err
 			}
 		}
@@ -50,13 +50,17 @@ func (e *Boundary) openNamedPlaces(ctx context.Context, tool string, args map[st
 	return nil
 }
 
-func (e *Boundary) reviewNamedRead(ctx context.Context, args map[string]any, tc *tools.ToolContext, path string) error {
-	read := maps.Clone(args)
-	read["command"] = path
-	if op := tc.Invocation.NativeOperation; op != nil {
-		read["command"] = op.Command()
+// reviewNamedRead asks about one file that a changing command only reads. The
+// question is a read of its own, so it does not carry the command's reviewed
+// inputs, which stand for the change.
+func (e *Boundary) reviewNamedRead(ctx context.Context, tc *tools.ToolContext, path string) error {
+	read := *tc
+	read.Invocation.NativeInputs = nil
+	command := path
+	if stages := tc.Invocation.NativeStages; len(stages) == 1 && len(stages[0].Argv) > 0 {
+		command = argv.JoinCommandLine(nil, stages[0].Argv[0], stages[0].Argv[1:])
 	}
-	access, err := e.reviewOutsideRead(ctx, *tc, read, path)
+	access, err := e.reviewOutsideRead(ctx, read, map[string]any{"command": command}, path)
 	if err == nil {
 		tc.Files.ApprovedFileAccess = append([]pathgrant.Path(nil), append(tc.Files.ApprovedFileAccess, access...)...)
 	}
