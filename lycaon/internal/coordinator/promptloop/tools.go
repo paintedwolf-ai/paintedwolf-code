@@ -339,7 +339,7 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 				result.content, result.facts = content, facts
 			}
 			if result.facts.ContentReplaced {
-				result.withholdContent(result.content)
+				result.withholdContent(result.content, result.facts)
 			}
 			if run.runErr == nil && result.facts.Succeeded() {
 				renewsRepetition := run.advancesRepetitionContext() || strings.EqualFold(strings.TrimSpace(run.call.Name), toolcontract.ToolTerminalSend)

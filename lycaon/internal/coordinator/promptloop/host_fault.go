@@ -47,10 +47,10 @@ func (l *toolBatch) settlementHostFault(ctx context.Context, sess *api.Session, 
 	// The copy renders as a refusal; the call failed rather than being refused.
 	facts := reject.Facts
 	facts.Outcome = api.ToolResultOutcomeError
-	run.withholdContent(reject.Body)
-	run.facts = facts
+	run.withholdContent(reject.Body, facts)
 	run = l.Tools.withoutOutput(ctx, run)
-	// The ledger states the host fault, and the row names it first as well.
+	// The row's first code is the one the ledger states, also for a call that was
+	// cut off, whose text starts with the interruption.
 	run.facts = facts.Merge(run.facts)
 	msg := l.Tools.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, api.MessageOriginTool, &run)
 	msg.ToolResult.Invocation = receipt

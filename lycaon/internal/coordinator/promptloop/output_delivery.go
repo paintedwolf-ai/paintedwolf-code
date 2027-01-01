@@ -53,16 +53,13 @@ func (t toolInvocation) interruptedFailure() *api.InvocationFailure {
 // outputRefused reports whether the result's content is the host's alone.
 func (t toolInvocation) outputRefused() bool { return t.captures.loss == api.ResultWithheld }
 
-// withholdContent replaces content that policy does not let through.
+// withholdContent replaces content that policy does not let through, and with
+// it every fact stated about that content.
 // [OAR-OPS-6] Nothing captured beside that content may carry its text.
-func (t *toolInvocation) withholdContent(content string) {
-	t.content = content
-	t.facts.HostNote = ""
+func (t *toolInvocation) withholdContent(content string, facts guidance.ToolResultFacts) {
+	t.content, t.facts = content, facts
 	t.facts.ContentReplaced = true
 	t.captures.callRecord = t.captures.withoutText()
-	for i := range t.facts.Feedback {
-		t.facts.Feedback[i].Details = nil
-	}
 	if t.failure != nil {
 		t.failure.Details = nil
 	}

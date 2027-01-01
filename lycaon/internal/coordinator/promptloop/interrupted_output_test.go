@@ -43,7 +43,7 @@ func TestRefusedOutputKeepsWhatTheCallDid(t *testing.T) {
 		testutil.FailErr(t, "occupy the output folder", os.WriteFile(deps.Tools.DataDir, nil, 0o600))
 	}
 	refusal := func() *guidance.Refusal {
-		return guidance.NewRefusal(policycode.ToolArgsInvalid, "the output was withheld")
+		return guidance.NewRefusal(policycode.ToolArgsInvalid, "the output was withheld").WithDetails(map[string]any{"rule": "withheld-output"}, nil)
 	}
 	stoppedCommand := func(tc tools.ToolContext) {
 		tc.Effects.Out.CommandProgram = &api.CommandProgramReceipt{
@@ -160,6 +160,11 @@ func TestRefusedOutputKeepsWhatTheCallDid(t *testing.T) {
 			said := way.reason.String()
 			if way.reason == policycode.ToolArgsInvalid {
 				said = refusal().Body
+				if !slices.ContainsFunc(result.Feedback, func(item api.ToolFeedback) bool {
+					return item.Code == way.reason.String() && item.Details["rule"] == "withheld-output"
+				}) {
+					t.Fatalf("the policy's details are lost: %+v", result.Feedback)
+				}
 				if len(result.FileEdits) != 0 {
 					t.Fatalf("policy withheld the output and the row still carries text: %+v", result.FileEdits)
 				}

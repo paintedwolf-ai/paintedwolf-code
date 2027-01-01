@@ -786,8 +786,7 @@ func (l *toolBatch) executeOneToolCall(
 	if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentToolResult, oar.ContentObservation{Segments: []oar.ContentSegment{
 		oarContentSegment(run.content, api.MessageRoleTool, toolOrigin, api.ContentAuthorityNone, api.ContentTrustTierUntrusted, tc.Name),
 	}}, tc.Name, tc.Args); blocked {
-		run.withholdContent(reject.Body)
-		run.facts = reject.Facts
+		run.withholdContent(reject.Body, reject.Facts)
 		run = l.Tools.withoutOutput(ctx, run)
 		if run.interruption == nil {
 			run.failure = rejectionFailure(reject.Code().String(), "content_policy_rejection", invocationFailureOwner(run.contract, run.captures), reject.Facts.FeedbackFor(reject.Code()).Details)
