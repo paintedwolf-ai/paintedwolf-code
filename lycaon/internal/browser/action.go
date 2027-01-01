@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,7 +21,7 @@ const (
 	ActionTimeout = 45 * time.Second
 	// targetTimeoutMS bounds a step finding and reaching its target.
 	targetTimeoutMS = 10000
-	// waitForTimeoutMS bounds a wait_for step.
+	// waitForTimeoutMS bounds a wait_for step and a wait step.
 	waitForTimeoutMS = 30000
 	// MaxTypedRunes bounds one type or fill value.
 	MaxTypedRunes = 4096
@@ -79,8 +80,9 @@ func (a CaptureAction) kind() string {
 	return strings.ToLower(strings.TrimSpace(a.Type))
 }
 
-func (h *HeldPage) runAction(page *rod.Page, act CaptureAction) (json.RawMessage, error) {
+func (h *HeldPage) runAction(page *rod.Page, act CaptureAction, settling *settleBudget) (json.RawMessage, error) {
 	defer h.syncLiveURL(page)
+	act.TimeoutMS = withinCall(page, act.TimeoutMS)
 	var effect *actionEffect
 	if stepKinds[act.kind()].sendsInput {
 		begun := beginActionEffect(page)
@@ -90,22 +92,31 @@ func (h *HeldPage) runAction(page *rod.Page, act CaptureAction) (json.RawMessage
 	if err != nil || !driverOK(res) {
 		return res, err
 	}
-	return observeAction(page, act, effect, res)
+	return h.observeAction(page, act, effect, res, settling)
 }
 
 // observeAction adds to a finished step's result what the page became after it. With a wait
 // for idle, the state and the effect are those of one document: the one the page settled on.
-func observeAction(page *rod.Page, act CaptureAction, effect *actionEffect, res json.RawMessage) (json.RawMessage, error) {
+// The page gets the drive's settling time for that and no more, so one that keeps loading
+// leaves the later steps their time.
+func (h *HeldPage) observeAction(page *rod.Page, act CaptureAction, effect *actionEffect, res json.RawMessage, settling *settleBudget) (json.RawMessage, error) {
 	var out json.RawMessage
+	idleFor := settling.next()
+	if act.settles() {
+		ctx, cancel := context.WithTimeout(page.GetContext(), idleFor+observeGrace)
+		defer cancel()
+		defer settling.spendSince(time.Now())
+		page = page.Context(ctx)
+	}
 	observe := func() error {
-		settled, err := settleAction(page, act, res)
+		settled, err := h.settleAction(page, act, res, idleFor)
 		if err == nil && effect != nil {
 			settled, err = effect.attach(page, settled)
 		}
 		out = settled
 		return err
 	}
-	if strings.TrimSpace(act.Wait) != DefaultWaitIdle {
+	if !act.settles() {
 		err := observe()
 		return out, err
 	}
@@ -175,7 +186,7 @@ func withTimeout(opts map[string]any, timeoutMS int) map[string]any {
 func waitAction(page *rod.Page, act CaptureAction) (json.RawMessage, error) {
 	wait := strings.TrimSpace(act.Wait)
 	if wait == "" || wait == DefaultWaitIdle {
-		return driverCall(page, "waitIdle", map[string]any{})
+		return driverCall(page, "waitIdle", withTimeout(map[string]any{}, withinCall(page, waitForTimeoutMS)))
 	}
 	return nil, fmt.Errorf("wait action requires wait=idle")
 }
@@ -196,8 +207,8 @@ func pause(page *rod.Page, d time.Duration) error {
 
 // settleAction waits for the page to be idle after a step that is already done. A page that
 // does not become idle is part of the step's result; it does not undo the step.
-func settleAction(page *rod.Page, act CaptureAction, res json.RawMessage) (json.RawMessage, error) {
-	if !driverOK(res) || act.kind() == "wait" || strings.TrimSpace(act.Wait) != DefaultWaitIdle {
+func (h *HeldPage) settleAction(page *rod.Page, act CaptureAction, res json.RawMessage, idleFor time.Duration) (json.RawMessage, error) {
+	if !driverOK(res) || act.kind() == "wait" || !act.settles() {
 		return res, nil
 	}
 	var result map[string]json.RawMessage
@@ -208,7 +219,7 @@ func settleAction(page *rod.Page, act CaptureAction, res json.RawMessage) (json.
 		State json.RawMessage `json:"state"`
 		Error string          `json:"error"`
 	}
-	idleRes, err := driverCall(page, "waitIdle", map[string]any{})
+	idleRes, err := driverCall(page, "waitIdle", withTimeout(map[string]any{}, int(idleFor.Milliseconds())))
 	if err == nil {
 		err = json.Unmarshal(idleRes, &settled)
 	}
@@ -221,6 +232,9 @@ func settleAction(page *rod.Page, act CaptureAction, res json.RawMessage) (json.
 	if err != nil {
 		unsettled, _ := literaljson.Marshal(map[string]any{"reached": false, "reason": err.Error()})
 		result["idle"] = unsettled
+	}
+	if open := h.Evidence.openRequests(); len(open) > 0 {
+		result["open_requests"], _ = literaljson.Marshal(open)
 	}
 	return literaljson.Marshal(result)
 }
