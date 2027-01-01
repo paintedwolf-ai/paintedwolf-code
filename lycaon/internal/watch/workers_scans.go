@@ -70,10 +70,24 @@ func TerminalWorkerOutcome(status string) string {
 
 // ScanDoneFact describes a requested code scan for reconciliation or terminal notification.
 type ScanDoneFact struct {
-	ScanID        string
-	Status        string
-	Categories    string
-	FindingsCount int
+	ScanID     string
+	Status     string
+	Categories string
+	// FindingsCount is nil when the scan's result cannot be read.
+	FindingsCount *int
+}
+
+func (scan ScanDoneFact) evidence() map[string]any {
+	evidence := map[string]any{
+		"kind":       "scan_done",
+		"scan_id":    scan.ScanID,
+		"status":     scan.Status,
+		"categories": scan.Categories,
+	}
+	if scan.FindingsCount != nil {
+		evidence["findings_count"] = *scan.FindingsCount
+	}
+	return evidence
 }
 
 // WorkerWatchEvent describes a live worker lifecycle event delivered to a coordinator session.
@@ -278,13 +292,7 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 					SourceKind:   "scan_done",
 					OccurrenceID: "scan_done:" + sc.ScanID,
 					Outcome:      awaitstore.OutcomeSatisfied,
-					Evidence: map[string]any{
-						"kind":           "scan_done",
-						"scan_id":        sc.ScanID,
-						"status":         sc.Status,
-						"categories":     sc.Categories,
-						"findings_count": sc.FindingsCount,
-					},
+					Evidence:     sc.evidence(),
 				})
 				if !req.Repeat {
 					return out, cursors
@@ -430,13 +438,7 @@ func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanD
 			SourceKind:   "scan_done",
 			OccurrenceID: occ,
 			Outcome:      awaitstore.OutcomeSatisfied,
-			Evidence: map[string]any{
-				"kind":           "scan_done",
-				"scan_id":        scan.ScanID,
-				"status":         scan.Status,
-				"categories":     scan.Categories,
-				"findings_count": scan.FindingsCount,
-			},
+			Evidence:     scan.evidence(),
 		}, nil)
 		claimed = claimed || ok
 		failed = append(failed, rErr)

@@ -11,12 +11,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 func openGuardedDirectory(loc Location, expected string) (*os.File, error) {
-	parent, err := openParent(loc, false, 0)
+	parent, err := openParent(loc, existingParent, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +125,7 @@ func hardLinkWithSync(req HardLinkRequest, sync func(int) error) error {
 	unlock := lockTarget(dst)
 	defer unlock()
 
-	srcParent, err := openParent(src, false, 0)
+	srcParent, err := openParent(src, existingParent, 0)
 	if err != nil {
 		return err
 	}
@@ -142,11 +143,21 @@ func hardLinkWithSync(req HardLinkRequest, sync func(int) error) error {
 	}
 
 	dirMode := req.DirMode.Perm()
-	dstParent, err := openParent(dst, dirMode != 0, dirMode)
+	access := existingParent
+	if dirMode != 0 {
+		access = makeParent
+	}
+	dstParent, err := openParent(dst, access, dirMode)
 	if err != nil {
 		return err
 	}
 	defer dstParent.close()
+	published := false
+	defer func() {
+		if !published {
+			dstParent.removeMade()
+		}
+	}()
 
 	var dstStat unix.Stat_t
 	dstErr := unix.Fstatat(dstParent.fd, dstParent.name, &dstStat, unix.AT_SYMLINK_NOFOLLOW)
@@ -184,6 +195,7 @@ func hardLinkWithSync(req HardLinkRequest, sync func(int) error) error {
 	} else if err := unix.Renameat(dstParent.fd, tmpName, dstParent.fd, dstParent.name); err != nil {
 		return err
 	}
+	published = true
 	return sync(dstParent.fd)
 }
 

@@ -104,6 +104,11 @@ func (v *branchViews) releaseJournaled(ctx context.Context, coord *recovery.Coor
 		}}
 	}
 	key := filepath.Clean(root)
+	leave, err := holdFolder(ctx, key, soleUse)
+	if err != nil {
+		return err
+	}
+	defer leave()
 	state, live := v.recorded(key)
 	if !live || state.selection.Adapter == nil {
 		return nil

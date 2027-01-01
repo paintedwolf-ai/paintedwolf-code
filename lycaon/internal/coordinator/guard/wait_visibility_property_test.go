@@ -22,9 +22,9 @@ func TestWaitVisibilitySessionRows27To36Fixture(t *testing.T) {
 	user := api.Message{ID: "u", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "build it"}
 	c27 := api.Message{ID: "a27", Role: api.MessageRoleAssistant, Content: "The research worker finished. I'll download the books.", ToolCalls: call("c-command", "command")}
 	t28 := api.Message{ID: "t28", Role: api.MessageRoleTool, Content: "ok", ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "c-command"}}
-	c32 := api.Message{ID: "a32", Role: api.MessageRoleAssistant, Content: "The coordinator can't create Books/ [command#1], so I'll delegate.", ToolCalls: call("c-task", "task")}
+	c32 := api.Message{ID: "a32", Role: api.MessageRoleAssistant, Content: "The coordinator can't create Books/ [command#1], so I'll delegate.", ToolCalls: call("c-start", "command")}
 	n33 := api.Message{ID: api.MidTurnNoteID("a32"), Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote, Content: "The coordinator can't create Books/ command#1, so I'll delegate."}
-	t34 := api.Message{ID: "t34", Role: api.MessageRoleTool, Content: "ok", ToolResult: &api.ToolResult{Tool: "task", ToolCallID: "c-task"}}
+	t34 := api.Message{ID: "t34", Role: api.MessageRoleTool, Content: "ok", ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "c-start"}}
 	c35 := api.Message{ID: "a35", Role: api.MessageRoleAssistant, ToolCalls: parked("c-wait")}
 
 	sess := &api.Session{ID: "coordinator", Posture: api.SessionPostureBuild}
@@ -98,7 +98,7 @@ func generateVisibilityIntentWindow(ctx context.Context, rng *rand.Rand, trial i
 		cid := fmt.Sprintf("c-%d-%d", trial, step)
 		tcid := fmt.Sprintf("tc-%d-%d", trial, step)
 		isWait := rng.IntN(3) == 0
-		tool := []string{"command", "task", "read"}[rng.IntN(3)]
+		tool := []string{"command", "read"}[rng.IntN(2)]
 		calls := []api.ToolCall{{ID: tcid, Name: tool}}
 		if isWait {
 			tool, calls = "command", parked(tcid)

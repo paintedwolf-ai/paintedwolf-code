@@ -7794,10 +7794,9 @@ export interface components {
             after: string;
             /** @description Name of the workflow whose content review asks. Absent when a review rule asks. */
             workflow?: string;
-            /** @description True when this change can only be approved or rejected as a whole, such as a removal or binary change. */
-            whole_only?: boolean;
-            /** @description Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition. */
+            /** @description Immutable host-authored selectable edits. Hunk ids are the only client-selectable input to partial composition. Empty exactly when uncompared is present. */
             hunks: components["schemas"]["ContentApplyHunk"][];
+            uncompared?: components["schemas"]["ContentApplyUncompared"];
         };
         ContentApplyResolveBody: {
             /**
@@ -8017,10 +8016,10 @@ export interface components {
             start_column?: number;
         };
         /**
-         * @description Analysis diagnostics. target_unscanned is a coverage gap: the engine failed on a target (timeout, out of memory, an internal error) so that target was never analyzed, and its absence from the findings proves nothing. source_moved is a coverage gap: the file changed while the engine read the tree, so its findings describe neither the generation the scan is bound to nor the tree as it is now.
+         * @description Analysis diagnostics. target_unscanned is a coverage gap: the engine failed on a target (timeout, out of memory, an internal error) so that target was never analyzed, and its absence from the findings proves nothing. source_moved is a coverage gap: the file changed while the engine read the tree, so its findings describe neither the generation the scan is bound to nor the tree as it is now. run_unfinished is a coverage gap: the scanner ended before it was done, so only the findings it reported are evidence.
          * @enum {string}
          */
-        ScanWarningKind: "rule_parse_error" | "file_partial_parse" | "file_partial_semantics" | "target_unscanned" | "source_moved";
+        ScanWarningKind: "rule_parse_error" | "file_partial_parse" | "file_partial_semantics" | "target_unscanned" | "source_moved" | "run_unfinished";
         ScanGuidanceSummary: {
             code: string;
             message: string;
@@ -8115,7 +8114,8 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             file_count: number;
-            unobserved_directories: number;
+            /** @description Folders and files this generation could not observe. */
+            unobserved_paths: number;
         };
         /** @description One requested full pass. Every member reads every admitted file of the same source generation, so members start together once each scanner has finished earlier work. The pass is finished when no member is waiting and every started member's scan is terminal. */
         SecurityFullPass: {
@@ -9223,7 +9223,7 @@ export interface components {
             files_changed_unknown?: boolean;
             /** @description Relations of the records database in which the call changed a record, such as plan. Absent when it changed none, and for a result stored before the host recorded it. */
             records_changed?: string[];
-            /** @description Workers that records of the call gave a round, one per round, in the order of the records. Absent when it started none. */
+            /** @description Workers that records of the call gave a round, one per round, in the order of the records. An entry says whether its round waits for other workers. Absent when it started none. */
             worker_starts?: components["schemas"]["WorkerDispatch"][];
             /** @description Text changes the call made, one per file, from the text before its first write to the text after its last, in the order the files were first written. */
             file_edits?: components["schemas"]["FileEditSnapshot"][];
@@ -9262,6 +9262,8 @@ export interface components {
             /** @description Fact kinds whose compact form makes the row's outcome text, in order. */
             row: components["schemas"]["ActionFactKind"][];
             preview?: components["schemas"]["ActionPreview"];
+            /** @description What the host says about the result, apart from the result's own text in the preview. */
+            host_note?: string;
             /** @description Records the action has, in the order Input, Output, Receipt; absent kinds are omitted. */
             links: components["schemas"]["ActionLink"][];
             opener?: components["schemas"]["ActionOpener"];
@@ -13190,6 +13192,8 @@ export interface components {
             worker_id: string;
             /** @description Roster display label at dispatch. Older stored dispatches may omit it. */
             label?: string;
+            /** @description True when the round was to begin only after the workers it follows. Absent when it could begin at once. */
+            waiting?: boolean;
             /** Format: uuid */
             child_session_id?: string;
             agent_type?: string;
@@ -14152,6 +14156,19 @@ export interface components {
             subjects?: string[];
             subjects_truncated?: boolean;
             suppressed_count?: number;
+        };
+        /** @enum {string} */
+        ContentApplyUncomparedReason: "too_large" | "not_text" | "same_text";
+        /** @description A change that is decided as a whole, because its content has no comparison: too_large when either version exceeds the size of a comparison, not_text when the content is not plain text, same_text when only the encoding or the line endings change. */
+        ContentApplyUncompared: {
+            reason: components["schemas"]["ContentApplyUncomparedReason"];
+            /**
+             * Format: int64
+             * @description Size of the present file; absent when the change creates it.
+             */
+            before_bytes?: number;
+            /** Format: int64 */
+            after_bytes: number;
         };
         /** @description Held page identity for restoring a preview watch; frames are omitted */
         PreviewAttachment: {
@@ -36028,6 +36045,8 @@ export type ApprovalHeldSecret = components["schemas"]["ApprovalHeldSecret"];
 export type ApprovalHeldRelease = components["schemas"]["ApprovalHeldRelease"];
 export type ApprovalPlan = components["schemas"]["ApprovalPlan"];
 export type ApprovalRepeat = components["schemas"]["ApprovalRepeat"];
+export type ContentApplyUncomparedReason = components["schemas"]["ContentApplyUncomparedReason"];
+export type ContentApplyUncompared = components["schemas"]["ContentApplyUncompared"];
 export type PreviewAttachment = components["schemas"]["PreviewAttachment"];
 export type ResolveMessageNavigationRequest = components["schemas"]["ResolveMessageNavigationRequest"];
 export type MessageNavigationResponse = components["schemas"]["MessageNavigationResponse"];

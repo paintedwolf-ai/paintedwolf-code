@@ -18,12 +18,13 @@ type Doc struct {
 	HintCode    string   `xml:"hint_code,attr,omitempty"`
 	NextRound   int      `xml:"next_round,attr,omitempty"`
 	NextRefused string   `xml:"next_refused,attr,omitempty"`
-	// PolicyNotice is the host's sentence on a report that a delivery policy held back or warned about.
+	// PolicyNotice is the host's sentence on a report that one of its checks did not accept, held back or warned about.
 	PolicyNotice        Text `xml:"policy_notice,omitempty"`
 	Summary             Text `xml:"summary"`
 	TaskResult          Text `xml:"task_result,omitempty"`
 	ProofJSON           Text `xml:"proof_json,omitempty"`
 	ReportJSON          Text `xml:"report_json,omitempty"`
+	RejectedJSON        Text `xml:"references_not_accepted_json,omitempty"`
 	DecisionRequestJSON Text `xml:"decision_request_json,omitempty"`
 }
 

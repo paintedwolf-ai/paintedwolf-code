@@ -44,8 +44,9 @@ const (
 	MessageScreened
 )
 
-// QueriedMessages are the messages that command results in this request carry whole or screened. Results the request cut or replaced carry
-// none, because their stdout no longer matches its receipt.
+// QueriedMessages are the messages that command results in this request carry whole
+// or screened. Results the request cut or replaced carry none, because their stdout
+// no longer matches its receipt.
 func QueriedMessages(messages []api.Message) []PendingMessageRead {
 	var out []PendingMessageRead
 	for _, reads := range transcript.DeliveredMessageReads(messages) {

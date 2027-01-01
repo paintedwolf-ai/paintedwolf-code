@@ -157,10 +157,13 @@ func TestAnExitAfterTheHostsOwnIsToldOnce(t *testing.T) {
 	}
 }
 
-// Only an exit that the host took by itself is one the coordinator is told of.
+// Only an exit that the host took by itself is one the coordinator is told of,
+// and only until the run goes on: an accepted review and then a person's approval
+// leave nothing to tell.
 func TestAnAdvanceOfAPersonLeavesNoMark(t *testing.T) {
-	mgr, _, _, _ := testManagerWithRegistry(t)
+	mgr, _, _, dir := testManagerWithRegistry(t)
 	run := startTwoPhaseRun(t, mgr, workflowdef.PhaseDef{AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator})
+	testutil.FailErr(t, "mark the host's own exit", mgr.Store.State.UpdateVars(t.Context(), run, dir, runstate.SetHostVar(nil, runstate.HostAutoAdvancedFromKey, "intake")))
 	_, err := mgr.Phases.Advance(t.Context(), run.ID)
 	testutil.FailErr(t, "advance", err)
 	vars, err := mgr.Store.Runs.GetScaffoldVars(t.Context(), run.ID)

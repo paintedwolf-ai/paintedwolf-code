@@ -3,6 +3,7 @@ package sourceref
 
 import (
 	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -63,11 +64,15 @@ func Merge(contexts ...*api.SourceContext) *api.SourceContext {
 	return out
 }
 
+func canonicalSourcePath(value string) bool {
+	return filepath.ToSlash(value) == value && !strings.ContainsAny(value, "\x00\r\n") &&
+		!strings.HasPrefix(value, "/") && path.Clean(value) == value && value != ".." && !strings.HasPrefix(value, "../")
+}
+
 func Valid(t api.NavigationTarget) bool {
 	return t.ProjectID != "" && t.RootID != "" && t.Path != "" && len(t.Path) <= 4096 &&
 		len(t.Revision) <= 128 && !strings.ContainsAny(t.Revision, "\x00\r\n") &&
-		!strings.ContainsAny(t.Path, "\\\x00\r\n") && !strings.HasPrefix(t.Path, "/") &&
-		path.Clean(t.Path) == t.Path && t.Path != ".." && !strings.HasPrefix(t.Path, "../") &&
+		canonicalSourcePath(t.Path) &&
 		(t.EntryKind == api.NavigationEntryKindFile || t.EntryKind == api.NavigationEntryKindFolder) &&
 		(t.FileID == "" || (t.EntryKind == api.NavigationEntryKindFile && t.WorkerID == ""))
 }
@@ -85,7 +90,7 @@ type identifiers map[string][]mentionSource
 func identify(content string, areas projectroot.SessionAreas) identifiers {
 	out := identifiers{}
 	add := func(value string, quoted bool) {
-		value = strings.ReplaceAll(value, "\\", "/")
+		value = filepath.ToSlash(value)
 		value = strings.TrimRight(value, ".,")
 		value = strings.TrimRight(value, "/")
 		name := path.Base(value)

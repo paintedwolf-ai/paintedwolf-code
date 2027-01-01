@@ -73,6 +73,10 @@ func expectedReaderFactKeySet(t *testing.T, eff *extpacks.EffectiveCatalog) (top
 				for _, name := range prompts.RecordOperationFacts() {
 					sub[name] = true
 				}
+			case "delivery_columns":
+				for column := range vocab.DeliveryForms {
+					sub[column] = true
+				}
 			}
 			nestedKeys[fam.Prefix] = sub
 			continue

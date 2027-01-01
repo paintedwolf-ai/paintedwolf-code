@@ -81,7 +81,7 @@ func TestObserveCoordinatorBatchPhaseTool_closedBatch(t *testing.T) {
 	gc := oar.NewGuardContext()
 	guard.ObserveCoordinatorBatchPhaseTool(
 		sess,
-		"task",
+		"workers.insert",
 		surface.ImplementSessionState{BatchPhase: batch.PhaseClosed},
 		guard.BatchTurnGuard{},
 		gc,
@@ -96,7 +96,7 @@ func TestObserveCoordinatorBatchPhaseTool_latchBlocksTools(t *testing.T) {
 	gc := oar.NewGuardContext()
 	guard.ObserveCoordinatorBatchPhaseTool(
 		sess,
-		"task",
+		"workers.insert",
 		surface.ImplementSessionState{BatchPhase: batch.PhaseSynthesize},
 		guard.BatchTurnGuard{SynthesisAcceptedThisTurn: true},
 		gc,
@@ -119,7 +119,7 @@ func TestFormatHostNoToolTurnReject_secondProseAfterLatchWithPriorTools(t *testi
 			history),
 
 		prose,
-		[]string{"task"},
+		[]string{"command"},
 		"implement_synthesis",
 		true,
 		surface.ImplementSessionState{BatchPhase: batch.PhaseSynthesize},

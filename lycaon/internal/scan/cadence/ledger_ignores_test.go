@@ -5,21 +5,23 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectignore"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+
+	"gopkg.in/yaml.v3"
 
 	scanignore "github.com/lycaon/lycaon/internal/scan/ignores"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
-	"gopkg.in/yaml.v3"
 )
 
 func ledgerCadence(store *scanbase.SQLStore) *IgnoreService {
@@ -40,7 +42,7 @@ func TestLedgerIgnoreDisplacesOpenAndIsWithdrawable(t *testing.T) {
 	scan := ledgerScan(t, store, "scan-1", root, "sast", api.ScanTargetPaths, api.ScanCoverageComplete, finding)
 	scan.ExecutionFingerprint = "execution-1"
 	at := time.Date(2026, 9, 10, 10, 0, 0, 0, time.UTC)
-	testutil.FailErr(t, "introduce", store.Findings.RecordFindingEvents(t.Context(), &scan, []api.SecurityFinding{finding}, nil, at))
+	testutil.FailErr(t, "introduce", store.Findings.RecordFindingHistory(t.Context(), &scan, scanbase.FindingHistory{Introduced: []api.SecurityFinding{finding}}, at))
 
 	catalog, err := cadence.AddIgnore(t.Context(), root, api.FindingIgnoreEntry{
 		Path: "a.go", Reason: "fixture material",
@@ -86,8 +88,7 @@ func TestLedgerIgnoreExpiryReturnsTheFindingToOpen(t *testing.T) {
 	finding := findingstest.Finding("rule-a", api.FindingLevelHigh, "a", "a.go", 1)
 	scan := ledgerScan(t, store, "scan-1", root, "sast", api.ScanTargetPaths, api.ScanCoverageComplete, finding)
 	scan.ExecutionFingerprint = "execution-1"
-	testutil.FailErr(t, "introduce", store.Findings.RecordFindingEvents(
-		t.Context(), &scan, []api.SecurityFinding{finding}, nil, time.Now().UTC()))
+	testutil.FailErr(t, "introduce", store.Findings.RecordFindingHistory(t.Context(), &scan, scanbase.FindingHistory{Introduced: []api.SecurityFinding{finding}}, time.Now().UTC()))
 
 	yesterday := time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly)
 	if _, err := cadence.AddIgnore(t.Context(), root, api.FindingIgnoreEntry{
@@ -115,8 +116,7 @@ func TestLedgerAppliesAnIgnoreFileEditedOutsideTheHost(t *testing.T) {
 	finding := findingstest.Finding("rule-a", api.FindingLevelHigh, "a", "a.go", 1)
 	scan := ledgerScan(t, store, "scan-1", root, "sast", api.ScanTargetPaths, api.ScanCoverageComplete, finding)
 	scan.ExecutionFingerprint = "execution-1"
-	testutil.FailErr(t, "introduce", store.Findings.RecordFindingEvents(
-		t.Context(), &scan, []api.SecurityFinding{finding}, nil, time.Now().UTC()))
+	testutil.FailErr(t, "introduce", store.Findings.RecordFindingHistory(t.Context(), &scan, scanbase.FindingHistory{Introduced: []api.SecurityFinding{finding}}, time.Now().UTC()))
 	if _, err := cadence.FindingLedger(t.Context(), root, api.FindingLedgerQueryRequest{Limit: 1}); err != nil {
 		testutil.FailErr(t, "prime ledger", err)
 	}
@@ -156,8 +156,7 @@ func TestIgnoreAppliesToAFindingRecordedDuringTheSync(t *testing.T) {
 	scan := ledgerScan(t, store, "scan-1", root, "sast", api.ScanTargetPaths, api.ScanCoverageComplete, early, late)
 	scan.ExecutionFingerprint = "execution-1"
 	record := func(finding api.SecurityFinding) {
-		testutil.FailErr(t, "record "+finding.RuleID, store.Findings.RecordFindingEvents(
-			t.Context(), &scan, []api.SecurityFinding{finding}, nil, time.Now().UTC()))
+		testutil.FailErr(t, "record "+finding.RuleID, store.Findings.RecordFindingHistory(t.Context(), &scan, scanbase.FindingHistory{Introduced: []api.SecurityFinding{finding}}, time.Now().UTC()))
 	}
 	record(early)
 	path := projectignore.Path(root)
@@ -185,8 +184,7 @@ func TestLedgerRefusesAnIgnoreForAnUntrustedProject(t *testing.T) {
 	finding := findingstest.Finding("rule-a", api.FindingLevelHigh, "a", "a.go", 1)
 	scan := ledgerScan(t, store, "scan-1", root, "sast", api.ScanTargetPaths, api.ScanCoverageComplete, finding)
 	scan.ExecutionFingerprint = "execution-1"
-	testutil.FailErr(t, "introduce", store.Findings.RecordFindingEvents(
-		t.Context(), &scan, []api.SecurityFinding{finding}, nil, time.Now().UTC()))
+	testutil.FailErr(t, "introduce", store.Findings.RecordFindingHistory(t.Context(), &scan, scanbase.FindingHistory{Introduced: []api.SecurityFinding{finding}}, time.Now().UTC()))
 
 	if _, err := closed.AddIgnore(t.Context(), root, api.FindingIgnoreEntry{
 		Path: "a.go", Reason: "not going to happen",

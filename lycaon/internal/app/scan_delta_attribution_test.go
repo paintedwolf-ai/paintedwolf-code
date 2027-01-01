@@ -103,7 +103,7 @@ func runScanDeltaNoticeScenario(
 			Findings:      ledgerOpen,
 		}
 		testutil.FailErr(t, "insert seed scan", store.Runs.Insert(ctx, seedJob, []string{"a.go"}, ""))
-		testutil.FailErr(t, "record seed ledger findings", store.Findings.RecordFindingEvents(ctx, &seedJob, ledgerOpen, nil, seedJob.CreatedAt))
+		testutil.FailErr(t, "record seed ledger findings", store.Findings.RecordFindingHistory(ctx, &seedJob, scanbase.FindingHistory{Introduced: ledgerOpen}, seedJob.CreatedAt))
 	}
 
 	// Capture base snapshot with content marker "base" and cache its scan findings.

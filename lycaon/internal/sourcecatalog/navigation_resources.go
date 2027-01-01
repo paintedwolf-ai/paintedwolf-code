@@ -74,24 +74,20 @@ func (n *navigationResources) Acquire(ctx context.Context, path string) (*os.Roo
 	return held.root, func() { once.Do(func() { n.release(held) }) }, nil
 }
 
-// successor opens the folder at path if it is another than the one held. A folder
-// that cannot be opened succeeds nobody; the pass that reads it names the error.
-func (n *navigationResources) successor(path string) *heldFolder {
+// successor opens the folder at path if it is another than the one held. While the
+// path leads to no folder that can be opened, the held one says nothing about it.
+func (n *navigationResources) successor(path string) (*heldFolder, error) {
 	n.mu.Lock()
 	held := n.held
 	n.mu.Unlock()
 	if held == nil {
-		return nil
+		return nil, nil
 	}
 	now, err := os.Stat(path)
 	if err != nil || os.SameFile(held.info, now) {
-		return nil
+		return nil, err
 	}
-	next, err := holdFolder(path)
-	if err != nil {
-		return nil
-	}
-	return next
+	return holdFolder(path)
 }
 
 // succeed puts next in the place of the held folder.

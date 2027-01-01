@@ -3,6 +3,8 @@ package scan
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -24,7 +26,8 @@ func (s *RunStore) RenewClaim(ctx context.Context, scanID, claimToken string) (b
 	return rows == 1, nil
 }
 
-// RecoverExpiredClaims fails scans whose leases expired.
+// RecoverExpiredClaims fails scans whose leases expired. A scan it cannot end
+// is part of the error and does not keep the others from ending.
 func (s *RunStore) RecoverExpiredClaims(ctx context.Context) ([]api.CodeScan, error) {
 	now := timelayout.Format(time.Now().UTC())
 	ids, err := s.tx.queries.ListExpiredScanIDs(ctx, db.NullString(now))
@@ -32,6 +35,7 @@ func (s *RunStore) RecoverExpiredClaims(ctx context.Context) ([]api.CodeScan, er
 		return nil, err
 	}
 	var recovered []api.CodeScan
+	var errs []error
 	for _, id := range ids {
 		won := false
 		const reason = "scan interrupted after its host lease expired"
@@ -50,20 +54,24 @@ func (s *RunStore) RecoverExpiredClaims(ctx context.Context) ([]api.CodeScan, er
 			return s.tx.settleScanTx(ctx, tx, id)
 		})
 		if err != nil {
-			return nil, err
+			errs = append(errs, fmt.Errorf("end expired scan %s: %w", id, err))
+			continue
 		}
 		if won {
 			if scan, err := s.reads.Get(ctx, id); err != nil {
-				return nil, err
+				errs = append(errs, err)
 			} else if scan != nil {
 				recovered = append(recovered, *scan)
 			}
 		}
 	}
-	return recovered, nil
+	return recovered, errors.Join(errs...)
 }
 
 func (s *RunStore) NextLeaseExpiry(ctx context.Context) (time.Time, error) {
 	raw, err := s.tx.queries.NextScanLeaseExpiry(ctx)
-	return parseCadenceTime(raw), err
+	if err != nil {
+		return time.Time{}, err
+	}
+	return db.ParseTime(raw)
 }

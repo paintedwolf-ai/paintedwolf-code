@@ -290,19 +290,20 @@ func stateGitNoRepository(e *programEvaluation) {
 
 // stateTurnDecided names the statements that did not run because the program had
 // written the row that ends or parks the turn. When the host refused that row at
-// the end of the call, the refusal names them.
-func stateTurnDecided(out *tools.ToolInvocationOut, evaluated commandprogram.ProgramOutcome, unstarted bgprocess.UnstartedStatements, settleErr error) {
+// the end of the call, the refusal it returns names them.
+func stateTurnDecided(out *tools.ToolInvocationOut, evaluated commandprogram.ProgramOutcome, unstarted bgprocess.UnstartedStatements, settleErr error) error {
 	if out == nil || !evaluated.TurnDecided || unstarted.Count == 0 {
-		return
+		return settleErr
 	}
 	data := map[string]any{"program_unstarted": unstarted.Count, "program_unstarted_first": unstarted.First}
-	if reject := toolrejection.AsToolReject(settleErr); reject != nil && reject.Data != nil {
-		maps.Copy(reject.Data, data)
-		return
+	if refusal, named := toolrejection.Amend(settleErr); refusal != nil {
+		maps.Copy(refusal.Data, data)
+		return named
 	}
 	out.WithLock(func(out *tools.ToolInvocationOut) {
 		out.Facts = out.Facts.WithFeedback(policycode.CommandEndedWithTurn, data, nil)
 	})
+	return settleErr
 }
 
 // stateDatabaseLimits puts the files the program's database statements left
@@ -625,7 +626,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	e.park.settle()
 	// Attribution ends with evaluation: a detached job must not hold other
 	// sessions' attribution or claim a person's edits for its whole life.
-	run.window.reportSavesDuring(ctx, run.tc)
+	run.window.reportSavesDuring(ctx, run.tc, r.SavesDuring)
 	run.window.settle(ctx)
 	run.window.window.stateChanges(ctx, run.tc, r.Effects)
 	invocationErr := e.invokeSettlement(ctx)
@@ -682,7 +683,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	}
 	jobs := r.Supervisor.Jobs(run.root.SessionID, run.tc.Identity.ProjectID)
 	unstarted := run.unstartedStatements(evaluated.Starts.Unstarted(jobs.startedJobs(ctx)...))
-	stateTurnDecided(run.tc.Effects.Out, evaluated, unstarted, settleErr)
+	settleErr = stateTurnDecided(run.tc.Effects.Out, evaluated, unstarted, settleErr)
 	refusal, releaseFeedback, feedbackErr := r.feedback(feedbackCtx, run, e.dispatcher, e.stderr, unstarted, evalErr)
 	if feedbackErr != nil || settleErr != nil {
 		abandonErr := abandonProgramPublication(context.WithoutCancel(ctx), r, run)

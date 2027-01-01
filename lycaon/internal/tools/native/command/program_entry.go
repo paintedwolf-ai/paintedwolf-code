@@ -85,6 +85,9 @@ type ProgramRuntime struct {
 	ParkThreshold time.Duration
 	// Clock times program waits; nil is the system clock.
 	Clock commandprogram.Clock
+	// SavesDuring tells the call which files others saved after the ordinal and
+	// its programs took away. Nil tells nothing.
+	SavesDuring func(ctx context.Context, tc tools.ToolContext, ordinal int64)
 	// Effects records the file edits a program makes after its call returns.
 	Effects      tools.ProgramEffectSink
 	PostTool     func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCount int, raised guidance.ToolResultFacts) string

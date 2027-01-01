@@ -111,7 +111,7 @@ func TestRequestToolsRecoveryListsOnlyLoadableTools(t *testing.T) {
 			want := []string{"mcp_fixture_lookup"}
 			switch mode {
 			case "profile":
-				want = append(want, "capture_page")
+				want = []string{"capture_page", "mcp_fixture_lookup"}
 			case "compiled":
 				tctx.Turn.TurnToolPlan = toolsurface.Compile([]string{"request_tools"}, want)
 			case "uncompiled surface":

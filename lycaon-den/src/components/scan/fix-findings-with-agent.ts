@@ -2,7 +2,7 @@ import type { FindingLedgerEntry } from "../../api/types.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import { addToChat } from "../../chat/composer/add-to-chat.ts";
 import type { ChatDestination } from "../../chat/composer/shared-composer-document.ts";
-import { resolveProjectFile } from "../../api/project-path.ts";
+import { basenameOfPath, relativeUnderRoot, resolveProjectFile } from "../../api/project-path.ts";
 import { primaryLocation } from "../../lib/scan-display.ts";
 
 /** Stages findings as a chat draft with file attachments without sending. */
@@ -48,22 +48,26 @@ export async function fixFindingsWithAgent(args: FixWithAgentArgs): Promise<FixW
   let draftPrefill: string | undefined = draft;
   for (const entry of args.entries) {
     const location = primaryLocation(entry.finding);
-    const path = location?.uri?.trim();
-    if (!path || attached.has(path)) continue;
-    attached.add(path);
-    // Finding uris are repo-relative.
-    const resolved = resolveProjectFile({ roots: args.roots }, path);
+    const uri = location?.uri;
+    if (!uri) continue;
+    const resolved = resolveProjectFile({ roots: args.roots }, uri);
     if ("error" in resolved) {
-      lastFailure = `${path} is not under this project's roots.`;
+      lastFailure = `${uri} is not under this project's roots.`;
       continue;
     }
+    const root = args.roots.find((r) => r.id === resolved.rootId);
+    const path = root && relativeUnderRoot(resolved.absolutePath, root.path);
+    if (!path) continue;
+    const key = JSON.stringify([resolved.rootId, path]);
+    if (attached.has(key)) continue;
+    attached.add(key);
     const result = await addToChat(
       {
         kind: "path-file",
         projectId: args.projectId,
         rootId: resolved.rootId,
         path,
-        name: path.split("/").pop() ?? path,
+        name: basenameOfPath(path),
         startLine: location?.start_line,
         endLine: location?.start_line,
       },

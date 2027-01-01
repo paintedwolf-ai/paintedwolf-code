@@ -18,11 +18,11 @@ import (
 	"github.com/google/uuid"
 
 	lycexec "github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -152,7 +152,7 @@ func (s snapshotCapture) attach(tctx tools.ToolContext) (*SnapshotCaptureResult,
 	missing := toolrejection.RejectInvalidArguments(policycode.SnapshotFileNotProduced, map[string]any{
 		"path": s.path, "env_var": s.envVar, "reason": "snapshot_file_missing_on_zero_exit",
 	})
-	f, err := fseffect.OpenRead(fseffect.Location{Root: filepath.Dir(s.path), Rel: filepath.Base(s.path)})
+	f, err := projectpaths.OpenForHost(filepath.Dir(s.path), filepath.Base(s.path))
 	if err != nil {
 		return nil, missing
 	}

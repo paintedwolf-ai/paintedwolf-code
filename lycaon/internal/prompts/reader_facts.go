@@ -296,7 +296,7 @@ func buildReaderFacts(
 	if err := publishRoleReaderScalars(pub, isCoordinator, host.Profiles, profile, surfaceID, offered, requestable, offeredSet, view.Effects, view.RecordOperations, command, schemas, deps); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := publishAllReaderFamilies(pub, readerBindings.Vocabulary(), host.WebSearch, offeredSet, rawCanRequest, view.Held, view.ReadableTables, view.RecordOperations, deps); err != nil {
+	if err := publishAllReaderFamilies(pub, readerBindings.Vocabulary(), host.WebSearch, offeredSet, rawCanRequest, view.Held, view.Mints, view.ReadableTables, view.RecordOperations, deps); err != nil {
 		return nil, nil, nil, err
 	}
 	return pub.Project(), deps.deps, readerBindings, nil

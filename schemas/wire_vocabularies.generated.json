@@ -1213,6 +1213,13 @@
         "direct_ip"
       ]
     },
+    "ContentApplyUncomparedReason": {
+      "values": [
+        "too_large",
+        "not_text",
+        "same_text"
+      ]
+    },
     "ContentAuthority": {
       "values": [
         "system",

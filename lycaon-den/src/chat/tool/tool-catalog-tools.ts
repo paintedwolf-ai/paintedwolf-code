@@ -13,19 +13,11 @@ const OPERATION_SCHEMA_DIR = join(
   REPO_ROOT,
   "lycaon/config/packs/painted-wolf/platform/tools/operation-schemas",
 );
-const CATALOG_PATH = join(
-  REPO_ROOT,
-  "lycaon/config/packs/painted-wolf/platform/tools/lycaon-tools.yaml",
-);
 const RETIREMENTS_PATH = join(REPO_ROOT, "schemas/agent-public-retirements.json");
 const EVIDENCE_KINDS_PATH = join(
   REPO_ROOT,
   "lycaon/config/packs/painted-wolf/platform/guidance/evidence-kinds.yaml",
 );
-
-function namesFromYamlList(text: string): string[] {
-  return [...text.matchAll(/^  - ([a-z_]+)/gm)].map((match) => match[1]!);
-}
 
 /** Native + boot-registered tools with JSON schemas. */
 export function toolSchemaNames(): string[] {
@@ -47,11 +39,6 @@ export function retiredToolNames(): string[] {
     vocabularies: { tools: Record<string, unknown> };
   };
   return Object.keys(catalog.vocabularies.tools).sort();
-}
-
-/** Catalog opt-in / coordinator profile tools from lycaon-tools.yaml. */
-export function lycaonCatalogToolNames(): string[] {
-  return namesFromYamlList(readFileSync(CATALOG_PATH, "utf8"));
 }
 
 let cachedToolEvidenceKindMap: Readonly<Record<string, string>> | undefined;

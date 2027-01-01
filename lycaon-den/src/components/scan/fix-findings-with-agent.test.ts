@@ -79,6 +79,20 @@ describe("fix findings with agent", () => {
     );
   });
 
+  it("attaches each file by its own name below the folder that holds it", async () => {
+    addToChat.mockResolvedValue({ ok: true, destination: { projectId: "proj-1", sessionId: "chat-42" } });
+    await fixFindingsWithAgent({
+      projectId: "proj-1",
+      roots: [{ id: "r1", path: "/repo", is_primary: true }, { id: "r2", path: "/repo/inner" }],
+      entries: [entry("sql-concat", "odd\\name.go", 1), entry("weak-hash", "odd/name.go", 2), entry("weak-hash", "inner/b.go", 3)],
+    });
+    expect(addToChat.mock.calls.map(([file]) => [file.rootId, file.path, file.name])).toEqual([
+      ["r1", "odd\\name.go", "odd\\name.go"],
+      ["r1", "odd/name.go", "name.go"],
+      ["r2", "b.go", "b.go"],
+    ]);
+  });
+
   it("stops immediately when the user cancels choosing a destination chat", async () => {
     addToChat.mockResolvedValue({ ok: false, reason: "Canceled.", canceled: true });
 

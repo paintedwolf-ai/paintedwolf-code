@@ -10,7 +10,6 @@ import (
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
-	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -39,6 +38,12 @@ func (r *Runner) resolveScanSource(ctx context.Context, job *api.CodeScan, contr
 	}
 	root := snapshotRoot(snapshot, job.CanonicalPath)
 	if job.TargetKind == api.ScanTargetPaths {
+		returned, err := r.settleDeletions(ctx, job, snapshot, root)
+		if err != nil {
+			r.failTerminal(ctx, job, fmt.Errorf("check deleted scan targets: %w", err))
+			return scanSource{}, false
+		}
+		paths = append(paths, returned...)
 		targets, err := scanbase.ValidateSnapshotTargets(ctx, r.Snapshots, snapshot, paths)
 		if err != nil {
 			r.failWithCode(ctx, job, "SCAN_TARGET_SNAPSHOT_MISMATCH", err)
@@ -65,6 +70,28 @@ func (r *Runner) resolveScanSource(ctx context.Context, job *api.CodeScan, contr
 		return scanSource{}, false
 	}
 	return r.materializedScanSource(ctx, job, root, files, true)
+}
+
+// settleDeletions checks the job's deletions against its own snapshot, because a
+// landed change lists them before that snapshot exists. A file that is back is
+// returned as a target. One that could not be read is neither deleted nor scanned.
+func (r *Runner) settleDeletions(ctx context.Context, job *api.CodeScan, snapshot sourcesnapshot.Snapshot, root string) ([]string, error) {
+	gaps := snapshot.Gaps()
+	var gone, returned []string
+	for _, path := range job.DeletedPaths {
+		held, err := r.Snapshots.HasPath(ctx, snapshot.ID, root, path)
+		switch {
+		case err != nil:
+			return nil, err
+		case held:
+			returned = append(returned, path)
+		case !gaps.Unread(root, path):
+			gone = append(gone, path)
+		}
+	}
+	job.DeletedPaths = gone
+	job.TargetPaths = append(job.TargetPaths, returned...)
+	return returned, nil
 }
 
 func snapshotRoot(snapshot sourcesnapshot.Snapshot, canonicalPath string) string {
@@ -134,19 +161,19 @@ func (r *Runner) runScanner(ctx context.Context, job *api.CodeScan, req scanbase
 	return scanner.Run(ctx, req)
 }
 
-func (r *Runner) ingestScanResult(ctx context.Context, job *api.CodeScan, worker *scanbase.WorkerSource, result *scanoutput.Result, contract scancatalog.ScannerContract) bool {
+func (r *Runner) ingestScanResult(ctx context.Context, job *api.CodeScan, worker *scanbase.WorkerSource, result *scanoutput.Result, contract scancatalog.ScannerContract) ([]api.SecurityFinding, bool) {
 	if err := r.ignores.SaveSecretIdentities(ctx, job.ID, result); err != nil {
 		r.failWithCode(ctx, job, scanbase.FailureIngest, err)
-		return false
+		return nil, false
 	}
 	if r.Ingester == nil {
-		return true
+		return result.Findings, true
 	}
 	var touchedPaths []string
 	landed, err := r.runs.LandedChangeForScan(ctx, job.ID)
 	if err != nil {
 		r.failWithCode(ctx, job, scanbase.FailureIngest, err)
-		return false
+		return nil, false
 	}
 	if landed != nil {
 		touchedPaths = landed.ChangedPaths
@@ -174,18 +201,16 @@ func (r *Runner) ingestScanResult(ctx context.Context, job *api.CodeScan, worker
 	})
 	if err != nil {
 		r.fail(ctx, job, err)
-		return false
+		return nil, false
+	}
+	findings, err := scanbase.IngestedFindings(rec)
+	if err != nil {
+		r.failWithCode(ctx, job, scanbase.FailureIngest, err)
+		return nil, false
 	}
 	if err := r.findings.SaveIngest(ctx, job.ID, rec); err != nil {
 		r.failWithCode(ctx, job, scanbase.FailureIngest, err)
-		return false
+		return nil, false
 	}
-	if worker != nil {
-		return true
-	}
-	if err := search.ProjectScanComplete(ctx, r.database, job.ID); err != nil {
-		r.failWithCode(ctx, job, scanbase.FailureIngest, err)
-		return false
-	}
-	return true
+	return findings, true
 }

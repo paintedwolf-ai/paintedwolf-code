@@ -25,13 +25,21 @@ type WorkerCompletionEnvelope struct {
 	HintCode       string
 	NextRound      int
 	NextRefused    string
-	// PolicyNotice is the delivery policy's sentence, never the worker's text.
-	PolicyNotice    string
-	Summary         string
-	Body            string
+	// PolicyNotice is what host checks say about the report, never the worker's text.
+	PolicyNotice string
+	Summary      string
+	Body         string
+	// Rejected are the references a check did not accept, in the worker's text.
+	Rejected        *RejectedReferences
 	Proof           WorkerCompletionProof
 	Report          WorkerCompletionReport
 	DecisionRequest *api.WorkerDecisionRequest
+}
+
+// RejectedReferences samples the references of a report that a check did not accept.
+type RejectedReferences struct {
+	Sample  string `json:"references_not_accepted"`
+	Omitted int    `json:"more_not_accepted,omitempty"`
 }
 
 // FormatWorkerCompletionEnvelope renders the parent <task> block from env.
@@ -62,6 +70,7 @@ func FormatWorkerCompletionEnvelope(env WorkerCompletionEnvelope) string {
 		TaskResult:          workercompletionxml.Text(parentTaskResult(summary, env.Body, !env.Report.Empty())),
 		ProofJSON:           workercompletionxml.Text(marshalEnvelopeJSON(ParentProofFrom(env.Proof))),
 		ReportJSON:          workercompletionxml.Text(reportJSON),
+		RejectedJSON:        workercompletionxml.Text(marshalRejected(env.Rejected)),
 		DecisionRequestJSON: workercompletionxml.Text(marshalEnvelopeJSON(env.DecisionRequest)),
 	}
 	out, err := xml.MarshalIndent(doc, "", "  ")
@@ -70,6 +79,13 @@ func FormatWorkerCompletionEnvelope(env WorkerCompletionEnvelope) string {
 	}
 	// Command tails and worker prose can embed the absolute branch root.
 	return enginepaths.RewriteWorkerBranchPaths(string(out))
+}
+
+func marshalRejected(rejected *RejectedReferences) string {
+	if rejected == nil {
+		return ""
+	}
+	return marshalEnvelopeJSON(rejected)
 }
 
 func parentTaskResult(summary, body string, hasReport bool) string {
@@ -131,6 +147,12 @@ func ParseWorkerCompletionEnvelope(content string) (WorkerCompletionEnvelope, bo
 				report.Brief = cmp.Or(report.Brief, env.Summary)
 				env.Report = report
 			}
+		}
+	}
+	if rejectedJSON := strings.TrimSpace(string(doc.RejectedJSON)); rejectedJSON != "" {
+		var rejected RejectedReferences
+		if err := json.Unmarshal([]byte(rejectedJSON), &rejected); err == nil && rejected.Sample != "" {
+			env.Rejected = &rejected
 		}
 	}
 	if decJSON := strings.TrimSpace(string(doc.DecisionRequestJSON)); decJSON != "" {

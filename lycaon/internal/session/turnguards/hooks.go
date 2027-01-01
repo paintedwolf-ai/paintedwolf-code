@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
@@ -135,9 +136,9 @@ func (m *Service) beforeTool(
 		return "", false, implState.WorkflowUnread
 	}
 	surfaceID := m.surface.PromptTurnSurfaceID(sess.ID)
-	progressState, err := m.progressPrerequisitesOf(ctx, sess)
-	if err != nil {
-		return "", false, err
+	progressState := m.progressPrerequisitesOf(ctx, sess)
+	if progressState.Unread != nil && !progressState.WorkerChild && progress.IsProgressGatedTool(tool) {
+		return "", false, progressState.Unread
 	}
 	reviewLoopActive, waiting := progressState.ReviewLoopActive, progressState.Reconciliation
 	if m.accountsForWaitingResult(ctx, sess, tool, args, waiting) {

@@ -463,7 +463,12 @@ func (r *ProgramRuntime) recordProgramStreamDelivery(ctx context.Context, run *p
 	}
 	defer resolved.Close()
 	creditedRecords := map[string]bool{}
-	r.commitStreamSourceDeliveries(ctx, run, program, window.Ref, output.ranges, resolved.Mappings, creditedRecords)
+	// A line shown in part is no evidence of the line.
+	whole := make([]outputwindow.Part, len(output.ranges))
+	for i, part := range output.ranges {
+		whole[i] = part.WholeLines()
+	}
+	r.commitStreamSourceDeliveries(ctx, run, program, window.Ref, whole, resolved.Mappings, creditedRecords)
 	if window.Stream == "stdout" {
 		settleRecordProvenance(run, resolved.Mappings, creditedRecords)
 		settleShownEnds(run)

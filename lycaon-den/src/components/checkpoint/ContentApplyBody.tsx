@@ -3,6 +3,7 @@ import { For, Show, createSignal, untrack } from "solid-js";
 import type { ContentReviewSkipDuration } from "../../api/types.ts";
 import { CONTENT_REVIEW_SKIP_DURATION } from "../../api/vocab.generated.ts";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
+import { formatBytes } from "../../format/format-bytes.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenCheckboxControl } from "../primitives/DenCheckbox.tsx";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
@@ -11,6 +12,8 @@ import { ActionsZone, approvalKeyHandler, RedirectRail, ShellCard, ShellHeader, 
 import { restoresVersion } from "../../chat/checkpoint/approval-display.ts";
 import { checkpointRowLabel, contentApplyAction } from "./checkpoint-row-label.ts";
 import type { ApprovalCardProps } from "./approval-card-types.ts";
+
+const fileSize = (bytes: number) => formatBytes(bytes) || "0 B";
 
 export function ContentApplyBody(props: ApprovalCardProps) {
   const copy = APPROVALS_COPY.card;
@@ -33,8 +36,8 @@ export function ContentApplyBody(props: ApprovalCardProps) {
   };
   const skipDurations: readonly ContentReviewSkipDuration[] = Object.values(CONTENT_REVIEW_SKIP_DURATION);
 
-  const wholeOnly = () => Boolean(payload()?.whole_only);
-  const hasHunks = () => !wholeOnly() && hunks().length > 0;
+  const wholeOnly = () => payload()?.uncompared !== undefined;
+  const hasHunks = () => hunks().length > 0;
   const idsForSelection = (ids: ReadonlySet<string>) => hunks().filter((hunk) => ids.has(hunk.id)).map((hunk) => hunk.id);
   const selectedCount = () => idsForSelection(selectedHunks()).length;
 
@@ -112,7 +115,7 @@ export function ContentApplyBody(props: ApprovalCardProps) {
       <ShellScroll>
       <div class="den-approval-card-diff-zone">
         <div class="den-approval-card-diff-toolbar">
-          <Show when={props.projectId && payload()?.path}>
+          <Show when={props.projectId && payload()?.path && !payload()?.uncompared}>
             <DenButton
               variant="ghost"
               compact
@@ -129,6 +132,14 @@ export function ContentApplyBody(props: ApprovalCardProps) {
             </span>
           </Show>
         </div>
+        <Show when={payload()?.uncompared}>{(change) => (
+          <p class="den-settings-hint" data-testid="content-apply-uncompared">
+            {copy.uncompared[change().reason]} {copy.sizeChange(
+              change().before_bytes === undefined ? undefined : fileSize(change().before_bytes!),
+              fileSize(change().after_bytes),
+            )}
+          </p>
+        )}</Show>
         <Show when={hasHunks()}>
           <ul class="den-checkpoint-card-hunks" data-testid="content-apply-hunks">
             <For each={hunks()}>{(hunk, index) => (

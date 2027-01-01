@@ -965,3 +965,9 @@ SELECT CAST(MIN(ord) AS INTEGER) AS first_ord,
 FROM numbered
 GROUP BY run_id
 ORDER BY first_ord;
+
+-- name: ListEarlierWorkerReportOrds :many
+SELECT ord FROM messages
+WHERE session_id = sqlc.arg(session_id) AND ord > 0 AND ord < sqlc.arg(before_ord)
+  AND worker_summary_json IS NOT NULL AND worker_summary_json != ''
+ORDER BY ord;

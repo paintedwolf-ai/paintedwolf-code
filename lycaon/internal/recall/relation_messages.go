@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,7 +18,7 @@ type transcriptRow struct {
 	kind                               api.MessageKind
 	ord, seq                           int64
 	trust                              api.ContentTrustTier
-	shortened                          bool
+	shortened, report                  bool
 	handles, own, parts, calls, result string
 }
 
@@ -29,17 +30,18 @@ const ownHandles = `(SELECT json_group_array(er.handle) FROM evidence_records er
 	WHERE er.session_id = messages.session_id AND json_extract(er.line_ranges,'$.source_delivery') IS NULL
 		AND er.handle IN (SELECT value FROM json_each(COALESCE(NULLIF(evidence_handles_json,''),'[]'))))`
 
-// transcript reads the caller's own visible messages in order.
+// transcript reads the caller's own messages and the worker reports delivered to
+// it, in order.
 func (r relationReader) transcript(ctx context.Context, req recordrelations.Request) ([]transcriptRow, error) {
 	pushed, pushedArgs := equalText(req, map[string]string{"message_id": "id"})
-	where := append([]string{"session_id = ?", "search_visible"}, pushed...)
+	where := append([]string{"session_id = ?", historyReadable}, pushed...)
 	args := append([]any{r.caller.Topology.SessionID}, pushedArgs...)
 	if ord, ok := req.Equal["ord"].(int64); ok {
 		where, args = append(where, "ord = ?"), append(args, ord)
 	}
 	rows, err := r.db.QueryContext(ctx, `SELECT id, ord, role, kind,
 			COALESCE((SELECT worker_id FROM worker_rounds WHERE job_id = messages.worker_job_id),''), ts, seq, `+historyText+`,
-			trust_tier, COALESCE(json_type(NULLIF(compacted_chunk_json,'')) = 'object', FALSE),
+			trust_tier, COALESCE(json_type(NULLIF(compacted_chunk_json,'')) = 'object', FALSE), NULLIF(worker_summary_json,'') IS NOT NULL,
 			COALESCE(NULLIF(evidence_handles_json,''),'[]'), `+ownHandles+`, COALESCE(NULLIF(content_parts_json,''),'[]'),
 			`+historyCalls+`, COALESCE(json_remove(NULLIF(tool_result_json,''),'$.content','$.invocation'),'{}')
 		FROM messages WHERE `+strings.Join(where, " AND ")+` ORDER BY ord`, args...)
@@ -51,12 +53,23 @@ func (r relationReader) transcript(ctx context.Context, req recordrelations.Requ
 	for rows.Next() {
 		var m transcriptRow
 		if err := rows.Scan(&m.id, &m.ord, &m.role, &m.kind, &m.workerID, &m.createdAt, &m.seq, &m.body,
-			&m.trust, &m.shortened, &m.handles, &m.own, &m.parts, &m.calls, &m.result); err != nil {
+			&m.trust, &m.shortened, &m.report, &m.handles, &m.own, &m.parts, &m.calls, &m.result); err != nil {
 			return nil, fmt.Errorf("read message: %w", err)
+		}
+		if m.report {
+			m.body = reportBody(m.body)
 		}
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// reportBody is the delivered text in a worker report's envelope.
+func reportBody(envelope string) string {
+	if env, ok := workercompletion.ParseWorkerCompletionEnvelope(envelope); ok {
+		return workercompletion.FormatWorkerReportBody(env)
+	}
+	return envelope
 }
 
 func (r relationReader) messages(ctx context.Context, req recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {

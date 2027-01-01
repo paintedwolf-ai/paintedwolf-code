@@ -9,13 +9,14 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/unix"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // Remove unlinks a file or empty directory without following symlinks.
 func Remove(req RemoveRequest) (PublicationState, error) {
-	parent, err := openParent(req.Location, false, 0)
+	parent, err := openParent(req.Location, existingParent, 0)
 	if err != nil {
 		return PublicationNotCommitted, err
 	}

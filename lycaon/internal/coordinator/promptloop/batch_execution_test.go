@@ -99,8 +99,9 @@ func TestExecuteToolCallsInTurnRunsFullSerialTaskBatch(t *testing.T) {
 	if got := atomic.LoadInt32(&taskCalls); got != 3 {
 		t.Fatalf("task invocations = %d want 3", got)
 	}
-	if len(turnTools) != 4 || turnTools[3] != "command" {
-		t.Fatalf("turnTools = %v want three starts then the wait", turnTools)
+	start := []string{"command", "workers.insert"}
+	if want := append(slices.Repeat(start, 3), "command"); !slices.Equal(turnTools, want) {
+		t.Fatalf("turnTools = %v want three starts then the wait %v", turnTools, want)
 	}
 	toolResults := 0
 	for _, msg := range appended {

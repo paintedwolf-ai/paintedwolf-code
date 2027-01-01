@@ -71,9 +71,9 @@ func TestCompiledTurnPlanAdmitsActivatedOpenWorld(t *testing.T) {
 }
 
 func TestCompiledRootlessSurfaceRejectsRuntimeOpenWorldTools(t *testing.T) {
-	plan := toolsurface.Compile([]string{"request_tools", "mcp_coropa_intel_search"}, []string{"write"})
+	plan := toolsurface.Compile([]string{"command", "request_tools", "mcp_coropa_intel_search"}, []string{"write"})
 	plan = filterToolPlanForRootCount(plan, 0)
-	for _, name := range []string{"request_tools", "mcp_coropa_intel_search", "write"} {
+	for _, name := range []string{"mcp_coropa_intel_search", "write"} {
 		if plan.Addressable(name) {
 			t.Fatalf("root-bound %s survived the rootless plan: %v", name, plan.AddressableNames())
 		}
@@ -142,7 +142,7 @@ func TestCoordinatorToolsForTurnOffersSurfaceStickyProfileDeferredTool(t *testin
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
 			Policy: registryTestPolicy{metas: []tools.ToolMeta{
-				{Name: "scan_list", Deferred: true},
+				{Name: "web_search", Deferred: true},
 				{Name: "request_tools"},
 			}},
 		},
@@ -156,11 +156,11 @@ func TestCoordinatorToolsForTurnOffersSurfaceStickyProfileDeferredTool(t *testin
 		PhaseCoordinatorSurface: "orchestrate_plan",
 	}}
 	got, plan := mustCoordinatorToolsForTurn(t, loop, sess, frame)
-	if !containsMeta(got, "scan_list") {
-		t.Fatalf("surface-sticky scan_list missing from provider tools: %v", namesOf(got))
+	if !containsMeta(got, "web_search") {
+		t.Fatalf("surface-sticky web_search missing from provider tools: %v", namesOf(got))
 	}
-	if !plan.Immediate("scan_list") {
-		t.Fatalf("scan_list plan mode = %v", plan.Availability("scan_list"))
+	if !plan.Immediate("web_search") {
+		t.Fatalf("web_search plan mode = %v", plan.Availability("web_search"))
 	}
 }
 
@@ -204,11 +204,11 @@ func TestCommandSurfaceEffectsTransitionUsesUnprojectedInput(t *testing.T) {
 	}
 	project := func(surfaceID, projectedDesc string) *modelcall.PromptProvenance {
 		t.Helper()
-		plan := toolsurface.Compile([]string{"command", "update_progress"}, nil)
+		plan := toolsurface.Compile([]string{"command", "skills_read"}, nil)
 		selection := newOfferSelection()
 		all := []tools.ToolMeta{
 			{Name: "command", Description: projectedDesc, ArgsSchema: unprojected.ArgsSchema},
-			{Name: "update_progress", Description: "Update progress.", ArgsSchema: map[string]any{"type": "object"}},
+			{Name: "skills_read", Description: "Read a skill.", ArgsSchema: map[string]any{"type": "object"}},
 		}
 		offered := trimCoordinatorToolMetasForPlan(selection, plan, surfaceID, all, rawLookup)
 		prov := modelcall.BuildPromptProvenance(nil, offered, "session", "coordinator", "same")

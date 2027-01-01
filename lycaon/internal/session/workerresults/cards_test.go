@@ -59,7 +59,7 @@ func TestCardsRetainDispatchIdentityAcrossCompletionRetries(t *testing.T) {
 	if len(before) != 2 || len(after) != 3 {
 		t.Fatalf("expected immutable dispatch pair + one append-only completion row: before=%d after=%d", len(before), len(after))
 	}
-	if before[1].ID != after[1].ID || after[1].ToolResult.ToolCallID != "call" ||
+	if before[1].ID != after[1].ID || after[1].ToolResult.ToolCallID != HostTaskCallPrefix+"job" ||
 		after[1].Content != before[1].Content || after[1].ToolResult.Content != before[1].ToolResult.Content ||
 		after[1].WorkerSummary != nil {
 		t.Fatalf("persisted dispatch row mutated: before=%+v after=%+v", before[1], after[1])
@@ -306,18 +306,18 @@ func TestCardsProjectTerminalIdentityInvariantAcrossMutableMergeAndDeliveryChang
 	}
 }
 
-// A round an instruction started completes onto that instruction's result;
-// an instruction that reached a running round started nothing to complete.
-func TestInstructedRoundCompletesOntoItsInstruction(t *testing.T) {
+// A stored call that started a round keeps its result, and the round's end
+// follows it; a call without a dispatch started nothing to end.
+func TestARoundEndsAfterTheStoredCallThatStartedIt(t *testing.T) {
 	messages, seedJob := newCardTestStore(t)
 	parent, err := messages.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
 	seedJob(parent.ID, "round-2")
 	instruct := func(callID string, dispatch *api.WorkerDispatch) []api.Message {
 		return []api.Message{
-			{ID: callID + "-a", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: callID, Name: "instruct_worker"}}},
+			{ID: callID + "-a", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: callID, Name: "task"}}},
 			{ID: callID + "-t", Role: api.MessageRoleTool, Content: `{"worker":"fixer","outcome":"started"}`,
-				ToolResult: &api.ToolResult{Tool: "instruct_worker", ToolCallID: callID, Dispatch: dispatch}},
+				ToolResult: &api.ToolResult{Tool: "task", ToolCallID: callID, Dispatch: dispatch}},
 		}
 	}
 	testutil.FailErr(t, "append", messages.Transcript.AppendMessages(t.Context(), parent.ID, append(
@@ -575,8 +575,8 @@ func TestProjectMissingToolRowPreservesOwningCallIdentityAndArgs(t *testing.T) {
 	testutil.FailErr(t, "create parent", err)
 	seedJob(parent.ID, "job-instruct-2")
 	owningArgs := map[string]any{
-		"worker":       "fixer",
-		"instructions": "Run the parser tests and fix failures",
+		"name":  "fixer",
+		"brief": "Run the parser tests and fix failures",
 	}
 	assistantMsg := api.Message{
 		ID:     "assistant-instruct",
@@ -584,11 +584,11 @@ func TestProjectMissingToolRowPreservesOwningCallIdentityAndArgs(t *testing.T) {
 		Origin: api.MessageOriginModel,
 		ToolCalls: []api.ToolCall{{
 			ID:   "call-instruct-2",
-			Name: "instruct_worker",
+			Name: "task",
 			Args: owningArgs,
 		}},
 	}
-	testutil.FailErr(t, "append owning instruct_worker call", messages.Transcript.AppendMessages(t.Context(), parent.ID, assistantMsg))
+	testutil.FailErr(t, "append owning call", messages.Transcript.AppendMessages(t.Context(), parent.ID, assistantMsg))
 	queue := fakeTaskLookup{
 		"job-instruct-2": {
 			ID:             "job-instruct-2",
@@ -621,10 +621,10 @@ func TestProjectMissingToolRowPreservesOwningCallIdentityAndArgs(t *testing.T) {
 		t.Fatalf("unexpected transcript after projection: %+v", after)
 	}
 	tr := after[1].ToolResult
-	if tr.AssistantMessageID != assistantMsg.ID || tr.Tool != "instruct_worker" || tr.ToolCallID != "call-instruct-2" {
+	if tr.AssistantMessageID != assistantMsg.ID || tr.Tool != "task" || tr.ToolCallID != "call-instruct-2" {
 		t.Fatalf("appended tool row lost owning call identity: assistant=%q tool=%q call=%q", tr.AssistantMessageID, tr.Tool, tr.ToolCallID)
 	}
-	if tr.ToolArgs["worker"] != "fixer" || tr.ToolArgs["instructions"] != "Run the parser tests and fix failures" {
+	if tr.ToolArgs["name"] != "fixer" || tr.ToolArgs["brief"] != "Run the parser tests and fix failures" {
 		t.Fatalf("appended tool row did not preserve owning call args: %+v", tr.ToolArgs)
 	}
 }

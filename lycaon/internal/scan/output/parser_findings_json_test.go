@@ -82,16 +82,17 @@ func TestParseOutputFindingsJSONMissingFindings(t *testing.T) {
 }
 
 func TestParseOutputFindingsJSONRowCoercion(t *testing.T) {
-	// Invalid rows are skipped or normalized independently.
+	// Rows are normalized independently, and none is dropped.
 	cases := map[string]struct {
 		raw       string
 		wantCount int
 		wantLevel api.FindingLevel
 		wantLine  int
 	}{
-		"missing_rule_id_skipped": {
+		"missing_rule_id_kept": {
 			raw:       `{"format":1,"findings":[{"level":"high"}]}`,
-			wantCount: 0,
+			wantCount: 1,
+			wantLevel: api.FindingLevelHigh,
 		},
 		"missing_level_defaults_unknown": {
 			raw:       `{"format":1,"findings":[{"rule_id":"r"}]}`,
@@ -115,9 +116,6 @@ func TestParseOutputFindingsJSONRowCoercion(t *testing.T) {
 		testutil.FailErr(t, name+": parse", err)
 		if res.FindingsCount != tc.wantCount || len(res.Findings) != tc.wantCount {
 			t.Fatalf("%s: findings = %d, want %d", name, res.FindingsCount, tc.wantCount)
-		}
-		if tc.wantCount == 0 {
-			continue
 		}
 		if res.Findings[0].Level != tc.wantLevel {
 			t.Fatalf("%s: level = %q, want %q", name, res.Findings[0].Level, tc.wantLevel)

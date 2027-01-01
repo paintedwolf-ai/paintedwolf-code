@@ -123,6 +123,8 @@ func (m *Service) settleAdvance(ctx context.Context, run *api.WorkflowRun, evalu
 		// Persist gate satisfaction before leaving the phase.
 		vars = stampPhaseGatesOnLeave(vars, previousDef)
 	}
+	// The mark is about the last step alone.
+	vars = runstate.SeenHostAdvance(vars)
 	if evaluation.way.target == "" {
 		now := time.Now().UTC()
 		run.Status = api.WorkflowRunStatusComplete

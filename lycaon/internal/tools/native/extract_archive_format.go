@@ -311,7 +311,7 @@ const (
 )
 
 func extractZipFile(sink extractSink, archive fseffect.Location, budget *extractBudget, guard entryGuard) error {
-	f, err := fseffect.OpenRead(archive)
+	f, err := projectpaths.OpenForHost(archive.Root, archive.Rel)
 	if err != nil {
 		return err
 	}
@@ -366,7 +366,7 @@ type bufferedTarFile struct {
 
 // extractTarFile extracts a plain, gzip, bzip2, xz or zstd tar stream.
 func extractTarFile(sink extractSink, archive fseffect.Location, format string, budget *extractBudget, guard entryGuard) error {
-	f, err := fseffect.OpenRead(archive)
+	f, err := projectpaths.OpenForHost(archive.Root, archive.Rel)
 	if err != nil {
 		return err
 	}
@@ -488,12 +488,27 @@ type extractSink struct {
 	overwrite  bool
 	selected   func(string) bool
 	flatten    bool
+	folder     *extractFolder
 	survey     *extractSurvey
+}
+
+// extractFolder is the destination folder. A missing one is made for the first
+// entry that is written, so an archive that cannot be read leaves none.
+type extractFolder struct {
+	missing bool
+	make    func() error
+}
+
+func (f *extractFolder) ensure() error {
+	if !f.missing {
+		return nil
+	}
+	f.missing = false
+	return f.make()
 }
 
 // extractSurvey collects what an extraction will write, and writes nothing.
 type extractSurvey struct {
-	newDest bool
 	seen    map[string]bool
 	changes []RuledChange
 }
@@ -558,7 +573,7 @@ func (s extractSink) resolveEntryTarget(name string, isDir, isLink bool) (string
 	}
 	target := s.target(rel)
 	// Nothing in a folder that is still to be made can lead out of it.
-	if newDest := s.survey != nil && s.survey.newDest; !newDest && !pathWithinDir(s.dest.Abs, target.Abs) {
+	if !s.folder.missing && !pathWithinDir(s.dest.Abs, target.Abs) {
 		return "", mutationTarget{}, false, extractZipSlip(name)
 	}
 	if isLink {
@@ -589,6 +604,9 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 			budget.entries++
 			return nil
 		}
+		if err := s.folder.ensure(); err != nil {
+			return err
+		}
 		if _, err := mkdirAgentPath(s.ctx, s.tctx, target, nil); err != nil {
 			var appliedErr *sourceeffect.AppliedError
 			if errors.As(err, &appliedErr) {
@@ -610,6 +628,9 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 		s.survey.addFolders(s, parentRel)
 		s.survey.add(target)
 		return budget.countEntry(open)
+	}
+	if err := s.folder.ensure(); err != nil {
+		return err
 	}
 	parentTarget := s.target(parentRel)
 	createdParents, err := mkdirAgentPath(s.ctx, s.tctx, parentTarget, nil)
