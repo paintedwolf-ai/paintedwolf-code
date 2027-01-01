@@ -31,7 +31,7 @@ x-paintedwolf-scenarios:
       max: 8
       path: src/main.go
       profile: coordinator
-      tool: update_progress
+      tool: web_search
   - id: worker_leg
     vars:
       repeat_count: 3

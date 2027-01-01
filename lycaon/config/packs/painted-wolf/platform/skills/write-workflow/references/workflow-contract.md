@@ -52,7 +52,7 @@ An explicitly authored bundled-only predicate such as `plan_stub_valid` produces
 | Advance policy is coordinator | `coordinator_surface: [workflow_advance]` |
 | Phase binds a user decision | `coordinator_surface: [ask_user, wait]`, plus `[workflow_advance]` when advance is coordinator-controlled |
 | `review_loop:` phase block | `coordinator_surface: [submit_verdict]` |
-| Surface lists a progress-gated tool | `coordinator_surface: [update_progress]` |
+| Surface lists a progress-gated tool | `coordinator_surface: [command]` |
 
 A `review_loop` whose `verdict_schema` has a `claims` member declares `claim_statuses`, mapping each status word to `held`, `failed`, or `open`; add `brief_label` to list the review as a check in the report. A report workflow may declare `controls.report.brief`: the rating question, the facts each rated finding answers, and the levels those answers decide, the last level without conditions.
 

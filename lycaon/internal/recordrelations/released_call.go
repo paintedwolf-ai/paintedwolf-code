@@ -127,12 +127,18 @@ func statementForCall(relations []Relation, tool string, args map[string]any) (C
 }
 
 // RowStatement writes set into the relation: a new row, or the change or removal
-// of the row that where names. It reports false when no operation has that form
-// or a value has no column an agent writes.
+// of the row that where names. A new row whose plain column has a list becomes
+// one row for each of its elements. It reports false when no operation has that
+// form or a value has no column an agent writes.
 func RowStatement(name Name, set, where map[string]any) (string, bool) {
 	r, ok := Lookup(string(name))
 	if !ok || r.Write == nil {
 		return "", false
+	}
+	if len(where) == 0 {
+		if column, values := listedColumn(r, set); column != "" {
+			return rowsStatement(r, set, column, values)
+		}
 	}
 	row, call := maps.Clone(set), ReleasedCall{Where: map[string]string{}}
 	if row == nil {
@@ -154,6 +160,45 @@ func RowStatement(name Name, set, where map[string]any) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// listedColumn finds the column that set gives a list though it holds one value.
+func listedColumn(r Relation, set map[string]any) (string, []any) {
+	for _, column := range slices.Sorted(maps.Keys(set)) {
+		if r.Write.Columns[column].Shape == ShapeJSON {
+			continue
+		}
+		switch values := set[column].(type) {
+		case []any:
+			return column, values
+		case []string:
+			out := make([]any, len(values))
+			for i, value := range values {
+				out[i] = value
+			}
+			return column, out
+		}
+	}
+	return "", nil
+}
+
+func rowsStatement(r Relation, set map[string]any, column string, values []any) (string, bool) {
+	statement := ""
+	for _, value := range values {
+		row := maps.Clone(set)
+		row[column] = value
+		one, ok := RowStatement(r.Name, row, nil)
+		if !ok {
+			return "", false
+		}
+		if statement == "" {
+			statement = one
+			continue
+		}
+		_, tuple, _ := strings.Cut(one, "\nVALUES ")
+		statement = strings.TrimSuffix(statement, ";") + ",\n  " + tuple
+	}
+	return statement, statement != ""
 }
 
 // elements are an argument's elements as rows. A bare value is the row's one

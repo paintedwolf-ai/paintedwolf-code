@@ -124,6 +124,7 @@ var (
 	CompleteLegCoverageInvalid                  = Code{"COMPLETE_LEG_COVERAGE_INVALID", api.ToolResultUiVisibilityBenign}
 	CompleteLegResultNotEarlier                 = Code{"COMPLETE_LEG_RESULT_NOT_EARLIER", api.ToolResultUiVisibilityBenign}
 	CompleteLegReviewAssignmentMissing          = Code{"COMPLETE_LEG_REVIEW_ASSIGNMENT_MISSING", api.ToolResultUiVisibilityBenign}
+	CompleteLegRoundDelivered                   = Code{"COMPLETE_LEG_ROUND_DELIVERED", api.ToolResultUiVisibilityBenign}
 	CompleteLegStatusRequired                   = Code{"COMPLETE_LEG_STATUS_REQUIRED", api.ToolResultUiVisibilityBenign}
 	ContentApplyRejected                        = Code{"CONTENT_APPLY_REJECTED", api.ToolResultUiVisibilityBenign}
 	CoordinationRecordsProfileRequired          = Code{"COORDINATION_RECORDS_PROFILE_REQUIRED", api.ToolResultUiVisibilityBenign}
@@ -354,18 +355,9 @@ var (
 	PresentImageUnobserved                      = Code{"PRESENT_IMAGE_UNOBSERVED", api.ToolResultUiVisibilityBenign}
 	PresentMarkdownEmbed                        = Code{"PRESENT_MARKDOWN_EMBED", api.ToolResultUiVisibilityBenign}
 	ProcessNotOwned                             = Code{"PROCESS_NOT_OWNED", api.ToolResultUiVisibilityBenign}
-	ProgressConflictingOperations               = Code{"PROGRESS_CONFLICTING_OPERATIONS", api.ToolResultUiVisibilityBenign}
-	ProgressItemNotClosed                       = Code{"PROGRESS_ITEM_NOT_CLOSED", api.ToolResultUiVisibilityBenign}
-	ProgressItemNotFound                        = Code{"PROGRESS_ITEM_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	ProgressMissing                             = Code{"PROGRESS_MISSING", api.ToolResultUiVisibilityBenign}
-	ProgressNoOpenStep                          = Code{"PROGRESS_NO_OPEN_STEP", api.ToolResultUiVisibilityBenign}
 	ProgressOpenBeforeCloseout                  = Code{"PROGRESS_OPEN_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
-	ProgressPendingAfterOptional                = Code{"PROGRESS_PENDING_AFTER_OPTIONAL", api.ToolResultUiVisibilityBenign}
 	ProgressReconciliationRequired              = Code{"PROGRESS_RECONCILIATION_REQUIRED", api.ToolResultUiVisibilityBenign}
-	ProgressResultHandleUnknown                 = Code{"PROGRESS_RESULT_HANDLE_UNKNOWN", api.ToolResultUiVisibilityBenign}
-	ProgressStaleBasis                          = Code{"PROGRESS_STALE_BASIS", api.ToolResultUiVisibilityBenign}
-	ProgressSynthesisReconcileOnly              = Code{"PROGRESS_SYNTHESIS_RECONCILE_ONLY", api.ToolResultUiVisibilityBenign}
-	ProgressTooManyRows                         = Code{"PROGRESS_TOO_MANY_ROWS", api.ToolResultUiVisibilityBenign}
 	ProjectHasNoRoots                           = Code{"PROJECT_HAS_NO_ROOTS", api.ToolResultUiVisibilityNormal}
 	PythonCancelled                             = Code{"PYTHON_CANCELLED", api.ToolResultUiVisibilityBenign}
 	PythonDatabaseProtected                     = Code{"PYTHON_DATABASE_PROTECTED", api.ToolResultUiVisibilityBenign}

@@ -34,7 +34,7 @@ func (s *GroundingService) AuditFinding(ctx context.Context, summary, ref string
 	if counted && s.escalated(sessionID) {
 		return escalatedReject()
 	}
-	eval, _, err := s.evaluateFinding(ctx, sessionID, summary, ref, tctx)
+	eval, ev, err := s.evaluateFinding(ctx, sessionID, summary, ref, tctx)
 	if err != nil {
 		return err
 	}
@@ -42,7 +42,12 @@ func (s *GroundingService) AuditFinding(ctx context.Context, summary, ref string
 	if eval.Grounded {
 		return nil
 	}
-	return findingReject(eval.Code, blocked, map[string]any{"reason": "reference_unobserved", "ref": ref})
+	data := guidance.GroundingHintData(eval.Offenders, ev)
+	data["reason"] = "reference_unobserved"
+	if eval.UnreadFile != "" {
+		data["citation_file"] = eval.UnreadFile
+	}
+	return findingReject(eval.Code, blocked, data)
 }
 
 func (s *GroundingService) evaluateFinding(ctx context.Context, sessionID, summary, ref string, tctx tools.ToolContext) (guidance.FindingGroundingEval, evidence.Ledger, error) {

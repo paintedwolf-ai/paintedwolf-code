@@ -8,7 +8,6 @@ var (
 		"answer_decision",
 		"ask_user",
 		"command_output",
-		"complete_leg",
 		"fanout_plan",
 		"message_coordinator",
 		"pack_board",
