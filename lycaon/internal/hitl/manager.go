@@ -349,7 +349,8 @@ type ActionFile struct {
 type ShownFile struct {
 	ActionFile
 	Revision string
-	// Folder identifies the folder at Path while its contents change.
+	// Folder identifies the folder at Path. It is empty for anything else, and
+	// where the folder could not be identified.
 	Folder string
 }
 
@@ -357,14 +358,14 @@ type ShownFile struct {
 func ShowFile(file ActionFile) ShownFile {
 	shown := ShownFile{ActionFile: file, Revision: fspath.Revision(file.Path)}
 	if shown.Revision == fspath.FolderRevision {
-		shown.Folder, _ = fspath.EntryIdentity(file.Path)
+		shown.Folder, _ = fspath.LastingIdentity(file.Path)
 	}
 	return shown
 }
 
 // stillThere reports whether the folder that was shown is the one there now.
 func (s ShownFile) stillThere() bool {
-	now, err := fspath.EntryIdentity(s.Path)
+	now, err := fspath.LastingIdentity(s.Path)
 	return err == nil && s.Folder != "" && now == s.Folder
 }
 
@@ -500,7 +501,7 @@ func (s ShownFile) covers(file ShownFile, onlyReads bool) bool {
 	if onlyReads {
 		return s.Path == file.Path && (s.Change == FileRead || s.Change == FileNamed)
 	}
-	if s.Path != file.Path || s.Revision != file.Revision || !inFolder && s.Folder != file.Folder || file.RecoveryLoss && !s.RecoveryLoss {
+	if s.Path != file.Path || s.Revision != file.Revision || !inFolder && s.Revision == fspath.FolderRevision && !s.stillThere() || file.RecoveryLoss && !s.RecoveryLoss {
 		return false
 	}
 	switch {
