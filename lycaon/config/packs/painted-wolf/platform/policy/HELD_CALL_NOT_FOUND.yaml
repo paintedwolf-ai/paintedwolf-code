@@ -11,7 +11,7 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
 message: held call handle {{ paintedwolf.handle }} was not found
-what: 'Handle {{ paintedwolf.handle }} is not a held call in this session.{% if paintedwolf.none_open %} No call is held here.{% elif paintedwolf.open_handles %} Held here: {{ paintedwolf.open_handles }}.{% endif %}'
+what: 'Handle {{ paintedwolf.handle }} is not a held call in this session.{% if paintedwolf.none_open %} No call is held here.{% endif %}{% if paintedwolf.open_handles %} Held here: {{ paintedwolf.open_handles }}.{% endif %}'
 cause: The handle was never issued to a call, was evicted after later calls settled, or the host restarted, which ends held calls.
 why: A held call lives in memory only. A missing handle does not say what the call would have returned.
 fix: '{% if paintedwolf.none_open %}{% else %}Use a handle from a result that returned one. {% endif %}A command job''s handle does not address a held call. To recover the answer, repeat the original call.'

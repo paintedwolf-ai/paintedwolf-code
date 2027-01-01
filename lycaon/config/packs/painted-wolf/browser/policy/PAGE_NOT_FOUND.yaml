@@ -9,7 +9,7 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_page_session
 message: page id is not a live held page in this session
-what: 'No live page matches id {{ paintedwolf.id }} (closed, reaped, or never opened).{% if paintedwolf.none_open %} No page is open here.{% elif paintedwolf.open_handles %} Open here: {{ paintedwolf.open_handles }}.{% endif %}'
+what: 'No live page matches id {{ paintedwolf.id }} (closed, reaped, or never opened).{% if paintedwolf.none_open %} No page is open here.{% endif %}{% if paintedwolf.open_handles %} Open here: {{ paintedwolf.open_handles }}.{% endif %}'
 cause: Page handles are session-scoped and reaped on idle timeout, page_close, or session end.
 why: Driving a missing handle cannot restore cookies or DOM state.
 fix: '{% if paintedwolf.none_open %}{{ paintedwolf.next_steps }}{% else %}Use an observed page ID only if it belongs to the intended target in this session. {{ paintedwolf.next_steps }} Do not substitute an unrelated live page.{% endif %}'

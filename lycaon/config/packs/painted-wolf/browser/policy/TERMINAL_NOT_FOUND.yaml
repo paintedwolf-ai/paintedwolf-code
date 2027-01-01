@@ -12,10 +12,10 @@ x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:terminal_session
 message: terminal id is not a live pty handle in this session
 what: >-
-  {% if paintedwolf.terminal_not_pty %}Handle {{ paintedwolf.id }} belongs to a command, not a terminal.{% else %}No terminal in this session matches id {{ paintedwolf.id }}.{% endif %}{% if paintedwolf.none_open %} No terminal is open here.{% elif paintedwolf.open_handles %} Open here: {{ paintedwolf.open_handles }}.{% endif %}
+  {% if paintedwolf.terminal_not_pty %}Handle {{ paintedwolf.id }} belongs to a command, not a terminal.{% else %}No terminal in this session matches id {{ paintedwolf.id }}.{% endif %}{% if paintedwolf.none_open %} No terminal is open here.{% endif %}{% if paintedwolf.open_handles %} Open here: {{ paintedwolf.open_handles }}.{% endif %}
 cause: Terminal operations require a terminal id from the same session; closed or reaped ids are no longer available.
 why: Driving a missing handle cannot restore the process.
-fix: '{% if paintedwolf.terminal_not_pty or paintedwolf.none_open %}{% else %}Use a terminal id returned in this session. {% endif %}{{ paintedwolf.next_steps }} Inspect any known prior outcome before repeating work.'
+fix: '{% if paintedwolf.terminal_not_pty %}{% else %}{% if paintedwolf.none_open %}{% else %}Use a terminal id returned in this session. {% endif %}{% endif %}{{ paintedwolf.next_steps }} Inspect any known prior outcome before repeating work.'
 instead: Keep command handles and terminal ids on their corresponding tools
 x-paintedwolf-scenarios:
   - id: default
