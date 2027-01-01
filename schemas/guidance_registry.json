@@ -624,7 +624,7 @@
     "COMPLETE_LEG_ADDRESSED_SESSION": {
       "branch_instruction": "Answer directly, do not retry here",
       "category": "recoverable",
-      "emit": "guard:complete_leg",
+      "emit": "guard:tool",
       "summary": "This session has no worker leg to close."
     },
     "COMPLETE_LEG_COVERAGE_INVALID": {
@@ -645,11 +645,17 @@
       "emit": "guard:tool",
       "summary": "This review has no recorded assignment subject."
     },
+    "COMPLETE_LEG_ROUND_DELIVERED": {
+      "branch_instruction": "Leave the accepted result as it is.",
+      "category": "recoverable",
+      "emit": "guard:tool",
+      "summary": "This round has already delivered its result."
+    },
     "COMPLETE_LEG_STATUS_REQUIRED": {
       "branch_instruction": "Correct the report shape and actual status, then resubmit.",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "complete_leg did not receive a valid completion report."
+      "summary": "The delivery is not a valid report."
     },
     "CONTENT_APPLY_REJECTED": {
       "branch_instruction": "Revise the edit or ask — do not resubmit the same bytes",
