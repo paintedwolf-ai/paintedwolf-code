@@ -9,13 +9,30 @@ const descriptor = (incarnation?: string): WorkerWorkspaceDescriptor => ({
   ...(incarnation ? { incarnation } : {}),
 });
 
+const ownFolder = { id: "job-1", workspace_kind: "own_folder" } as const;
+
 describe("createWorkerJobWorkspace", () => {
+  it("asks only about a job with a folder of its own, and once however often the job reports", () => {
+    for (const workspace_kind of ["own_folder", "project", "reviewed_state", "unreadable", undefined] as const) {
+      const getWorkerJobWorkspace = vi.fn().mockResolvedValue(descriptor());
+      const [job, setJob] = createSignal({ id: "job-1", workspace_kind });
+      const dispose = createRoot((d) => {
+        createWorkerJobWorkspace(() => ({ getWorkerJobWorkspace }), () => "session-1", job);
+        return d;
+      });
+      flush();
+      for (let report = 0; report < 5; report++) { setJob({ id: "job-1", workspace_kind }); flush(); }
+      expect(getWorkerJobWorkspace).toHaveBeenCalledTimes(workspace_kind === "own_folder" ? 1 : 0);
+      dispose();
+    }
+  });
+
   it("selects the host's workspace and optional incarnation for the job", async () => {
     for (const incarnation of ["inc-1", undefined]) {
       const getWorkerJobWorkspace = vi.fn().mockResolvedValue(descriptor(incarnation));
       let workspace!: () => unknown;
       const dispose = createRoot((d) => {
-        workspace = createWorkerJobWorkspace(() => ({ getWorkerJobWorkspace }), () => "session-1", "job-1");
+        workspace = createWorkerJobWorkspace(() => ({ getWorkerJobWorkspace }), () => "session-1", () => ownFolder);
         return d;
       });
       flush();
@@ -34,7 +51,7 @@ describe("createWorkerJobWorkspace", () => {
     const getWorkerJobWorkspace = vi.fn().mockRejectedValue(new LycaonApiError("none", 404, "worker_workspace_not_found"));
     let workspace!: () => unknown;
     const dispose = createRoot((d) => {
-      workspace = createWorkerJobWorkspace(() => ({ getWorkerJobWorkspace }), () => "session-1", "job-1");
+      workspace = createWorkerJobWorkspace(() => ({ getWorkerJobWorkspace }), () => "session-1", () => ownFolder);
       return d;
     });
     flush();
@@ -54,7 +71,7 @@ describe("createWorkerJobWorkspace", () => {
       const getWorkerJobWorkspace = vi.fn().mockRejectedValueOnce(unreadable).mockRejectedValueOnce(unreadable).mockResolvedValueOnce(descriptor("inc-1"));
       let workspace!: () => unknown;
       const open = () => createRoot((d) => {
-        workspace = createWorkerJobWorkspace(() => ({ getWorkerJobWorkspace }), () => "session-1", "job-1");
+        workspace = createWorkerJobWorkspace(() => ({ getWorkerJobWorkspace }), () => "session-1", () => ownFolder);
         return d;
       });
       const dispose = open();
@@ -81,7 +98,7 @@ describe("createWorkerJobWorkspace", () => {
     const [session, setSession] = createSignal("");
     let workspace!: () => unknown;
     const dispose = createRoot((d) => {
-      workspace = createWorkerJobWorkspace(() => ({ getWorkerJobWorkspace }), session, "job-1");
+      workspace = createWorkerJobWorkspace(() => ({ getWorkerJobWorkspace }), session, () => ownFolder);
       return d;
     });
     flush();
@@ -106,7 +123,7 @@ describe("createWorkerJobWorkspace", () => {
   it("names no workspace without a host", () => {
     let workspace!: () => unknown;
     const dispose = createRoot((d) => {
-      workspace = createWorkerJobWorkspace(() => null, () => "session-1", "job-1");
+      workspace = createWorkerJobWorkspace(() => null, () => "session-1", () => ownFolder);
       return d;
     });
     flush();
