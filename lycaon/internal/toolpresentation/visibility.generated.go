@@ -30,11 +30,9 @@ func AllRoles() []string {
 }
 
 var longRunningSet = map[string]struct{}{
-	"command":         {},
-	"instruct_worker": {},
-	"python":          {},
-	"task":            {},
-	"workers_insert":  {},
+	"command":        {},
+	"python":         {},
+	"workers_insert": {},
 }
 
 // IsLongRunning reports whether tool activity is visible before its result.
@@ -94,12 +92,10 @@ var activityRoles = map[string]string{
 	"held_result":                    "investigation",
 	"held_stop":                      "investigation",
 	"http_request":                   "endpoint",
-	"instruct_worker":                "coordination",
 	"jq":                             "investigation",
 	"jq_edit":                        "mutation",
 	"list_dir":                       "investigation",
 	"measure_page":                   "interface_test",
-	"message_coordinator":            "coordination",
 	"mkdir":                          "mutation",
 	"move":                           "mutation",
 	"pack_board":                     "coordination",
@@ -158,7 +154,7 @@ var activityRoles = map[string]string{
 	"wc":                             "investigation",
 	"web_search":                     "research",
 	"worker_cancel":                  "coordination",
-	"worker_history":                 "investigation",
+	"worker_records":                 "investigation",
 	"workers_insert":                 "coordination",
 	"workflow_advance":               "coordination",
 	"workflow_catalog_summaries":     "coordination",
@@ -215,12 +211,10 @@ var activityHeadlines = map[string]string{
 	"held_result":                    "reading files",
 	"held_stop":                      "reading files",
 	"http_request":                   "connecting to services",
-	"instruct_worker":                "directing workers",
 	"jq":                             "searching codebase",
 	"jq_edit":                        "editing files",
 	"list_dir":                       "searching codebase",
 	"measure_page":                   "testing the interface",
-	"message_coordinator":            "messaging the coordinator",
 	"mkdir":                          "managing files",
 	"move":                           "managing files",
 	"pack_board":                     "coordinating",
@@ -279,7 +273,7 @@ var activityHeadlines = map[string]string{
 	"wc":                             "checking file metadata",
 	"web_search":                     "researching",
 	"worker_cancel":                  "directing workers",
-	"worker_history":                 "reviewing workers",
+	"worker_records":                 "reviewing workers",
 	"workers_insert":                 "delegating work",
 	"workflow_advance":               "managing workflow",
 	"workflow_catalog_summaries":     "managing workflow",
@@ -336,12 +330,10 @@ var actionLabels = map[string]string{
 	"held_result":                    "Read held result",
 	"held_stop":                      "Held call",
 	"http_request":                   "HTTP request",
-	"instruct_worker":                "Instruct worker",
 	"jq":                             "Query JSON",
 	"jq_edit":                        "Edit JSON",
 	"list_dir":                       "List folder",
 	"measure_page":                   "Measure page",
-	"message_coordinator":            "Message coordinator",
 	"mkdir":                          "Make folder",
 	"move":                           "Move",
 	"pack_board":                     "Coordination board",
@@ -400,7 +392,7 @@ var actionLabels = map[string]string{
 	"wc":                             "Count lines",
 	"web_search":                     "Search the web",
 	"worker_cancel":                  "Cancel worker",
-	"worker_history":                 "Read worker history",
+	"worker_records":                 "Read worker history",
 	"workers_insert":                 "Start worker",
 	"workflow_advance":               "Workflow step",
 	"workflow_catalog_summaries":     "Workflow catalog",
@@ -417,9 +409,7 @@ func Label(name string) string {
 	return actionLabels[strings.ToLower(strings.TrimSpace(name))]
 }
 
-var chatItems = map[string]string{
-	"message_coordinator": "note",
-}
+var chatItems = map[string]string{}
 
 // ChatItemValues lists every chat item a catalog entry may declare.
 func ChatItemValues() []string {
@@ -496,12 +486,10 @@ var titleKeys = map[string][]string{
 	"held_result":                    {},
 	"held_stop":                      {},
 	"http_request":                   {"url", "response_path"},
-	"instruct_worker":                {"worker"},
 	"jq":                             {"query", "path"},
 	"jq_edit":                        {"path", "dest"},
 	"list_dir":                       {"path"},
 	"measure_page":                   {"caption", "url", "project_dir", "selectors"},
-	"message_coordinator":            {"text"},
 	"mkdir":                          {"paths"},
 	"move":                           {"moves"},
 	"pack_board":                     {},
@@ -554,7 +542,6 @@ var titleKeys = map[string][]string{
 	"wc":                             {"paths"},
 	"web_search":                     {"query", "period"},
 	"worker_cancel":                  {"worker", "reason"},
-	"worker_history":                 {"worker"},
 	"workers_insert":                 {"name"},
 	"workflow_advance":               {},
 	"workflow_catalog_summaries":     {},
@@ -585,12 +572,12 @@ var waitConditionLabels = map[string]string{
 }
 var retiredPresentedAs = map[string]string{
 	"command_stop":                "command",
-	"decline_worker_budget":       "worker_cancel",
+	"decline_worker_budget":       "command",
 	"delegate_decompose":          "plan_from_blueprint",
-	"delegate_dispatch":           "task",
+	"delegate_dispatch":           "command",
 	"delegate_init":               "plan_from_blueprint",
 	"delegate_status":             "pack_board",
-	"extend_worker_budget":        "worker_cancel",
+	"extend_worker_budget":        "command",
 	"handoff_health":              "pack_board",
 	"handoff_init":                "command",
 	"parse_decomposition":         "plan_from_blueprint",
