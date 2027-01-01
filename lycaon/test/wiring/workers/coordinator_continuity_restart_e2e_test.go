@@ -98,7 +98,7 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 						return modelcall.Completion{ToolCalls: []api.ToolCall{runsOnRecords(
 							"INSERT INTO user_questions(question, response_type, options) VALUES ('Confirm target scope?', 'single_choice', json_array('Proceed', 'Stop'))")}}
 					}
-					return modelcall.Completion{ToolCalls: []api.ToolCall{waitsOnRecords(workersIdle)}}
+					return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "command", Args: wiring.WaitForWorkers()}}}
 				case 3:
 					if mode == restartCrashGapNoHold {
 						return modelcall.Completion{Content: "Waiting for worker w-recover to complete."}
