@@ -11,7 +11,7 @@ components:
         What a session is asking of the human, worst first. `needs_you` means the
         session is parked on a human answer — a pending checkpoint or an open ask
         latch — and cannot advance without one. A worker escalation is not in
-        this class: `request_decision` is answered by the coordinator, so it
+        this class: a worker's question is answered by the coordinator, so it
         is work in flight, not work waiting on a person. `finished` means an
         idle session whose newest turn completed after the person last read it:
         nothing is blocked, but a result is waiting. `running`

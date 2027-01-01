@@ -2,7 +2,6 @@ package wiring
 
 import (
 	"context"
-	"encoding/json"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,12 +23,8 @@ func TestFollowUpAfterCompletedWorkflowCanAskAndReceiveAnswer(t *testing.T) {
 				return modelcall.Completion{Content: MockCoordinatorCloseoutMarkdown("Question was not parked.", "")}
 			}
 			return modelcall.Completion{ToolCalls: []api.ToolCall{{
-				ID: "followup-platform", Name: "ask_user",
-				Args: map[string]any{
-					"prompt":        "Which platform should I build for?",
-					"response_type": "single_choice",
-					"options":       []any{"macOS", "iOS"},
-				},
+				ID: "followup-platform", Name: "command",
+				Args: map[string]any{"command": `sqlite3 "$db/records.db" "INSERT INTO user_questions(question, response_type, options) VALUES ('Which platform should I build for?', 'single_choice', json_array('macOS', 'iOS'))"`},
 			}}}
 		},
 	})
@@ -70,12 +65,10 @@ func TestFollowUpAfterCompletedWorkflowCanAskAndReceiveAnswer(t *testing.T) {
 		t.Fatalf("pending question = %+v", ui.PendingFeedback)
 	}
 	phaseID := ui.PendingFeedback.PhaseID
-	assertFollowUpAskResult(t, h, sess.ID, "pending", "")
 	assertFollowUpAskCard(t, h, sess.ID, active.ID, phaseID)
 
 	_, err = h.Workflows.Manager.Feedback.ResolveUserDecision(ctx, sess.ID, active.ID, phaseID, []string{"macOS"}, "")
 	testutil.FailErr(t, "answer follow-up question", err)
-	assertFollowUpAskResult(t, h, sess.ID, "pending", "")
 	vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, active.ID)
 	testutil.FailErr(t, "load answered workflow", err)
 	if scaffoldvars.HasPendingUserInput(vars) {
@@ -87,28 +80,6 @@ func TestFollowUpAfterCompletedWorkflowCanAskAndReceiveAnswer(t *testing.T) {
 	if old.Status != api.WorkflowRunStatusComplete || !old.CompletedAt.Equal(completedAt) {
 		t.Fatalf("follow-up changed completed history: %+v", old)
 	}
-}
-
-func assertFollowUpAskResult(t *testing.T, h *Harness, sessionID, status, response string) {
-	t.Helper()
-	messages, err := h.Store.Transcript.GetMessages(t.Context(), sessionID)
-	testutil.FailErr(t, "load question result", err)
-	for _, message := range messages {
-		result := message.ToolResult
-		if result == nil || result.ToolCallID != "followup-platform" {
-			continue
-		}
-		var body struct {
-			Status   string `json:"status"`
-			Response string `json:"response"`
-		}
-		testutil.FailErr(t, "decode question result", json.Unmarshal([]byte(result.Content), &body))
-		if len(result.Codes) != 0 || body.Status != status || body.Response != response {
-			t.Fatalf("question result = %+v, codes = %v; want %s / %q", body, result.Codes, status, response)
-		}
-		return
-	}
-	t.Fatal("original question tool result missing")
 }
 
 func assertFollowUpAskCard(t *testing.T, h *Harness, sessionID, runID, phaseID string) {

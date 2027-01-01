@@ -6,7 +6,6 @@ import "github.com/lycaon/lycaon/internal/readerfactspec"
 
 var declaredReaderFactScalarNames = []string{
 	"can_any_git_read",
-	"can_ask_user_secret",
 	"can_command_external_selector",
 	"can_command_file_search",
 	"can_command_verify",
@@ -99,7 +98,6 @@ var declaredReaderFactScalarNames = []string{
 
 var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"can_any_git_read":                    {Name: "can_any_git_read", Type: "bool", States: "At least one workspace root has Git, is not a worker branch, and offers Git inspection forms through command."},
-	"can_ask_user_secret":                 {Name: "can_ask_user_secret", Type: "bool", States: "Ask-user is offered and its projected schema accepts response_type secret and the secret object."},
 	"can_command_external_selector":       {Name: "can_command_external_selector", Type: "bool", States: "Command is offered with external execution and the explicit external selector is visible."},
 	"can_command_file_search":             {Name: "can_command_file_search", Type: "bool", States: "Attached workspace roots exist and command admits every program of rg --files -0 | fzf --read0 -f."},
 	"can_command_verify":                  {Name: "can_command_verify", Type: "bool", States: "Command is offered and admits external execution for verification checks."},
@@ -224,7 +222,6 @@ var capabilityBindingPrefixes = []string{
 // Typed scalar keys generated from platform/host/reader-facts.yaml.
 var (
 	ReaderFactCanAnyGitRead                   = ReaderScalarKey[bool]{Name: "can_any_git_read", Type: "bool"}
-	ReaderFactCanAskUserSecret                = ReaderScalarKey[bool]{Name: "can_ask_user_secret", Type: "bool"}
 	ReaderFactCanCommandExternalSelector      = ReaderScalarKey[bool]{Name: "can_command_external_selector", Type: "bool"}
 	ReaderFactCanCommandFileSearch            = ReaderScalarKey[bool]{Name: "can_command_file_search", Type: "bool"}
 	ReaderFactCanCommandVerify                = ReaderScalarKey[bool]{Name: "can_command_verify", Type: "bool"}

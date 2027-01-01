@@ -65,12 +65,10 @@ multi_root:
     - workflow_transition
     - record_finding
     - update_progress
-    - request_decision
     - workflow_compose
     - workflow_compose_from_template
     - workflow_catalog_summaries
     - workflow_persist
-    - ask_user
     - workflow_advance
     - fanout_plan
     - submit_verdict
@@ -86,7 +84,6 @@ multi_root:
     - promote_overlay
     - reject_overlay
     - preview_overlay
-    - answer_decision
     - shelve_overlay
     - scan_list
     - scan_summary
@@ -302,9 +299,6 @@ tool_classes:
   # The call's result is where a worker round it admits completes; its
   # agent_type argument names the worker's agent.
   starts_worker_round: []
-  # Continues a parked worker without starting a round.
-  resumes_worker:
-    - answer_decision
   # Runs project code in the bundled Python runtime (OAR tool_is_python).
   python_execution:
     - python
@@ -339,12 +333,10 @@ tool_classes:
     - reject_overlay
     - shelve_overlay
     - wait
-    - answer_decision
     - pack_board
   # A turn that calls one of these hands the workflow phase's exit to the
   # human or the workflow, so the host does not nudge it to leave.
   defers_phase_exit:
-    - ask_user
     - workflow_advance
     - workflow_transition
     - submit_verdict
@@ -387,9 +379,6 @@ tool_classes:
   # Process-control tools whose target authorization is reviewed inside the owner.
   process_control:
     - process_list
-  # Worker tools whose completed call ends the current worker round.
-  ends_worker_cycle:
-    - request_decision
   # Browser page tools that resolve static served-tree paths for approval review.
   static_page_target:
     - page_open
@@ -452,7 +441,6 @@ bounded_in_process:
 #   addressed_session — speaks to the user, so it runs where they are reading
 # Codegen: ./task codegen:native-tool-contracts
 session_scope:
-  request_decision: worker_child
 
 # Connected servers register these prefixes after boot.
 # Other profile patterns resolve against the registered tool set.
@@ -478,8 +466,6 @@ host_produced_tools:
 
 # Approval class of each tool.
 approval_reversibility:
-  answer_decision: reversible
-  ask_user: reversible
   command: recoverable
   command_output: reversible
   capture_page: recoverable
@@ -502,7 +488,6 @@ approval_reversibility:
   reject_overlay: reversible
   render_view: recoverable
   restore_version: reversible
-  request_decision: reversible
   request_tools: reversible
   secret_generate: reversible
   secret_list: reversible
@@ -541,8 +526,6 @@ row_owners: [workers]
 
 # Subsystem owner for commit and recovery.
 owner:
-  answer_decision: worker_decisions
-  ask_user: checkpoints
   command: processes
   command_output: processes
   capture_page: browser
@@ -565,7 +548,6 @@ owner:
   reject_overlay: worker_merge
   render_view: visual
   restore_version: filesystem
-  request_decision: checkpoints
   request_tools: tool_surface
   secret_generate: secrets
   secret_list: secrets
@@ -601,8 +583,6 @@ owner:
 
 # Sibling execution policy for each tool.
 batch_policy:
-  answer_decision: serial
-  ask_user: serial
   command: serial
   command_output: serial
   capture_page: serial
@@ -625,7 +605,6 @@ batch_policy:
   reject_overlay: serial
   render_view: serial
   restore_version: serial
-  request_decision: serial
   request_tools: serial
   secret_generate: serial
   secret_list: shared
@@ -666,13 +645,10 @@ batch_concurrency_limit:
 
 # Execution-order exceptions for one assistant tool-call slice.
 turn_order:
-  request_decision: terminal
   wait: terminal
 
 # Durability shape for each tool operation.
 lifecycle:
-  answer_decision: db_transaction
-  ask_user: db_transaction
   command: effect_attempt
   command_output: ephemeral_control
   capture_page: effect_attempt
@@ -695,7 +671,6 @@ lifecycle:
   reject_overlay: effect_attempt
   render_view: effect_attempt
   restore_version: effect_attempt
-  request_decision: db_transaction
   request_tools: ephemeral_control
   secret_generate: db_transaction
   secret_list: read_only
@@ -731,8 +706,6 @@ lifecycle:
 
 # Calls allowed in Ask. Worker and workflow calls check their resolved targets.
 ask_allowed:
-  - answer_decision
-  - ask_user
   - command
   - command_output
   - fanout_plan
@@ -743,7 +716,6 @@ ask_allowed:
   - read_review
   - recall
   - record_finding
-  - request_decision
   - request_tools
   - scan_compare
   - scan_list

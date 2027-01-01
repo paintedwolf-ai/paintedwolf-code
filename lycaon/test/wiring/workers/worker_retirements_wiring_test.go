@@ -129,10 +129,7 @@ func TestRetirementsReplacementRoutesAndKeptTools(t *testing.T) {
 			"summary": "Input parser skips empty lines",
 			"ref":     "mod.go",
 		}},
-		api.ToolCall{ID: "q1", Name: "request_decision", Args: map[string]any{
-			"question":      "How should empty input be handled?",
-			"blocker_class": "decision",
-		}},
+		asks("How should empty input be handled?", "decision"),
 		api.ToolCall{ID: "w1", Name: "command", Args: map[string]any{"command": "printf 'package mod\\nvar V = 1\\n' > mod.go"}},
 		api.ToolCall{ID: "d1", Name: "complete_leg", Args: map[string]any{"leg_status": "complete", "brief": "Round 1 edit.", "objectives_met": []any{"Edited V=1"}}},
 	)
@@ -143,14 +140,9 @@ func TestRetirementsReplacementRoutesAndKeptTools(t *testing.T) {
 	testutil.FailErr(t, "start mod-fixer", err)
 	testutil.FailErr(t, "drain to open question", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
-	_, _, err = h.Sessions.Manager.Coordinator.Assembly.WorkerRoster(ctx, sess.ID)
-	testutil.FailErr(t, "render roster before answer", err)
-	call.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "answer_decision", map[string]any{
-		"worker": "mod-fixer",
-		"answer": "Return nil slice on empty input without error.",
-	}, call)
-	testutil.FailErr(t, "free-text answer_decision", err)
+	scripts.Push("coordinator", runsOnRecords("INSERT INTO decision_answers(request_id, answer) SELECT request_id, 'Return nil slice on empty input without error.' FROM decision_requests WHERE state = 'waiting';"))
+	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Go on")
+	testutil.FailErr(t, "answer the worker", err)
 	testutil.FailErr(t, "drain round 1", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
 	verifyFindingsAndHistoryReplacements(t, h, ctx, call)

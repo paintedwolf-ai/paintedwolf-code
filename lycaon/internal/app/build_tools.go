@@ -273,11 +273,19 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 			return b.sessions.Manager.Verification.SourceVerifyCommand(ctx, task.WorkspacePath)
 		},
 	}
-	b.workerRuntime.Merge = workerMergeSvc
+	b.workerRuntime.Merge, b.workerRuntime.Ops = workerMergeSvc, workerOps
 	if err := b.registerRecovery(bootrecovery.Entry{
 		// Reconcile database and worktree state under the lease after graph wiring.
 		Name: "worker-merge-applies", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
 		Run: workerMergeSvc.RecoverOrphanedMergeApplies,
+	}); err != nil {
+		return err
+	}
+	if err := b.registerRecovery(bootrecovery.Entry{
+		// What became of a decision is known once its commit and its landing are settled.
+		Name: "result-decisions", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
+		After: []string{"record-commits", "worker-merge-applies"},
+		Run:   b.storage.Sessions.ResultDecisions.SettleLeft,
 	}); err != nil {
 		return err
 	}
@@ -296,9 +304,10 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		},
 		Instruct: guards.BeforeInstructionRow,
 	}
+	decided := &worker.ResultDecisionRows{Store: b.storage.Sessions.ResultDecisions, Merge: workerMergeSvc, Results: workerOps}
 	rows := worker.NewWorkerRows(starts, stops, b.workerRuntime.Queue, rounds, guard)
 	rows.OnStart(b.sessions.Manager.Coordinator.Batch.TaskEnqueued)
-	if err := b.bindRecordWrites(rows); err != nil {
+	if err := b.bindRecordWrites(rows, decided); err != nil {
 		return err
 	}
 	b.sessions.Manager.ProjectControl.SetOpenChanges(workerMergeSvc)

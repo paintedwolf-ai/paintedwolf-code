@@ -1116,6 +1116,15 @@
       "complete_leg": [
         "command"
       ],
+      "ask_user": [
+        "command"
+      ],
+      "request_decision": [
+        "command"
+      ],
+      "answer_decision": [
+        "command"
+      ],
       "handoff_reserve": [
         "command"
       ],

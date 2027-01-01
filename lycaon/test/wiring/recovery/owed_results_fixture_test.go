@@ -138,7 +138,7 @@ func (m *owedModel) Complete(ctx context.Context, req modelcall.CompletionReques
 		return toolCall("wait-1", "wait", map[string]any{"conditions": []any{map[string]any{"kind": condition}}}), nil
 	}
 	if asked, tries := unansweredQuestion(req.Messages); asked {
-		return toolCall(fmt.Sprintf("answer-%d", tries), "answer_decision", map[string]any{"worker": "path-explorer-1", "answer": "1"}), nil
+		return toolCall(fmt.Sprintf("answer-%d", tries), "command", map[string]any{"command": `sqlite3 "$db/records.db" "INSERT INTO decision_answers(request_id, answer) SELECT request_id, '1' FROM decision_requests WHERE state = 'waiting'"`}), nil
 	}
 	// The turn that was shown the finish uses a tool before it answers, so it
 	// can also end between the two.
@@ -167,19 +167,18 @@ func shownFinish(messages []wire.Message) bool {
 
 // unansweredQuestion reports whether the worker still waits for its answer, and
 // how often the session has tried. A process can end after the call and before
-// its result, so only a result settles the question. A refusal says that the
-// worker already has its answer.
+// its result, so only a result settles the question.
 func unansweredQuestion(messages []wire.Message) (asked bool, tries int) {
 	for _, msg := range messages {
 		if msg.Role == wire.MessageRoleTool {
-			if strings.Contains(msg.Content, `"status":"resumed"`) || strings.Contains(msg.Content, "Rejected: **`answer_decision`**") {
+			if msg.ToolResult != nil && strings.HasPrefix(msg.ToolResult.ToolCallID, "answer-") && msg.ToolResult.Outcome == wire.ToolResultOutcomeCompleted {
 				return false, tries
 			}
 			continue
 		}
 		asked = asked || msg.Role == wire.MessageRoleUser && strings.Contains(msg.Content, `state="needs_decision"`)
 		for _, call := range msg.ToolCalls {
-			if call.Name == "answer_decision" {
+			if strings.HasPrefix(call.ID, "answer-") {
 				tries++
 			}
 		}
@@ -199,7 +198,7 @@ func (m *owedModel) worker(ctx context.Context, req modelcall.CompletionRequest)
 	// A process can end before it stored the question, so only an answer ends
 	// the asking.
 	if m.kind == owedQuestion && !slices.ContainsFunc(req.Messages, answersWorker) {
-		return toolCall(uuid.NewString(), "request_decision", map[string]any{"question": "Which file?", "options": []any{"main.go", "none"}}), nil
+		return toolCall(uuid.NewString(), "command", map[string]any{"command": `sqlite3 "$db/records.db" "INSERT INTO decision_requests(question, options) VALUES ('Which file?', json_array('main.go', 'none'))"`}), nil
 	}
 	if m.parts.Add(-1) >= 0 {
 		return owedReport("partial", "Read half of main.go.", "The other half is unread."), nil

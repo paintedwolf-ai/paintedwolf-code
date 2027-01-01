@@ -558,30 +558,6 @@ func TestTaskStartsANamedWorker(t *testing.T) {
 	}
 }
 
-// A question is answered by naming the asking worker, in free text when it
-// offered no options; a worker that is not asking has nothing to answer.
-func TestAnswerDecisionByWorkerName(t *testing.T) {
-	f := newWorkerToolsFixture(t)
-	resolver := &answerStubResolver{}
-	answers := &AnswerDecisionService{Queue: f.queue, Tasks: f.queue.reads, Decisions: f.decisions, Resolver: resolver, Shown: &shownOnce{taken: map[string]bool{}, hidden: map[string]bool{}}}
-	testutil.FailErr(t, "register", RegisterAnswerDecisionTool(f.reg, AnswerDecisionToolDeps{Answer: answers, Workers: f.ops}))
-	f.deliver(t, "job-1")
-	_, err := f.run(t, "answer_decision", "call-0", map[string]any{"worker": "surveyor", "answer": "utf-8"})
-	wantReject(t, err, policycode.DecisionNotFound.String())
-
-	_, err = f.run(t, InstructWorkerTool, "call-1", map[string]any{"worker": "surveyor", "instructions": "check the encoder"})
-	testutil.FailErr(t, "instruct", err)
-	job := latestJob(t, f.db)
-	if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: job, Question: "Which encoding does the caller expect?"}); putErr != nil {
-		testutil.FailErr(t, "ask", putErr)
-	}
-	out, err := f.run(t, "answer_decision", "call-2", map[string]any{"worker": "surveyor", "answer": "UTF-8 without a byte-order mark"})
-	testutil.FailErr(t, "answer", err)
-	if !strings.Contains(out, `"worker":"surveyor"`) || len(resolver.appended) != 1 || !strings.Contains(resolver.appended[0].Content, "UTF-8 without a byte-order mark") {
-		t.Fatalf("answer = %s, appended = %+v", out, resolver.appended)
-	}
-}
-
 // Stopping names the worker: a working round is stopped, and a worker with
 // nothing running is refused.
 func TestWorkerCancelByName(t *testing.T) {

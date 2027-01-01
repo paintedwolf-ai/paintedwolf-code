@@ -509,3 +509,12 @@ func reviewSubject(snap Snapshot) json.RawMessage {
 	}
 	return nil
 }
+
+// ResultOps lists what can be done now with each result of the given rounds.
+func (s *Service) ResultOps(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker, rounds []workerrecords.Round) (map[string][]workerstate.Operation, error) {
+	snap, err := s.Reader.ReadBounded(ctx, actor, w, 0)
+	if err != nil {
+		return nil, err
+	}
+	return s.historyResultOps(ctx, actor, snap, rounds)
+}

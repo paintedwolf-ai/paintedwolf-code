@@ -444,7 +444,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 		if err != nil {
 			return result, err
 		}
-		if slices.ContainsFunc(outcomes, func(out toolCallOutcome) bool { return native.EndsTurn(out.toolName, out.toolMsg.ToolResult) }) {
+		if slices.ContainsFunc(outcomes, func(out toolCallOutcome) bool { return native.EndsTurn(out.toolMsg.ToolResult) }) {
 			return stopBatch(nil)
 		}
 		parked, err := l.Control.hostHITLParked(ctx, sessionID, startHolds)
@@ -515,7 +515,7 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 		return true, err
 	}
 	ends := out.breakToolLoop || loopwake.ParkedCompletionEndsCycle(out.completion) ||
-		native.EndsTurn(out.toolName, out.toolMsg.ToolResult)
+		native.EndsTurn(out.toolMsg.ToolResult)
 	if !ends {
 		if ends, err = l.Control.hostHITLParked(ctx, sessionID, startHolds); err != nil {
 			*result, err = stopBatch(err)
@@ -723,12 +723,11 @@ func (l *toolBatch) syncAssistantToolCallsOnStore(
 }
 
 // announceToolAskAfterCommit adds the question card after its tool row is durable.
-func (l *toolBatch) announceToolAskAfterCommit(ctx context.Context, sessionID, toolName string, result *api.ToolResult) {
+func (l *toolBatch) announceToolAskAfterCommit(ctx context.Context, sessionID string, result *api.ToolResult) {
 	if l == nil || l.Projection.Deps.AnnouncePendingToolAsk == nil {
 		return
 	}
-	parked := result != nil && result.TurnEffect != nil && result.TurnEffect.Kind == api.TurnEffectKindParks
-	if !parked && toolName != toolcontract.ToolAskUser {
+	if result == nil || result.TurnEffect == nil || result.TurnEffect.Kind != api.TurnEffectKindParks {
 		return
 	}
 	l.Projection.Deps.AnnouncePendingToolAsk(ctx, sessionID)
@@ -839,7 +838,6 @@ func (l *toolBatch) executeOneToolCall(
 		toolMsg:           toolMsg,
 		presentation:      run.presentation(toolOrigin, tc.Name),
 		completion:        run.captures.completion,
-		breakToolLoop:     tc.Name == toolcontract.ToolAskUser && run.succeeded(),
 		taskCommitted:     run.startedWorker(),
 		operations:        run.captures.operations,
 		handleEligible:    sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),

@@ -96,11 +96,10 @@ func (m *ToolResults) EnrichTool(
 				"session_id", sess.ID, "tool", tool, "err", err)
 		}
 	}
-	batchPhase := m.WorkerState.ForSession(ctx, sess).BatchPhase
 	enriched := m.Enricher.Enrich(ctx, guidance.EnrichInput{
 		SessionID: sess.ID, Session: sess, Tool: tool, Args: hostArgs, Output: output,
 		PlanProgress: eval.PlanProgress, PlanContent: eval.PlanContent, BlueprintPath: eval.BlueprintPath,
-		Workflow: wfEval, BatchPhase: batchPhase, Facts: facts,
+		Workflow: wfEval, Facts: facts,
 	})
 	merged := enriched.Facts
 	if merged.HasCode(policycode.WorkflowGateBlocked) {

@@ -3,6 +3,7 @@ package workers
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/test/wiring"
@@ -157,10 +158,7 @@ func TestFlowBlockingQuestionSuspendsUntilAnswered(t *testing.T) {
 		t.Fatalf("the refusal names %v, want the asking worker", rej.Data["worker"])
 	}
 
-	// The roster the coordinator is shown carries the question it answers.
-	_, _, err := f.h.Sessions.Manager.Coordinator.Assembly.WorkerRoster(f.ctx, f.sess.ID)
-	testutil.FailErr(t, "render roster", err)
-	f.run("answer_decision", map[string]any{"worker": "fixture", "answer": "Use a project-local hosts file.", "resolved_by": "user"})
+	f.writesRecords(answerInsert(f.asked("May I write the hosts fixture outside the project?").DecisionID, "Use a project-local hosts file."))
 	f.drain()
 	answered := f.wantState("fixture", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	if len(answered.Rounds) != 1 || answered.Rounds[0].JobID != asking.Rounds[0].JobID {
@@ -177,7 +175,9 @@ func TestFlowBlockingQuestionSuspendsUntilAnswered(t *testing.T) {
 	if stopped.View.State != api.WorkerStateFailed || stopped.Rounds[0].SettledAt == "" {
 		t.Fatalf("a stopped asking worker is %s with rounds %+v, want a failed, settled round", stopped.View.State, stopped.Rounds)
 	}
-	f.refused("answer_decision", map[string]any{"worker": "fixture-v6", "answer": "Yes.", "resolved_by": "user"}, "DECISION_NOT_FOUND")
+	if got := f.writesRecords(answerInsert(f.asked("Should the fixture cover IPv6?").DecisionID, "Yes.")); !strings.Contains(got, policycode.DecisionNotFound.String()) {
+		t.Errorf("an answer to a stopped worker: %s", got)
+	}
 }
 
 // Flow 5, begin again. Rejecting the only result accounts for it and the

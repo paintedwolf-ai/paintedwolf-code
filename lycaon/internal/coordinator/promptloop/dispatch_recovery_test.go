@@ -40,7 +40,7 @@ func deliveringWorkerReading(context.Context, *api.Session) (workeroutcomes.Pare
 
 func workersLoaded(string) map[string]bool {
 	out := map[string]bool{}
-	for _, name := range []string{"task", "pack_board", "worker_cancel", "answer_decision", "command", "restore_version", "read"} {
+	for _, name := range []string{"task", "pack_board", "worker_cancel", "command", "restore_version", "read"} {
 		out[name] = true
 	}
 	return out

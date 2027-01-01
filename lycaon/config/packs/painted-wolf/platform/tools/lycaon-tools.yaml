@@ -21,7 +21,6 @@ tools:
   - workflow_catalog_summaries
   - workflow_persist
   - workflow_advance
-  - ask_user
   - fanout_plan
   - submit_verdict
 
@@ -36,8 +35,6 @@ tools:
   # record_finding agent feed writer (grounded)
   - record_finding
 
-  # request_decision worker escalation (resumable)
-  - request_decision
 
   # shelve_overlay: long-lived worker control
   - shelve_overlay

@@ -24,9 +24,8 @@ func TestSecureQuestionTextFeedbackReachesNextModelRequest(t *testing.T) {
 		Fallback: func(context.Context, llmtest.Snapshot) modelcall.Completion {
 			if calls.Add(1) == 1 {
 				return modelcall.Completion{ToolCalls: []api.ToolCall{{
-					ID: toolID, Name: "ask_user", Args: map[string]any{
-						"prompt": "Provide the password", "response_type": "secret",
-						"secret": map[string]any{"name": "Password", "scope": "chat", "purpose": "Sign in"},
+					ID: toolID, Name: "command", Args: map[string]any{
+						"command": `sqlite3 "$db/records.db" "INSERT INTO user_questions(question, response_type, secret) VALUES ('Provide the password', 'secret', json_object('name', 'Password', 'scope', 'chat', 'purpose', 'Sign in'))"`,
 					},
 				}}}
 			}

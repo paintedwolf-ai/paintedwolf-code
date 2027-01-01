@@ -15,7 +15,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
-	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
@@ -26,7 +25,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
-	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -121,8 +119,7 @@ type raceQualificationEnv struct {
 	lanes      *WorkerLanes
 	ops        *workerops.Service
 	merge      *MergeService
-	answer     *AnswerDecisionService
-	shown      *shownOnce
+	answers    *answerBench
 	cancel     *CancelService
 	reg        *tools.DefaultRegistry
 	coord      workerrecords.Actor
@@ -196,13 +193,6 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 		Lanes:        lanes,
 	}
 
-	msgStore := sessionstore.NewSQL(sqlDB)
-	msgStore.SetEventOutbox(outbox, &events.Publisher{})
-	shown := &shownOnce{taken: map[string]bool{}, hidden: map[string]bool{}}
-	answer := &AnswerDecisionService{
-		Queue: queue, Tasks: queue.reads, Decisions: decisions, Resolver: NewSQLDecisionResolver(msgStore, queue),
-		Reject: rejectFmt, Shown: shown,
-	}
 	cancel := &CancelService{Queue: queue, Tasks: queue.reads, Reject: rejectFmt, Names: records}
 
 	reg := tools.NewDefaultRegistry()
@@ -214,7 +204,6 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	}))
 	testutil.FailErr(t, "register worker tools", RegisterWorkerTools(reg, WorkerToolDeps{Ops: ops, Queue: queue, Tasks: queue.reads, Workers: DefaultWorkersConfig(), Plan: plan, ComposePrompt: testComposePrompt}))
 	testutil.FailErr(t, "register overlay tools", RegisterOverlayTools(reg, OverlayToolDeps{Merge: merge, Results: ops}))
-	testutil.FailErr(t, "register answer tool", RegisterAnswerDecisionTool(reg, AnswerDecisionToolDeps{Answer: answer, Workers: ops}))
 	testutil.FailErr(t, "register cancel tool", RegisterWorkerCancelTool(reg, CancelToolDeps{Cancel: cancel, Workers: ops}))
 
 	return &raceQualificationEnv{
@@ -229,8 +218,7 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 		lanes:      lanes,
 		ops:        ops,
 		merge:      merge,
-		answer:     answer,
-		shown:      shown,
+		answers:    newAnswerBench(sqlDB, "coord", queue, ops),
 		cancel:     cancel,
 		reg:        reg,
 		coord:      workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"},
@@ -695,11 +683,10 @@ func TestBlockingQuestionStopLineageAndOrdinaryPathContracts(t *testing.T) {
 	sibJob := e.claimAndBranch(t, sibEff.Dispatch.WorkerID, "child-sibling")
 
 	// Suspend askJob on a blocking question: round stays unsettled, zero terminal results fabricated.
-	if _, putErr := e.decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	asked, err := e.decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-asker", WorkerID: askJob.ID, Question: "UTF-8 or Latin-1?",
-	}); putErr != nil {
-		testutil.FailErr(t, "put decision", putErr)
-	}
+	})
+	testutil.FailErr(t, "put decision", err)
 	won, err := e.queue.Complete(t.Context(), askJob, api.WorkerResult{Status: "needs_decision", Summary: "Waiting for decision"})
 	testutil.FailErr(t, "suspend askJob", err)
 	if !won {
@@ -712,25 +699,22 @@ func TestBlockingQuestionStopLineageAndOrdinaryPathContracts(t *testing.T) {
 	}
 
 	// Unshown question is refused with DECISION_NOT_SHOWN; instruct_worker while asking is refused.
-	e.shown.hidden[askJob.ID] = true
-	_, _, err = e.invoke(t, "answer_decision", "ans-hidden", map[string]any{"worker": "asker", "answer": "UTF-8"})
-	wantReject(t, err, policycode.DecisionNotShown.String())
+	e.answers.hidden[askJob.ID] = true
+	wantReject(t, e.answers.answer(t, asked.DecisionID, "UTF-8", ""), policycode.DecisionNotShown.String())
 	_, _, err = e.invoke(t, InstructWorkerTool, "instruct-while-asking", map[string]any{"worker": "asker", "instructions": "guess UTF-8"})
 	wantReject(t, err, "INSTRUCT_WORKER_ASKING")
 
 	// Shown question resumes the same job; second answer in the same batch is refused.
-	delete(e.shown.hidden, askJob.ID)
-	_, _, err = e.invoke(t, "answer_decision", "ans-ok", map[string]any{"worker": "asker", "answer": "Use UTF-8 everywhere"})
-	testutil.FailErr(t, "answer asking worker", err)
-	_, _, err = e.invoke(t, "answer_decision", "ans-twice", map[string]any{"worker": "asker", "answer": "Actually Latin-1"})
-	wantReject(t, err, policycode.DecisionNotFound.String())
+	delete(e.answers.hidden, askJob.ID)
+	testutil.FailErr(t, "answer asking worker", e.answers.answer(t, asked.DecisionID, "Use UTF-8 everywhere", ""))
+	wantReject(t, e.answers.answer(t, asked.DecisionID, "Actually Latin-1", ""), policycode.DecisionNotFound.String())
 
 	resumed, ok := e.queue.reads.Get(askJob.ID)
 	if !ok || resumed.Status != api.WorkerStatusPending {
 		t.Fatalf("resumed job = %+v, want same job pending again", resumed)
 	}
 	if n := countJobs(t, e.sqlDB); n != 2 {
-		t.Fatalf("answer_decision created competing job: count=%d, want 2", n)
+		t.Fatalf("the answer created a competing job: count=%d, want 2", n)
 	}
 
 	// Stopping asker cancels only asker's lineage; sibling's running job and lane stay untouched.
@@ -759,9 +743,9 @@ func assertCollaborationSchemasExcludeInternalTokens(t *testing.T) {
 	schemas, err := extpacks.LoadEffectiveRegistrySchemas(extpackstest.StockCatalog(t))
 	testutil.FailErr(t, "load stock schemas", err)
 	collabTools := []string{
-		"task", "instruct_worker", "answer_decision", "worker_cancel",
+		"task", "instruct_worker", "worker_cancel",
 		"promote_overlay", "reject_overlay", "shelve_overlay", "preview_overlay",
-		"message_coordinator", "request_decision", "complete_leg",
+		"message_coordinator", "complete_leg",
 	}
 	forbiddenParams := []string{"round_ordinal", "claim_token", "cursor", "page_token", "revision"}
 	for _, name := range collabTools {
