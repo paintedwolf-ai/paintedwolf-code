@@ -320,28 +320,25 @@ func TestBoardProjectsParkedAndDistinctWireReasons(t *testing.T) {
 }
 
 // A question counts as shown once a request frame renders it, and only that
-// question; it can be taken once.
+// question, until the worker asks another.
 func TestShownQuestionsFollowTheRenderedFrame(t *testing.T) {
 	f := newFixture(t)
 	asker := f.worker(t, "asker", "implementer")
 	f.admit(t, asker, "job-a1", api.WorkerStatusRunning)
 	question := api.WorkerDecisionRequest{WorkerID: "job-a1", Question: "Which parser?"}
-	if f.source.Shown.Take("coord", "job-a1", question) {
-		t.Fatal("a question was taken before any frame showed it")
+	if f.source.Shown.Has("coord", "job-a1", question) {
+		t.Fatal("a question counted as shown before any frame showed it")
 	}
 	f.dec["child-asker"] = question
 	_, _, err := f.source.Template(t.Context(), "coord")
 	testutil.FailErr(t, "render frame", err)
 	changed := question
 	changed.Question = "Which lexer?"
-	if f.source.Shown.Take("coord", "job-a1", changed) {
-		t.Fatal("a different question was taken")
+	if f.source.Shown.Has("coord", "job-a1", changed) {
+		t.Fatal("a different question counted as shown")
 	}
-	if !f.source.Shown.Take("coord", "job-a1", question) {
-		t.Fatal("the shown question was not taken")
-	}
-	if f.source.Shown.Take("coord", "job-a1", question) {
-		t.Fatal("the question was taken twice")
+	if !f.source.Shown.Has("coord", "job-a1", question) {
+		t.Fatal("the shown question did not count as shown")
 	}
 }
 
