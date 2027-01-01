@@ -148,3 +148,67 @@ func TestCommandSecretVariableForms(t *testing.T) {
 		})
 	}
 }
+
+// A secret that more than one chat can use asks at every way out, and a
+// declined card lets nothing out.
+func TestASecretOfTheProjectLeavesOnlyAfterItsCard(t *testing.T) {
+	const value = sinkSentinel
+	exits := []struct{ name, command, file, seen string }{
+		{name: "redirect", command: `echo "$TK" > out.txt`, file: value + "\n"},
+		{name: "copy", command: `S=$TK; echo "k=$S" > out.txt`, file: "k=" + value + "\n"},
+		{name: "function", command: `f() { echo "$1" > out.txt; }; f "$TK"`, file: value + "\n"},
+		{name: "trap", command: `trap 'echo "$TK" > out.txt' EXIT; true`, file: value + "\n"},
+		{name: "background", command: `{ echo "$TK" > out.txt; } & wait`, file: value + "\n"},
+		{name: "tee", command: `echo "$TK" | tee out.txt > /dev/null`, file: value + "\n"},
+		{name: "here_document", command: "cat > out.txt <<EOF\n$TK\nEOF", file: value + "\n"},
+		{name: "base64", command: `printf %s "$TK" | base64 > out.txt`, file: base64.StdEncoding.EncodeToString([]byte(value)) + "\n"},
+		{name: "jq", command: `jq -rn --arg v "$TK" '$v' > out.txt`, file: value + "\n"},
+		{name: "sed", command: `echo @@ | sed "s|@@|$TK|" > out.txt`, file: value + "\n"},
+		{name: "environment", command: `KEY="$TK" sh -c 'echo "$KEY" > out.txt'`, file: value + "\n"},
+		{name: "argument", command: `sh -c 'echo "$1" > out.txt' x "$TK"`, file: value + "\n"},
+		{name: "input", command: `echo "$TK" | sh -c 'cat > out.txt'`, file: value + "\n"},
+		{name: "input_file", command: `sh -c 'cat "$1" > out.txt' x <(echo "$TK")`, file: value + "\n"},
+		{name: "header", command: `curl -s -H "Authorization: Bearer $TK" URL/`, seen: "Bearer " + value},
+		{name: "encoded_header", command: `B=$(printf 'user:%s' "$TK" | base64); curl -s -H "Authorization: Basic $B" URL/`, seen: "Basic(decoded) user:" + value},
+	}
+	for _, exit := range exits {
+		for _, decline := range []bool{false, true} {
+			name := exit.name + "/approved"
+			if decline {
+				name = exit.name + "/declined"
+			}
+			t.Run(name, func(t *testing.T) {
+				var path string
+				res, _ := runWithCreatedSecret(t, "project token", "TK", secretcap.ScopeProject, func(_ secretcap.Metadata, target string, run *secretSinkRun) []wiring.CitableStep {
+					path, run.decline = filepath.Join(run.dir, "out.txt"), decline
+					return []wiring.CitableStep{{Tool: "command", Args: map[string]any{"command": strings.ReplaceAll(exit.command, "URL", target)}}}
+				})
+				body, err := os.ReadFile(path)
+				if err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+				if len(res.cards) != 1 {
+					t.Errorf("cards = %d, want 1", len(res.cards))
+				}
+				if decline {
+					if strings.Contains(string(body), value) || len(res.seen) != 0 {
+						t.Errorf("a declined secret left: %d bytes in the file, %d requests", len(body), len(res.seen))
+					}
+				} else {
+					if string(body) != exit.file {
+						t.Errorf("out.txt holds %d bytes, want %d", len(body), len(exit.file))
+					}
+					if exit.seen != "" && (len(res.seen) != 1 || res.seen[0] != exit.seen) {
+						t.Errorf("the server saw %d requests, or other credentials", len(res.seen))
+					}
+				}
+				if res.sentinelLeaks {
+					t.Error("the value reached the chat")
+				}
+				if t.Failed() {
+					t.Log(strings.ReplaceAll(strings.Join(res.toolText, "\n"), value, "<value>"))
+				}
+			})
+		}
+	}
+}
