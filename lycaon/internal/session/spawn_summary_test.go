@@ -696,17 +696,14 @@ func TestAReportLargerThanTheModelDoesNotStopTheChat(t *testing.T) {
 		unnamed      bool
 		wantRefusals int
 	}{
-		{name: "the host knows the window", known: 60_000},
+		{name: "the host knows the window", known: 120_000},
 		{name: "the provider names a smaller window", known: 400_000, wantRefusals: 1},
 		{name: "the provider names no window", known: 400_000, unnamed: true, wantRefusals: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			client := &windowedClient{window: 60_000, unnamed: tc.unnamed, LLMClient: llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "Noted."}}})}
-			store := storetest.New(t, testdbseed.DefaultProjectID)
-			registry := toolstest.NewRegistry()
-			testutil.FailErr(t, "register command", registry.Register(toolreach.ProgramTool, func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil }))
-			mgr := session.NewHost(store, session.Models{Client: client, Limits: settings.DefaultSessionLimits()}, registry)
-			wirePromptTestManager(t, mgr)
+			client := &windowedClient{window: 120_000, unnamed: tc.unnamed, LLMClient: llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "Noted."}}})}
+			fix := setupContextualToolsFixtureWithLLM(t, api.SessionPostureBuild, client)
+			mgr, store, parent := fix.Mgr, fix.Store, fix.Sess
 			mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()}))
 			mgr.SetOARPipeline(sessionTestOARPipeline(t), oar.NewRenderer(nil, nil))
 			cfg := compaction.DefaultCompactionConfig()
@@ -715,16 +712,14 @@ func TestAReportLargerThanTheModelDoesNotStopTheChat(t *testing.T) {
 			mgr.Runner.History.SetCompactor(compaction.NewSimpleCompactor(cfg, nil))
 			blocked := filepath.Join(t.TempDir(), "a-file")
 			testutil.FailErr(t, "block the folder for kept reports", os.WriteFile(blocked, nil, 0o600))
-			parent, err := store.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
-			testutil.FailErr(t, "create chat", err)
-			_, err = mgr.Submissions.Prompt(t.Context(), parent.ID, "Survey the sources")
+			_, err := mgr.Submissions.Prompt(t.Context(), parent.ID, "Survey the sources")
 			testutil.FailErr(t, "open the chat", err)
 			child, err := store.Sessions.CreateChild(t.Context(), parent, api.SpawnChildRequest{AgentType: "web-researcher"})
 			testutil.FailErr(t, "create worker", err)
 			testdbseed.InsertWorkerJob(t, store.DB(), "job-1", child.ID)
 			mgr.SetDataDir(blocked)
 			_, err = mgr.Workers.Summaries.Append(t.Context(), parent.ID, workeroutcomes.SummaryInput{
-				Report: workercompletion.WorkerCompletionReport{Brief: strings.Repeat("An observation of the survey.\n", 12_000) + "END_MARKER", LegStatus: "complete"},
+				Report: workercompletion.WorkerCompletionReport{Brief: strings.Repeat("An observation of the survey.\n", 20_000) + "END_MARKER", LegStatus: "complete"},
 				JobID:  "job-1", ChildSessionID: child.ID, AgentType: "web-researcher",
 			})
 			testutil.FailErr(t, "deliver the report", err)
@@ -744,6 +739,7 @@ func TestAReportLargerThanTheModelDoesNotStopTheChat(t *testing.T) {
 				}
 				before := len(client.accepted)
 				deps := mgr.Coordinator.RuntimeDependencies().LoopDeps()
+				// The app grants a chat its records; this session has no such authority.
 				deps.Tools.ProgramReach = func(context.Context, string, string) *toolreach.ProgramTable {
 					return promptstest.DatabasePrograms(recordrelations.Reach{}, map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
 				}
