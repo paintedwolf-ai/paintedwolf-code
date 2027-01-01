@@ -20,6 +20,16 @@ window.__wkReceiptSmoke = {
     return text ? JSON.parse(text) : null;
   },
 
+  async waitSessionReady(token, sessionId) {
+    for (let i = 0; i < 120; i++) {
+      const session = await this.api(token, "GET", `/v1/sessions/${encodeURIComponent(sessionId)}`);
+      if (session.status === "error") throw new Error(`session ${sessionId} failed while preparing`);
+      if (session.status !== "preparing") return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    throw new Error(`session ${sessionId} did not become ready`);
+  },
+
   async invokeTool(token, sessionId, name, args) {
     const pending = await this.api(token, "GET", `/harness/llm/pending?wait=30000&session_id=${encodeURIComponent(sessionId)}`);
     if (!pending?.pending) throw new Error(`no pending LLM turn for ${name}`);
@@ -199,6 +209,9 @@ window.__wkReceiptSmoke = {
     const uniqueMarker = left + right;
     const commandSource = `printf '%s%s\\n' '${left}' '${right}'`;
     if (commandSource.includes(uniqueMarker)) throw new Error("marker unexpectedly appeared verbatim in command source");
+
+    this.step = "waitSessionReady";
+    await this.waitSessionReady(token, sessionId);
 
     this.step = "disableAutoAndPostPrompt";
     await this.api(token, "POST", "/harness/llm/auto", { enabled: false });
