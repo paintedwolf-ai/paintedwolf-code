@@ -848,6 +848,30 @@ describe("SecurityFindingsPane", () => {
     });
   });
 
+  it("loads once when it opens after a scan reported, and again when one reports", async () => {
+    const reported: CodeScanEvent = { scan_id: "scan-1", categories: ["sast"], status: "complete", findings_count: 2, long_running: false };
+    const listeners = new Set<(event: CodeScanEvent) => void>();
+    const appStore = createAppStore();
+    appStore.actions.setSidecarStatus("connected");
+    render(() => (
+      <SecurityFindingsPane
+        appStore={appStore}
+        projectId="proj-1"
+        liveScan={reported}
+        subscribeCodeScans={(listener) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        }}
+      />
+    ));
+    await screen.findByTestId("scans-coverage-chip");
+    const reads = () => [client.listCodeScans, client.getProjectSecurity, client.queryProjectFindings].map((read) => read.mock.calls.length);
+    expect(reads()).toEqual([1, 1, 1]);
+
+    for (const listener of listeners) listener({ ...reported, scan_id: "scan-2" });
+    await waitFor(() => expect(reads()).toEqual([2, 2, 2]));
+  });
+
   it("treats an empty completed findings query as loaded", async () => {
     useScanPollClock();
     const runningScan: CodeScan = {
