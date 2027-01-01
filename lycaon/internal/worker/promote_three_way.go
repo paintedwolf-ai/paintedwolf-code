@@ -117,7 +117,7 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 	basePresent := baseExisted && !baseFile.Deleted
 
 	switch {
-	case !branchPresent && !project.exists:
+	case !branchPresent && (!project.exists || !basePresent):
 		return promotePathVerdict{noop: true}
 	case !branchPresent:
 		if snapshotMatchesBaseline(baseFile, basePresent, project.content, true, project.mode, true) {

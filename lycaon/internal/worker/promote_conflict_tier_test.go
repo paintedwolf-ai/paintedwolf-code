@@ -234,9 +234,9 @@ func TestWhoChangedAFileDecidesWhetherItConflicts(t *testing.T) {
 						if !got.isDelete {
 							t.Errorf("%s: the deletion does not land", state)
 						}
-					case lands == "":
+					case lands == "" || worker == "":
 						if !got.noop {
-							t.Errorf("%s: the project's deletion does not stay", state)
+							t.Errorf("%s: the project does not stay as it is", state)
 						}
 					case !bytes.Equal(got.landed, content(lands)):
 						t.Errorf("%s: other bytes land than %q", state, lands)
