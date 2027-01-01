@@ -586,6 +586,7 @@ var (
 	KeyOriginalBytes                            = NewFactKey[string]("paintedwolf.original_bytes", oarcore.TypeString)
 	KeyOutputLeftOpen                           = NewFactKey[bool]("paintedwolf.output_left_open", oarcore.TypeBool)
 	KeyOutputReleased                           = NewFactKey[bool]("paintedwolf.output_released", oarcore.TypeBool)
+	KeyOutsideReadAsks                          = NewFactKey[bool]("paintedwolf.outside_read_asks", oarcore.TypeBool)
 	KeyOverlapOverlayIds                        = NewFactKey[[]string]("paintedwolf.overlap_overlay_ids", oarcore.TypeListString)
 	KeyOverlayID                                = NewFactKey[string]("paintedwolf.overlay_id", oarcore.TypeString)
 	KeyOwnSocketPathReferences                  = NewFactKey[string]("paintedwolf.own_socket_path_references", oarcore.TypeString)

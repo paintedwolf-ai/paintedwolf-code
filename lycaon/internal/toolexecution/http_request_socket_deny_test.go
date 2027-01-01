@@ -70,6 +70,8 @@ func (r *recordingSocketRuntime) AppliedGrants(string) []confine.SocketGrant {
 	return append([]confine.SocketGrant(nil), r.granted...)
 }
 
+func (*recordingSocketRuntime) ReplacedSockets(string, []confine.SocketGrant) []string { return nil }
+
 func (r *recordingSocketRuntime) AuthorizedGrants(_ string, _ hitl.EffectPermitIdentity, _ string, requested []confine.SocketGrant) []confine.SocketGrant {
 	r.mu.Lock()
 	defer r.mu.Unlock()
