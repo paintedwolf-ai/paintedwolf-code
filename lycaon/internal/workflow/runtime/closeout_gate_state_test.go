@@ -119,7 +119,7 @@ func TestPhaseExitRepeatsWhereTheRunReturns(t *testing.T) {
 	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
 		ID: "returning", Version: "1.0.0",
 		PhaseDefs: []workflowdef.PhaseDef{
-			{ID: "ahead", CompleteWhen: "gates_satisfied", Next: "by_next"},
+			{ID: "ahead", CompleteWhen: "gates_satisfied", Next: "by_next", Transitions: []workflowdef.PhaseTransitionDef{{ID: "loop", To: "by_loop"}}},
 			{ID: "by_next", CompleteWhen: "gates_satisfied", Next: "by_next", ChildNext: "done"},
 			{ID: "by_loop", CompleteWhen: "gates_satisfied", LoopExit: workflowdef.LoopExitSelf, Next: "done"},
 			{ID: "done", Terminal: true, CompleteWhen: "orchestration_complete"},
