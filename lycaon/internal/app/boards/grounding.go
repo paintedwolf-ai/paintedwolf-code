@@ -110,9 +110,6 @@ func (r *Runtime) wireFindingsAndProgress() error {
 	r.deps.Sessions.Manager.SetProgressStore(r.Progress)
 	r.deps.Sessions.Manager.Verification.SetProgressStore(r.Progress)
 	r.deps.Execution.Host.Commands.SetVerificationProgress(r.Progress)
-	if err := native.RegisterCompleteLegTool(r.deps.Execution.Host.Registry, r.deps.DecodeCompleteLeg); err != nil {
-		return fmt.Errorf("complete_leg tool: %w", err)
-	}
 	r.Recall = recall.NewService(r.deps.Storage.Database, r.deps.Storage.Directory)
 	if err := native.RegisterRecallTool(r.deps.Execution.Host.Registry, r.Recall); err != nil {
 		return fmt.Errorf("recall tool: %w", err)

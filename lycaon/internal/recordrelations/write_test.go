@@ -164,6 +164,32 @@ func TestWriteOperationsResolutionAndOverlapValidation(t *testing.T) {
 	}
 }
 
+// A row can decide the turn only once its call has ended.
+func TestATurnRuleNeedsTheEndOfTheCall(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		settles SettlePoint
+		turn    TurnRule
+		valid   bool
+	}{
+		{SettleCommit, TurnContinues, true},
+		{SettleInvocationEnd, TurnContinues, true},
+		{SettleInvocationEnd, TurnEnds, true},
+		{SettleInvocationEnd, TurnParks, true},
+		{SettleCommit, TurnEnds, false},
+		{SettleCommit, TurnParks, false},
+		{SettleInvocationEnd, "other", false},
+	} {
+		err := validateWriteOperation(&WriteOperation{
+			ID: "notes.write", Owner: []WriteOwnerRule{{Role: OwnerSelfSession}}, Forms: []WriteFormSpec{{Kind: WriteFormInsert}},
+			Settles: tc.settles, Turn: tc.turn, Service: "github.com/lycaon/lycaon/internal/findings.(*RowService).Apply", Effect: EffectHostState,
+		}, map[string]WriteColumnSpec{"text": {Authority: ColumnAgent}})
+		if (err == nil) != tc.valid {
+			t.Errorf("turn %q settling at %s: %v", tc.turn, tc.settles, err)
+		}
+	}
+}
+
 func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 	t.Parallel()
 	rel := Relation{

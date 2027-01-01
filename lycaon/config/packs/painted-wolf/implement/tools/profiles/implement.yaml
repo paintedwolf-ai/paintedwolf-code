@@ -3,6 +3,7 @@ description: Implementer — product edits and command execution via command
 command_effects: [read_only, mutation, external_exec, network_egress]
 command_tokens: [session-owned-process-control]
 record_write_operations:
+  - deliveries.insert
   - path_reservations.reserve
   - path_reservations.release
   - shared_findings.insert
@@ -23,7 +24,6 @@ tools:
   source_history: sticky
   command: sticky
   python: sticky
-  complete_leg: sticky
   skills_read: sticky
   secret_generate: true
   secret_list: true

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -60,6 +61,23 @@ func TestACommitTellsItsCallWhatItDidToThePlan(t *testing.T) {
 			if got := tc.Effects.Out.PlanItemCompleted(); got != expected.completed {
 				t.Errorf("%s %s: completed = %t", relation, outcome, got)
 			}
+		}
+	}
+}
+
+// A row decides how the turn of its call goes on only once it is applied.
+func TestOnlyAnAppliedRowDecidesTheTurn(t *testing.T) {
+	requests := []recordrelations.WriteRequest{{Operation: "host_resources.insert", Turn: recordrelations.TurnEnds}}
+	rows := []recordcommits.RowResult{{Relation: recordrelations.HostResources, RowID: "row", JobID: "job", Changed: true}}
+	for status, want := range map[recordcommits.Status]*tools.TurnEffect{
+		recordcommits.StatusApplied:   {Kind: recordrelations.TurnEnds, Operation: "host_resources.insert", RowID: "row", JobID: "job"},
+		recordcommits.StatusUnchanged: nil,
+		recordcommits.StatusRefused:   nil,
+	} {
+		tc, records := recordCall(RecordWrites{})
+		records.requests(tc).Ended(recordcommits.Record{EndRequests: requests, EndOutcome: &recordcommits.Outcome{Status: status, Rows: rows}})
+		if got := tc.Effects.Out.TurnEffect; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: turn effect = %+v, want %+v", status, got, want)
 		}
 	}
 }

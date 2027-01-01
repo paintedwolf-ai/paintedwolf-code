@@ -5,6 +5,7 @@ records: [session, root, coordination, review]
 command_scope: records
 root_relations: [scans]
 record_write_operations:
+  - deliveries.insert
   - shared_findings.insert
 tools:
   command: sticky
@@ -13,7 +14,6 @@ tools:
   read_review: sticky
   request_decision: sticky
   message_coordinator: sticky
-  complete_leg: sticky
   web_search: sticky
   fetch_url: sticky
   scan_query: sticky

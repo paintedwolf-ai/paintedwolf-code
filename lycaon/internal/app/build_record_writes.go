@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
+	"github.com/lycaon/lycaon/internal/session/workerdeliveries"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -45,12 +46,14 @@ func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 		{relation: recordrelations.ResultAcknowledgements, service: &progressclosure.AcknowledgementRows{Closure: closure}, preparer: func(tools.ToolContext) recordcommits.Preparer {
 			return progressclosure.AcknowledgementPreparer{Closure: closure, Database: b.storage.Database}
 		}},
+		{relation: recordrelations.Deliveries, service: workerdeliveries.NewRows(b.storage.Sessions.Deliveries), preparer: b.deliveryRowPreparer},
 		{relation: recordrelations.SharedFindings, service: &findings.RowService{Store: b.boards.Findings}, preparer: b.findingRowPreparer},
 	}
 	writes := toolexecution.RecordWrites{
 		Store:     b.sessions.Records,
 		Profiles:  b.execution.Host.Boundary,
 		Current:   b.sessions.Manager.ToolContext.Current,
+		Settled:   b.reportDelivered,
 		Preparers: map[string]func(tools.ToolContext) recordcommits.Preparer{},
 		Minters: map[recordrelations.Name]func(context.Context, string) (int64, error){
 			recordrelations.Plan:       b.boards.Progress.MintItem,

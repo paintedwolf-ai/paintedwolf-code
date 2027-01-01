@@ -123,6 +123,36 @@ func statementForCall(relations []Relation, tool string, args map[string]any) (C
 	return out, true
 }
 
+// RowStatement writes set into the relation: a new row, or the change or removal
+// of the row that where names. It reports false when no operation has that form
+// or a value has no column an agent writes.
+func RowStatement(name Name, set, where map[string]any) (string, bool) {
+	r, ok := Lookup(string(name))
+	if !ok || r.Write == nil {
+		return "", false
+	}
+	row, call := maps.Clone(set), ReleasedCall{Where: map[string]string{}}
+	if row == nil {
+		row = map[string]any{}
+	}
+	for column, value := range where {
+		if _, both := set[column]; both {
+			return "", false
+		}
+		row[column], call.Where[column] = value, column
+	}
+	for _, op := range r.Write.Operations {
+		if op.inserts() != (len(where) == 0) || len(where) > 0 && op.hasForm(WriteFormUpdate) != (len(set) > 0) {
+			continue
+		}
+		used := map[string]bool{}
+		if sql, ok := op.callStatement(r, call, row, used); ok && len(used) == len(row) {
+			return sql, true
+		}
+	}
+	return "", false
+}
+
 // elements are an argument's elements as rows. A bare value is the row's one
 // argument, under the name of the whole.
 func elements(argument string, value any) []map[string]any {

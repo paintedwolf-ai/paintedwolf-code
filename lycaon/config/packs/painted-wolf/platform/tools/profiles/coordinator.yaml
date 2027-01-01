@@ -6,6 +6,9 @@ record_write_operations:
   - workers.insert
   - workers.stop
   - workers.results_ahead
+  - landings.insert
+  - rejections.insert
+  - shelvings.insert
   - plan.insert
   - plan.update
   - plan.remove

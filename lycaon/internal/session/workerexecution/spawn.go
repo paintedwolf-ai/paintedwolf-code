@@ -126,6 +126,7 @@ func (m *Service) WorkerSummaryFinalizeOpts(ctx context.Context, child *api.Sess
 		return workercloseout.WorkerSummaryFinalizeOpts{}, err
 	}
 	return workercloseout.WorkerSummaryFinalizeOpts{
+		Deliveries:        m.deliveries,
 		MaxChars:          maxChars,
 		WorkflowHints:     m.workflowHints,
 		RenderWorkerKick:  m.RenderKick,

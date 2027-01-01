@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourceledger"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -54,7 +53,7 @@ func (l *toolBatch) settleUnattemptedCalls(
 		if err != nil {
 			return history, turnTools, err
 		}
-		turnTools = l.settleToolRow(ctx, sess, sessionID, call.Name, turnTools, st)
+		turnTools = l.settleToolRow(ctx, sess, sessionID, call.Name, msg.ToolResult, turnTools, st)
 	}
 	return history, turnTools, nil
 }
@@ -64,10 +63,11 @@ func (l *toolBatch) settleToolRow(
 	ctx context.Context,
 	sess *api.Session,
 	sessionID, toolName string,
+	result *api.ToolResult,
 	turnTools []string,
 	st *promptLoopTurnState,
 ) []string {
-	l.announceToolAskAfterCommit(ctx, sessionID, toolName)
+	l.announceToolAskAfterCommit(ctx, sessionID, toolName, result)
 	l.Nudges.publishWorkerProgress(ctx, sess, st.workerRunID(), st.progress().SettleCall(), false)
 	return append(turnTools, toolName)
 }
@@ -112,8 +112,11 @@ func (l *toolBatch) invocationSettlement(
 		}
 	}
 	run.sourceRevision, run.sourceRootDigest = invocation.SourceRevisionForRoot(tools.HostWriteRoot(toolCtx))
-	if tc.Name == toolcontract.ToolCompleteLeg {
+	if report := run.captures.workerReport; report != nil {
 		run.sourceRevision, run.sourceRootDigest = sourceledger.SettledVerificationState(ctx, toolCtx.Source.Observations, tools.HostWriteRoot(toolCtx))
+		if err := l.Tools.Deps.SealWorkerReport(ctx, report.WorkerID, run.sourceRevision, run.sourceRootDigest); err != nil {
+			return run, err
+		}
 	}
 	if source := run.captures.sourceRun; source != nil {
 		run.sourceRevision, run.sourceRootDigest = source.SourceRevision, source.SourceRootDigest

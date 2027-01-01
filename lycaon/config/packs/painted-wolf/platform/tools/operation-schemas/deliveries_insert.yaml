@@ -1,4 +1,4 @@
-description: Finish this worker leg when the assignment is done or blocked. The host builds the parent report from these fields plus disk proof.
+description: Deliver the result of this round when the assignment is done or blocked. The host builds the report from these columns and what it finds on disk.
 path_arguments: []
 schema:
   type: object
@@ -91,7 +91,7 @@ schema:
       type: string
       enum: [complete, partial, blocked]  # codegen:CompletionLegStatus
       description: complete=assigned work delivered; partial=work remains; blocked=work cannot proceed. Validation limits alone do not make delivered work incomplete.
-    brief:
+    summary:
       type: string
       minLength: 1
       description: What the coordinator reads first, and whole. No file dumps. One too long for its context is refused with the limit.
@@ -165,5 +165,5 @@ schema:
     suggested_next_task:
       type: string
       description: Useful follow-up assignment.
-  required: [leg_status, brief]
+  required: [leg_status, summary]
   additionalProperties: false

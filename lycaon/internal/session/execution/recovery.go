@@ -273,9 +273,7 @@ func (m *Recovery) completedResult(ctx context.Context, sessionID string, rec ap
 func (c CompletedCall) facts(rec api.InvocationReceipt) map[string]any {
 	shown, more := guidance.ShownNames(c.Changed)
 	return map[string]any{
-		"read_only": rec.Lifecycle == toolcontract.LifecycleReadOnly.String(),
-		// An accepted report is kept in the result alone.
-		"report_lost":  rec.Tool == toolcontract.ToolCompleteLeg,
+		"read_only":    rec.Lifecycle == toolcontract.LifecycleReadOnly.String(),
 		"worker":       c.Worker,
 		"changed":      shown,
 		"changed_more": more,

@@ -26,7 +26,7 @@ func (proof WorkerCompletionProof) recordedCheck(r WorkerInvocationReceipt) bool
 	if r.Status != api.InvocationStatusCompleted {
 		return false
 	}
-	if r.Tool == toolcontract.ToolCompleteLeg {
+	if r.Delivery {
 		return proof.Verification.Valid() && proof.Verification.Method == verification.Inspection
 	}
 	return r.Verdict != "" && toolcontract.IsClass(r.Tool, toolcontract.ClassProgramExecution) &&
@@ -37,7 +37,7 @@ func (proof WorkerCompletionProof) supportsValidation(r WorkerInvocationReceipt)
 	if proof.Verification.Valid() {
 		switch proof.Verification.Method {
 		case verification.Inspection:
-			return r.Tool == toolcontract.ToolCompleteLeg
+			return r.Delivery
 		case verification.Targeted:
 			return r.IsCheck
 		}
@@ -56,6 +56,9 @@ func (proof WorkerCompletionProof) indexChecks(receipts []WorkerInvocationReceip
 	for i, r := range receipts {
 		if proof.recordedCheck(r) {
 			key := commandsurface.CheckKey(r.Command, r.Cwd)
+			if r.Delivery {
+				key = "delivery"
+			}
 			latest[key] = i
 			if r.CheckID != "" {
 				byCall[r.CheckID] = key
@@ -69,7 +72,7 @@ func (proof WorkerCompletionProof) indexChecks(receipts []WorkerInvocationReceip
 // Each plan criterion names its own command independently of project validation.
 func (proof WorkerCompletionProof) CurrentChecks() []WorkerInvocationReceipt {
 	return proof.currentReceipts(func(r WorkerInvocationReceipt) bool {
-		return r.Tool != toolcontract.ToolCompleteLeg
+		return !r.Delivery
 	})
 }
 
