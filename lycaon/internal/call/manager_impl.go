@@ -60,20 +60,6 @@ func (m *SQLManager) reserve(ctx context.Context, tx *sql.Tx, sessionID, agent s
 	return out, nil
 }
 
-// Release deletes one or more path reservations for an agent. An error releases
-// nothing.
-func (m *SQLManager) Release(ctx context.Context, sessionID string, paths []string, agent string) error {
-	sessionID, agent = strings.TrimSpace(sessionID), strings.TrimSpace(agent)
-	files, err := m.bind(ctx, sessionID, agent, paths)
-	if err != nil {
-		return err
-	}
-	return db.InTx(ctx, m.store.database, m.store.queries, nil, func(_ *db.Queries, tx *sql.Tx) error {
-		_, err := m.release(ctx, tx, sessionID, agent, files)
-		return err
-	})
-}
-
 // release releases bound files in the caller's transaction and returns how many
 // the agent held.
 func (m *SQLManager) release(ctx context.Context, tx *sql.Tx, sessionID, agent string, files []reservedFile) (int, error) {

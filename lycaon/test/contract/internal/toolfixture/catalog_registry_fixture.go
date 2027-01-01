@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/browser/renderhandle"
-	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/credentialstore"
@@ -21,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/findings/findingstest"
-	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -44,7 +42,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/internal/tools/native/heldtools"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
 	reporttools "github.com/lycaon/lycaon/internal/tools/native/reporting"
 	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
@@ -178,12 +175,6 @@ func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *d
 	if err := workflow.RegisterPersistTool(reg, persister); err != nil {
 		contractcheck.FailErr(t, "workflow.RegisterPersistTool failed", err)
 	}
-
-	if err := call.RegisterHandoffTools(reg, call.HandoffToolDeps{
-		Calls: call.NewSQLManager(sqlDB),
-	}); err != nil {
-		contractcheck.FailErr(t, "call.RegisterHandoffTools failed", err)
-	}
 }
 
 // ContractServeBootRegistry mirrors serve boot tool registration for honesty checks.
@@ -283,9 +274,6 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 	bgReg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 	if err := native.RegisterTerminalSessionTools(rt.Registry, bgReg); err != nil {
 		contractcheck.FailErr(t, "native.RegisterTerminalSessionTools failed", err)
-	}
-	if err := heldtools.Register(rt.Registry, heldcall.New(nil, nil)); err != nil {
-		contractcheck.FailErr(t, "heldtools.Register failed", err)
 	}
 	wireContractProgramServices(t, rt, sqlDB)
 	if err := native.RegisterRecallTool(rt.Registry, recall.NewService(sqlDB, t.TempDir())); err != nil {

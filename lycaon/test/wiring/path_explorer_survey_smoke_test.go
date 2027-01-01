@@ -37,7 +37,7 @@ func TestPathExplorerChildSchemaUsesNativeCommandSurvey(t *testing.T) {
 	for _, meta := range listed {
 		schema = append(schema, meta.Name)
 	}
-	for _, forbidden := range []string{"edit", "replace_lines", "code_rewrite", "restore_version", "chmod", "chown", "read", "find", "grep"} {
+	for _, forbidden := range []string{"write", "restore_version", "chmod", "chown", "read", "find", "grep"} {
 		if containsString(schema, forbidden) {
 			t.Fatalf("path-explorer schema must not include unavailable tool %q: %v", forbidden, schema)
 		}

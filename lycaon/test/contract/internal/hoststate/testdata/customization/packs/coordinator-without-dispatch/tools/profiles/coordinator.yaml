@@ -2,8 +2,6 @@ id: coordinator
 description: Coordinator tools without worker dispatch, waiting, progress rows or mutating commands
 command_effects: [read_only, external_exec, network_egress]
 tools:
-  code_rewrite: true
-  survey_repo: sticky
   inspect_source: sticky
   read_review: sticky
   plan_from_blueprint: sticky
@@ -15,7 +13,6 @@ tools:
   workflow_compose_from_template: sticky
   workflow_catalog_summaries: sticky
   workflow_persist: sticky
-  workflow_user_feedback: sticky
   ask_user: sticky
   workflow_advance: sticky
   workflow_transition: sticky
@@ -30,9 +27,6 @@ tools:
   scan_compare: true
   web_search: sticky
   command: sticky
-  held_result: true
-  held_stop: true
-  verify: sticky
   secret_generate: sticky
   secret_list: sticky
   secret_revoke: sticky

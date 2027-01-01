@@ -128,7 +128,7 @@ func TestDatabaseAnalysisCohort(t *testing.T) {
 				var structure repomap.FileTagOutcome
 				borrowTags := func(ctx context.Context, out *repomap.FileTagOutcome) error {
 					return repomap.BorrowFacts(ctx, *goEntry, src, func(_ *ts.Tree, facts repomap.TreeFacts) error {
-						*out = facts.FileTags("sample.go", goEntry.Name, src)
+						*out = facts.FileTags("sample.go", goEntry.Name)
 						return nil
 					})
 				}

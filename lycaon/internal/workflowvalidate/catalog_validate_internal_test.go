@@ -14,8 +14,8 @@ import (
 func TestModePathsDoesNotAppendBundledSurfaceCatalogErrors(t *testing.T) {
 	plans := func(int) (map[string]toolsurface.Plan, error) {
 		return map[string]toolsurface.Plan{
-			"synthetic-surface": toolsurface.Compile([]string{"edit", "read"}, nil),
-			"paired-surface":    toolsurface.Compile([]string{"edit", "update_progress"}, nil),
+			"synthetic-surface": toolsurface.Compile([]string{"write", "read"}, nil),
+			"paired-surface":    toolsurface.Compile([]string{"write", "update_progress"}, nil),
 		}, nil
 	}
 

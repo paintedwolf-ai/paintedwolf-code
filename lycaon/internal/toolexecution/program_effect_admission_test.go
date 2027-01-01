@@ -146,12 +146,12 @@ func TestReadOnlyRemedyNeverIncludesMixedMutationArgv(t *testing.T) {
 	}
 }
 
-func TestCommandFormToolsAndProgramEntriesHonorProfileAndSurfaceAdmission(t *testing.T) {
+func TestProgramsAndEntriesHonorProfileAndSurfaceAdmission(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load stock profiles", err)
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, profiles)
 	registry := tools.NewDefaultRegistry()
-	for _, name := range []string{"code_rewrite", "survey_repo", "summarize", "command"} {
+	for _, name := range []string{"command"} {
 		contract, _ := toolcontract.Lookup(name)
 		testutil.FailErr(t, "register "+name, registry.RegisterDefinition(tools.Definition{
 			Meta:     tools.ToolMeta{Name: name, ArgsSchema: map[string]any{"type": "object"}},
@@ -175,30 +175,14 @@ func TestCommandFormToolsAndProgramEntriesHonorProfileAndSurfaceAdmission(t *tes
 		profile, surface, program string
 		want                      bool
 	}{
-		{"implement", "", "code-rewrite", true},
-		{"implement", "", "repo-map", true},
-		{"implement", "", "summarize", true},
-		{"explore_readonly", "", "code-rewrite", false},
-		{"explore_readonly", "", "repo-map", true},
-		{"explore_readonly", "", "summarize", true},
-		{"editor_file", "", "code-rewrite", true},
-		{"editor_file", "", "repo-map", false},
-		{"editor_file", "", "summarize", true},
-		{"plan_write_only", "", "code-rewrite", false},
-		{"plan_write_only", "", "repo-map", false},
-		{"plan_write_only", "", "summarize", true},
-		{"coordinator", "implement_investigate", "code-rewrite", true},
-		{"coordinator", "implement_investigate", "repo-map", true},
-		{"coordinator", "implement_investigate", "summarize", true},
-		{"coordinator", "implement_routing", "code-rewrite", false},
-		{"coordinator", "implement_routing", "repo-map", false},
-		{"coordinator", "implement_routing", "summarize", false},
-		{"coordinator", "recon_reconcile", "code-rewrite", false},
-		{"coordinator", "recon_reconcile", "repo-map", false},
-		{"coordinator", "recon_reconcile", "summarize", true},
-		{"coordinator", "implement_synthesis", "code-rewrite", false},
-		{"coordinator", "implement_synthesis", "repo-map", true},
-		{"coordinator", "implement_synthesis", "summarize", true},
+		{"implement", "", "tee", true},
+		{"explore_readonly", "", "tee", false},
+		{"editor_file", "", "tee", true},
+		{"plan_write_only", "", "tee", false},
+		{"coordinator", "implement_investigate", "tee", true},
+		{"coordinator", "implement_routing", "tee", false},
+		{"coordinator", "recon_reconcile", "tee", false},
+		{"coordinator", "implement_synthesis", "tee", false},
 	} {
 		if got := reach(tc.profile, tc.surface)(tc.program); got != tc.want {
 			t.Errorf("ProgramReach(%s, %s)(%s) = %v, want %v", tc.profile, tc.surface, tc.program, got, tc.want)

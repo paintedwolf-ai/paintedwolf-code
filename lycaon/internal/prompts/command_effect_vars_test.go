@@ -166,7 +166,7 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 	renderCommandSurface := func(t *testing.T, readOnly bool) string {
 		t.Helper()
-		offered := []string{"command", "command_output", "wait", "summarize", "survey_repo", "code_rewrite"}
+		offered := []string{"command", "command_output", "wait"}
 		effects := toolcontract.AllCommandEffects() | toolcontract.AllCommandTokens()
 		if readOnly {
 			effects = effectSet(t, toolcontract.CommandReadOnly) | toolcontract.AllCommandTokens()
@@ -204,7 +204,7 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 		}
 	}
 	for _, forbidden := range []string{
-		"replace-lines", "code-rewrite", "jq-edit",
+		"`sed -i`", "`yq -i`",
 	} {
 		if strings.Contains(readOnlySurface, forbidden) {
 			t.Fatalf("read-only command-surface.md leaked mutating guidance %q:\n%s", forbidden, readOnlySurface)
@@ -216,7 +216,7 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 	mutatingSurface := renderCommandSurface(t, false)
 	for _, want := range []string{
-		"replace-lines", "code-rewrite", "jq-edit",
+		"`sed -i`", "`yq -i`",
 	} {
 		if !strings.Contains(mutatingSurface, want) {
 			t.Fatalf("mutating command-surface.md missing %q:\n%s", want, mutatingSurface)
@@ -251,7 +251,7 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
-	allTools := []string{"command", "command_output", "source_history", "task", "request_tools", "wait", "summarize", "survey_repo"}
+	allTools := []string{"command", "command_output", "source_history", "task", "request_tools", "wait"}
 
 	renderAsk := func(t *testing.T, floor, deferred []string, rootCount int, hasGit bool) (string, string) {
 		t.Helper()

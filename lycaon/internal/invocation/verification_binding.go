@@ -34,8 +34,6 @@ type ObjectiveToolName string
 
 const (
 	ObjectiveToolCommand ObjectiveToolName = "command"
-	// ObjectiveToolVerify is retired. Bindings recorded with it stay readable.
-	ObjectiveToolVerify ObjectiveToolName = "verify"
 )
 
 //go:embed pending_program_objectives.sql

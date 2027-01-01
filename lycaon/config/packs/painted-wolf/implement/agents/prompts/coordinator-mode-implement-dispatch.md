@@ -19,7 +19,7 @@ Write workers run their own build/test/lint inside a private view with no remote
 ### Dispatch-only
 
 - {% if profile_has_task %}`task()` with `scope.mode: write`; optional `scope.paths` guide the worker's focus{% else %}Dispatch write workers; optional focus paths guide each worker{% endif %}.
-- One theme per write worker across concurrent workers.{% if profile_has_code_rewrite %} Before a repo-wide codemod, bound candidate paths with `command` search and inspect a `code_rewrite` preview with `dry_run` (or `code-rewrite --dry-run` in `command`); size the assignment from the preview, not one file.{% endif %}
+- One theme per write worker across concurrent workers. Before a repo-wide codemod, count the matching sites with a `command` search; size the assignment from that count, not one file.
 - After implementer batch: verifier or send **partial** workers back{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %}; synthesis after follow-up settles.
 {% if can_command_verify and verify_command %}- Run **`verify`** in `command` (the project's tests) when useful.
 {% endif %}{% else %}

@@ -60,7 +60,7 @@ func TestParseFamilyPatternAndFieldNames(t *testing.T) {
 	cases := map[string]string{
 		"surface_id":             "SurfaceID",
 		"runner_direct_ip_tools": "RunnerDirectIPTools",
-		"native_edit_limit_mib":  "NativeEditLimitMiB",
+		"output_limit_mib":       "OutputLimitMiB",
 		"http_proxy_url":         "HTTPProxyURL",
 		"caps.vision":            "CapsVision",
 	}

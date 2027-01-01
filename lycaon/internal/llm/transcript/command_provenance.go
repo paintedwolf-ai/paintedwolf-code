@@ -12,7 +12,7 @@ type CommandResultProvenance struct {
 }
 
 func commandResultTool(tool string) bool {
-	return toolcontract.ProgramResultTool(tool)
+	return toolcontract.StoredProgramResultTool(tool)
 }
 
 func commandReceiptBound(result *api.ToolResult) bool {

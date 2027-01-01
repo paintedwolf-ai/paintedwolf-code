@@ -112,6 +112,8 @@ func ForResult(in ResultInput) *api.ActionDescriptor {
 	var parts Parts
 	if describe, ok := presenters[result.Tool]; ok {
 		parts = describe(in)
+	} else if result.CommandProgram != nil {
+		parts = commandResult(in)
 	}
 	if parts.Label != "" {
 		label = parts.Label

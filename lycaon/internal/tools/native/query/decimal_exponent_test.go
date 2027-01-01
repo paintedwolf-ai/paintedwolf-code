@@ -51,14 +51,14 @@ func TestLeadingZeroExponentCalculation(t *testing.T) {
 	}
 }
 
-func TestLeadingZeroExponentJqEdit(t *testing.T) {
+func TestLeadingZeroExponentInPlaceEdit(t *testing.T) {
 	for _, tc := range leadingZeroExponentCases {
 		t.Run(tc.literal, func(t *testing.T) {
 			h := newHarness(t, map[string]string{"settings.json": "{\"eps\":0}\n"})
-			h.exec("", "jq-edit", "--path", "settings.json", "--query", ".eps = "+tc.literal).expect(t, "jq-edit "+tc.literal, "", 0)
+			h.exec("", "yq", "-i", "-c", ".eps = "+tc.literal, "settings.json").expect(t, "in-place "+tc.literal, "", 0)
 			want := "{\"eps\":" + tc.wantCanonical + "}\n"
 			if got := h.disk("settings.json"); got != want {
-				t.Fatalf("jq-edit wrote %q for %s, want %q", got, tc.literal, want)
+				t.Fatalf("yq -i wrote %q for %s, want %q", got, tc.literal, want)
 			}
 		})
 	}

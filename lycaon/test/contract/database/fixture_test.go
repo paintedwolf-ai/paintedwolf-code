@@ -61,13 +61,9 @@ func newComposedProgramFixture(t *testing.T, toolsEnabled ...string) *databaseFi
 	)
 	testutil.FailErr(t, "compile profile effects", err)
 	allowed := map[string]bool{
-		"command":      true,
-		"python":       true,
-		"verify":       true,
-		"summarize":    true,
-		"survey_repo":  true,
-		"code_rewrite": true,
-		"wait":         true,
+		"command": true,
+		"python":  true,
+		"wait":    true,
 	}
 	for _, name := range toolsEnabled {
 		allowed[name] = true
