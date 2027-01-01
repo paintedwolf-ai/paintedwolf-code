@@ -446,17 +446,15 @@ func verifyReachableOIDsInStoreRepo(ctx context.Context, s *gitClosureSession, r
 		addCandidate(oid)
 	}
 	stdinRevs := []byte(strings.Join(unverifiedTips, "\n") + "\n")
-	diag, code, err := gitexec.RunLines(ctx, repo.tmpRepo, []string{"rev-list", "--objects", "--stdin"}, gitexec.Opts{
+	diag, code, err := gitexec.RunLines(ctx, repo.tmpRepo, []string{"rev-list", "--objects", "--no-object-names", "--stdin"}, gitexec.Opts{
 		Profile: gitexec.ProfileHermetic,
 		Input:   stdinRevs,
 	}, func(line []byte) error {
-		fields := bytes.Fields(line)
-		if len(fields) > 0 {
-			oid := strings.ToLower(string(fields[0]))
-			if isGitOID(oid) {
-				addCandidate(oid)
-			}
+		oid := string(line)
+		if !isGitOID(oid) {
+			return fmt.Errorf("unexpected object line %q", line)
 		}
+		addCandidate(oid)
 		return nil
 	})
 	if err := gitVerdict(fmt.Sprintf("git rev-list closure (checkpoint %s)", checkpointID), diag, code, err); err != nil {

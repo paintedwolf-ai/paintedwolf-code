@@ -36,6 +36,8 @@ func seedCheckpointedWorker(t *testing.T, database *db.Store, root string, fileC
 		body := fmt.Sprintf("blob-%05d\n", i)
 		fmt.Fprintf(&stream, "M 100644 inline f/%05d\ndata %d\n%s\n", i, len(body), body)
 	}
+	// The second line of this name reads like an object.
+	fmt.Fprintf(&stream, "M 100644 inline \"line\\n%s\"\ndata 0\n\n", strings.Repeat("a", 40))
 	out, code, err := gitexec.Run(t.Context(), repo, []string{"fast-import", "--quiet"}, gitexec.Opts{Profile: gitexec.ProfileHermetic, Input: stream.Bytes()})
 	if err != nil || code != 0 {
 		t.Fatalf("import worker repository: code %d, %v: %s", code, err, out)

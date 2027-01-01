@@ -545,19 +545,17 @@ func verifyStoreConnectivity(ctx context.Context, objectsDir string, tipOIDs []s
 		seen[t] = struct{}{}
 	}
 	revSink := gitexec.NewLineWriter(func(line []byte) error {
-		fields := bytes.Fields(line)
-		if len(fields) > 0 && len(fields[0]) == 40 {
-			oid := strings.ToLower(string(fields[0]))
-			if isHexString(oid) {
-				if _, ok := seen[oid]; !ok {
-					seen[oid] = struct{}{}
-					oids = append(oids, oid)
-				}
-			}
+		oid := string(line)
+		if len(oid) != 40 || !isHexString(oid) {
+			return fmt.Errorf("unexpected object line %q", line)
+		}
+		if _, ok := seen[oid]; !ok {
+			seen[oid] = struct{}{}
+			oids = append(oids, oid)
 		}
 		return nil
 	})
-	if err := check.run(ctx, []string{"rev-list", "--objects", "--stdin"}, gitexec.Opts{Input: stdinBuf.Bytes()}, revSink); err != nil {
+	if err := check.run(ctx, []string{"rev-list", "--objects", "--no-object-names", "--stdin"}, gitexec.Opts{Input: stdinBuf.Bytes()}, revSink); err != nil {
 		return nil, fmt.Errorf("check connectivity: %w", err)
 	}
 	if err := revSink.Flush(); err != nil {
