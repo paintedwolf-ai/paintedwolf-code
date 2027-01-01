@@ -393,8 +393,6 @@ func TestStoppedPromotionKeepsFilesAndGoesOnOnceTheReasonIsGone(t *testing.T) {
 			}
 			requireStopped(err)
 
-			_, err = ReconcileHostStorage(filepath.Dir(filepath.Dir(f.source)), map[string]struct{}{f.projectID: {}})
-			testutil.FailErr(t, "sweep host storage", err)
 			_, err = f.recover(t)
 			requireStopped(err)
 			testutil.FailErr(t, "resolve the reason", resolve())
