@@ -202,7 +202,7 @@ func TestIgnoredFilesStopOnlyWhatWouldReplaceThem(t *testing.T) {
 				_, err := s.mgr.Operate(t.Context(), s.repo, OperationRequest{Kind: "stash", Action: "apply", Ref: "stash@{0}"})
 				return err
 			}},
-		"resetting a folder whose place it took": {file: "folder", refused: true,
+		"the person's stash puts back a folder whose place it took": {file: "folder", refused: true,
 			prepare: func(t *testing.T, s changeScene) {
 				s.writeIn(t, "folder/tracked.txt", "tracked\n")
 				gittest.CommitAll(t, s.repo, "Folder")
@@ -210,10 +210,7 @@ func TestIgnoredFilesStopOnlyWhatWouldReplaceThem(t *testing.T) {
 				s.ignore(t, "/folder")
 				s.write(t, "folder", private)
 			},
-			run: func(t *testing.T, s changeScene) error {
-				_, err := s.mgr.Operate(t.Context(), s.repo, OperationRequest{Kind: "reset", Mode: "hard", Ref: "HEAD"})
-				return err
-			}},
+			run: func(t *testing.T, s changeScene) error { return s.mgr.Stash(t.Context(), s.repo, "Work") }},
 		"resetting a tracked file that matches an ignore rule": {file: "kept.txt", content: "kept\n",
 			prepare: func(t *testing.T, s changeScene) {
 				s.ignore(t, "kept.txt")
