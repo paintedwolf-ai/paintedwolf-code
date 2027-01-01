@@ -105,7 +105,6 @@ var (
 	CommandOptionUnsupported                    = Code{"COMMAND_OPTION_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	CommandOutputLeftOpen                       = Code{"COMMAND_OUTPUT_LEFT_OPEN", api.ToolResultUiVisibilityBenign}
 	CommandOutputNoLiveJob                      = Code{"COMMAND_OUTPUT_NO_LIVE_JOB", api.ToolResultUiVisibilityBenign}
-	CommandOutputScreenLimit                    = Code{"COMMAND_OUTPUT_SCREEN_LIMIT", api.ToolResultUiVisibilityBenign}
 	CommandPlanInvalid                          = Code{"COMMAND_PLAN_INVALID", api.ToolResultUiVisibilityBenign}
 	CommandPlatformUnavailable                  = Code{"COMMAND_PLATFORM_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	CommandPublicationPending                   = Code{"COMMAND_PUBLICATION_PENDING", api.ToolResultUiVisibilityBenign}

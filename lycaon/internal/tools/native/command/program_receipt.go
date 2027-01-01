@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -51,7 +50,6 @@ type ProgramOutcome struct {
 	StdoutRef                string                           `json:"stdout_ref,omitempty"`
 	StderrRef                string                           `json:"stderr_ref,omitempty"`
 	Outputs                  []api.CommandProgramOutputWindow `json:"outputs,omitempty"`
-	OutputLimit              *api.CommandProgramOutputLimit   `json:"output_limit,omitempty"`
 	Truncated                bool                             `json:"truncated,omitempty"`
 	ExecutedChildren         int                              `json:"executed_children"`
 	CompletedEffects         int                              `json:"completed_effects"`
@@ -410,9 +408,6 @@ func populateOutcomeStreams(out *ProgramOutcome, staged screenedProgramOutputs) 
 
 // loss says how much of the program's output the receipt lacks.
 func (o ProgramOutcome) loss() api.ResultLoss {
-	if o.OutputLimit != nil {
-		return api.ResultWithheld
-	}
 	for _, window := range o.Outputs {
 		if window.Truncated || !window.Complete {
 			return api.ResultCut
@@ -455,51 +450,4 @@ func outputDeliveryLimit(err error) *api.CommandProgramOutputLimit {
 		return nil
 	}
 	return limit
-}
-
-func recordOutputScreenLimit(tc tools.ToolContext, out *ProgramOutcome, exit *int, err error) bool {
-	limit, reject := outputScreenLimit(out.State, exit, out.Outputs, err)
-	if limit == nil {
-		return false
-	}
-	out.OutputLimit = limit
-	tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) { out.Command.DeliveryReject = reject })
-	return true
-}
-
-// outputScreenLimit is the receipt limit and delivery rejection for a stream
-// whose screening stopped at a limit.
-func outputScreenLimit(state api.CommandProgramState, exit *int, saved []api.CommandProgramOutputWindow, err error) (*api.CommandProgramOutputLimit, *toolrejection.ToolReject) {
-	if state != api.CommandProgramStateCompleted {
-		exit = nil
-	}
-	limit := captureprojection.ScreeningLimit(err)
-	reject := rejectOutputScreenLimit(limit, exit, saved)
-	if reject == nil {
-		return nil, nil
-	}
-	return &api.CommandProgramOutputLimit{
-		Code: reject.Code.String(), LimitID: limit.Resource, Maximum: limit.Maximum, Observed: limit.Observed,
-	}, reject
-}
-
-func rejectOutputScreenLimit(limit *captureprojection.LimitError, exit *int, saved []api.CommandProgramOutputWindow) *toolrejection.ToolReject {
-	if limit == nil {
-		return nil
-	}
-	details := map[string]any{"resource": limit.Resource, "maximum": limit.Maximum, "observed": limit.Observed}
-	if exit != nil {
-		details["command_exit_recorded"] = true
-		details["command_exit_status"] = *exit
-	}
-	var paths []string
-	for _, window := range saved {
-		if window.OutputPath != "" {
-			paths = append(paths, window.OutputPath)
-		}
-	}
-	if len(paths) != 0 {
-		details["saved_output_paths"] = paths
-	}
-	return &toolrejection.ToolReject{Code: policycode.CommandOutputScreenLimit, Data: details}
 }

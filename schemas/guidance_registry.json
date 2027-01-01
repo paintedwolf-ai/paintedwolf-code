@@ -543,11 +543,6 @@
       "emit": "guard:tool",
       "summary": "No live command job exists in this session, so handle {{ paintedwolf.handle }} cannot be polled or stopped."
     },
-    "COMMAND_OUTPUT_SCREEN_LIMIT": {
-      "category": "recoverable",
-      "emit": "guard:command_composition_redirect",
-      "summary": "Command output delivery stopped at the {{ paintedwolf.resource }} limit of {{ paintedwolf.maximum }}."
-    },
     "COMMAND_PLAN_INVALID": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",

@@ -313,24 +313,11 @@ func (l *toolInvocations) executeToolCall(
 func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session, run completedToolRun) (result toolInvocation) {
 	ownerInvoked := run.toolCtx.Effects.Out != nil && run.toolCtx.Effects.Out.OwnerInvoked
 	captures := toolCapturesFrom(run.toolCtx)
-	var deliveryRefusal *guidance.Refusal
-	if out := run.toolCtx.Effects.Out; out != nil && out.Command.DeliveryReject != nil {
-		reject := out.Command.DeliveryReject
-		deliveryRefusal = l.toolReject(reject.Code, reject.Data).WithCause(reject)
-		// Nothing below may read output that is not delivered.
-		run.output = ""
-		if run.runErr == nil {
-			run.runErr = deliveryRefusal
-		}
-	}
 	toolContent := run.output
 	defer func() {
 		if program := captures.commandProgram; program != nil && program.State == api.CommandProgramStateInterrupted && result.interruption == nil {
 			ran := invocation.InterruptedRun(ctx, l.Deps.Invocations, run.receipt, true)
 			result.noteInterruption(ran, invocation.InterruptedCallFacts(run.call.Name, ran))
-		}
-		if deliveryRefusal != nil && result.interruption != nil {
-			result.content, result.facts = deliveryRefusal.Body, deliveryRefusal.Facts
 		}
 		if run.toolCtx.Effects.Out != nil {
 			result.facts = result.facts.Merge(run.toolCtx.Effects.Out.Facts)
@@ -357,9 +344,6 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 		said := hostWords{content: result.content, facts: result.facts}
 		switch {
 		case result.facts.ContentReplaced:
-			result = l.withholdOutput(ctx, result, said)
-		case deliveryRefusal != nil:
-			said.failure = result.failure
 			result = l.withholdOutput(ctx, result, said)
 		case cutOffAndRefused:
 			said.keepsText = true

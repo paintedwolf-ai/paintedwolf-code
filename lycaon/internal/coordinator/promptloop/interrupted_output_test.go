@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -58,12 +57,6 @@ func TestRefusedOutputKeepsWhatTheCallDid(t *testing.T) {
 			Outputs: []api.CommandProgramOutputWindow{{Stream: "stdout", OutputPath: "$output/program.stdout"}},
 		}
 	}
-	unscreened := func(command func(tools.ToolContext)) func(tools.ToolContext) {
-		return func(tc tools.ToolContext) {
-			command(tc)
-			tc.Effects.Out.Command.DeliveryReject = &toolrejection.ToolReject{Code: policycode.CommandOutputScreenLimit, Data: map[string]any{"maximum": 8}}
-		}
-	}
 	contentPolicy := func(deps *promptloop.PromptLoopDeps) {
 		deps.Closeout.EvaluateContentAnchor = func(_ context.Context, _ *api.Session, anchor string, _ oar.ContentObservation, _ string, _ map[string]any) (*guidance.Refusal, bool) {
 			return refusal(), anchor == oar.AnchorContentToolResult
@@ -90,12 +83,9 @@ func TestRefusedOutputKeepsWhatTheCallDid(t *testing.T) {
 		{name: "stopped command's output too large to keep", output: tooLarge, work: stoppedCommand, deps: unusableStore, reason: policycode.ToolOutputSpillUnavailable},
 		{name: "content policy blocks the output", output: partial, err: context.Canceled, deps: contentPolicy, reason: policycode.ToolArgsInvalid},
 		{name: "tool policy replaces the output", output: partial, err: context.Canceled, deps: toolPolicy, reason: policycode.ToolArgsInvalid},
-		{name: "stopped command's output could not be screened", output: partial, work: unscreened(stoppedCommand), reason: policycode.CommandOutputScreenLimit},
-		{name: "call cut off, output could not be screened", output: partial, err: context.Canceled, work: unscreened(func(tools.ToolContext) {}), reason: policycode.CommandOutputScreenLimit},
 		{name: "completed, output too large to keep", completed: true, output: tooLarge, work: ranCommand, deps: unusableStore, reason: policycode.ToolOutputSpillUnavailable},
 		{name: "completed, content policy blocks the output", completed: true, output: partial, work: ranCommand, deps: contentPolicy, reason: policycode.ToolArgsInvalid},
 		{name: "completed, tool policy replaces the output", completed: true, output: partial, work: ranCommand, deps: toolPolicy, reason: policycode.ToolArgsInvalid},
-		{name: "completed, output could not be screened", completed: true, output: partial, work: unscreened(ranCommand), reason: policycode.CommandOutputScreenLimit},
 	} {
 		t.Run(way.name, func(t *testing.T) {
 			database := testdbfixture.Open(t, "interrupted-output.db")

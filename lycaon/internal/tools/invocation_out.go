@@ -197,9 +197,6 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.Command.Started = o.Command.Started || child.Command.Started
 		o.ShownFires = append(o.ShownFires, child.ShownFires...)
 		child.ShownFires = nil
-		if child.Command.DeliveryReject != nil {
-			o.Command.DeliveryReject = child.Command.DeliveryReject
-		}
 	}
 }
 

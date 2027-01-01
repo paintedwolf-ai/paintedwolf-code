@@ -330,7 +330,6 @@ func TestInvocationSettlementMatchesEffectsAndRefusal(t *testing.T) {
 		beforeEffect   bool
 		programState   api.CommandProgramState
 		programStarted bool
-		deliveryReject bool
 		status         api.InvocationStatus
 		invoked        bool
 		code           policycode.Code
@@ -341,7 +340,6 @@ func TestInvocationSettlementMatchesEffectsAndRefusal(t *testing.T) {
 		{name: "program stopped after an operation", programState: "rejected", programStarted: true, status: api.InvocationStatusRejected, invoked: true, code: policycode.CommandOptionUnsupported},
 		{name: "program stopped at the control plane", programState: "rejected", status: api.InvocationStatusRejected, code: policycode.SandboxControlPlaneDenied},
 		{name: "program ran to exit", programState: "completed", programStarted: true, status: api.InvocationStatusCompleted, invoked: true},
-		{name: "program exited but delivery was refused", programState: "completed", programStarted: true, deliveryReject: true, status: api.InvocationStatusRejected, invoked: true, code: policycode.CommandOutputScreenLimit},
 	} {
 		t.Run(want.name, func(t *testing.T) {
 			rec := newRecordingRecorder()
@@ -356,10 +354,6 @@ func TestInvocationSettlementMatchesEffectsAndRefusal(t *testing.T) {
 					ID: "program", ParentReceiptID: tc.Invocation.ID, State: want.programState, StopCode: want.code.String(), StatusCode: &status,
 				}
 				tc.Effects.Out.Command.Started = want.programStarted
-				if want.deliveryReject {
-					tc.Effects.Out.CommandProgram.StopCode = ""
-					tc.Effects.Out.Command.DeliveryReject = &toolrejection.ToolReject{Code: want.code, Data: map[string]any{"maximum": 8}}
-				}
 				return "fixture command outcome", nil
 			}))
 			deps.Context.Tools = reg

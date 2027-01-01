@@ -846,7 +846,6 @@ var (
 	KeySameCallRun                              = NewFactKey[int64]("same_call_run", oarcore.TypeInt)
 	KeySameCodeRejectRun                        = NewFactKey[int64]("same_code_reject_run", oarcore.TypeInt)
 	KeySandboxAdviceApplies                     = NewFactKey[bool]("paintedwolf.sandbox_advice_applies", oarcore.TypeBool)
-	KeySavedOutputPaths                         = NewFactKey[[]string]("paintedwolf.saved_output_paths", oarcore.TypeListString)
 	KeyScanActive                               = NewFactKey[bool]("paintedwolf.scan_active", oarcore.TypeBool)
 	KeyScanBaselineMissing                      = NewFactKey[bool]("paintedwolf.scan_baseline_missing", oarcore.TypeBool)
 	KeyScanFailed                               = NewFactKey[bool]("paintedwolf.scan_failed", oarcore.TypeBool)

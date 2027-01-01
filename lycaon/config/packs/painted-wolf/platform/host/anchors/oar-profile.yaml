@@ -2852,9 +2852,6 @@ host_facts:
  - name: paintedwolf.command_exit_status
    type: int
    diagnostic: true
- - name: paintedwolf.saved_output_paths
-   type: list<string>
-   diagnostic: true
  - name: paintedwolf.receipt_token
    type: string
    diagnostic: true
