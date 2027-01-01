@@ -144,7 +144,7 @@ func TestPromotionReviewsOnlyContentItsCallerSupplies(t *testing.T) {
 		reviews := 0
 		_, err := svc.PromoteReviewedOverlay(t.Context(), "parent-1", task.ID, api.PromoteOverlayInput{Resolutions: merged}, func(_ context.Context, files []worker.AuthoredResolution) error {
 			reviews++
-			if len(files) != 1 || files[0].Path != target || string(files[0].Before) != "primary\n" || string(files[0].After) != "merged\n" || !files[0].Exists {
+			if len(files) != 1 || files[0].Path != target || string(files[0].Before.Bytes) != "primary\n" || string(files[0].After) != "merged\n" || !files[0].Before.Exists {
 				t.Errorf("reviewed = %+v", files)
 			}
 			assertFileContent(t, target, "primary\n")
@@ -161,7 +161,7 @@ func TestPromotionReviewsOnlyContentItsCallerSupplies(t *testing.T) {
 		target := filepath.Join(task.WorkspacePath, "AGENTS.md")
 		var seen []string
 		_, err := svc.PromoteReviewedOverlay(t.Context(), "parent-1", task.ID, api.PromoteOverlayInput{Resolutions: merged}, func(_ context.Context, files []worker.AuthoredResolution) error {
-			seen = append(seen, string(files[0].Before))
+			seen = append(seen, string(files[0].Before.Bytes))
 			if len(seen) == 1 {
 				testutil.FailErr(t, "move primary", os.WriteFile(target, []byte("moved\n"), 0o644))
 			}

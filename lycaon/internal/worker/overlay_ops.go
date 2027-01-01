@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/sourceworkspace"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -26,9 +27,7 @@ func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID 
 // worker's own changes were reviewed where the worker made them; this was not.
 type AuthoredResolution struct {
 	Path   string
-	Before []byte
-	// Exists tells an empty file from an absent one.
-	Exists bool
+	Before tools.FileBefore
 	After  []byte
 }
 
@@ -399,9 +398,33 @@ func authoredResolutions(work promoteWork, plans []promoteMutation) ([]AuthoredR
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, AuthoredResolution{Path: identity.Primary, Before: plan.original, Exists: plan.originalExists, After: plan.target})
+		before, err := replacedFile(plan)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, AuthoredResolution{Path: identity.Primary, Before: before, After: plan.target.Body})
 	}
 	return out, nil
+}
+
+// replacedFile is the project file that plan replaces. A file too large to hold
+// has its size and hash alone.
+func replacedFile(plan promoteMutation) (tools.FileBefore, error) {
+	if !plan.original.Large {
+		return tools.FileBeforeBytes(plan.original.Body, plan.originalExists), nil
+	}
+	var size byteCount
+	if err := plan.original.Source(&size); err != nil {
+		return tools.FileBefore{}, err
+	}
+	return tools.FileBefore{Exists: true, Size: int64(size), SHA256: plan.original.SHA256}, nil
+}
+
+type byteCount int64
+
+func (c *byteCount) Write(p []byte) (int, error) {
+	*c += byteCount(len(p))
+	return len(p), nil
 }
 
 func (s *MergeService) assessPromoteOverlay(

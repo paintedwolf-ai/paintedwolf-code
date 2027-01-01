@@ -34,8 +34,8 @@ func TestCheckpointLandingReviewsContentItsCallerSupplies(t *testing.T) {
 				func(_ context.Context, files []AuthoredResolution) error {
 					reviewed += len(files)
 					for _, file := range files {
-						if string(file.Before) != "project\n" || string(file.After) != "merged\n" {
-							t.Errorf("reviewed %q over %q", file.After, file.Before)
+						if string(file.Before.Bytes) != "project\n" || string(file.After) != "merged\n" {
+							t.Errorf("reviewed %q over %q", file.After, file.Before.Bytes)
 						}
 					}
 					return tc.answer

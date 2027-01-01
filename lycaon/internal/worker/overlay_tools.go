@@ -88,7 +88,7 @@ func RegisterOverlayTools(reg *tools.DefaultRegistry, deps OverlayToolDeps) erro
 		out, err := deps.Merge.PromoteReviewedOverlay(ctx, tctx.Identity.SessionID, overlayID, in, func(ctx context.Context, authored []AuthoredResolution) error {
 			changes := make([]tools.FileChange, 0, len(authored))
 			for _, file := range authored {
-				changes = append(changes, tools.ContentChange(tctx, file.Path, tools.FileBeforeBytes(file.Before, file.Exists), file.After))
+				changes = append(changes, tools.ContentChange(tctx, file.Path, file.Before, file.After))
 			}
 			return tctx.ReviewFileChanges(ctx, changes...)
 		})
