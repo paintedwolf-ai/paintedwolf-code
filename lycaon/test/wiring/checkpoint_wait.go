@@ -2,6 +2,8 @@ package wiring
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -17,7 +19,7 @@ func WaitForCard[T any](ctx context.Context, t testing.TB, h *Harness, sessionID
 	testutil.WaitFor(t, "the "+string(kind)+" card is pending", func() bool {
 		select {
 		case result := <-ended:
-			t.Fatalf("the work ended without a %s card: %+v", kind, result)
+			t.Fatalf("the work ended without a %s card: %+v\nlast tool result: %s", kind, result, lastToolResult(ctx, h, sessionID))
 		default:
 		}
 		pending, err := h.Sessions.Checkpoints.ListPending(ctx, sessionID, nil)
@@ -32,4 +34,18 @@ func WaitForCard[T any](ctx context.Context, t testing.TB, h *Harness, sessionID
 		return true
 	})
 	return card
+}
+
+// lastToolResult tells why the work did not come as far as its card.
+func lastToolResult(ctx context.Context, h *Harness, sessionID string) string {
+	messages, err := h.Store.Transcript.GetMessages(ctx, sessionID)
+	if err != nil {
+		return err.Error()
+	}
+	for _, message := range slices.Backward(messages) {
+		if message.ToolResult != nil {
+			return fmt.Sprintf("%+v", *message.ToolResult)
+		}
+	}
+	return "none"
 }
