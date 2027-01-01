@@ -78,28 +78,29 @@ func digestByPath(files []graph.File) map[string]string {
 	return out
 }
 
-func TestDatabaseViewDigestCacheSkipsOpensWhenUnchangedAndRereadsEveryChange(t *testing.T) {
+func TestDatabaseDigestCacheOpensNoUnchangedFile(t *testing.T) {
 	t.Parallel()
+	root := t.TempDir()
+	testutil.FailErr(t, "write a", os.WriteFile(filepath.Join(root, "a.go"), []byte("package p\nfunc A() {}\n"), 0o600))
+	testutil.FailErr(t, "write b", os.WriteFile(filepath.Join(root, "b.go"), []byte("package p\nfunc B() {}\n"), 0o600))
+	digests := newTestDigestCache(t)
 
-	t.Run("second command without change opens zero files", func(t *testing.T) {
-		root := t.TempDir()
-		testutil.FailErr(t, "write a", os.WriteFile(filepath.Join(root, "a.go"), []byte("package p\nfunc A() {}\n"), 0o600))
-		testutil.FailErr(t, "write b", os.WriteFile(filepath.Join(root, "b.go"), []byte("package p\nfunc B() {}\n"), 0o600))
-		digests := newTestDigestCache(t)
+	first := settleDigestCache(t, root, digests, "a.go", "b.go")
 
-		first := settleDigestCache(t, root, digests, "a.go", "b.go")
+	var opened []string
+	v2 := newCachedCommandView(t, root, digests, &opened)
+	second, err := v2.Files(t.Context(), graph.ReadsPath)
+	testutil.FailErr(t, "second Files", err)
+	if len(opened) != 0 {
+		t.Fatalf("second command opened %v for hashing, want 0", opened)
+	}
+	if len(second) != len(first) {
+		t.Fatalf("second files = %v, want %v", second, first)
+	}
+}
 
-		var opened []string
-		v2 := newCachedCommandView(t, root, digests, &opened)
-		second, err := v2.Files(t.Context(), graph.ReadsPath)
-		testutil.FailErr(t, "second Files", err)
-		if len(opened) != 0 {
-			t.Fatalf("second command opened %v for hashing, want 0", opened)
-		}
-		if len(second) != len(first) {
-			t.Fatalf("second files = %v, want %v", second, first)
-		}
-	})
+func TestDatabaseDigestCacheRereadsAnotherFile(t *testing.T) {
+	t.Parallel()
 
 	t.Run("changed content with size and mtime restored rereads", func(t *testing.T) {
 		root := t.TempDir()
@@ -183,40 +184,10 @@ func TestDatabaseViewDigestCacheSkipsOpensWhenUnchangedAndRereadsEveryChange(t *
 			t.Fatalf("swapped digests = %v, want a=%s b=%s", got, textfile.StringSHA256(bText), textfile.StringSHA256(aText))
 		}
 	})
+}
 
-	t.Run("write during read is not kept and next command rereads", func(t *testing.T) {
-		root := t.TempDir()
-		target := filepath.Join(root, "a.go")
-		v1 := "package p\nfunc A() {}\n"
-		testutil.FailErr(t, "write v1", os.WriteFile(target, []byte(v1), 0o600))
-		digests := newTestDigestCache(t)
-
-		// Capture reports an unstable proof (obsBefore != obsAfter during read).
-		tc := testfixture.Context(root)
-		tc.Identity.ProjectID = "p"
-		v1View, _, _ := scopedSource(t, root, tc)
-		defer v1View.Close()
-		v1View.Digests = digests
-		baseCapture := v1View.Capture
-		v1View.Capture = func(ctx context.Context, path string) (sourceview.InventoryCapture, error) {
-			captured, err := baseCapture(ctx, path)
-			captured.Seen = fspath.FileObservation{}
-			return captured, err
-		}
-		_, err := v1View.Files(t.Context(), graph.ReadsPath)
-		testutil.FailErr(t, "Files with unstable proof", err)
-		if _, ok := digests.Get("r1", target); ok {
-			t.Fatal("expected unstable read not to be kept in DigestCache")
-		}
-
-		var opened []string
-		v2View := newCachedCommandView(t, root, digests, &opened)
-		_, err = v2View.Files(t.Context(), graph.ReadsPath)
-		testutil.FailErr(t, "second Files", err)
-		if len(opened) == 0 {
-			t.Fatal("expected next command to reread file whose earlier read was unstable")
-		}
-	})
+func TestDatabaseDigestCacheRereadsWhatAMappingWrote(t *testing.T) {
+	t.Parallel()
 
 	t.Run("write through mapping after settle rereads", func(t *testing.T) {
 		root := t.TempDir()
@@ -289,6 +260,44 @@ func TestDatabaseViewDigestCacheSkipsOpensWhenUnchangedAndRereadsEveryChange(t *
 		want2 := "package p\nfunc Y() {}\n"
 		if got := digestByPath(files2)["a.go"]; got != textfile.StringSHA256(want2) {
 			t.Fatalf("second digest = %q, want %q", got, textfile.StringSHA256(want2))
+		}
+	})
+}
+
+func TestDatabaseDigestCacheKeepsNoUnsettledRead(t *testing.T) {
+	t.Parallel()
+
+	t.Run("write during read is not kept and next command rereads", func(t *testing.T) {
+		root := t.TempDir()
+		target := filepath.Join(root, "a.go")
+		v1 := "package p\nfunc A() {}\n"
+		testutil.FailErr(t, "write v1", os.WriteFile(target, []byte(v1), 0o600))
+		digests := newTestDigestCache(t)
+
+		// Capture reports an unstable proof (obsBefore != obsAfter during read).
+		tc := testfixture.Context(root)
+		tc.Identity.ProjectID = "p"
+		v1View, _, _ := scopedSource(t, root, tc)
+		defer v1View.Close()
+		v1View.Digests = digests
+		baseCapture := v1View.Capture
+		v1View.Capture = func(ctx context.Context, path string) (sourceview.InventoryCapture, error) {
+			captured, err := baseCapture(ctx, path)
+			captured.Seen = fspath.FileObservation{}
+			return captured, err
+		}
+		_, err := v1View.Files(t.Context(), graph.ReadsPath)
+		testutil.FailErr(t, "Files with unstable proof", err)
+		if _, ok := digests.Get("r1", target); ok {
+			t.Fatal("expected unstable read not to be kept in DigestCache")
+		}
+
+		var opened []string
+		v2View := newCachedCommandView(t, root, digests, &opened)
+		_, err = v2View.Files(t.Context(), graph.ReadsPath)
+		testutil.FailErr(t, "second Files", err)
+		if len(opened) == 0 {
+			t.Fatal("expected next command to reread file whose earlier read was unstable")
 		}
 	})
 

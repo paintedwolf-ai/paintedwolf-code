@@ -2,6 +2,7 @@ package sourceparse
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -272,6 +273,11 @@ func packageImportOriginCases() []importOriginLayoutCase {
 			wantCalls:      0,
 			wantImportGap:  true,
 		},
+	}
+}
+
+func goPackageImportOriginCases() []importOriginLayoutCase {
+	return []importOriginLayoutCase{
 		{
 			name: "go_qualified_call_complete",
 			files: workspace{
@@ -317,7 +323,7 @@ func packageImportOriginCases() []importOriginLayoutCase {
 }
 
 func TestImportOriginsAndRelativeResolutionTable(t *testing.T) {
-	cases := append(importOriginLayoutCases(), packageImportOriginCases()...)
+	cases := slices.Concat(importOriginLayoutCases(), packageImportOriginCases(), goPackageImportOriginCases())
 	for _, tc := range cases {
 		for _, n := range []int{8, 32} {
 			t.Run(fmt.Sprintf("%s/%d", tc.name, n), func(t *testing.T) {

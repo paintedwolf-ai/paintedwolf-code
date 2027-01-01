@@ -127,17 +127,7 @@ func TestHandleGitWorktreeLandConflictCasesThroughRealRoute(t *testing.T) {
 		h := newLandTestHandler(t, repoDir, mgr, baseBranch, wtPath, topicBranch, "sess-list-failed")
 		w := postLandWorktree(t, &h, "sess-list-failed")
 
-		if w.Code != http.StatusConflict {
-			t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusConflict, w.Body.String())
-		}
-		var apiErr wire.ErrorResponse
-		testutil.FailErr(t, "decode error response", json.Unmarshal(w.Body.Bytes(), &apiErr))
-		if apiErr.Code != wire.ApiErrorCodeWorktreeLandBlocked {
-			t.Fatalf("error code = %q, want %q", apiErr.Code, wire.ApiErrorCodeWorktreeLandBlocked)
-		}
-		if got := apiErr.Details["reason"]; got != "conflict" {
-			t.Fatalf("details.reason = %#v, want \"conflict\"", got)
-		}
+		apiErr := landBlocked(t, w, "conflict")
 		if got := apiErr.Details["conflicts_unavailable"]; got != nil {
 			t.Fatalf("details.conflicts_unavailable = %#v, want omitted when merge-tree resolves conflict paths", got)
 		}
@@ -153,14 +143,7 @@ func TestHandleGitWorktreeLandConflictCasesThroughRealRoute(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		h.writeLandBlocked(w, "main", "conflict", landBlockedFacts{pathsUnavailable: true})
-		if w.Code != http.StatusConflict {
-			t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusConflict, w.Body.String())
-		}
-		var apiErr wire.ErrorResponse
-		testutil.FailErr(t, "decode error response", json.Unmarshal(w.Body.Bytes(), &apiErr))
-		if apiErr.Code != wire.ApiErrorCodeWorktreeLandBlocked {
-			t.Fatalf("error code = %q, want %q", apiErr.Code, wire.ApiErrorCodeWorktreeLandBlocked)
-		}
+		apiErr := landBlocked(t, w, "conflict")
 		if got, ok := apiErr.Details["conflicts_unavailable"].(bool); !ok || !got {
 			t.Fatalf("details.conflicts_unavailable = %#v, want true", apiErr.Details["conflicts_unavailable"])
 		}
@@ -187,17 +170,7 @@ func TestHandleGitWorktreeLandConflictCasesThroughRealRoute(t *testing.T) {
 		h := newLandTestHandler(t, repoDir, mgr, baseBranch, wtPath, topicBranch, "sess-list-empty")
 		w := postLandWorktree(t, &h, "sess-list-empty")
 
-		if w.Code != http.StatusConflict {
-			t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusConflict, w.Body.String())
-		}
-		var apiErr wire.ErrorResponse
-		testutil.FailErr(t, "decode error response", json.Unmarshal(w.Body.Bytes(), &apiErr))
-		if apiErr.Code != wire.ApiErrorCodeWorktreeLandBlocked {
-			t.Fatalf("error code = %q, want %q", apiErr.Code, wire.ApiErrorCodeWorktreeLandBlocked)
-		}
-		if got := apiErr.Details["reason"]; got != "base_dirty" {
-			t.Fatalf("details.reason = %#v, want \"base_dirty\"", got)
-		}
+		apiErr := landBlocked(t, w, "base_dirty")
 		if _, present := apiErr.Details["conflicts_unavailable"]; present {
 			t.Fatalf("details.conflicts_unavailable = %#v, want omitted when list is empty", apiErr.Details["conflicts_unavailable"])
 		}
@@ -231,17 +204,7 @@ func TestHandleGitWorktreeLandConflictCasesThroughRealRoute(t *testing.T) {
 		h := newLandTestHandler(t, repoDir, mgr, baseBranch, wtPath, topicBranch, "sess-quoted")
 		w := postLandWorktree(t, &h, "sess-quoted")
 
-		if w.Code != http.StatusConflict {
-			t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusConflict, w.Body.String())
-		}
-		var apiErr wire.ErrorResponse
-		testutil.FailErr(t, "decode error response", json.Unmarshal(w.Body.Bytes(), &apiErr))
-		if apiErr.Code != wire.ApiErrorCodeWorktreeLandBlocked {
-			t.Fatalf("error code = %q, want %q", apiErr.Code, wire.ApiErrorCodeWorktreeLandBlocked)
-		}
-		if got := apiErr.Details["reason"]; got != "conflict" {
-			t.Fatalf("details.reason = %#v, want \"conflict\"", got)
-		}
+		apiErr := landBlocked(t, w, "conflict")
 		if _, present := apiErr.Details["conflicts_unavailable"]; present {
 			t.Fatalf("details.conflicts_unavailable = %#v, want omitted when diff succeeded", apiErr.Details["conflicts_unavailable"])
 		}
@@ -265,17 +228,7 @@ func TestHandleGitWorktreeLandConflictCasesThroughRealRoute(t *testing.T) {
 		h.landOps = &zeroPathConflictGitManager{}
 		w := postLandWorktree(t, &h, "sess-zero-path-conflict")
 
-		if w.Code != http.StatusConflict {
-			t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusConflict, w.Body.String())
-		}
-		var apiErr wire.ErrorResponse
-		testutil.FailErr(t, "decode error response", json.Unmarshal(w.Body.Bytes(), &apiErr))
-		if apiErr.Code != wire.ApiErrorCodeWorktreeLandBlocked {
-			t.Fatalf("error code = %q, want %q", apiErr.Code, wire.ApiErrorCodeWorktreeLandBlocked)
-		}
-		if got := apiErr.Details["reason"]; got != "conflict" {
-			t.Fatalf("details.reason = %#v, want \"conflict\"", got)
-		}
+		apiErr := landBlocked(t, w, "conflict")
 		if _, present := apiErr.Details["conflicts_unavailable"]; present {
 			t.Fatalf("details.conflicts_unavailable = %#v, want omitted when PathsUnavailable is false", apiErr.Details["conflicts_unavailable"])
 		}
@@ -283,6 +236,20 @@ func TestHandleGitWorktreeLandConflictCasesThroughRealRoute(t *testing.T) {
 			t.Fatalf("details.conflicts = %#v, want empty slice", apiErr.Details["conflicts"])
 		}
 	})
+}
+
+// landBlocked reads the answer of a landing that was refused for reason.
+func landBlocked(t *testing.T, w *httptest.ResponseRecorder, reason string) wire.ErrorResponse {
+	t.Helper()
+	if w.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusConflict, w.Body.String())
+	}
+	var apiErr wire.ErrorResponse
+	testutil.FailErr(t, "decode error response", json.Unmarshal(w.Body.Bytes(), &apiErr))
+	if apiErr.Code != wire.ApiErrorCodeWorktreeLandBlocked || apiErr.Details["reason"] != reason {
+		t.Fatalf("error code = %q with reason %#v, want %q with %q", apiErr.Code, apiErr.Details["reason"], wire.ApiErrorCodeWorktreeLandBlocked, reason)
+	}
+	return apiErr
 }
 
 type zeroPathConflictGitManager struct{}

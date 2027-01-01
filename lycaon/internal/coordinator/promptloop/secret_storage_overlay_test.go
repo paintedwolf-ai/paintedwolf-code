@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -317,26 +318,7 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 	if retained != 2 {
 		t.Fatalf("reloaded %d protocol records, want both delivered responses", retained)
 	}
-	var rawRows int
-	testutil.FailErr(t, "query transcript and FTS", sqlDB.QueryRowContext(context.Background(), `
-		SELECT
-			(SELECT count(*) FROM messages WHERE instr(content, ?) > 0 OR instr(content_parts_json, ?) > 0 OR instr(tool_result_json, ?) > 0) +
-			(SELECT count(*) FROM messages_fts WHERE instr(content, ?) > 0) +
-			(SELECT count(*) FROM evidence_fts WHERE instr(snippet, ?) > 0 OR instr(path, ?) > 0 OR instr(url, ?) > 0)
-	`, storageBoundarySecret, storageBoundarySecret, storageBoundarySecret, storageBoundarySecret,
-		storageBoundarySecret, storageBoundarySecret, storageBoundarySecret).Scan(&rawRows))
-	if rawRows != 0 {
-		t.Fatalf("raw secret reached transcript or FTS rows: %d", rawRows)
-	}
-	for _, path := range []string{dbPath, dbPath + "-wal"} {
-		data, readErr := os.ReadFile(path)
-		if readErr != nil && !os.IsNotExist(readErr) {
-			testutil.FailErr(t, "read sqlite file", readErr)
-		}
-		if bytes.Contains(data, []byte(storageBoundarySecret)) {
-			t.Fatalf("raw secret reached SQLite storage file %s", path)
-		}
-	}
+	requireSecretNotStored(t, sqlDB, dbPath)
 
 	canonical := append([]api.Message(nil), appended...)
 	canonical[0].Diet = &api.MessageDiet{Stamp: "compacted-after-commit"}
@@ -357,6 +339,32 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 	}
 	if st.history[0].Diet == nil || st.history[0].Diet.Stamp != "compacted-after-commit" {
 		t.Fatalf("clear restored stale pre-compaction metadata: %+v", st.history[0])
+	}
+}
+
+// requireSecretNotStored looks for the secret in the message and search rows and
+// in the bytes of the database files.
+func requireSecretNotStored(t *testing.T, sqlDB *db.Store, dbPath string) {
+	t.Helper()
+	var rawRows int
+	testutil.FailErr(t, "query transcript and FTS", sqlDB.QueryRowContext(context.Background(), `
+		SELECT
+			(SELECT count(*) FROM messages WHERE instr(content, ?) > 0 OR instr(content_parts_json, ?) > 0 OR instr(tool_result_json, ?) > 0) +
+			(SELECT count(*) FROM messages_fts WHERE instr(content, ?) > 0) +
+			(SELECT count(*) FROM evidence_fts WHERE instr(snippet, ?) > 0 OR instr(path, ?) > 0 OR instr(url, ?) > 0)
+	`, storageBoundarySecret, storageBoundarySecret, storageBoundarySecret, storageBoundarySecret,
+		storageBoundarySecret, storageBoundarySecret, storageBoundarySecret).Scan(&rawRows))
+	if rawRows != 0 {
+		t.Fatalf("raw secret reached transcript or FTS rows: %d", rawRows)
+	}
+	for _, path := range []string{dbPath, dbPath + "-wal"} {
+		data, readErr := os.ReadFile(path)
+		if readErr != nil && !os.IsNotExist(readErr) {
+			testutil.FailErr(t, "read sqlite file", readErr)
+		}
+		if bytes.Contains(data, []byte(storageBoundarySecret)) {
+			t.Fatalf("raw secret reached SQLite storage file %s", path)
+		}
 	}
 }
 

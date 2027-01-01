@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
+	"github.com/lycaon/lycaon/internal/api/sourceapi"
 	"github.com/lycaon/lycaon/internal/app/configuration"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
@@ -38,10 +39,11 @@ const (
 
 // personWindow is a person who works on one file in an editor window.
 type personWindow struct {
-	service *editordoc.Service
-	project *projectmodel.Project
-	dir     string
-	rel     string
+	service   *editordoc.Service
+	inventory sourceapi.InventoryService
+	project   *projectmodel.Project
+	dir       string
+	rel       string
 }
 
 // open makes the file first if there is none.
@@ -82,6 +84,91 @@ func (d *signalingDocuments) OpenDocument(ctx context.Context, projectID string,
 	return d.editorDocumentsAdapter.OpenDocument(ctx, projectID, branch, rootID, path)
 }
 
+// racingPrograms write a file and read now.txt at the moment of the event.
+var racingPrograms = map[string]struct {
+	code   string
+	exists bool
+	// blind marks a program that replaces the file without having looked at it.
+	blind bool
+}{
+	"reads, then writes":      {"text = open(name).read()\nopen('now.txt').read()\nopen(name, 'w').write(text.replace('base', " + strconv.Quote(programText) + "))", true, false},
+	"only writes":             {"open('now.txt').read()\nopen(name, 'w').write(" + strconv.Quote(programText) + ")", true, true},
+	"writes, then goes on":    {"open(name, 'w').write(" + strconv.Quote(programText) + ")\nopen('now.txt').read()", true, false},
+	"makes the file":          {"open('now.txt').read()\nopen(name, 'w').write(" + strconv.Quote(programText) + ")", false, true},
+	"makes it, then goes on":  {"open(name, 'w').write(" + strconv.Quote(programText) + ")\nopen('now.txt').read()", false, false},
+	"looks, then makes it":    {"import os\nassert not os.path.exists(name)\nopen('now.txt').read()\nopen(name, 'w').write(" + strconv.Quote(programText) + ")", false, false},
+	"appends without reading": {"open('now.txt').read()\nopen(name, 'a').write(" + strconv.Quote(programText) + ")", true, false},
+}
+
+// documentStarts are the states of the file and its document before the program runs.
+var documentStarts = map[string]struct {
+	happens func(*testing.T, personWindow)
+	exists  bool
+}{
+	"closed":  {func(*testing.T, personWindow) {}, true},
+	"open":    {func(t *testing.T, p personWindow) { p.open(t) }, true},
+	"unsaved": {func(t *testing.T, p personWindow) { p.write(t, func(s string) string { return s + "earlier\n" }) }, true},
+	"deleted": {func(t *testing.T, p personWindow) {
+		p.open(t)
+		testutil.FailErr(t, "delete the file", os.Remove(p.path()))
+	}, false},
+	// The document waits for its person to merge both texts.
+	"changed outside": {func(t *testing.T, p personWindow) {
+		p.write(t, func(s string) string { return s + "earlier\n" })
+		testutil.FailErr(t, "change the file", os.WriteFile(p.path(), []byte("base\noutside\n"), 0o600))
+		p.open(t)
+	}, true},
+}
+
+func addPersonText(s string) string { return s + personText + "\n" }
+
+// eventsWhileRunning are what can happen to the file while the program runs.
+// writes marks those that leave the person's text somewhere.
+var eventsWhileRunning = map[string]struct {
+	happens func(*testing.T, personWindow)
+	writes  bool
+}{
+	// An open document keeps the change that its file cannot take.
+	"sealed":  {func(t *testing.T, p personWindow) { seal(t, p.path()) }, false},
+	"nothing": {func(*testing.T, personWindow) {}, false},
+	"opened":  {func(t *testing.T, p personWindow) { p.open(t) }, false},
+	"closed":  {func(t *testing.T, p personWindow) { p.service.DisconnectClient(t.Context(), "window") }, false},
+	"typed":   {func(t *testing.T, p personWindow) { p.write(t, addPersonText) }, true},
+	"typed over": {func(t *testing.T, p personWindow) {
+		p.write(t, func(string) string { return personText + "\n" })
+	}, true},
+	"typed and closed": {func(t *testing.T, p personWindow) {
+		p.write(t, addPersonText)
+		p.service.DisconnectClient(t.Context(), "window")
+	}, true},
+	"typed and saved": {func(t *testing.T, p personWindow) {
+		d := p.write(t, addPersonText)
+		_, err := p.service.Save(t.Context(), p.project, d.ID, "window", uuid.NewString(), "", 0, d.Revision)
+		testutil.FailErr(t, "save the document", err)
+	}, true},
+	"typed and moved": {func(t *testing.T, p personWindow) {
+		p.write(t, addPersonText)
+		if err := os.Rename(p.path(), p.path()+".moved"); err != nil && !os.IsNotExist(err) {
+			testutil.FailErr(t, "move the file", err)
+		}
+	}, true},
+	// The document goes along with its file, and the program finds none.
+	"typed, moved and followed": {func(t *testing.T, p personWindow) {
+		p.write(t, addPersonText)
+		if err := os.Rename(p.path(), p.path()+".moved"); err != nil && !os.IsNotExist(err) {
+			testutil.FailErr(t, "move the file", err)
+		}
+		root := p.project.Roots[0]
+		_, err := p.inventory.ObservePaths(t.Context(), p.project.ID,
+			[]sourceledger.RootSpec{{ID: root.ID, BranchID: sourcebranch.Trunk, Path: p.dir}},
+			[]sourceledger.PathRef{{RootID: root.ID, Path: p.rel}, {RootID: root.ID, Path: p.rel + ".moved"}})
+		testutil.FailErr(t, "see where the file went", err)
+	}, true},
+	"written by another program": {func(t *testing.T, p personWindow) {
+		testutil.FailErr(t, "write the file", os.WriteFile(p.path(), []byte(personText+"\n"), 0o600))
+	}, true},
+}
+
 // What someone writes in a file while a program runs stays, whatever the
 // program knew of the file and whoever holds its text. The program saves its
 // change beside it, or leaves it in the document and names it, or changes
@@ -115,96 +202,18 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 	workspace := appInst.Server.Sources.Workspace
 	service := workspace.Watch.EditorDocuments
 
-	programs := map[string]struct {
-		code   string
-		exists bool
-		// blind marks a program that replaces the file without having looked at it.
-		blind bool
-	}{
-		"reads, then writes":      {"text = open(name).read()\nopen('now.txt').read()\nopen(name, 'w').write(text.replace('base', " + strconv.Quote(programText) + "))", true, false},
-		"only writes":             {"open('now.txt').read()\nopen(name, 'w').write(" + strconv.Quote(programText) + ")", true, true},
-		"writes, then goes on":    {"open(name, 'w').write(" + strconv.Quote(programText) + ")\nopen('now.txt').read()", true, false},
-		"makes the file":          {"open('now.txt').read()\nopen(name, 'w').write(" + strconv.Quote(programText) + ")", false, true},
-		"makes it, then goes on":  {"open(name, 'w').write(" + strconv.Quote(programText) + ")\nopen('now.txt').read()", false, false},
-		"looks, then makes it":    {"import os\nassert not os.path.exists(name)\nopen('now.txt').read()\nopen(name, 'w').write(" + strconv.Quote(programText) + ")", false, false},
-		"appends without reading": {"open('now.txt').read()\nopen(name, 'a').write(" + strconv.Quote(programText) + ")", true, false},
-	}
-	starts := map[string]struct {
-		happens func(*testing.T, personWindow)
-		exists  bool
-	}{
-		"closed":  {func(*testing.T, personWindow) {}, true},
-		"open":    {func(t *testing.T, p personWindow) { p.open(t) }, true},
-		"unsaved": {func(t *testing.T, p personWindow) { p.write(t, func(s string) string { return s + "earlier\n" }) }, true},
-		"deleted": {func(t *testing.T, p personWindow) {
-			p.open(t)
-			testutil.FailErr(t, "delete the file", os.Remove(p.path()))
-		}, false},
-		// The document waits for its person to merge both texts.
-		"changed outside": {func(t *testing.T, p personWindow) {
-			p.write(t, func(s string) string { return s + "earlier\n" })
-			testutil.FailErr(t, "change the file", os.WriteFile(p.path(), []byte("base\noutside\n"), 0o600))
-			p.open(t)
-		}, true},
-	}
-	add := func(s string) string { return s + personText + "\n" }
-	replace := func(string) string { return personText + "\n" }
-	events := map[string]struct {
-		happens func(*testing.T, personWindow)
-		writes  bool
-	}{
-		// An open document keeps the change that its file cannot take.
-		"sealed":  {func(t *testing.T, p personWindow) { seal(t, p.path()) }, false},
-		"nothing": {func(*testing.T, personWindow) {}, false},
-		"opened":  {func(t *testing.T, p personWindow) { p.open(t) }, false},
-		"closed":  {func(t *testing.T, p personWindow) { service.DisconnectClient(t.Context(), "window") }, false},
-		"typed":   {func(t *testing.T, p personWindow) { p.write(t, add) }, true},
-		"typed over": {func(t *testing.T, p personWindow) {
-			p.write(t, replace)
-		}, true},
-		"typed and closed": {func(t *testing.T, p personWindow) {
-			p.write(t, add)
-			service.DisconnectClient(t.Context(), "window")
-		}, true},
-		"typed and saved": {func(t *testing.T, p personWindow) {
-			d := p.write(t, add)
-			_, err := service.Save(t.Context(), p.project, d.ID, "window", uuid.NewString(), "", 0, d.Revision)
-			testutil.FailErr(t, "save the document", err)
-		}, true},
-		"typed and moved": {func(t *testing.T, p personWindow) {
-			p.write(t, add)
-			if err := os.Rename(p.path(), p.path()+".moved"); err != nil && !os.IsNotExist(err) {
-				testutil.FailErr(t, "move the file", err)
-			}
-		}, true},
-		// The document goes along with its file, and the program finds none.
-		"typed, moved and followed": {func(t *testing.T, p personWindow) {
-			p.write(t, add)
-			if err := os.Rename(p.path(), p.path()+".moved"); err != nil && !os.IsNotExist(err) {
-				testutil.FailErr(t, "move the file", err)
-			}
-			_, err := workspace.Watch.SourceInventory.ObservePaths(t.Context(), project.ID,
-				[]sourceledger.RootSpec{{ID: rootID, BranchID: sourcebranch.Trunk, Path: dir}},
-				[]sourceledger.PathRef{{RootID: rootID, Path: p.rel}, {RootID: rootID, Path: p.rel + ".moved"}})
-			testutil.FailErr(t, "see where the file went", err)
-		}, true},
-		"written by another program": {func(t *testing.T, p personWindow) {
-			testutil.FailErr(t, "write the file", os.WriteFile(p.path(), []byte(personText+"\n"), 0o600))
-		}, true},
-	}
-
 	calls := 0
-	for programName, program := range programs {
-		for startName, start := range starts {
+	for programName, program := range racingPrograms {
+		for startName, start := range documentStarts {
 			if program.exists != start.exists && startName != "closed" {
 				continue
 			}
-			for eventName, event := range events {
+			for eventName, event := range eventsWhileRunning {
 				calls++
 				call := calls
 				t.Run(programName+"/"+startName+"/"+eventName, func(t *testing.T) {
 					person := personWindow{
-						service: service, dir: dir, rel: fmt.Sprintf("folder-%d/file.txt", call),
+						service: service, inventory: workspace.Watch.SourceInventory, dir: dir, rel: fmt.Sprintf("folder-%d/file.txt", call),
 						project: &projectmodel.Project{ID: project.ID, Roots: []projectmodel.Root{{ID: rootID, ProjectID: project.ID, Path: dir, IsPrimary: true}}},
 					}
 					testutil.FailErr(t, "make the folder", os.Mkdir(filepath.Dir(person.path()), 0o700))

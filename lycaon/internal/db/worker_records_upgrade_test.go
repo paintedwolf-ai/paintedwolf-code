@@ -12,26 +12,15 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// Released jobs become workers: one per child session, one per job without a
-// child session, named from the agent. A later job on the same child settles
-// the earlier open round; only receipted landings become dispositions; held
-// prerequisites carry over; jobs of deleted sessions get no worker. A blank
-// agent type becomes "worker", and long names keep whole characters.
-func TestReleasedJobsBecomeWorkers(t *testing.T) {
-	original, err := os.ReadFile(filepath.Join("..", "..", "testdata", "upgrade-corpus", "1.0.1", "store.db"))
-	testutil.FailErr(t, "read released corpus", err)
-	path := filepath.Join(t.TempDir(), "store.db")
-	testutil.FailErr(t, "copy released corpus", os.WriteFile(path, original, 0600))
+// seedReleasedJobs adds to a released store the jobs of one chat at three times:
+// repeated rounds in one child chat, waiting consumers, and damaged or foreign rows.
+func seedReleasedJobs(t *testing.T, path, t1, t2, t3 string) {
+	t.Helper()
 	src, err := sql.Open("sqlite", path)
 	testutil.FailErr(t, "open released store", err)
 	var project, owner string
 	testutil.FailErr(t, "read project", src.QueryRowContext(t.Context(), `SELECT id FROM projects LIMIT 1`).Scan(&project))
 	testutil.FailErr(t, "read owner", src.QueryRowContext(t.Context(), `SELECT id FROM people LIMIT 1`).Scan(&owner))
-	const (
-		t1 = "2026-10-01T10:00:00Z"
-		t2 = "2026-10-01T10:05:00Z"
-		t3 = "2026-10-01T10:09:00Z"
-	)
 	exec := func(label, query string, args ...any) {
 		t.Helper()
 		_, err := src.ExecContext(t.Context(), query, args...)
@@ -68,6 +57,24 @@ func TestReleasedJobsBecomeWorkers(t *testing.T) {
 	exec("shared folder", "UPDATE worker_jobs SET workspace_relpath = 'worker-branches/shared' WHERE id IN ('j1', 'j2')")
 	exec("single folder", "UPDATE worker_jobs SET workspace_relpath = 'worker-branches/sole' WHERE id = 'j7'")
 	testutil.FailErr(t, "close released store", src.Close())
+}
+
+// Released jobs become workers: one per child session, one per job without a
+// child session, named from the agent. A later job on the same child settles
+// the earlier open round; only receipted landings become dispositions; held
+// prerequisites carry over; jobs of deleted sessions get no worker. A blank
+// agent type becomes "worker", and long names keep whole characters.
+func TestReleasedJobsBecomeWorkers(t *testing.T) {
+	original, err := os.ReadFile(filepath.Join("..", "..", "testdata", "upgrade-corpus", "1.0.1", "store.db"))
+	testutil.FailErr(t, "read released corpus", err)
+	path := filepath.Join(t.TempDir(), "store.db")
+	testutil.FailErr(t, "copy released corpus", os.WriteFile(path, original, 0600))
+	const (
+		t1 = "2026-10-01T10:00:00Z"
+		t2 = "2026-10-01T10:05:00Z"
+		t3 = "2026-10-01T10:09:00Z"
+	)
+	seedReleasedJobs(t, path, t1, t2, t3)
 
 	testutil.FailErr(t, "upgrade", UpgradeStaged(t.Context(), path))
 	reader, err := OpenReadOnly(t.Context(), path)
