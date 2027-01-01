@@ -223,10 +223,13 @@ func normalizeProtectedPathGrants(in []ProtectedPathGrant) []ProtectedPathGrant 
 // ValidatePolicyWriteGrants validates agent-policy grants below roots or a
 // registered project before review and launch. A grant names one file a loader
 // reads, or a directory inside a tree a loader reads whole (a skill, prompt,
-// rule, or workflow tree).
+// rule, or workflow tree), or a project's settings folder with all its settings.
 func ValidatePolicyWriteGrants(grants []ProtectedPathGrant, roots []string) ([]ProtectedPathGrant, error) {
 	classify := AgentPolicyClassifier(roots...)
 	for _, g := range grants {
+		if g.Subtree && len(OverlaySettings(g.ResolvedPath, roots...)) > 0 {
+			continue
+		}
 		approved, approvedOK := classify(g.ApprovedPath)
 		resolved, resolvedOK := classify(g.ResolvedPath)
 		if !approvedOK || !resolvedOK || approved != resolved {

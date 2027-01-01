@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/protectedpath"
@@ -28,59 +27,86 @@ func recoveryStores(roots []string) []string {
 func heldOverlays(roots, writeRoots []string, grants []ProtectedPathGrant) []fsMatch {
 	var out []fsMatch
 	for _, root := range agentPolicyRoots(roots) {
-		overlay, carries := overlayIn(root)
-		if !underAny(filepath.Dir(overlay), writeRoots) {
+		overlay := overlayIn(root)
+		names, layer := leadingNames(root, overlay.entry, writeRoots), FloorAgentPolicy
+		switch {
+		case overlay.store != "":
+			names, layer = append(names, leadingNames(root, overlay.store, writeRoots)...), FloorRecoveryStore
+		case len(overlay.settings) == 0 || overlay.granted(grants):
 			continue
 		}
-		switch {
-		case carries.store:
-			out = append(out, fsMatch{literal: overlay, layer: FloorRecoveryStore, byName: true})
-		case slices.ContainsFunc(carries.settings, func(path string) bool { return !grantedForChange(path, grants) }):
-			out = append(out, fsMatch{literal: overlay, layer: FloorAgentPolicy, byName: true})
+		for _, name := range names {
+			out = append(out, fsMatch{literal: name, layer: layer, byName: true})
 		}
 	}
 	return out
 }
 
+// maxLeadingLinks is how many links in a row the system follows at most.
+const maxLeadingLinks = 40
+
+// leadingNames are the entries through which root reaches what entry names:
+// entry itself, and behind a link each further name with the folders above it.
+// Each can be renamed on its own where its folder is writable.
+func leadingNames(root, entry string, writeRoots []string) []string {
+	var out []string
+	for range maxLeadingLinks {
+		for name := entry; underAny(filepath.Dir(name), writeRoots) && !PathAtOrUnder(root, name); name = filepath.Dir(name) {
+			if !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+		target, err := os.Readlink(entry)
+		if err != nil {
+			break
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(entry), target)
+		}
+		entry = filepath.Join(fspath.CanonicalPath(filepath.Dir(target)), filepath.Base(target))
+	}
+	return out
+}
+
 type overlayContent struct {
-	store bool
+	// entry is the folder's name in the project, and folder where it leads.
+	entry, folder string
+	// store is the recovery store's name in the folder, when there is one.
+	store string
 	// settings are the files and folders in it that an agent-policy loader
 	// reads; a folder ends in a separator.
 	settings []string
 }
 
-func overlayIn(root string) (string, overlayContent) {
-	store := fspath.CanonicalPath(settingsoverlay.RecoveryDir(root))
-	overlay := filepath.Dir(store)
-	info, err := os.Lstat(store)
-	content := overlayContent{store: err == nil && info.IsDir()}
+func overlayIn(root string) overlayContent {
+	entry := settingsoverlay.Dir(root)
+	out := overlayContent{entry: entry, folder: fspath.CanonicalPath(entry)}
+	store := filepath.Join(out.folder, filepath.Base(settingsoverlay.RecoveryDir(root)))
+	if info, err := os.Stat(store); err == nil && info.IsDir() {
+		out.store = store
+	}
 	for _, location := range protectedpath.AgentPolicyLocations() {
 		if location.Name != "" {
 			continue
 		}
-		path := fspath.CanonicalPath(location.Path(root))
-		if filepath.Dir(path) != overlay {
+		path := location.Path(root)
+		if filepath.Dir(path) != entry {
 			continue
 		}
+		path = filepath.Join(out.folder, filepath.Base(path))
 		if info, err := os.Lstat(path); err == nil {
 			if info.IsDir() {
 				path += string(filepath.Separator)
 			}
-			content.settings = append(content.settings, path)
+			out.settings = append(out.settings, path)
 		}
 	}
-	return overlay, content
+	return out
 }
 
-func grantedForChange(path string, grants []ProtectedPathGrant) bool {
-	whole := strings.HasSuffix(path, string(filepath.Separator))
-	path = filepath.Clean(path)
-	return slices.ContainsFunc(grants, func(g ProtectedPathGrant) bool {
-		if g.Subtree {
-			return PathAtOrUnder(path, g.ResolvedPath)
-		}
-		return !whole && PathEqual(path, g.ResolvedPath)
-	})
+// granted reports an approval for the folder itself, with everything in it.
+func (o overlayContent) granted(grants []ProtectedPathGrant) bool {
+	return slices.ContainsFunc(grants, func(g ProtectedPathGrant) bool { return g.Subtree && PathEqual(g.ResolvedPath, o.folder) })
 }
 
 // OverlaySettings lists the settings a change of folder itself would carry
@@ -89,8 +115,8 @@ func grantedForChange(path string, grants []ProtectedPathGrant) bool {
 func OverlaySettings(folder string, roots ...string) []string {
 	folder = fspath.CanonicalPath(folder)
 	for _, root := range agentPolicyRoots(roots) {
-		if overlay, content := overlayIn(root); PathEqual(folder, overlay) && !content.store {
-			return content.settings
+		if overlay := overlayIn(root); PathEqual(folder, overlay.folder) && overlay.store == "" {
+			return overlay.settings
 		}
 	}
 	return nil

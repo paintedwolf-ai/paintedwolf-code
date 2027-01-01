@@ -455,6 +455,11 @@ func policyWriteTargets(req confine.Request, projectDir string) []hitl.AgentPoli
 func policyWritePaths(req confine.Request) []string {
 	paths := make([]string, 0, len(req.PolicyWriteGrants))
 	for _, grant := range req.PolicyWriteGrants {
+		// The settings folder stands for each settings file and folder in it.
+		if settings := confine.OverlaySettings(grant.ResolvedPath, req.Roots...); grant.Subtree && len(settings) > 0 {
+			paths = append(paths, settings...)
+			continue
+		}
 		paths = append(paths, grant.ResolvedPath)
 	}
 	return paths
