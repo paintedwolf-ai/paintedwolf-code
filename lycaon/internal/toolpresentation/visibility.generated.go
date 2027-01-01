@@ -111,14 +111,12 @@ var activityRoles = map[string]string{
 	"parse_evaluation":               "investigation",
 	"parse_extract_json":             "investigation",
 	"parse_validate":                 "investigation",
-	"plan_from_blueprint":            "coordination",
 	"preview_overlay":                "investigation",
 	"process_list":                   "process",
 	"process_signal":                 "process",
 	"promote_overlay":                "mutation",
 	"python":                         "command",
 	"read":                           "investigation",
-	"read_review":                    "coordination",
 	"recall":                         "investigation",
 	"record_finding":                 "coordination",
 	"reject_overlay":                 "mutation",
@@ -234,14 +232,12 @@ var activityHeadlines = map[string]string{
 	"parse_evaluation":               "analyzing output",
 	"parse_extract_json":             "searching codebase",
 	"parse_validate":                 "checking work",
-	"plan_from_blueprint":            "delegating work",
 	"preview_overlay":                "comparing changes",
 	"process_list":                   "inspecting processes",
 	"process_signal":                 "signaling processes",
 	"promote_overlay":                "landing worker changes",
 	"python":                         "running Python",
 	"read":                           "reading files",
-	"read_review":                    "recording review",
 	"recall":                         "recalling context",
 	"record_finding":                 "recording review",
 	"reject_overlay":                 "landing worker changes",
@@ -357,14 +353,12 @@ var actionLabels = map[string]string{
 	"parse_evaluation":               "Parse evaluation",
 	"parse_extract_json":             "Extract JSON",
 	"parse_validate":                 "Validate data",
-	"plan_from_blueprint":            "Plan workers",
 	"preview_overlay":                "Worker changes",
 	"process_list":                   "Processes",
 	"process_signal":                 "Signal process",
 	"promote_overlay":                "Worker changes",
 	"python":                         "Run Python",
 	"read":                           "Read file",
-	"read_review":                    "Read review",
 	"recall":                         "Recall",
 	"record_finding":                 "Record finding",
 	"reject_overlay":                 "Worker changes",
@@ -426,7 +420,6 @@ func Label(name string) string {
 
 var chatItems = map[string]string{
 	"message_coordinator": "note",
-	"request_decision":    "question",
 }
 
 // ChatItemValues lists every chat item a catalog entry may declare.
@@ -446,7 +439,6 @@ var titleFallbacks = map[string]string{
 	"held_stop":        "Held tool call",
 	"preview_overlay":  "Worker changes",
 	"promote_overlay":  "Worker changes",
-	"read_review":      "Review status",
 	"reject_overlay":   "Worker changes",
 	"render_view":      "Visual artifact",
 	"scan_compare":     "Baseline → current scan",
@@ -519,14 +511,12 @@ var titleKeys = map[string][]string{
 	"page_close":                     {"caption"},
 	"page_open":                      {"url", "project_dir"},
 	"page_snapshot":                  {"caption"},
-	"plan_from_blueprint":            {"blueprint_path"},
 	"preview_overlay":                {"path"},
 	"process_list":                   {},
 	"process_signal":                 {},
 	"promote_overlay":                {},
 	"python":                         {"script", "module", "code"},
 	"read":                           {"symbol", "path"},
-	"read_review":                    {"assignment_id"},
 	"recall":                         {"query"},
 	"record_finding":                 {"summary"},
 	"reject_overlay":                 {"reason"},
@@ -598,18 +588,18 @@ var waitConditionLabels = map[string]string{
 var retiredPresentedAs = map[string]string{
 	"command_stop":                "command",
 	"decline_worker_budget":       "worker_cancel",
-	"delegate_decompose":          "plan_from_blueprint",
+	"delegate_decompose":          "command",
 	"delegate_dispatch":           "task",
-	"delegate_init":               "plan_from_blueprint",
+	"delegate_init":               "command",
 	"delegate_status":             "pack_board",
 	"extend_worker_budget":        "worker_cancel",
 	"handoff_health":              "pack_board",
 	"handoff_init":                "command",
-	"parse_decomposition":         "plan_from_blueprint",
-	"parse_delegation_plan":       "plan_from_blueprint",
-	"plan_append_review_evidence": "submit_verdict",
+	"parse_decomposition":         "command",
+	"parse_delegation_plan":       "command",
+	"plan_append_review_evidence": "command",
 	"request_budget":              "command",
-	"state_update":                "workflow_advance",
+	"state_update":                "command",
 	"verify":                      "command",
 }
 
@@ -695,9 +685,7 @@ func SessionStep(name string) string {
 	return sessionSteps[strings.ToLower(strings.TrimSpace(name))]
 }
 
-var suppressSubjectDetailSet = map[string]struct{}{
-	"answer_decision": {},
-}
+var suppressSubjectDetailSet = map[string]struct{}{}
 
 // SuppressSubjectDetail reports whether SubjectTitle keeps only the subject line for name.
 func SuppressSubjectDetail(name string) bool {

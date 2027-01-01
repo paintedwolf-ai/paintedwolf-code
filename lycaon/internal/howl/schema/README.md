@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 6f4ca7375b51908ece5978737fb46cc1aff7007e9cc6db7c0d0b11d2af12066b
+DDL SHA-256 02bec5f8d0308dcdd88bbd5151167250f1ecfd91b66904f7a8fd9af4772aeb92
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -386,7 +386,7 @@ CREATE TABLE scan_latest_attempt(pass_id TEXT NOT NULL PRIMARY KEY, started_at T
 ## scan_accounting
 
 ```sql
-CREATE TABLE scan_accounting(root_id TEXT NOT NULL, group_id TEXT NOT NULL, status TEXT NOT NULL, selected INTEGER NOT NULL, candidate INTEGER NOT NULL, locationless INTEGER NOT NULL, mixed_locations INTEGER NOT NULL, workflow_revision TEXT, scope_complete INTEGER NOT NULL CHECK(scope_complete IN (0,1)), withheld INTEGER NOT NULL CHECK(withheld IN (0,1)), is_subtotal INTEGER NOT NULL CHECK(is_subtotal IN (0,1)), proof_digest TEXT NOT NULL, selector TEXT HIDDEN, inventory_revision TEXT HIDDEN);
+CREATE TABLE scan_accounting(root_id TEXT NOT NULL, group_id TEXT NOT NULL, status TEXT NOT NULL, selected INTEGER NOT NULL, candidate INTEGER NOT NULL, locationless INTEGER NOT NULL, mixed_locations INTEGER NOT NULL, workflow_revision TEXT, candidate_state TEXT NOT NULL CHECK(candidate_state IN ('absent', 'draft', 'invalid', 'unavailable')) /* the verdict submitted and not accepted: absent when none waits for a repair, draft when candidate marks its groups, invalid when a defect keeps them unmarked, unavailable when the chat no longer holds it */, scope_complete INTEGER NOT NULL CHECK(scope_complete IN (0,1)), withheld INTEGER NOT NULL CHECK(withheld IN (0,1)), is_subtotal INTEGER NOT NULL CHECK(is_subtotal IN (0,1)), proof_digest TEXT NOT NULL, selector TEXT HIDDEN, inventory_revision TEXT HIDDEN);
 ```
 
 ## source_files
@@ -671,6 +671,48 @@ CREATE TABLE workflow_run_details(id TEXT NOT NULL PRIMARY KEY, workflow_id TEXT
 CREATE TABLE workflow_phases(run_id TEXT NOT NULL, phase_id TEXT NOT NULL, ordinal INTEGER NOT NULL, is_current INTEGER NOT NULL, terminal INTEGER NOT NULL, next_phase TEXT, human_approval INTEGER NOT NULL, advances_automatically INTEGER NOT NULL, PRIMARY KEY(run_id,phase_id));
 ```
 
+## records.fanout_legs
+
+```sql
+CREATE TABLE fanout_legs(id TEXT NOT NULL PRIMARY KEY, run_id TEXT NOT NULL, phase_id TEXT NOT NULL, workflow_work_id TEXT NOT NULL, agent_type TEXT NOT NULL, subject TEXT NOT NULL, prompt TEXT NOT NULL, done_when TEXT, scope TEXT, rationale TEXT, threat_model TEXT);
+```
+
+## records.phase_exits
+
+```sql
+CREATE TABLE phase_exits(id TEXT NOT NULL PRIMARY KEY, transition_id TEXT);
+```
+
+## records.verdicts
+
+```sql
+CREATE TABLE verdicts(id TEXT NOT NULL PRIMARY KEY, run_id TEXT NOT NULL, phase_id TEXT NOT NULL, verdict TEXT NOT NULL, cited_evidence TEXT, cited_urls TEXT, outcome TEXT, attempt INTEGER);
+```
+
+## records.workflow_compositions
+
+```sql
+CREATE TABLE workflow_compositions(id TEXT NOT NULL PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_version TEXT NOT NULL, name TEXT, manifest TEXT, template_id TEXT, params TEXT, check_only INTEGER, effective_summary TEXT);
+```
+
+## records.workflow_saves
+
+```sql
+CREATE TABLE workflow_saves(id TEXT NOT NULL PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_version TEXT NOT NULL, trigger_label TEXT);
+```
+
+## records.workflow_proposals
+
+```sql
+CREATE TABLE workflow_proposals(id TEXT NOT NULL PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_version TEXT NOT NULL);
+```
+
+## records.blueprint_plans
+
+```sql
+CREATE TABLE blueprint_plans(id TEXT NOT NULL PRIMARY KEY, blueprint_path TEXT NOT NULL);
+```
+
 ## records.secrets
 
 ```sql
@@ -723,6 +765,12 @@ CREATE TABLE worker_details(id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NUL
 
 ```sql
 CREATE TABLE scan_details(id TEXT NOT NULL PRIMARY KEY, categories TEXT, finding_count INTEGER);
+```
+
+## records.scan_requests
+
+```sql
+CREATE TABLE scan_requests(request_id TEXT NOT NULL PRIMARY KEY, categories TEXT /* JSON array of categories; every category when left out */, paths TEXT /* JSON array of files and folders; left out, a coordinator scans its whole folder as one pass and a worker its own copy */, state TEXT CHECK(state IN ('requested', 'started', 'failed')), pass_id TEXT /* the pass of a whole folder */, scan_ids TEXT /* JSON array of scan_runs.scan_id; the scanners of a pass join as they start */, selection_fault TEXT /* why the last known scanners ran: the selection of the project could not be read */, error TEXT /* why nothing started */, created_at TEXT);
 ```
 
 ## records.verification_details

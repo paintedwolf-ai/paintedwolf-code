@@ -56,8 +56,6 @@ var (
 	KeyAskPromptRunes                           = NewFactKey[int64]("paintedwolf.ask_prompt_runes", oarcore.TypeInt)
 	KeyAskPurpose                               = NewFactKey[string]("paintedwolf.ask_purpose", oarcore.TypeString)
 	KeyAskPurposes                              = NewFactKey[[]string]("paintedwolf.ask_purposes", oarcore.TypeListString)
-	KeyAskUserLoadableWithoutSchema             = NewFactKey[bool]("paintedwolf.ask_user_loadable_without_schema", oarcore.TypeBool)
-	KeyAskUserSecretAllowed                     = NewFactKey[bool]("paintedwolf.ask_user_secret_allowed", oarcore.TypeBool)
 	KeyAskWorkerWrites                          = NewFactKey[bool]("paintedwolf.ask_worker_writes", oarcore.TypeBool)
 	KeyAssignment                               = NewFactKey[string]("paintedwolf.assignment", oarcore.TypeString)
 	KeyAttachedFolderVariables                  = NewFactKey[[]string]("paintedwolf.attached_folder_variables", oarcore.TypeListString)
@@ -81,11 +79,9 @@ var (
 	KeyCallDidNotRun                            = NewFactKey[bool]("paintedwolf.call_did_not_run", oarcore.TypeBool)
 	KeyCallResultLost                           = NewFactKey[bool]("paintedwolf.call_result_lost", oarcore.TypeBool)
 	KeyCallRunUnknown                           = NewFactKey[bool]("paintedwolf.call_run_unknown", oarcore.TypeBool)
-	KeyCanAskUser                               = NewFactKey[bool]("paintedwolf.can_ask_user", oarcore.TypeBool)
 	KeyCanCapturePage                           = NewFactKey[bool]("paintedwolf.can_capture_page", oarcore.TypeBool)
 	KeyCanCommand                               = NewFactKey[bool]("paintedwolf.can_command", oarcore.TypeBool)
 	KeyCanCommandOutput                         = NewFactKey[bool]("paintedwolf.can_command_output", oarcore.TypeBool)
-	KeyCanCompleteLeg                           = NewFactKey[bool]("paintedwolf.can_complete_leg", oarcore.TypeBool)
 	KeyCanFetchURL                              = NewFactKey[bool]("paintedwolf.can_fetch_url", oarcore.TypeBool)
 	KeyCanFind                                  = NewFactKey[bool]("paintedwolf.can_find", oarcore.TypeBool)
 	KeyCanGrep                                  = NewFactKey[bool]("paintedwolf.can_grep", oarcore.TypeBool)
@@ -106,7 +102,6 @@ var (
 	KeyCanTerminalClose                         = NewFactKey[bool]("paintedwolf.can_terminal_close", oarcore.TypeBool)
 	KeyCanTerminalOpen                          = NewFactKey[bool]("paintedwolf.can_terminal_open", oarcore.TypeBool)
 	KeyCanTerminalRead                          = NewFactKey[bool]("paintedwolf.can_terminal_read", oarcore.TypeBool)
-	KeyCanUpdateProgress                        = NewFactKey[bool]("paintedwolf.can_update_progress", oarcore.TypeBool)
 	KeyCanViewImage                             = NewFactKey[bool]("paintedwolf.can_view_image", oarcore.TypeBool)
 	KeyCanWait                                  = NewFactKey[bool]("paintedwolf.can_wait", oarcore.TypeBool)
 	KeyCanWrite                                 = NewFactKey[bool]("paintedwolf.can_write", oarcore.TypeBool)
@@ -850,22 +845,13 @@ var (
 	KeySameCallRun                              = NewFactKey[int64]("same_call_run", oarcore.TypeInt)
 	KeySameCodeRejectRun                        = NewFactKey[int64]("same_code_reject_run", oarcore.TypeInt)
 	KeySandboxAdviceApplies                     = NewFactKey[bool]("paintedwolf.sandbox_advice_applies", oarcore.TypeBool)
-	KeyScanActive                               = NewFactKey[bool]("paintedwolf.scan_active", oarcore.TypeBool)
 	KeyScanBaselineMissing                      = NewFactKey[bool]("paintedwolf.scan_baseline_missing", oarcore.TypeBool)
 	KeyScanFailed                               = NewFactKey[bool]("paintedwolf.scan_failed", oarcore.TypeBool)
-	KeyScanHasFindings                          = NewFactKey[bool]("paintedwolf.scan_has_findings", oarcore.TypeBool)
 	KeyScanID                                   = NewFactKey[string]("paintedwolf.scan_id", oarcore.TypeString)
-	KeyScanIncomplete                           = NewFactKey[bool]("paintedwolf.scan_incomplete", oarcore.TypeBool)
-	KeyScanInspectionTools                      = NewFactKey[string]("paintedwolf.scan_inspection_tools", oarcore.TypeString)
 	KeyScanNewStatus                            = NewFactKey[string]("paintedwolf.scan_new_status", oarcore.TypeString)
 	KeyScanNoEngines                            = NewFactKey[bool]("paintedwolf.scan_no_engines", oarcore.TypeBool)
-	KeyScanNotStarted                           = NewFactKey[bool]("paintedwolf.scan_not_started", oarcore.TypeBool)
 	KeyScanOldStatus                            = NewFactKey[string]("paintedwolf.scan_old_status", oarcore.TypeString)
-	KeyScanRead                                 = NewFactKey[string]("paintedwolf.scan_read", oarcore.TypeString)
 	KeyScanSelectionFault                       = NewFactKey[string]("paintedwolf.scan_selection_fault", oarcore.TypeString)
-	KeyScanUncovered                            = NewFactKey[bool]("paintedwolf.scan_uncovered", oarcore.TypeBool)
-	KeyScanWait                                 = NewFactKey[string]("paintedwolf.scan_wait", oarcore.TypeString)
-	KeyScanWaitEnded                            = NewFactKey[bool]("paintedwolf.scan_wait_ended", oarcore.TypeBool)
 	KeyScopeMode                                = NewFactKey[string]("paintedwolf.scope_mode", oarcore.TypeString)
 	KeyScoutSurveyEvidencePresent               = NewFactKey[bool]("paintedwolf.scout_survey_evidence_present", oarcore.TypeBool)
 	KeyScratchAvailable                         = NewFactKey[bool]("paintedwolf.scratch_available", oarcore.TypeBool)
@@ -1110,11 +1096,9 @@ var (
 )
 
 var generatedCanCallFactKeys = map[string]FactKey[bool]{
-	"can_ask_user":        KeyCanAskUser,
 	"can_capture_page":    KeyCanCapturePage,
 	"can_command":         KeyCanCommand,
 	"can_command_output":  KeyCanCommandOutput,
-	"can_complete_leg":    KeyCanCompleteLeg,
 	"can_fetch_url":       KeyCanFetchURL,
 	"can_find":            KeyCanFind,
 	"can_grep":            KeyCanGrep,
@@ -1135,7 +1119,6 @@ var generatedCanCallFactKeys = map[string]FactKey[bool]{
 	"can_terminal_close":  KeyCanTerminalClose,
 	"can_terminal_open":   KeyCanTerminalOpen,
 	"can_terminal_read":   KeyCanTerminalRead,
-	"can_update_progress": KeyCanUpdateProgress,
 	"can_view_image":      KeyCanViewImage,
 	"can_wait":            KeyCanWait,
 	"can_write":           KeyCanWrite,
