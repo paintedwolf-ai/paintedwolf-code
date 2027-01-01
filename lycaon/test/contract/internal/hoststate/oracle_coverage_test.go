@@ -472,7 +472,7 @@ func TestProjectedSchemaToolsParityAcrossNarrowingAndPartialAvailability(t *test
 			Loaded:            map[string]bool{"terminal_send": true, "page_open": true}, HasAnyGitRoot: true,
 		})
 		contractcheck.FailErr(t, "FreezeWorkerAuthority spec implementer", err)
-		for _, mustOffer := range []string{"command", "terminal_open", "terminal_send", "page_open", "wait"} {
+		for _, mustOffer := range []string{"command", "terminal_open", "terminal_send", "page_open"} {
 			if !slices.Contains(specAuth.Offered, mustOffer) {
 				t.Fatalf("expected %q to remain offered in partial-availability state; offered=%v", mustOffer, specAuth.Offered)
 			}
@@ -481,7 +481,7 @@ func TestProjectedSchemaToolsParityAcrossNarrowingAndPartialAvailability(t *test
 		wantHostAndSocks := []string{"terminal_open"}
 		wantSecretUse := []string{"terminal_open", "terminal_send"}
 		if got, _ := facts["runner_host_resources_tools"].([]string); !slices.Equal(got, wantHostAndSocks) {
-			t.Fatalf("runner_host_resources_tools = %v, want %v (command pruned, page_open/wait lack host_resources)", got, wantHostAndSocks)
+			t.Fatalf("runner_host_resources_tools = %v, want %v (command pruned, page_open lacks host_resources)", got, wantHostAndSocks)
 		}
 		if got, _ := facts["runner_socks_proxy_tools"].([]string); !slices.Equal(got, wantHostAndSocks) {
 			t.Fatalf("runner_socks_proxy_tools = %v, want %v", got, wantHostAndSocks)

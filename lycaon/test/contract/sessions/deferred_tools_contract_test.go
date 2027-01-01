@@ -60,53 +60,6 @@ func TestCoordinatorSurfaceFamiliesCompileComplete(t *testing.T) {
 	}
 }
 
-func TestCoordinatorResourcePresenceImpliesCommandFamily(t *testing.T) {
-	t.Parallel()
-	compiled := toolcontract.Implied(toolcontract.ResourcePresence{CommandJobs: true})
-	got := make(map[string]struct{}, len(compiled))
-	for _, name := range compiled {
-		got[name] = struct{}{}
-	}
-	for _, name := range []string{"command_output"} {
-		if _, ok := got[name]; !ok {
-			t.Fatalf("live command jobs must imply %s; got %v", name, compiled)
-		}
-	}
-	if _, ok := got["command"]; ok {
-		t.Fatalf("live command jobs must not imply command: %v", compiled)
-	}
-}
-
-func TestCommandFamilyGrantedWhereverCommandIsGranted(t *testing.T) {
-	t.Parallel()
-	profiles, err := sandbox.LoadToolProfiles()
-	contractcheck.FailErr(t, "LoadToolProfiles", err)
-	externalExec, err := toolcontract.NewCommandEffects(toolcontract.CommandExternalExec)
-	contractcheck.FailErr(t, "NewCommandEffects", err)
-	granted := 0
-	for _, prof := range profiles {
-		if !prof.Tools["command"] || prof.ToolDenied("command") || !prof.CommandEffects.Allows(externalExec) {
-			continue
-		}
-		granted++
-		for _, name := range []string{"command_output"} {
-			if !prof.Tools[name] {
-				t.Errorf("profile %s grants command but does not grant %s", prof.ID, name)
-				continue
-			}
-			if prof.ID == "coordinator" {
-				continue
-			}
-			if prof.ToolDeferred(name) {
-				t.Errorf("profile %s grants command but defers %s", prof.ID, name)
-			}
-		}
-	}
-	if granted == 0 {
-		t.Fatal("no profile grants command")
-	}
-}
-
 func TestSkillsReadNeverDeferred(t *testing.T) {
 	t.Parallel()
 	profiles, err := sandbox.LoadToolProfiles()

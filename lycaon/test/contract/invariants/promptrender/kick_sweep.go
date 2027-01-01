@@ -491,7 +491,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"partial_workers":                   0,
 		"batch_phase":                       "integrate",
 		"guidance":                          "Store secret via Den settings.",
-		"tools":                             []string{"command", "wait"},
+		"tools":                             []string{"command", "page_open"},
 		"scanner_id":                        "semgrep",
 		"scan_id":                           "scan-1",
 		"scan_status":                       "failed",

@@ -283,7 +283,7 @@ func (s scanListStub) ListBySessionID(context.Context, string) ([]api.CodeScan, 
 func scanFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := coordinatorRepsBy(e.cReps, func(coordRep) bool { return true },
 		func(cr coordRep) string {
-			return fmt.Sprint(offers(cr.auth, "wait"), cr.auth.Reader.Facts()["can_read"])
+			return fmt.Sprint(cr.auth.Reader.Facts()["can_read"])
 		})
 	statuses := api.CodeScanStatusTerminalValues()
 	names := make([]string, len(statuses))
