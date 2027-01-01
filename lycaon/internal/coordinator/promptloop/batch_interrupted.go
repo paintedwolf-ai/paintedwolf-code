@@ -20,8 +20,8 @@ type notRunCause string
 
 const (
 	// notRunBoundary is an earlier call that ended the cycle, or a host pause.
-	notRunBoundary           notRunCause = ""
-	notRunWorkflowUnread     notRunCause = "workflow_unread"
+	notRunBoundary       notRunCause = ""
+	notRunWorkflowUnread notRunCause = "workflow_unread"
 	// notRunStopped is a run that had ended before the batch.
 	notRunStopped            notRunCause = "run_stopped"
 	notRunInstructionWaiting notRunCause = "instruction_waiting"
