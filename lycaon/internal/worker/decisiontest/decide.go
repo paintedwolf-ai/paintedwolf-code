@@ -1,4 +1,5 @@
-// Package decisiontest decides on worker results as a coordinator's rows do.
+// Package decisiontest directs workers and decides on their results as a
+// coordinator's rows do.
 package decisiontest
 
 import (
