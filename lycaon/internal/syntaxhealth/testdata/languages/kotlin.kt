@@ -30,3 +30,6 @@ val chain = listOf(1)
     .map { it * 2 }
     // c
     ?: emptyList()
+
+@Target(allowedTargets = [])
+annotation class Marker(val names: Array<String> = [])

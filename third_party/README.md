@@ -110,6 +110,12 @@ separator that only the grammar asks for, and is left out.
 The Kotlin scanner ends no statement at a line comment that a call chain goes on
 after (`// c` and then `.map`), as the newest original does.
 
+The Kotlin table is made from the locked grammar with one change: in
+`collection_literal` everything between `[` and `]` is optional, so `@A(b = [])`
+is read. To make it again, change `src/grammar.json` so, run `tree-sitter generate
+--abi 14` (0.25.10) on it and give the commit with the new `parser.c` to `ts2go`.
+Without the change the same steps give the trees of the original table.
+
 JSON, PowerShell and Dart are at newer commits of their grammars than in the
 release (`grammars/languages.lock`): JSON reads `1e+10`, PowerShell reads
 `--name=value`, a bare `--` and `&` at the end of a pipeline, Dart reads
