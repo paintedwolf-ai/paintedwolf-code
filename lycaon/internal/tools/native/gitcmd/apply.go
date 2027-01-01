@@ -135,7 +135,10 @@ func (r *applyRun) apply(stdin io.Reader, stdout io.Writer) error {
 		}
 	}
 	compute := r.computeReviewed
-	if r.cached || has(r.p.Argv, "--check") {
+	switch {
+	case has(r.p.Argv, "--check"):
+		compute = r.try
+	case r.cached:
 		compute = r.compute
 	}
 	if err := compute(sections); err != nil {
