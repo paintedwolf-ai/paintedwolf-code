@@ -8,6 +8,7 @@ import (
 	"errors"
 	"hash"
 	"log/slog"
+	"maps"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -115,53 +116,51 @@ func ReportUnmatched(tc tools.ToolContext, files ...Unmatched) {
 // UnmatchedFacts sorts the files by what was searched in them and by how they
 // stand to the session's last reading.
 func UnmatchedFacts(files ...Unmatched) map[string]any {
-	facts := map[string]any{}
-	add := func(key, value string) {
-		values, _ := facts[key].([]string)
-		if !slices.Contains(values, value) {
-			facts[key] = append(values, value)
-		}
-	}
-	for _, file := range files {
-		if file.extent == (Extent{}) {
-			add("searched_all", file.display)
-		}
-		if file.extent.Part {
-			add("searched_part", file.display)
-		}
-		if file.extent.Reworked {
-			add("searched_reworked_text", file.display)
-		}
-		if file.Rewritten {
-			add("changed_by_this_edit", file.display)
-		}
-		switch {
-		case !file.read:
-			add("read_not_recorded", file.display)
-		case !file.changed:
-			add("unchanged_since_read", file.display)
-			if file.extent == (Extent{}) && !file.Rewritten {
-				add("searched_text_differs", file.display)
-			}
-		default:
-			add("changed_since_read", file.display)
-			for _, change := range file.authors {
-				switch change.class {
-				case sourceledger.ActorUser:
-					add("changed_by_person", file.display)
-				case sourceledger.ActorAgent:
-					add("changed_by_agents", file.display)
-					add("changing_agents", change.agent)
-				case sourceledger.ActorYou:
-					add("changed_by_self", file.display)
-				case sourceledger.ActorExternal:
-					add("changed_by_programs", file.display)
-				case sourceledger.ActorUnknown, sourceledger.ActorMixed:
-				}
+	with := func(holds func(Unmatched) bool) []string {
+		var named []string
+		for _, file := range files {
+			if holds(file) && !slices.Contains(named, file.display) {
+				named = append(named, file.display)
 			}
 		}
+		return named
 	}
+	by := func(class sourceledger.ActorClass) []string {
+		return with(func(file Unmatched) bool {
+			return slices.ContainsFunc(file.authors, func(a authorship) bool { return a.class == class })
+		})
+	}
+	all := func(file Unmatched) bool { return file.extent == Extent{} }
+	unchanged := func(file Unmatched) bool { return file.read && !file.changed }
+	facts := map[string]any{
+		"searched_all":           with(all),
+		"searched_part":          with(func(file Unmatched) bool { return file.extent.Part }),
+		"searched_reworked_text": with(func(file Unmatched) bool { return file.extent.Reworked }),
+		"searched_text_differs":  with(func(file Unmatched) bool { return all(file) && unchanged(file) && !file.Rewritten }),
+		"changed_by_this_edit":   with(func(file Unmatched) bool { return file.Rewritten }),
+		"read_not_recorded":      with(func(file Unmatched) bool { return !file.read }),
+		"unchanged_since_read":   with(unchanged),
+		"changed_since_read":     with(func(file Unmatched) bool { return file.changed }),
+		"changed_by_person":      by(sourceledger.ActorUser),
+		"changed_by_agents":      by(sourceledger.ActorAgent),
+		"changing_agents":        changingAgents(files),
+		"changed_by_self":        by(sourceledger.ActorYou),
+		"changed_by_programs":    by(sourceledger.ActorExternal),
+	}
+	maps.DeleteFunc(facts, func(_ string, named any) bool { return len(named.([]string)) == 0 })
 	return facts
+}
+
+func changingAgents(files []Unmatched) []string {
+	var agents []string
+	for _, file := range files {
+		for _, author := range file.authors {
+			if author.class == sourceledger.ActorAgent && !slices.Contains(agents, author.agent) {
+				agents = append(agents, author.agent)
+			}
+		}
+	}
+	return agents
 }
 
 func lastRead(ctx context.Context, tc tools.ToolContext, abs string) (toolcontract.SourcePin, bool) {
@@ -216,13 +215,15 @@ func changesSince(ctx context.Context, tc tools.ToolContext, abs string, pin too
 }
 
 func versionAuthors(version sourceledger.Version, viewer string) []authorship {
-	contributors := version.Contributors
-	if len(contributors) == 0 {
-		contributors = []sourceledger.Contributor{{Origin: version.Origin, SessionID: version.SessionID, JobID: version.JobID, ActorLabel: version.ActorLabel}}
+	author := func(origin api.SourceChangeOrigin, session, label, job string) authorship {
+		return authorship{class: sourceledger.ClassifyActor(origin, session, viewer), agent: sourceledger.ActorDetail(label, job)}
 	}
-	authors := make([]authorship, 0, len(contributors))
-	for _, c := range contributors {
-		authors = append(authors, authorship{class: sourceledger.ClassifyActor(c.Origin, c.SessionID, viewer), agent: sourceledger.ActorDetail(c.ActorLabel, c.JobID)})
+	if len(version.Contributors) == 0 {
+		return []authorship{author(version.Origin, version.SessionID, version.ActorLabel, version.JobID)}
+	}
+	authors := make([]authorship, 0, len(version.Contributors))
+	for _, c := range version.Contributors {
+		authors = append(authors, author(c.Origin, c.SessionID, c.ActorLabel, c.JobID))
 	}
 	return authors
 }

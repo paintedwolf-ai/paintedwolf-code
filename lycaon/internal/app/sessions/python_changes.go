@@ -15,7 +15,7 @@ import (
 // of the engine and before a session database is opened.
 func bindPythonChanges(mgr *session.Host, deps Dependencies) {
 	commands := deps.Execution.Host.Commands
-	mgr.Stops.Recovery.SetInterruptedChanges(commands, deps.Execution.Rejections)
+	mgr.Stops.Recovery.SetCallRecords(callRecords{CommandServices: commands, workers: mgr.WorkerRecords}, deps.Execution.Rejections)
 	python := commands.PortablePython()
 	if python == nil {
 		return

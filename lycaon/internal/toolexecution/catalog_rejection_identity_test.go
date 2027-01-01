@@ -110,14 +110,14 @@ func TestCatalogCapabilityRecoveryUsesInvocationContract(t *testing.T) {
 	}
 
 	_, parseReject := capabilityrequest.ParseCapabilityRequest(map[string]any{
-		"capability_request": map[string]any{"write_root": "receipt.json"},
+		"capability_request": map[string]any{"host_resources": 42},
 	})
 	if parseReject == nil {
-		t.Fatal("relative write_root accepted")
+		t.Fatal("malformed host_resources accepted")
 	}
 	err := bp.RejectFromObservation(t.Context(), oar.AnchorToolRejected, "command", "implement", nil, parseReject)
 	if err == nil {
-		t.Fatal("missing capability refusal for relative write_root")
+		t.Fatal("missing capability refusal for malformed host_resources")
 	}
 	text := err.Error()
 	if strings.Contains(text, "accepts no execution capability request") {

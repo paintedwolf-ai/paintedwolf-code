@@ -419,6 +419,9 @@ func (l *promptContext) refreshCoordinatorSurface(
 		return nil
 	}
 	st.coordinatorFrame = inject.CoordinatorTurnFrame{}
+	if l.Deps.RequestStarts != nil {
+		l.Deps.RequestStarts(ctx, sessionID)
+	}
 	st.observePrompt = nil
 	if l.Deps.ObservePrompt != nil {
 		st.observePrompt = l.Deps.ObservePrompt(ctx, sessionID)

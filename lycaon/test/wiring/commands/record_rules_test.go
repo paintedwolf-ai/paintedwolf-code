@@ -271,11 +271,12 @@ func ruledAttempts(t *testing.T) (attempts []ruledAttempt, tools []string) {
 
 const recordCommits = `SELECT operation_id FROM record_commits WHERE session_id IN family`
 
-// written is what the attempt can change, as it is now.
-func (c ruledCall) written(t *testing.T, a ruledAttempt) []string {
+// written is what the attempt can change, as it is now. The end of a worker's
+// job releases its paths, so after it only the commits tell what the call did.
+func (c ruledCall) written(t *testing.T, a ruledAttempt, ended bool) []string {
 	t.Helper()
 	out := c.everywhere(t, recordCommits)
-	if a.changes != "" {
+	if a.changes != "" && !(ended && a.changes == listsReserved) {
 		out = append(out, c.everywhere(t, a.changes)...)
 	}
 	return out
@@ -308,12 +309,12 @@ func TestRulesForAToolHoldForItsRows(t *testing.T) {
 			})
 			continue
 		}
-		watch := func(t *testing.T, c ruledCall) func(when string) {
-			was := c.written(t, a)
-			return func(when string) {
+		watch := func(t *testing.T, c ruledCall) func(when string, ended bool) {
+			was := map[bool][]string{false: c.written(t, a, false), true: c.written(t, a, true)}
+			return func(when string, ended bool) {
 				t.Helper()
-				if now := c.written(t, a); !slices.Equal(now, was) {
-					t.Errorf("%s: %v became %v", when, was, now)
+				if now := c.written(t, a, ended); !slices.Equal(now, was[ended]) {
+					t.Errorf("%s: %v became %v", when, was[ended], now)
 				}
 			}
 		}
@@ -321,7 +322,7 @@ func TestRulesForAToolHoldForItsRows(t *testing.T) {
 			c := start(t, "deny")
 			unchanged := watch(t, c)
 			testutil.FailErr(t, "run", c.run())
-			unchanged("denied")
+			unchanged("denied", true)
 			if got := c.result(t); !strings.Contains(got, policycode.ApprovalRuleDenied.String()) {
 				t.Errorf("the refusal is %s", got)
 			}
@@ -335,10 +336,10 @@ func TestRulesForAToolHoldForItsRows(t *testing.T) {
 			if len(pending) != 1 || card.ToolApproval.Plan.Presentation.Tool != a.tool {
 				t.Errorf("%d cards wait, the first about %+v", len(pending), card.ToolApproval.Plan.Presentation)
 			}
-			unchanged("while the card waits")
+			unchanged("while the card waits", false)
 			c.decline(t, card)
 			testutil.FailErr(t, "run", <-done)
-			unchanged("declined")
+			unchanged("declined", true)
 		})
 	}
 }
@@ -352,14 +353,14 @@ func TestARowAsksWhenItsToolDoes(t *testing.T) {
 		p.usePosture(t, posture)
 		questions := func(t *testing.T, a ruledAttempt) (asked int) {
 			c := p.attempt(t, a, "")
-			was := c.written(t, a)
+			was := c.written(t, a, true)
 			done := c.cards(t, func(card wire.CheckpointEvent) bool {
 				asked++
 				c.decline(t, card)
 				return true
 			})
 			testutil.FailErr(t, "run", <-done)
-			if asked == 0 && slices.Equal(c.written(t, a), was) {
+			if asked == 0 && slices.Equal(c.written(t, a, true), was) {
 				t.Errorf("%s asked nothing and wrote nothing: %s", a.name, c.result(t))
 			}
 			return asked

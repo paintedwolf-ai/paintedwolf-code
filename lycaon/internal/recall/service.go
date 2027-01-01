@@ -130,7 +130,7 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 		}
 	}
 	if len(live) == 0 {
-		return s.emptyResult(ctx, req, scope, out)
+		return s.emptyResult(ctx, req, scope, result.Interpretation, out)
 	}
 
 	hits, bodyIssues := s.decorate(ctx, req.Caller, scope, live)
@@ -146,14 +146,24 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 	return out, nil
 }
 
-// emptyResult separates an unmatched query from an unpopulated scope.
-func (s *Service) emptyResult(ctx context.Context, req Request, scope Scope, out *Result) (*Result, error) {
+// emptyResult separates an unmatched query from a worker the scope does not have
+// and from an unpopulated scope.
+func (s *Service) emptyResult(ctx context.Context, req Request, scope Scope, interp search.SearchInterpretation, out *Result) (*Result, error) {
 	out.Count = Count{Value: 0, Relation: relationFor(out.Truncated)}
 	out.Receipt = receiptFor(req, scope, 0, 0, out.Truncated)
 
 	if out.Removed > 0 {
 		out.Resolution = ResolutionRecordDeleted
 		return out, nil
+	}
+	unknown, err := s.unknownWorkers(ctx, scope, interp)
+	if err != nil {
+		return nil, err
+	}
+	if len(unknown) > 0 {
+		out.Resolution, out.UnknownWorkers = ResolutionUnknownWorker, unknown
+		out.Workers, out.WorkersOmitted, err = s.scopeWorkers(ctx, scope)
+		return out, err
 	}
 	populated, err := s.scopePopulated(ctx, scope)
 	if err != nil {

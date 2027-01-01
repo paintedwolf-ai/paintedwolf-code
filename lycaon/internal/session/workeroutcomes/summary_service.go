@@ -42,7 +42,7 @@ type Summaries struct {
 	resources       SummaryResources
 	delivery        SummaryDelivery
 	cards           ParentCards
-	digests         *Digests
+	changed         *ChangedSummaries
 	grounding       GroundingReset
 	workspaceCheck  workercompletion.WorkspaceChangeChecker
 	workflowHints   *guidance.HintConfig
@@ -53,6 +53,7 @@ type Summaries struct {
 	programsLeft    func(*api.WorkerTask) bool
 	names           workercompletion.WorkerNames
 	scratch         *scratch.Folders
+	dataDir         func() string
 }
 
 // SetWorkerNames names the worker a summarized job's round belongs to.
@@ -72,14 +73,15 @@ type SummaryPorts struct {
 	Resources       SummaryResources
 	Delivery        SummaryDelivery
 	Cards           ParentCards
-	Digests         *Digests
+	Changed         *ChangedSummaries
+	DataDir         func() string
 	InspectEntries  func(context.Context, *api.WorkerTask, []projectroot.RootRef) ([]workercompletion.ChangedEntry, error)
 	OverlayStatus   func(context.Context, api.WorkerSummaryStatus, *api.WorkerTask) api.WorkerSummaryStatus
 	OverlayPending  func(context.Context, *api.WorkerTask) bool
 }
 
 func NewSummaries(p SummaryPorts) *Summaries {
-	return &Summaries{sessionStore: p.SessionStore, transcriptStore: p.TranscriptStore, evidenceStore: p.EvidenceStore, tasks: p.Tasks, limits: p.Limits, decisions: p.Decisions, verification: p.Verification, resources: p.Resources, delivery: p.Delivery, cards: p.Cards, digests: p.Digests, inspectEntries: p.InspectEntries, overlayStatus: p.OverlayStatus, overlayPending: p.OverlayPending}
+	return &Summaries{sessionStore: p.SessionStore, transcriptStore: p.TranscriptStore, evidenceStore: p.EvidenceStore, tasks: p.Tasks, limits: p.Limits, decisions: p.Decisions, verification: p.Verification, resources: p.Resources, delivery: p.Delivery, cards: p.Cards, changed: p.Changed, dataDir: p.DataDir, inspectEntries: p.InspectEntries, overlayStatus: p.OverlayStatus, overlayPending: p.OverlayPending}
 }
 
 // SetProgramsLeft supplies the durable record of the programs in a worker's folder.

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -17,7 +18,7 @@ func (c *capturedCards) Project(_ context.Context, _, _ string, ws *api.WorkerSu
 	return nil
 }
 
-func (c *capturedCards) ProjectOccurrence(ctx context.Context, parentID, jobID, _ string, ws *api.WorkerSummaryMeta) error {
+func (c *capturedCards) ProjectOccurrence(ctx context.Context, parentID, jobID, _ string, ws *api.WorkerSummaryMeta, _ ...workerresults.ProjectOption) error {
 	return c.Project(ctx, parentID, jobID, ws)
 }
 

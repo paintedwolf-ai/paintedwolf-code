@@ -121,7 +121,7 @@ func TestEmittedKickRendersConsistentlyAcrossSessions(t *testing.T) {
 		{
 			name: "leg-finished",
 			id:   anchor.LegFinished,
-			env:  anchor.Envelope{CompletedAt: &done, WorkerDigest: "Host worker digest — agent=implementer status=complete"},
+			env:  anchor.Envelope{CompletedAt: &done},
 		},
 		{
 			name: "scan-finished",

@@ -47,11 +47,14 @@ func planParts(doc Document, decide func(Occurrence) Rendition) []partPlan {
 				if text == "" && member.InlineCode {
 					text = doc.Source[member.Span.Start:member.Span.End]
 				}
+				if member.Words != "" {
+					text = strings.TrimSpace(text + " " + member.Words)
+				}
 				if text != "" {
 					kept = append(kept, text)
 				}
 			}
-			plans[i].text = strings.Join(kept, ", ")
+			plans[i].text = apartFromWords(doc.Source, p.span, strings.Join(kept, ", "))
 			plans[i].removed = len(kept) == 0
 		case partLink:
 			switch {
@@ -78,6 +81,21 @@ func planParts(doc Document, decide func(Occurrence) Rendition) []partPlan {
 		}
 	}
 	return plans
+}
+
+// apartFromWords keeps a node's text from joining a word its bracket touched.
+func apartFromWords(source string, span Span, text string) string {
+	first, _ := utf8.DecodeRuneInString(text)
+	last, _ := utf8.DecodeLastRuneInString(text)
+	before, _ := utf8.DecodeLastRuneInString(source[:span.Start])
+	after, _ := utf8.DecodeRuneInString(source[span.End:])
+	if isWordRune(first) && isWordRune(before) {
+		text = " " + text
+	}
+	if isWordRune(last) && isWordRune(after) {
+		text += " "
+	}
+	return text
 }
 
 // runEnds gives, for each removed part, the offset after it and any removed parts

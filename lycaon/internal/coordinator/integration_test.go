@@ -77,18 +77,6 @@ func TestKickEngineQueueAndTake(t *testing.T) {
 	}
 }
 
-func TestKickEngineWorkerTaskFinishedIncludesDigest(t *testing.T) {
-	engine := kickEngineWithPrompts(t)
-	engine.QueueDeferred("sess-1", anchor.InformRender(anchor.WorkerTaskFinished), kick.WithWorkerDigest("Host worker digest — agent=implementer status=complete"))
-	if id := engine.TakePendingKickIDUnless("sess-1", nil); id != anchor.InformRender(anchor.WorkerTaskFinished) {
-		t.Fatalf("kick id = %q", id)
-	}
-	text, _, ok, _ := engine.RenderPendingNudge(t.Context(), "sess-1", kick.CoordinatorKickRenderContext{Reader: declaredKickReader(t)})
-	if !ok || !strings.Contains(text, "Host worker digest") {
-		t.Fatalf("nudge = %q ok=%v", text, ok)
-	}
-}
-
 func TestKickEngineWorkerTaskFinishedNudge(t *testing.T) {
 	engine := kickEngineWithPrompts(t)
 	engine.QueueDeferred("sess-1", anchor.InformRender(anchor.WorkerTaskFinished))
@@ -96,7 +84,7 @@ func TestKickEngineWorkerTaskFinishedNudge(t *testing.T) {
 		t.Fatalf("kick id = %q", id)
 	}
 	text, _, ok, _ := engine.RenderPendingNudge(t.Context(), "sess-1", kick.CoordinatorKickRenderContext{Reader: declaredKickReader(t)})
-	if !ok || !strings.Contains(text, "host digest") {
+	if !ok || !strings.Contains(text, "`<task>`") {
 		t.Fatalf("nudge = %q ok=%v", text, ok)
 	}
 }
@@ -121,7 +109,7 @@ func TestKickEngineQueuesMultipleCoordinatorKicksFIFO(t *testing.T) {
 		t.Fatalf("first kick id = %q want %q", id, anchor.InformRender(anchor.WorkerTaskFinished))
 	}
 	text, lease, ok, _ := engine.RenderPendingNudge(t.Context(), "sess-race", kick.CoordinatorKickRenderContext{Reader: declaredKickReader(t)})
-	if !ok || !strings.Contains(text, "host digest") {
+	if !ok || !strings.Contains(text, "`<task>`") {
 		t.Fatalf("first nudge = %q ok=%v want worker-task-finished", text, ok)
 	}
 	engine.AckPendingNudge("sess-race", lease)

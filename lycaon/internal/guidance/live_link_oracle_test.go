@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -19,6 +20,8 @@ type liveLinkCase struct {
 }
 
 type liveLinkCorpus struct {
+	// Addresses are links to the reader's own machine, live without evidence.
+	Addresses []string       `json:"addresses"`
 	Validated []string       `json:"validated"`
 	Cases     []liveLinkCase `json:"cases"`
 }
@@ -65,6 +68,12 @@ func TestLiveLinkOracleCorpus(t *testing.T) {
 	slices.Sort(gotValidated)
 	if !slices.Equal(gotValidated, wantValidated) {
 		t.Fatalf("corpus validated URLs = %v, want exact oracleLedger URLs %v", corpus.Validated, wantValidated)
+	}
+	for _, address := range corpus.Addresses {
+		draft := guidance.ParseCloseoutDraft("<"+address+">", guidance.DraftParseOptions(roots, ev))
+		if len(draft.Occurrences) != 1 || draft.Occurrences[0].Kind != citationmd.KindReaderAddress {
+			t.Errorf("corpus address %q reads as %+v", address, draft.Occurrences)
+		}
 	}
 	rewrite := os.Getenv("LIVE_LINK_ORACLE_WRITE") == "1"
 	for i, tc := range corpus.Cases {

@@ -27,6 +27,7 @@ const (
 	UtilityProjectNameSystemRef    = "utility/project-name-system"
 	UtilityTodayLineRef            = "utility/today-line"
 	UtilityCommandOutputOmittedRef = "utility/command-output-omitted"
+	UtilityWorkerReportNotKeptRef  = "utility/worker-report-not-kept"
 )
 
 // RenderCommandOutputOmitted renders the bounded command output notice against the turn's frozen reach.

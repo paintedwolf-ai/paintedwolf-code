@@ -504,7 +504,7 @@ open("/workspace/stop.txt").read()
 		}
 	})
 
-	t.Run("look_records_nothing_while_open_and_listing_are_told", func(t *testing.T) {
+	t.Run("own_looks_are_told_apart_from_refused_operations", func(t *testing.T) {
 		adapter := newMemWorkspaceAdapter(map[string][]byte{"hello.txt": []byte("hi")})
 		run := func(code string) ExecutionResult {
 			t.Helper()
@@ -530,8 +530,11 @@ assert not os.path.exists("/usr/bin/optional-decoder")
 assert not os.path.lexists("/work2")
 os.path.realpath("/opt/optional/lib")
 `)
-		if !looks.OutsidePaths.Empty() {
-			t.Fatalf("looking for optional files must record nothing, got %+v", looks.OutsidePaths)
+		// The library's searches record nothing; only the program's own two looks are told.
+		own := []string{"/usr/bin/optional-decoder", "/work2"}
+		if got := looks.OutsidePaths; got == nil || got.Attempts != 0 || len(got.Samples) != 0 || len(got.Looked) != len(own) ||
+			got.Looked[0].Path != own[0] || got.Looked[1].Path != own[1] {
+			t.Fatalf("looks = %+v, want %v and no refused operation", got, own)
 		}
 		refused := run(`
 import os

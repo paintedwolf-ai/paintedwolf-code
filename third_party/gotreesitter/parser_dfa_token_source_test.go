@@ -820,7 +820,9 @@ func TestNextTokenLetsSpecificGLRDFATokenBeatExternalSubset(t *testing.T) {
 	}
 }
 
-func TestNextTokenLetsSpecificGLRDFATokenBeatHigherSupportExternalWhenStateAcceptsBoth(t *testing.T) {
+// C asks the scanner first for each stack. Here it answers for every stack, so
+// none of them would read the internal token.
+func TestNextTokenKeepsExternalTokenWhenEveryActingStateGetsIt(t *testing.T) {
 	lang := &Language{
 		Name:            "external-dfa-overlap-arbitration-test",
 		SymbolNames:     []string{"EOF", "/", "raw_text"},
@@ -858,11 +860,8 @@ func TestNextTokenLetsSpecificGLRDFATokenBeatHigherSupportExternalWhenStateAccep
 	ts.SetGLRStates([]StateID{1, 2})
 
 	tok := ts.Next()
-	if got, want := tok.Symbol, Symbol(1); got != want {
+	if got, want := tok.Symbol, Symbol(2); got != want {
 		t.Fatalf("token symbol = %d (%q), want %d (%q)", got, lang.SymbolNames[got], want, lang.SymbolNames[want])
-	}
-	if got, want := tok.EndByte, uint32(1); got != want {
-		t.Fatalf("token end = %d, want %d", got, want)
 	}
 }
 

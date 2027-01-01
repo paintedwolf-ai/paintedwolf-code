@@ -310,10 +310,6 @@ var (
 	MoveNotFound                                = Code{"MOVE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	MovePathDenied                              = Code{"MOVE_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	MoveSymlinkEscape                           = Code{"MOVE_SYMLINK_ESCAPE", api.ToolResultUiVisibilityBenign}
-	MutationBrokeParse                          = Code{"MUTATION_BROKE_PARSE", api.ToolResultUiVisibilityBenign}
-	MutationParseFailed                         = Code{"MUTATION_PARSE_FAILED", api.ToolResultUiVisibilityBenign}
-	MutationParseIncomplete                     = Code{"MUTATION_PARSE_INCOMPLETE", api.ToolResultUiVisibilityBenign}
-	MutationRepairNotImproved                   = Code{"MUTATION_REPAIR_NOT_IMPROVED", api.ToolResultUiVisibilityBenign}
 	OperationAddressedSessionOnly               = Code{"OPERATION_ADDRESSED_SESSION_ONLY", api.ToolResultUiVisibilityBenign}
 	OptionalProtectedReadWithheld               = Code{"OPTIONAL_PROTECTED_READ_WITHHELD", api.ToolResultUiVisibilityBenign}
 	OrchestratePostureNoPlanWriter              = Code{"ORCHESTRATE_POSTURE_NO_PLAN_WRITER", api.ToolResultUiVisibilityNormal}
@@ -338,7 +334,6 @@ var (
 	OverlayPromoteResolutionsRequired           = Code{"OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteSessionMismatch               = Code{"OVERLAY_PROMOTE_SESSION_MISMATCH", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteSpill                         = Code{"OVERLAY_PROMOTE_SPILL", api.ToolResultUiVisibilityBenign}
-	OverlayPromoteSyntaxUnhealthy               = Code{"OVERLAY_PROMOTE_SYNTAX_UNHEALTHY", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteTargetMismatch                = Code{"OVERLAY_PROMOTE_TARGET_MISMATCH", api.ToolResultUiVisibilityBenign}
 	OverlayPromoteTargetUnavailable             = Code{"OVERLAY_PROMOTE_TARGET_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	OverlayRebaseConflict                       = Code{"OVERLAY_REBASE_CONFLICT", api.ToolResultUiVisibilityBenign}
@@ -563,7 +558,7 @@ var (
 	SubmitVerdictUnavailable                    = Code{"SUBMIT_VERDICT_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SurfaceClaimUngrounded                      = Code{"SURFACE_CLAIM_UNGROUNDED", api.ToolResultUiVisibilityBenign}
 	SurveyPathEscape                            = Code{"SURVEY_PATH_ESCAPE", api.ToolResultUiVisibilityBenign}
-	SyntaxCheckOverridden                       = Code{"SYNTAX_CHECK_OVERRIDDEN", api.ToolResultUiVisibilityBenign}
+	SyntaxCheckFindings                         = Code{"SYNTAX_CHECK_FINDINGS", api.ToolResultUiVisibilityBenign}
 	SynthCitationUnverifiable                   = Code{"SYNTH_CITATION_UNVERIFIABLE", api.ToolResultUiVisibilityBenign}
 	SynthCitationsRequired                      = Code{"SYNTH_CITATIONS_REQUIRED", api.ToolResultUiVisibilityBenign}
 	SynthHandleNotInLegs                        = Code{"SYNTH_HANDLE_NOT_IN_LEGS", api.ToolResultUiVisibilityBenign}

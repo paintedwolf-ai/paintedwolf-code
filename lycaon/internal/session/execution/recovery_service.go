@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Recovery fences interrupted turns and restores missing tool projections.
@@ -21,20 +22,32 @@ type Recovery struct {
 	rewinds      *checkpointcontrol.Rewinds
 	invocations  invocation.Recorder
 	codes        registered.SessionCodes
-	changes      InterruptedChanges
+	calls        CallRecords
 	rejects      *guidance.StaticRejectFormatter
 }
 
-// InterruptedChanges reports what became of the changes of a call that has no
-// answer, or nil when it made none.
-type InterruptedChanges interface {
+// CallRecords reads what the owners of a call without a result recorded of it.
+type CallRecords interface {
+	// InterruptedChanges reports what became of the changes of an interrupted
+	// call, or nil when it made none.
 	InterruptedChanges(ctx context.Context, tool, sessionID, toolCallID string) (*toolrejection.ToolReject, error)
+	CompletedCall(ctx context.Context, sessionID string, receipt api.InvocationReceipt) (CompletedCall, error)
 }
 
-// SetInterruptedChanges sets what tells an interrupted call's result apart from
-// one that changed nothing, and how it is worded.
-func (m *Recovery) SetInterruptedChanges(changes InterruptedChanges, rejects *guidance.StaticRejectFormatter) {
-	m.changes, m.rejects = changes, rejects
+// CompletedCall is what outlived the result of a completed call.
+type CompletedCall struct {
+	// Output is the call's stored output, or empty.
+	Output string
+	// Changed names the files and databases it changed.
+	Changed []string
+	// Worker names the worker it started or instructed.
+	Worker string
+}
+
+// SetCallRecords sets where the results of calls without one are read from, and
+// how a refusal is worded.
+func (m *Recovery) SetCallRecords(calls CallRecords, rejects *guidance.StaticRejectFormatter) {
+	m.calls, m.rejects = calls, rejects
 }
 
 func NewRecovery(sessionStore Sessions, turnStore Turns, transcript *transcript.Service, status *Status, rewinds *checkpointcontrol.Rewinds, codes registered.SessionCodes) *Recovery {

@@ -57,27 +57,25 @@ func TestCSSSourceHealth(t *testing.T) {
 	}
 }
 
-func TestCSSMutationMustPreserveSyntax(t *testing.T) {
-	before := []byte("body {\n  margin: 0;\n  background: #f0f0f0;\n}\n")
-	if change := Evaluate(t.Context(), "style.css", nil, false, []byte("<css>body { color: red; }</css>")); change.Transition != TransitionNewFileBroken {
-		t.Fatalf("new file wrapper change = %+v, want %s", change, TransitionNewFileBroken)
-	}
+func TestBrokenCSSIsReportedAsNew(t *testing.T) {
+	sound := BeforeText(new("body {\n  margin: 0;\n  background: #f0f0f0;\n}\n"))
 	for _, tc := range []struct {
-		name  string
-		after string
+		name   string
+		before Before
+		after  string
 	}{
-		{"html wrapper", "<css>body { color: red; }</css>"},
-		{"stripped rule header", "  margin: 0;\n  background: #f0f0f0;\n}\n"},
-		{"missing closing brace", "body {\n  margin: 0;\n  background: #f0f0f0;\n"},
-		{"truncated declaration", "body {\n  margin: ;\n}\n"},
+		{"new html wrapper", Before{}, "<css>body { color: red; }</css>"},
+		{"html wrapper", sound, "<css>body { color: red; }</css>"},
+		{"stripped rule header", sound, "  margin: 0;\n  background: #f0f0f0;\n}\n"},
+		{"missing closing brace", sound, "body {\n  margin: 0;\n  background: #f0f0f0;\n"},
+		{"truncated declaration", sound, "body {\n  margin: ;\n}\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			change := Evaluate(t.Context(), "style.css", before, true, []byte(tc.after))
-			if change.Transition != TransitionBrokeClean {
-				t.Fatalf("change = %+v, want %s", change, TransitionBrokeClean)
-			}
-			if len(change.After.Diagnostics) == 0 {
-				t.Fatalf("expected syntax diagnostics for broken CSS mutation %q", tc.name)
+			var written Written
+			written.Merge(Check(t.Context(), "style.css", tc.before, tc.after))
+			facts := written.Findings(t.Context(), strings.Clone)
+			if places, _ := facts["syntax_new"].([]string); len(places) == 0 {
+				t.Fatalf("findings = %v, want a new fault", facts)
 			}
 		})
 	}

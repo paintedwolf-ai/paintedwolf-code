@@ -433,9 +433,12 @@ var builtinLanguageRuntimeProfiles = map[string]builtinLanguageRuntimeProfile{
 	// Swift's low-pressure accepted-error parses select the same tree across
 	// the retry ladder. High-pressure parses still benefit from the first
 	// ladder, while repeating that ladder for the external scanner does not.
+	// A name before a dot reads as a type or a value. Both readings stay valid,
+	// so without a shared graph head they double from one statement to the next.
 	"swift": {
-		blobSHA256:                    mustRuntimeProfileSHA256("be4575bc0acc3c60324aab635d067f940ac5f0557b80a8e3565d1e7d02d53582"),
+		blobSHA256:                    mustRuntimeProfileSHA256("6e3efab01d4177985247e366df05dfbb8f9c523d0e2c85c816932aad9e7d0874"),
 		externalScannerFullParseRetry: gotreesitter.ExternalScannerFullParseRetrySkipRepeat,
+		fullParseGSSConvergence:       true,
 		fullParseAcceptedErrorRetryProfile: gotreesitter.FullParseAcceptedErrorRetryProfile{
 			SkipCompleteAcceptedErrorRetry:  true,
 			SkipCompleteMaxEntryScratchPeak: 3 * 64 * 1024,

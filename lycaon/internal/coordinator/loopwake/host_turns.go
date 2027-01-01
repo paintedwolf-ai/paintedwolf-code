@@ -97,7 +97,7 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 		done, retryErr = l.runWakeTurn(ctx, sessionID, &pending)
 		return done
 	}
-	if l.Observations.wakeConsumed(ctx, sessionID, pending) {
+	if pending.dropTold() || l.Observations.wakeConsumed(ctx, sessionID, pending) {
 		return true
 	}
 	if l.Admission.PromptExecutionActive(sessionID) {

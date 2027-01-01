@@ -88,7 +88,11 @@ func (s *AnswerDecisionService) AnswerJob(ctx context.Context, sessionID, worker
 	if picked, ok := resolveDecisionOption(option, dec.Options); ok {
 		chosen = picked
 	}
-	err = s.Resolver.Resolve(ctx, dec, DecisionAnswerMessage(dec, chosen, resolvedBy))
+	answer, err := DecisionAnswerMessage(ctx, dec, chosen, resolvedBy)
+	if err != nil {
+		return AnswerDecisionResult{}, err
+	}
+	err = s.Resolver.Resolve(ctx, dec, answer)
 	if err != nil {
 		if errors.Is(err, errDecisionMissing) || errors.Is(err, errDecisionJobMismatch) {
 			return AnswerDecisionResult{}, s.reject(policycode.DecisionNotFound, map[string]any{"worker": worker})
@@ -134,20 +138,16 @@ const (
 	DecisionResolvedByUser        = "user"
 )
 
-// The worker's model reads the answer as this prose.
-const (
-	decisionAnswerCoordinator = "Coordinator decision"
-	decisionAnswerUser        = "User decision (relayed by coordinator)"
-	decisionAnswerContinue    = "Continue the task with this choice."
-)
-
-// DecisionAnswerMessage renders the resume message for a resolved decision. Its
-// content is what the worker's model reads; its kind and workflow feedback
-// carry the question and answer for every other reader.
-func DecisionAnswerMessage(decision api.WorkerDecisionRequest, chosen, resolvedBy string) api.Message {
-	provenance := decisionAnswerCoordinator
-	if resolvedBy == DecisionResolvedByUser {
-		provenance = decisionAnswerUser
+// DecisionAnswerMessage renders the resume message for a resolved decision. It
+// repeats the question, because the worker's history can be compacted past the
+// call that asked it. Its content is what the worker's model reads; its kind and
+// workflow feedback carry the question and answer for every other reader.
+func DecisionAnswerMessage(ctx context.Context, decision api.WorkerDecisionRequest, chosen, resolvedBy string) (api.Message, error) {
+	content, err := guidance.RenderGuidance(ctx, "utility/worker-decision-answer", map[string]any{
+		"question": decision.Question, "answer": chosen, "user": resolvedBy == DecisionResolvedByUser,
+	})
+	if err != nil {
+		return api.Message{}, fmt.Errorf("render the answer to worker %s: %w", decision.WorkerID, err)
 	}
 	responseType := api.FeedbackResponseText
 	if len(decision.Options) > 0 {
@@ -155,7 +155,7 @@ func DecisionAnswerMessage(decision api.WorkerDecisionRequest, chosen, resolvedB
 	}
 	return api.Message{
 		Role:    api.MessageRoleUser,
-		Content: provenance + ": " + chosen + "\n" + decisionAnswerContinue,
+		Content: content,
 		Kind:    api.MessageKindWorkerDecisionAnswer,
 		WorkflowFeedback: &api.WorkflowFeedbackMeta{
 			Prompt:       decision.Question,
@@ -165,7 +165,7 @@ func DecisionAnswerMessage(decision api.WorkerDecisionRequest, chosen, resolvedB
 			Answer:       chosen,
 			ResolvedBy:   resolvedBy,
 		},
-	}
+	}, nil
 }
 
 // DecisionAnswerFromMessage returns the question and answer a decision answer

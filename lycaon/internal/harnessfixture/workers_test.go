@@ -11,8 +11,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -296,7 +298,7 @@ func TestScriptedDecisionSuspendsThenDeliversTheAnsweredOutcome(t *testing.T) {
 	if result.Status != string(api.WorkerSummaryStatusNeedsDecision) {
 		t.Fatal("replayed execution lost its pending decision")
 	}
-	testutil.FailErr(t, "answer", h.sessions.Transcript.AppendMessages(t.Context(), bound.ChildSessionID, worker.DecisionAnswerMessage(decision, "three", worker.DecisionResolvedByCoordinator)))
+	testutil.FailErr(t, "answer", h.sessions.Transcript.AppendMessages(t.Context(), bound.ChildSessionID, answerMessage(t, decision, "three", worker.DecisionResolvedByCoordinator)))
 	result, err = h.workers().Execute(t.Context(), *claimed, worker.WorkerRunContext{ProjectDir: h.root})
 	testutil.FailErr(t, "deliver answered outcome", err)
 	if result.Status != "complete" {
@@ -335,4 +337,12 @@ func TestWorkerScriptsAreValidatedAsClosedShapes(t *testing.T) {
 	if (Setup{Policy: "live"}).Validate() == nil {
 		t.Fatal("an unknown worker policy was accepted")
 	}
+}
+
+func answerMessage(t *testing.T, decision api.WorkerDecisionRequest, chosen, by string) api.Message {
+	t.Helper()
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	message, err := worker.DecisionAnswerMessage(t.Context(), decision, chosen, by)
+	testutil.FailErr(t, "render the answer", err)
+	return message
 }

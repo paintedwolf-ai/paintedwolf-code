@@ -29,12 +29,11 @@ WHERE p.id IN (
     UNION
     SELECT assessment_id FROM assessment_scan_bindings WHERE scan_id = CAST(sqlc.arg(scan_id) AS TEXT)
   )
-  AND (sqlc.narg(project_id) IS NULL
-    OR (json_valid(p.required_roots_json)
+  AND ((json_valid(p.required_roots_json)
       AND json_type(p.required_roots_json) = 'array'
       AND EXISTS (
         SELECT 1 FROM json_each(p.required_roots_json) AS root
-        WHERE CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.project_id') END = sqlc.narg(project_id)
+        WHERE CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.project_id') END = CAST(sqlc.arg(project_id) AS TEXT)
           AND (CAST(sqlc.arg(root_id) AS TEXT) = '' OR CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.root_id') END = CAST(sqlc.arg(root_id) AS TEXT))
           AND (CAST(sqlc.arg(incarnation) AS TEXT) = '' OR CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.incarnation') END = CAST(sqlc.arg(incarnation) AS TEXT))
       ))

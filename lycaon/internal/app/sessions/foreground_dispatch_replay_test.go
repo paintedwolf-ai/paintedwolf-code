@@ -122,11 +122,7 @@ func TestForegroundDispatchScreensRotatedCredentialDuringCommandPublication(t *t
 
 			publish := func() {
 				releaseCommand()
-				completion := testutil.Receive(t, "promoted command completion", h.completions)
-				if completion.Handle != handle {
-					t.Fatalf("completed handle = %q, want %q", completion.Handle, handle)
-				}
-				h.procCtrl.HandleCommandCompletion(t.Context(), completion)
+				h.procCtrl.HandleCommandCompletion(t.Context(), h.completionOf(handle))
 				delivery := testutil.Receive(t, "deliver parked wait", h.resumeDone)
 				h.loop.Turns.WaitForAsyncTurns(t.Context())
 				if delivery.Outcome != "satisfied" || !strings.Contains(delivery.Report, "ProbeToken") {

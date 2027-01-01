@@ -23,6 +23,8 @@ func TestClosedBacktickVocabularyRejectsUnknownProtocolToken(t *testing.T) {
 		"capability_request.host_resources":    toolvocabtest.BacktickSchemaToken,
 		"next_worker_done":                     toolvocabtest.BacktickSchemaToken,
 		"[read#3]":                             toolvocabtest.BacktickHandleOrRoot,
+		"leg-a:command#1:42":                   toolvocabtest.BacktickHandleOrRoot,
+		"retry.go:7-9":                         toolvocabtest.BacktickHandleOrRoot,
 		"0b9e4c1a-5d2f-4e8a-9c3b-7f6d1e2a4b58": toolvocabtest.BacktickHandleOrRoot,
 		"$scratch":                             toolvocabtest.BacktickHandleOrRoot,
 		"$output/out.json":                     toolvocabtest.BacktickHandleOrRoot,
@@ -74,6 +76,8 @@ func TestClosedBacktickVocabularyRejectsUnknownProtocolToken(t *testing.T) {
 		"`BOGUS_REJECTION_CODE`",
 		"`Code: FAKE_POLICY_CODE`",
 		"`[bogus_kind#3]`",
+		"`bogus_kind#3:7`",
+		"`some.setting:7`",
 		"`@undeclared_root_token/a.go`",
 		"`nonexistent_param: true`",
 	}

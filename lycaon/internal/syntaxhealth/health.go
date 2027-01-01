@@ -22,7 +22,6 @@ type Status string
 
 const (
 	StatusUnsupported Status = "unsupported"
-	StatusOverridden  Status = "overridden"
 	StatusClean       Status = "clean"
 	StatusBroken      Status = "broken"
 	StatusIncomplete  Status = "incomplete"
@@ -53,21 +52,22 @@ type Diagnostic struct {
 	NodeType  string `json:"node_type,omitempty"`
 }
 
-// Burden is a monotonic syntax-repair score. SpanBytes measures the union of
-// leaf recovery spans; Faults breaks ties and counts zero-width missing nodes.
-type Burden struct {
-	SpanBytes int `json:"span_bytes"`
-	Faults    int `json:"faults"`
-}
-
 // Report is the complete parser-health result for one source snapshot.
 type Report struct {
 	Language             string           `json:"language,omitempty"`
 	Status               Status           `json:"status"`
 	Diagnostics          []Diagnostic     `json:"diagnostics,omitempty"`
 	DiagnosticsTruncated bool             `json:"diagnostics_truncated,omitempty"`
-	Burden               Burden           `json:"burden"`
 	Failure              *tsparse.Failure `json:"failure,omitempty"`
+	// faults are all that were collected, where Diagnostics is a selection.
+	faults []Diagnostic
+}
+
+func (r Report) all() []Diagnostic {
+	if r.faults != nil {
+		return r.faults
+	}
+	return r.Diagnostics
 }
 
 // Reading is a source text parsed once and judged.
@@ -173,8 +173,9 @@ func judge(language string, src []byte, lang *gotreesitter.Language, faults []fa
 	report := Report{Language: language, Status: StatusClean}
 	if len(faults) > 0 {
 		report.Status = StatusBroken
-		report.Burden = faultBurden(faults)
-		report.Diagnostics, report.DiagnosticsTruncated = buildDiagnostics(faults, src, lang)
+		report.faults = buildDiagnostics(faults, src, lang)
+		report.Diagnostics, report.DiagnosticsTruncated = SelectDiagnostics(slices.Clone(report.faults))
+		report.DiagnosticsTruncated = report.DiagnosticsTruncated || len(faults) >= maxCollectedFaults
 	}
 	return report
 }
