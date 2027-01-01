@@ -14,9 +14,9 @@ import (
 )
 
 // checkSteadyRequests holds what a provider's prompt cache needs. A job,
-// terminal or page that starts or ends takes no tool from the list and changes
-// no schema, and adds none where its launcher is offered. A skill's row stands in
-// history, so its text is the same on every step.
+// terminal or page that starts or ends takes no tool from the list
+// and changes no schema, and adds none where its launcher is offered. A skill's
+// row stands in history, so its text is the same on every step.
 func checkSteadyRequests(ctx context.Context, s *Stock, states []hoststate.CoordinatorState, sum *CartesianSummary) error {
 	type step struct {
 		surface, mode string
