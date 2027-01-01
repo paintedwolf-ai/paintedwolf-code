@@ -138,6 +138,10 @@ func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Bounda
 		}
 	}
 	config.AdmitText = func(rel string) error {
+		// ReviewRead answers for the file when it opens, and can ask.
+		if tc.Files.FileReadReview != nil {
+			return nil
+		}
 		err := projectpaths.AdmitRuledRead(tc, filepath.Join(root, filepath.FromSlash(rel)))
 		var ruled *projectpaths.PathRuleError
 		if errors.As(err, &ruled) {
