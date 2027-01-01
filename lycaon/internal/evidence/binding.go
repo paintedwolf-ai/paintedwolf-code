@@ -58,6 +58,7 @@ type evidenceVariantEntry struct {
 
 type toolEvidenceEntry struct {
 	ProducesEvidence *producesEvidenceEntry `yaml:"produces_evidence"`
+	WithoutEvidence  string                 `yaml:"without_evidence,omitempty"`
 }
 
 type evidenceKindsFile struct {
@@ -189,6 +190,9 @@ func validateBinding(raw *evidenceKindsFile) error {
 			return fmt.Errorf("tools.%q: duplicate normalized tool name %q (conflicts with %q)", tool, norm, prev)
 		}
 		seenTools[norm] = tool
+		if (entry.ProducesEvidence == nil) == (strings.TrimSpace(entry.WithoutEvidence) == "") {
+			return fmt.Errorf("tools.%q: needs produces_evidence or the reason in without_evidence, not both", tool)
+		}
 		if entry.ProducesEvidence == nil {
 			continue
 		}

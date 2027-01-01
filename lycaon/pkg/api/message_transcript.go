@@ -280,7 +280,13 @@ func FilterSummaryHistory(messages []Message) []Message {
 
 // FilterProviderPromptHistory projects durable history for provider assembly.
 func FilterProviderPromptHistory(messages []Message) []Message {
-	return dedupKickDataCoveredByCompletionRecords(projectHistoricalHostSignals(DropDerivedMidTurnNotes(FilterPromptHistory(messages))))
+	return ProviderHistoryForm(FilterPromptHistory(messages))
+}
+
+// ProviderHistoryForm gives rows of prompt history the form a provider reads.
+// Rows that already have it stay unchanged.
+func ProviderHistoryForm(messages []Message) []Message {
+	return dedupKickDataCoveredByCompletionRecords(projectHistoricalHostSignals(DropDerivedMidTurnNotes(messages)))
 }
 
 // rehydrateCanonical always come from the canonical row.

@@ -10,14 +10,13 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 )
 
-// Only the current worker attempt may contribute cached proof.
+// Only the current worker attempt may contribute its finish time.
 func (m kickMeta) forObservation(live CoordinatorKickRenderContext) kickMeta {
 	obs := live.ObservedWorker
 	if obs == nil {
 		return m
 	}
 	if obs.Attempt == 0 || obs.Attempt != m.workerAttempt || live.DecisionPending != (len(m.workerDecisionRequest) > 0) {
-		m.workerDigest = ""
 		m.completedAt = nil
 	}
 	m.workerDecisionRequest = nil
@@ -41,9 +40,6 @@ func buildKickRenderData(ctx context.Context, meta kickMeta, live CoordinatorKic
 		if rel := FormatKickRelativeAgo(now, *meta.completedAt); rel != "" {
 			data["completed_ago"] = rel
 		}
-	}
-	if meta.workerDigest != "" {
-		data["worker_digest"] = meta.workerDigest
 	}
 	if len(meta.workerDecisionRequest) > 0 {
 		data["last_worker_decision_request"] = meta.workerDecisionRequest

@@ -241,6 +241,7 @@ func (d *Delivery) RoundFrame(ctx context.Context, sess *api.Session) (assembly.
 			Ordinal:             frame.Ordinal,
 			StartedBy:           string(frame.StartedBy),
 			Charter:             frame.Charter,
+			BriefDoneIn:         frame.BriefDoneIn,
 			Workspace:           frame.Workspace,
 			PriorChange:         frame.PriorChange,
 			StartRejected:       frame.StartRejected,

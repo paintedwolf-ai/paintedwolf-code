@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -170,28 +171,21 @@ func (m *Recovery) recoverUnansweredPages(ctx context.Context, list func(context
 
 // unansweredToolMessage projects the receipt's recorded outcome. An interrupted
 // owner left no outcome, but its programs may have saved changes; a settled
-// refusal keeps only its code.
+// refusal keeps only its code, and a completed call what its owner stored of it.
 func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.UnansweredReceipt) (api.Message, error) {
 	rec := item.Receipt
 	var toolResult *api.ToolResult
-	if rec.Status == api.InvocationStatusInterrupted {
-		code := policycode.ToolOwnerInterrupted
-		content := code.String()
-		if m.changes != nil {
-			changed, err := m.changes.InterruptedChanges(ctx, rec.Tool, item.SessionID, rec.ToolCallID)
-			if err != nil {
-				return api.Message{}, err
-			}
-			if changed != nil {
-				content, code = toolrejection.RenderReject(changed, m.rejects).Error(), changed.Code
-			}
-		}
-		toolResult = guidance.ComposeToolResult(content, guidance.ToolResultFacts{
-			Outcome: api.ToolResultOutcomeError,
-			Codes:   []policycode.Code{code},
-		})
-	} else {
+	var err error
+	switch rec.Status {
+	case api.InvocationStatusCompleted:
+		toolResult, err = m.completedResult(ctx, item.SessionID, rec)
+	case api.InvocationStatusInterrupted:
+		toolResult, err = m.interruptedResult(ctx, item.SessionID, rec)
+	default:
 		toolResult = settledRefusalResult(rec, m.storedCode(ctx, item.SessionID, rec.Failure))
+	}
+	if err != nil {
+		return api.Message{}, err
 	}
 	toolResult.Tool = rec.Tool
 	toolResult.ToolCallID = rec.ToolCallID
@@ -200,10 +194,65 @@ func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.Un
 	return api.Message{
 		ID:         uuid.NewString(),
 		Role:       api.MessageRoleTool,
+		Authority:  api.ContentAuthorityNone,
+		TrustTier:  api.ContentTrustTierUntrusted,
 		Content:    toolResult.Content,
 		ToolResult: toolResult,
 		CreatedAt:  time.Now().UTC(),
 	}, nil
+}
+
+func (m *Recovery) interruptedResult(ctx context.Context, sessionID string, rec api.InvocationReceipt) (*api.ToolResult, error) {
+	code := policycode.ToolOwnerInterrupted
+	content := code.String()
+	if m.calls != nil {
+		changed, err := m.calls.InterruptedChanges(ctx, rec.Tool, sessionID, rec.ToolCallID)
+		if err != nil {
+			return nil, err
+		}
+		if changed != nil {
+			content, code = toolrejection.RenderReject(changed, m.rejects).Error(), changed.Code
+		}
+	}
+	return guidance.ComposeToolResult(content, guidance.ToolResultFacts{
+		Outcome: api.ToolResultOutcomeError,
+		Codes:   []policycode.Code{code},
+	}), nil
+}
+
+// completedResult returns the output of a completed call, or else says that the
+// result is not stored and what the call did.
+func (m *Recovery) completedResult(ctx context.Context, sessionID string, rec api.InvocationReceipt) (*api.ToolResult, error) {
+	var call CompletedCall
+	if m.calls != nil {
+		var err error
+		if call, err = m.calls.CompletedCall(ctx, sessionID, rec); err != nil {
+			return nil, err
+		}
+	}
+	content := call.Output
+	if content == "" {
+		var err error
+		if content, err = guidance.RenderGuidance(ctx, "utility/call-result-missing", call.facts(rec)); err != nil {
+			return nil, err
+		}
+	}
+	return guidance.ComposeToolResult(content, guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeCompleted}), nil
+}
+
+// shownChanges bounds the names a missing result lists.
+const shownChanges = 20
+
+func (c CompletedCall) facts(rec api.InvocationReceipt) map[string]any {
+	shown := c.Changed[:min(len(c.Changed), shownChanges)]
+	return map[string]any{
+		"read_only": rec.Lifecycle == toolcontract.LifecycleReadOnly.String(),
+		// An accepted report is kept in the result alone.
+		"report_lost":  rec.Tool == toolcontract.ToolCompleteLeg,
+		"worker":       c.Worker,
+		"changed":      shown,
+		"changed_more": len(c.Changed) - len(shown),
+	}
 }
 
 // storedCode resolves a persisted receipt's failure code against the

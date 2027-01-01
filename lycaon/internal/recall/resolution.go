@@ -10,6 +10,9 @@ const (
 	ResolutionMatched Resolution = "matched"
 	// ResolutionNoMatchInScope — the scope holds indexed rows; none matched.
 	ResolutionNoMatchInScope Resolution = "no_match_in_scope"
+	// ResolutionUnknownWorker — the query names a worker the scope does not have,
+	// so that nothing matched says nothing about what its workers observed.
+	ResolutionUnknownWorker Resolution = "unknown_worker"
 	// ResolutionScopeEmpty — the scope holds no indexed rows at all. Distinct
 	// from no_match_in_scope: it separates "the leg did not observe that" from
 	// "nothing from that leg was ever indexed."

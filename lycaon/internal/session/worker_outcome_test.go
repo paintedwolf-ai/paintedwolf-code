@@ -310,7 +310,7 @@ func TestFinalizationDoesNotTreatMidRunProseAsAnAcceptedReport(t *testing.T) {
 func TestFinalizeWorkerSummaryParksOnAPendingDecision(t *testing.T) {
 	resolver := &stubSummaryResolver{msgs: scoutSurveyFixtureMessages()}
 	opts := finalizeOpts(resolver, "child", workercloseout.WorkerSummaryFinalizeOpts{
-		DecisionPending: func(context.Context, string) bool { return true },
+		DecisionPending: func(context.Context, string) (bool, error) { return true, nil },
 	})
 	out, workerEvalErr := workercloseout.FinalizeWorkerSummaryForChild(
 		context.Background(), resolver, resolver, "child", "skeptic", opts,
@@ -327,7 +327,7 @@ func TestFinalizeWorkerSummaryParksOnAPendingDecision(t *testing.T) {
 func TestFinalizeWorkerSummaryStillClosesOutWithoutAPendingDecision(t *testing.T) {
 	resolver := &stubSummaryResolver{msgs: scoutSurveyFixtureMessages()}
 	opts := finalizeOpts(resolver, "child", workercloseout.WorkerSummaryFinalizeOpts{
-		DecisionPending: func(context.Context, string) bool { return false },
+		DecisionPending: func(context.Context, string) (bool, error) { return false, nil },
 	})
 	out, workerEvalErr := workercloseout.FinalizeWorkerSummaryForChild(
 		context.Background(), resolver, resolver, "child", "skeptic", opts,

@@ -141,7 +141,7 @@ func (s *MergeService) preparePromoteOverlayPlans(
 }
 
 // prepareCheckpointPromotePlans computes exactly one preview with the final choices.
-// Conflicts, syntax validation, displayed text, document/history plans, and the write all come from it.
+// Conflicts, displayed text, document/history plans, and the write all come from it.
 func (s *MergeService) prepareCheckpointPromotePlans(
 	ctx context.Context,
 	work promoteWork,
@@ -221,13 +221,6 @@ func (s *MergeService) prepareCheckpointPromotePlans(
 	mergePlans, err := prepareMergeMutations(assessment)
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
-	}
-	var scopePaths []string
-	if work.task != nil {
-		scopePaths = work.task.EffectiveScope().Paths
-	}
-	if issue := validatePromoteSyntax(ctx, mergePlans, scopePaths); issue != nil {
-		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteSyntaxUnhealthy, issue.rejectData(work.overlayID))
 	}
 	appliedValidated, droppedValidated := partitionPromoteResolutions(validated, resolutionByPath)
 	droppedSet := make(map[string]struct{}, len(droppedValidated))
@@ -395,13 +388,6 @@ func (s *MergeService) buildValidatedPromotePlans(
 		}
 	}
 	plans := append(append([]promoteMutation(nil), mergePlans...), resolutionPlans...)
-	var scopePaths []string
-	if work.task != nil {
-		scopePaths = work.task.EffectiveScope().Paths
-	}
-	if issue := validatePromoteSyntax(ctx, plans, scopePaths); issue != nil {
-		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteSyntaxUnhealthy, issue.rejectData(work.overlayID))
-	}
 	appliedValidated, droppedValidated := partitionPromoteResolutions(validated, resolutionByPath)
 	out := promotePlans{siblings: PromoteAssessment{UnknownOverlap: assessment.UnknownOverlap, overlaps: assessment.overlaps}, all: plans, dropped: droppedValidated}
 	return out, unionPromotePaths(assessment.CleanPaths, appliedValidated), api.WorkerMergeResult{}, nil
@@ -472,6 +458,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	}
 	closeCommittedPromoteTransaction(ctx, tx, work.overlayID)
 	out.OverlayPromotion = facts.overlayPromotion()
+	out.LandedTexts = landedTexts(plans.all)
 	s.reviews.replace(work.overlayID, nil, nil)
 	nameRebasedChildren(s, ctx, &out)
 	return out, nil

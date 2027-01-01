@@ -13,16 +13,14 @@ import (
 
 type guidanceCapture struct {
 	prompts.PromptTemplateEngine
-	digest   string
 	decision bool
 }
 
 func (c *guidanceCapture) RenderKick(_ context.Context, _ prompts.Reader, id string, data map[string]any) (string, error) {
-	c.digest, _ = data["worker_digest"].(string)
 	_, c.decision = data["last_worker_decision_request"]
 	// Like the catalog template, emit the part boundary when the kick asks for it.
 	boundary, _ := data["split_parts"].(string)
-	return id + boundary + c.digest, nil
+	return id + boundary, nil
 }
 
 type guidanceFixture struct {

@@ -146,18 +146,18 @@ func newTerminalWaitHarness(t *testing.T) *terminalWaitHarness {
 		clock:      programtest.NewManualClock(),
 		resumeDone: make(chan awaitstore.Condition, 8),
 	}
+	h.procCtrl = processcontrol.New(storage.DB(), storage.Sessions, h, &noopTurnPolicy{}, h)
 	completions := make(chan bgprocess.Completion, 16)
 	h.completions = completions
 	h.bg = bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
 		Complete: func(_ context.Context, c bgprocess.Completion) { completions <- c },
+		Runs:     h.procCtrl.Runs,
 	})
 	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	h.bg.Output.SetCaptureProjector(captureprojection.New(matcher, nil))
 	t.Cleanup(func() { _ = h.bg.Lifecycle.Close(context.Background()) })
 
-	pol := &noopTurnPolicy{}
-	h.procCtrl = processcontrol.New(storage.DB(), storage.Sessions, h, pol, h)
 	h.procCtrl.Background = h.bg
 
 	h.loop = h.newLoopEngine()
@@ -283,7 +283,7 @@ func (h *terminalWaitHarness) startAndSettleJob(sessionID, stdoutText, stderrTex
 	h.t.Helper()
 	handle, err := h.bg.StartProgram(h.t.Context(), bgprocess.ProgramJobSpec{
 		SessionID: sessionID,
-		ProjectID: testdbseed.DefaultProjectID,
+		ProjectID: testdbseed.DefaultProjectID, OriginTool: "command", ToolCallID: "cmd-34",
 		Run: func(_ context.Context, out, errOut io.Writer) (bgprocess.ProgramJobResult, error) {
 			_, _ = io.WriteString(out, stdoutText)
 			_, _ = io.WriteString(errOut, stderrText)
@@ -291,20 +291,17 @@ func (h *terminalWaitHarness) startAndSettleJob(sessionID, stdoutText, stderrTex
 		},
 	})
 	testutil.FailErr(h.t, "start background program", err)
-	_, _, err = h.bg.Lifecycle.Wait(h.t.Context(), sessionID, handle)
-	testutil.FailErr(h.t, "wait background program", err)
-	snap, err := h.bg.Snapshot(h.t.Context(), sessionID, handle, 4096)
-	testutil.FailErr(h.t, "snapshot settled job", err)
-	return handle, bgprocess.Completion{
-		SessionID:         sessionID,
-		Handle:            handle,
-		OriginTool:        "command",
-		ToolCallID:        "cmd-34",
-		TerminationReason: bgprocess.TerminationExited,
-		ExitCode:          0,
-		FinishedAt:        h.clock.Now(),
-		Tail:              snap.Tail,
+	return handle, h.completionOf(handle)
+}
+
+// completionOf receives the end the registry published for a job.
+func (h *terminalWaitHarness) completionOf(handle string) bgprocess.Completion {
+	h.t.Helper()
+	completion := testutil.Receive(h.t, "job completion", h.completions)
+	if completion.Handle != handle {
+		h.t.Fatalf("completed handle = %q, want %q", completion.Handle, handle)
 	}
+	return completion
 }
 
 func (*gatedCredentialFiles) RetryCoverage(string) {}

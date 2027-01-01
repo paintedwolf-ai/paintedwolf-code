@@ -24,8 +24,8 @@ const (
 	// ArtifactPresentable and ArtifactNotPresentable decide an artifact directive.
 	ArtifactPresentable    CitationOutcome = "artifact_presentable"
 	ArtifactNotPresentable CitationOutcome = "artifact_not_presentable"
-	// DirectiveParsed marks a directive with nothing to resolve here. A repair
-	// directive's validity depends on the retained draft.
+	// DirectiveParsed marks a directive or a reader address, with nothing to resolve
+	// here. A repair directive's validity depends on the retained draft.
 	DirectiveParsed CitationOutcome = "directive"
 )
 
@@ -112,7 +112,7 @@ func ResolveDraftCitations(
 					break
 				}
 			}
-		case citationmd.KindRepair:
+		case citationmd.KindRepair, citationmd.KindReaderAddress:
 		}
 		out.Occurrences = append(out.Occurrences, result)
 	}

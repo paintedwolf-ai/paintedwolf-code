@@ -33,7 +33,7 @@ type compactIncrementalReuseSession struct {
 func (p *Parser) attemptCompactIncrementalParse(source []byte, oldTree *Tree, timing *incrementalParseTiming) (*Tree, string, bool) {
 	if oldTree == nil || oldTree.language != p.language || !oldTree.compactMaterialized ||
 		oldTree.incrementalReuseDisabled || len(oldTree.edits) == 0 ||
-		oldTree.root == nil || oldTree.root.HasError() || p.recoveryInitialOnly ||
+		oldTree.root == nil || oldTree.root.HasError() ||
 		!p.admissionCandidateFullParseEligible(nil, true) {
 		return nil, "", false
 	}

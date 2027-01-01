@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/lineage"
+	"github.com/lycaon/lycaon/internal/personwait"
 	"github.com/lycaon/lycaon/internal/socketref"
 )
 
@@ -111,6 +112,18 @@ func BindAction(c *Confinement, cmd EgressCommand) (result *ActionLease, failure
 	c.ProxyAddr = addrs.HTTP
 	c.SocksProxyAddr = addrs.SOCKS
 	return lease, nil
+}
+
+// ReportPersonWaits tells what watches ctx when a dial of this action waits on
+// a person. The dial reaches the host outside ctx.
+func (l *ActionLease) ReportPersonWaits(ctx context.Context) {
+	observer := personwait.From(ctx)
+	if l == nil || !l.mediated || observer == nil {
+		return
+	}
+	egressBroker.mu.Lock()
+	defer egressBroker.mu.Unlock()
+	egressBroker.waits[l.LineageID()] = observer
 }
 
 // watchRefusals tags deny rules to route kernel reports to this lease.
@@ -247,6 +260,7 @@ func (l *ActionLease) Close(ctx context.Context) []EgressHost {
 			delete(egressBroker.egressOmitted, key)
 			delete(egressBroker.tokens, key)
 			delete(egressBroker.loopback, key)
+			delete(egressBroker.waits, key)
 			egressBroker.forgetActionLocked(l.cmd.SessionID, key)
 			egressBroker.mu.Unlock()
 		}

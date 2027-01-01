@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"go/types"
 	"os"
+	"path"
 	"reflect"
 	"regexp"
 	"slices"
@@ -27,6 +28,7 @@ var Family = invariants.Family{Name: "closure", Invariants: slices.Concat(planWa
 	{Name: "worker-facts-have-one-reader", Claim: "Operations and waits derive worker facts through the same reader.", Anchors: []invariants.Anchor{invariants.Decl("internal/workerstate", "Facts"), invariants.Func("internal/session/workeroutcomes", "StateReader.Observe")}, Check: workerFactsHaveOneReader},
 	{Name: "capture-scripts-name-only-catalog-files", Claim: "Capture scripts use the debug catalog names so redirects reach the intended files.", Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files")}, Check: captureScriptsNameOnlyCatalogFiles},
 	{Name: "evidence-producers-match-fingerprint-arms", Claim: "Every evidence producer has a matching fingerprint branch so its records can be identified.", Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "buildEvidenceRecord")}, Check: evidenceProducersMatchFingerprintArms},
+	{Name: "every-tool-says-what-its-result-proves", Claim: "Every tool a model can call declares the evidence kind of its results or why they prove nothing, so no result is left without a handle unnoticed.", Anchors: []invariants.Anchor{invariants.Dir("lycaon/" + toolSchemas)}, Check: everyToolSaysWhatItsResultProves},
 	{Name: "briefing-settings-are-read", Claim: "Production code reads each file briefing setting so configured limits take effect.", Anchors: []invariants.Anchor{invariants.Decl("internal/filebriefing", "Config")}, Check: briefingSettingsAreRead},
 	{Name: "event-topics-have-publish-sites", Claim: "Every event topic has a production publisher so subscribers do not wait for an impossible event.", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "EventTopic")}, Check: eventTopicsHavePublishSites},
 	{Name: "revisioned-event-topics-never-regress", Claim: "Each event with a revision publishes it under the key its subscribers use.", Anchors: []invariants.Anchor{
@@ -111,6 +113,39 @@ func evidenceProducersMatchFingerprintArms(r *invariants.Run) {
 	})
 	r.Expect(len(arms), "toolName arms in buildEvidenceRecord")
 	r.ExactCoverage("agree_1", snib.Side{Name: "evidence producers", Items: producers}, snib.Side{Name: "fingerprint arms", Items: arms})
+}
+
+const toolSchemas = "config/" + string(config.ToolSchemasDir)
+
+// The schema directory is the list of tools a model can call. The loader
+// refuses an entry with neither a kind nor a reason. Whether a reason is a good
+// one is not seen here.
+func everyToolSaysWhatItsResultProves(r *invariants.Run) {
+	tools := invariants.YAML(r, "lycaon/config/"+config.EvidenceKinds.String()).Child(r, "tools")
+	declared, silent := map[string]bool{}, map[string]int{}
+	for i := 0; i < len(tools.Node.Content); i += 2 {
+		key := tools.Node.Content[i]
+		declared[key.Value] = true
+		var tool struct {
+			Without string `yaml:"without_evidence"`
+		}
+		r.Must(tools.Node.Content[i+1].Decode(&tool))
+		if tool.Without != "" {
+			silent[key.Value] = key.Line
+		}
+	}
+	schemas := r.Glob("lycaon/" + toolSchemas + "/*.yaml")
+	r.Expect(len(schemas), "tool schemas")
+	for _, schema := range schemas {
+		name := strings.TrimSuffix(path.Base(schema), ".yaml")
+		delete(silent, name)
+		if !declared[name] {
+			r.ReportInput(snib.InputSite{File: schema, Line: 1, Key: name}, invariants.ID{Call: "check", Finding: "violation", Key: name}, "evidence-kinds.yaml does not say what a result of %s proves", name)
+		}
+	}
+	for name, line := range silent {
+		r.ReportInput(snib.InputSite{File: tools.File, Line: line, Key: name}, invariants.ID{Call: "check", Finding: "violation", Key: name}, "%s is no tool a model can call", name)
+	}
 }
 
 // Every file-briefing.yaml leaf is read by production code outside its loader.

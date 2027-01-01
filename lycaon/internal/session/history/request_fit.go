@@ -112,7 +112,7 @@ func (m *Service) prepareRequestBuild(
 	appliedView := m.applyViewForRequest(ctx, sess, canonicalSource, rawView, preview)
 	view := appliedView.view
 	// A view keeps stored rows; they return in the form earlier requests sent.
-	projected := api.FilterProviderPromptHistory(messageview.PreserveRequestIntent(appliedView.messages, canonicalSource))
+	projected := api.ProviderHistoryForm(messageview.PreserveRequestIntent(appliedView.messages, canonicalSource))
 	key := m.cutoffKey(ctx, sess, cfg, view)
 	build := &requestBuild{
 		view:            view,

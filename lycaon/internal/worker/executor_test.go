@@ -393,6 +393,32 @@ func TestExecuteRetainsAcceptedReportWithoutAnotherTurn(t *testing.T) {
 	}
 }
 
+type openQuestion struct{ outcomeRunner }
+
+func (*openQuestion) GetByJob(context.Context, string) (api.WorkerDecisionRequest, bool, error) {
+	return api.WorkerDecisionRequest{}, true, nil
+}
+
+func (*openQuestion) WorkerSummaryFinalizeOpts(context.Context, *api.Session) (workercloseout.WorkerSummaryFinalizeOpts, error) {
+	return workercloseout.WorkerSummaryFinalizeOpts{DecisionPending: func(context.Context, string) (bool, error) { return true, nil }}, nil
+}
+
+// An attempt can end between storing its question and stopping for it. The
+// next attempt stops for that question: another turn could only replace it.
+func TestExecuteStopsForAQuestionAnEarlierAttemptStored(t *testing.T) {
+	runner := &openQuestion{}
+	exec := newTestWorkerExecutor(t, runner)
+	exec.Questions = runner
+	result, err := exec.Execute(t.Context(), api.WorkerTask{
+		ID: "job-asked", ParentSessionID: "parent-1", ChildSessionID: "child-1", Attempt: 2,
+		Prompt: "inspect", Brief: "fixture", AgentType: "path-explorer",
+	}, WorkerRunContext{ProjectDir: t.TempDir()})
+	testutil.FailErr(t, "execute a job with an open question", err)
+	if result.Status != string(api.WorkerSummaryStatusNeedsDecision) || len(runner.promptCalls) != 0 {
+		t.Fatalf("result = %+v after %d turns, want the question and no turn", result, len(runner.promptCalls))
+	}
+}
+
 func TestExecuteReturnsPromptError(t *testing.T) {
 	runner := &fakePromptRunner{
 		prompt: func(context.Context, string, string) (*promptresult.Result, error) {

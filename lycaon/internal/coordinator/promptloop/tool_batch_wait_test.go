@@ -1,6 +1,7 @@
 package promptloop
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
@@ -27,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -152,7 +155,10 @@ func (s *midTurnLedgerStub) WatchMatches(context.Context, string, time.Time) ([]
 }
 
 type midTurnHarness struct {
-	loop           *PromptLoop
+	loop *PromptLoop
+	reg  *toolstest.Registry
+	// plan replaces the surface's own tools.
+	plan           func() toolsurface.Plan
 	ledger         *midTurnLedgerStub
 	appended       []api.Message
 	order          []string
@@ -174,6 +180,7 @@ func newMidTurnHarness(t *testing.T, surfaceID string) *midTurnHarness {
 	t.Helper()
 	h := &midTurnHarness{ledger: &midTurnLedgerStub{}, sess: &api.Session{ID: "coordinator", Posture: api.SessionPostureBuild}}
 	reg := toolstest.NewRegistry()
+	h.reg = reg
 	testutil.FailErr(t, "register recall", reg.Register("recall", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		h.order = append(h.order, "recall")
 		return `{"ok":true}`, nil
@@ -264,8 +271,12 @@ func (h *midTurnHarness) respond(t *testing.T, history []api.Message, surfaceID,
 		toolCalls = append(toolCalls, api.ToolCall{ID: id + "-" + string(rune('a'+i)), Name: name, Args: map[string]any{"timeout_ms": 60000, "path": "a.go"}})
 	}
 	history = append(history, api.Message{ID: id, Role: api.MessageRoleAssistant, Content: text, ToolCalls: toolCalls})
+	st := midTurnState(t, surfaceID)
+	if h.plan != nil {
+		st.turnToolPlan = h.plan()
+	}
 	batch, err := h.loop.Batch.executeToolCallsInTurn(context.Background(), h.sess, h.sess.ID, toolCalls,
-		tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, Agent: "coordinator"}}, history, "go", id, surfaceID, midTurnState(t, surfaceID))
+		tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, Agent: "coordinator"}}, history, "go", id, surfaceID, st)
 	testutil.FailErr(t, "execute batch", err)
 	return batch.history, batch.breakToolLoop
 }
@@ -288,12 +299,6 @@ func midTurnState(t *testing.T, surfaceID string) *promptLoopTurnState {
 	})
 	testutil.FailErr(t, "turn reader", err)
 	return st
-}
-
-// spokenBefore is earlier model text, so a following uncited text has only what
-// arrived after it to stand on.
-func spokenBefore() api.Message {
-	return api.Message{ID: "spoken", Role: api.MessageRoleAssistant, Content: "Said before."}
 }
 
 func midTurnUser() api.Message {
@@ -341,14 +346,9 @@ func TestWaitAfterDispatchCannotLoop(t *testing.T) {
 			if _, ok := noteFor(history, "c0"); !ok {
 				t.Fatal("pre-evidence update did not publish")
 			}
-			// The recall answers nothing citable, so the next text has no new result.
-			history, _ = h.respond(t, history, publishingSurface, "c1", "Worker started.", "recall")
-			if _, ok := noteFor(history, "c1"); !ok {
-				t.Fatal("the update after the dispatch did not publish")
-			}
-			history, parked := h.respond(t, history, publishingSurface, "c2", "Worker started, waiting.", "wait")
+			history, parked := h.respond(t, history, publishingSurface, "c1", "Worker started, waiting.", "wait")
 			if parked {
-				t.Fatal("an update with nothing behind it must not pass silently")
+				t.Fatal("uncited update after a dispatch must not pass silently")
 			}
 			if len(h.notices) != 1 || h.notices[0] != strings.ToLower(policycode.MidTurnNoteUngrounded.String()) {
 				t.Fatalf("notices = %v", h.notices)
@@ -377,6 +377,105 @@ func TestWaitAfterDispatchCannotLoop(t *testing.T) {
 				t.Fatalf("fallback not recorded: %v", h.notices)
 			}
 		})
+	}
+}
+
+// An update may cite the result of every tool that observes something.
+func TestAnUpdateMayCiteTheResultBeforeIt(t *testing.T) {
+	for tool, result := range map[string]string{
+		"python":     `{"execution_id":"e1","exit_code":0,"stdout":"pages: 1\n"}`,
+		"view_image": `{"format":"png","width":40,"height":20,"text":"Total"}`,
+		"view_video": `{"duration_ms":900,"frames":[0,300]}`,
+		"page_act":   `{"id":"p1","action_results":[{"effect":{"requests":1}}]}`,
+		"page_close": `{"id":"p1","closed":true}`,
+	} {
+		t.Run(tool, func(t *testing.T) {
+			h := newMidTurnHarness(t, publishingSurface)
+			h.plan = func() toolsurface.Plan { return toolsurface.Compile([]string{tool, "recall"}, nil) }
+			testutil.FailErr(t, "register "+tool, h.reg.Register(tool, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				return result, nil
+			}))
+			h.recordEvidence()
+			history, _ := h.respond(t, []api.Message{midTurnUser()}, publishingSurface, "c0", "Checking.", tool)
+			if len(h.ledger.records) != 1 {
+				t.Fatalf("the result minted %d records", len(h.ledger.records))
+			}
+			history, _ = h.respond(t, history, publishingSurface, "c1", "It is as expected ["+h.ledger.records[0].Handle+"].", "recall")
+			note, ok := noteFor(history, "c1")
+			if !ok || note.Grounding == nil || len(note.Grounding.CitedEvidence) != 1 || note.Grounding.CitedEvidence[0].Handle != h.ledger.records[0].Handle {
+				t.Fatalf("update = %+v, notices %v", note, h.notices)
+			}
+		})
+	}
+}
+
+// An instruction that reaches a running round is accepted work like a new round, so
+// the text after it may cite that receipt.
+func TestAnUpdateMayCiteAnAcceptedInstruction(t *testing.T) {
+	for _, outcome := range api.AllWorkerInstructOutcomeValues() {
+		t.Run(string(outcome), func(t *testing.T) {
+			h := newMidTurnHarness(t, publishingSurface)
+			h.plan = func() toolsurface.Plan { return toolsurface.Compile([]string{"instruct_worker", "recall"}, nil) }
+			testutil.FailErr(t, "register instruct_worker", h.reg.Register("instruct_worker", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+				tctx.Effects.Out.Instruction = &api.WorkerInstructReceipt{Outcome: outcome, Round: 2, InstructionSeq: 3}
+				if outcome == api.WorkerInstructOutcomeStarted {
+					tctx.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: "w1"}
+				}
+				return `{"worker":"parser","outcome":"` + string(outcome) + `","round":2}`, nil
+			}))
+			h.recordEvidence()
+			history, _ := h.respond(t, []api.Message{midTurnUser()}, publishingSurface, "c0", "Changing the course.", "instruct_worker")
+			history, _ = h.respond(t, history, publishingSurface, "c1", "The worker has the new instruction [task#1].", "recall")
+			note, ok := noteFor(history, "c1")
+			if !ok || note.Grounding == nil || len(note.Grounding.CitedEvidence) != 1 || note.Grounding.CitedEvidence[0].Handle != "task#1" {
+				t.Fatalf("update = %+v, notices %v", note, h.notices)
+			}
+		})
+	}
+}
+
+// recordEvidence mints each result's record as the evidence catalog declares it.
+func (h *midTurnHarness) recordEvidence() {
+	h.loop.Batch.Tools.Deps.CommitEvidenceToolResult = func(_ context.Context, _ string, _ *api.Session, tool string, args map[string]any, output evidence.ToolOutput, _ string, _ evidence.DeliveryCheck) (string, string, error) {
+		rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{}, tool, args, output)
+		if rec.Kind == "" {
+			return "", output.Body, nil
+		}
+		rec.Handle = evidence.FormatHandle(rec.Kind, len(h.ledger.records)+1)
+		h.ledger.records = append(h.ledger.records, rec)
+		return rec.Handle, output.Body, nil
+	}
+}
+
+// A refused call proves nothing and prints no handle; the landing that then succeeds
+// prints one the update may cite.
+func TestALandingAfterARefusedOneCanBeCited(t *testing.T) {
+	h := newMidTurnHarness(t, publishingSurface)
+	h.plan = func() toolsurface.Plan {
+		return toolsurface.Compile([]string{"preview_overlay", "promote_overlay", "recall"}, nil)
+	}
+	testutil.FailErr(t, "register preview_overlay", h.reg.Register("preview_overlay", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		return `{"mode":"preview","merge_status":"pending"}`, nil
+	}))
+	refuse := true
+	testutil.FailErr(t, "register promote_overlay", h.reg.Register("promote_overlay", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		if refuse {
+			return "", guidance.NewRefusal(policycode.ToolArgsInvalid, "refused")
+		}
+		return `{"mode":"merge","merge_status":"merged"}`, nil
+	}))
+	h.recordEvidence()
+	history, _ := h.respond(t, []api.Message{midTurnUser()}, publishingSurface, "c0", "Looking at it.", "preview_overlay")
+	history, _ = h.respond(t, history, publishingSurface, "c1", "The preview is clean.", "promote_overlay")
+	refuse = false
+	history, _ = h.respond(t, history, publishingSurface, "c2", "It was refused, trying again.", "promote_overlay")
+	if _, ok := noteFor(history, "c2"); ok {
+		t.Fatal("an update published on a refused call")
+	}
+	history, _ = h.respond(t, history, publishingSurface, "c3", "It has landed [overlay_receipt#2].", "recall")
+	note, ok := noteFor(history, "c3")
+	if !ok || note.Grounding == nil || len(note.Grounding.CitedEvidence) != 1 || note.Grounding.CitedEvidence[0].Handle != "overlay_receipt#2" {
+		t.Fatalf("update = %+v, notices %v", note, h.notices)
 	}
 }
 
@@ -440,7 +539,7 @@ func TestPublicationPrecedesToolsAndToolsAlwaysRun(t *testing.T) {
 		friction int
 	}{
 		{name: "AC-MID-03 cited update commits before the tool", text: "Found it in [read#3:42].", observed: true, note: true},
-		{name: "AC-MID-04 uncited after a result commits before the tool", text: "Still looking.", observed: true, note: true},
+		{name: "AC-MID-04 uncited withholds and the tool runs", text: "Still looking.", observed: true, notice: policycode.MidTurnNoteUngrounded.String()},
 		{name: "AC-MID-05 invalid withholds and the tool runs", text: "See [read#9:1].", observed: true, notice: policycode.MidTurnNoteHandleUnground.String(), friction: 1},
 		{name: "AC-MID-13 parroted header is no text", text: "⟦D:model:internal_step_note⟧\n"},
 		{name: "AC-MID-13 empty step is ordinary", text: " \n"},
@@ -679,7 +778,7 @@ func TestUnreadableLedgerNeverPublishesAsExempt(t *testing.T) {
 func TestExhaustedRepairWithoutFactsPermitsSilentWait(t *testing.T) {
 	h := newMidTurnHarness(t, publishingSurface)
 	h.ledger.records = []evidence.Record{{Handle: "read#3", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "a.go", LineRanges: []evidence.LineRange{{Start: 1, End: 2}}}}
-	history := []api.Message{midTurnUser(), {ID: "t0", Role: api.MessageRoleTool, EvidenceHandles: []string{"read#3"}, ToolResult: &api.ToolResult{Tool: "read"}}, spokenBefore()}
+	history := []api.Message{midTurnUser(), {ID: "t0", Role: api.MessageRoleTool, EvidenceHandles: []string{"read#3"}, ToolResult: &api.ToolResult{Tool: "read"}}}
 	parked := false
 	for step := 0; !parked; step++ {
 		if step > limits.DefaultWaitVisibilityRepairs+1 {
@@ -708,11 +807,10 @@ func TestMidTurnAuditParsesTheScreenedRevision(t *testing.T) {
 	}
 	cases := []struct {
 		name, secret, text, want string
-		traced                   bool
 	}{
-		{name: "redaction shifts the citation's span", secret: "s3cret", text: "The key s3cret lives at [read#1:2].", want: "The key [redacted] lives at [a.go:2](a.go#L2).", traced: true},
-		{name: "screened command citation in running prose", secret: "s3cret", text: "The key s3cret was reported by [command#23].", want: "The key [redacted] was reported by.", traced: true},
-		{name: "redaction removes the citation", secret: "read#1:2", text: "The key lives at [read#1:2].", want: "The key lives at [[redacted]]."},
+		{name: "redaction shifts the citation's span", secret: "s3cret", text: "The key s3cret lives at [read#1:2].", want: "The key [redacted] lives at [a.go:2](a.go#L2)."},
+		{name: "screened command citation in running prose", secret: "s3cret", text: "The key s3cret was reported by [command#23].", want: "The key [redacted] was reported by."},
+		{name: "redaction removes the citation", secret: "read#1:2", text: "The key lives at [read#1:2].", want: ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -730,12 +828,9 @@ func TestMidTurnAuditParsesTheScreenedRevision(t *testing.T) {
 			}
 			history, _ := h.respond(t, observed, publishingSurface, "c1", tc.text, "recall")
 			note, ok := noteFor(history, "c1")
-			if !ok || note.Content != tc.want || note.Grounding == nil {
+			// Without its citation the text cites nothing and stays withheld.
+			if ok != (tc.want != "") || note.Content != tc.want || ok && (note.Grounding == nil || !note.Grounding.Traced) {
 				t.Fatalf("note = %q grounding %+v, want %q", note.Content, note.Grounding, tc.want)
-			}
-			// Without its citation the text stands on the host's references.
-			if note.Grounding.Traced != tc.traced || note.Grounding.HostAssembled == tc.traced {
-				t.Fatalf("grounding = %+v, want traced %v", note.Grounding, tc.traced)
 			}
 		})
 	}
@@ -745,7 +840,6 @@ func TestMidTurnAuditParsesTheScreenedRevision(t *testing.T) {
 func TestHostProgressNoteProjectsAsHostData(t *testing.T) {
 	h := newMidTurnHarness(t, publishingSurface)
 	history, _ := h.respond(t, []api.Message{midTurnUser()}, publishingSurface, "c0", "Dispatching.", "task")
-	history = append(history, spokenBefore())
 	history, _ = h.respond(t, history, publishingSurface, "c1", "Uncited.", "wait")
 	history, parked := h.respond(t, history, publishingSurface, "c2", "Still uncited.", "wait")
 	if !parked {
@@ -793,7 +887,7 @@ func TestMidTurnTextAgainstTheCloseoutRepairBudget(t *testing.T) {
 			h := newMidTurnHarness(t, publishingSurface)
 			h.budget = closeouts.New(rootSessionStub{})
 			h.ledger.records = []evidence.Record{{Handle: "read#3", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "a.go", LineRanges: []evidence.LineRange{{Start: 1, End: 9}}}}
-			history := []api.Message{midTurnUser(), observed, spokenBefore()}
+			history := []api.Message{midTurnUser(), observed}
 			for step := range tc.steps {
 				history, _ = h.respond(t, history, publishingSurface, "c"+strconv.Itoa(step), tc.text, "recall")
 			}
@@ -828,7 +922,7 @@ func countNotices(h *midTurnHarness, code string) int {
 func TestWaitWorkspaceNoticeFiresOncePerDebt(t *testing.T) {
 	h := newMidTurnHarness(t, publishingSurface)
 	h.ledger.records = []evidence.Record{{Handle: "read#3", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "a.go", LineRanges: []evidence.LineRange{{Start: 1, End: 9}}}}
-	history := []api.Message{midTurnUser(), {ID: "t0", Role: api.MessageRoleTool, EvidenceHandles: []string{"read#3"}, ToolResult: &api.ToolResult{Tool: "read"}}, spokenBefore()}
+	history := []api.Message{midTurnUser(), {ID: "t0", Role: api.MessageRoleTool, EvidenceHandles: []string{"read#3"}, ToolResult: &api.ToolResult{Tool: "read"}}}
 	step := func(id, text string, wantParked bool, wantFallbacks int) {
 		t.Helper()
 		var parked bool
@@ -875,7 +969,7 @@ func TestHostProgressNoteAtMostOncePerIntent(t *testing.T) {
 	}
 	for cycle := range 6 {
 		history = append(history, api.Message{ID: "w" + strconv.Itoa(cycle), Role: api.MessageRoleUser, Visibility: api.MessageVisibilityInternal,
-			WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "w" + strconv.Itoa(cycle), AgentType: "explore", Status: "completed"}}, spokenBefore())
+			WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "w" + strconv.Itoa(cycle), AgentType: "explore", Status: "completed"}})
 		history, _ = h.respond(t, history, publishingSurface, "a"+strconv.Itoa(cycle), "Uncited, attempt "+strconv.Itoa(cycle), "wait")
 		history, _ = h.respond(t, history, publishingSurface, "b"+strconv.Itoa(cycle), "Uncited again "+strconv.Itoa(cycle), "wait")
 	}
@@ -885,7 +979,6 @@ func TestHostProgressNoteAtMostOncePerIntent(t *testing.T) {
 	// A new request is a new conversation with the person.
 	history = append(history, api.Message{ID: "u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "again"})
 	history, _ = h.respond(t, history, publishingSurface, "d0", "Dispatching.", "task")
-	history = append(history, spokenBefore())
 	history, _ = h.respond(t, history, publishingSurface, "d1", "Uncited.", "wait")
 	history, _ = h.respond(t, history, publishingSurface, "d2", "Uncited.", "wait")
 	if got := hostNotes(); got != 2 {
@@ -915,6 +1008,73 @@ func TestMidTurnNoteBindsItsOwnSessionAreas(t *testing.T) {
 			}
 		} else if want != 0 {
 			t.Fatalf("%s: nothing bound", id)
+		}
+	}
+}
+
+// The model takes its own text for something the user read unless it is told
+// otherwise: withheld text has exactly one notice and no note, shown text has a note
+// and no notice, whatever became of the calls beside it.
+func TestTextIsEitherShownOrTheModelIsTold(t *testing.T) {
+	read := evidence.Record{Handle: "read#3", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "a.go", LineRanges: []evidence.LineRange{{Start: 1, End: 9}}}
+	observed := api.Message{ID: "t0", Role: api.MessageRoleTool, EvidenceHandles: []string{"read#3"}, ToolResult: &api.ToolResult{Tool: "read"}}
+	texts := []struct {
+		name, text string
+		unreadable bool
+		code       string
+	}{
+		{"cited", "Found it [read#3:2].", false, ""},
+		{"uncited", "Running the full suite.", false, policycode.MidTurnNoteUngrounded.String()},
+		{"unresolved", "See [read#9:1].", false, policycode.MidTurnNoteHandleUnground.String()},
+		{"malformed", "See [read#3:9-2].", false, policycode.MidTurnNoteInvalidSyntax.String()},
+		{"evidence unreadable", "Found it [read#3:2].", true, policycode.MidTurnNoteEvidenceUnreadable.String()},
+	}
+	refusedWait := api.Message{ID: "w0", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "wait", Outcome: api.ToolResultOutcomeRejected, Codes: []string{policycode.WaitHiddenText.String()}}}
+	unread := &noticeerr.UnreadError{Fact: "stop state", Cause: errors.New("offline")}
+	exhausted := slices.Concat(
+		[]api.Message{{ID: "old", Role: api.MessageRoleAssistant, Content: "Earlier.", ToolCalls: []api.ToolCall{{ID: "old-a", Name: "wait"}}}},
+		slices.Repeat([]api.Message{refusedWait}, limits.DefaultWaitVisibilityRepairs))
+	settings := []struct {
+		name, call string
+		before     []api.Message
+		runnable   error
+		ends       error  // what the batch returns
+		code       string // replaces the text's own code
+	}{
+		{name: "ordinary call", call: "recall"},
+		{name: "beside wait", call: "wait"},
+		{name: "beside a wait no longer refused", call: "wait", code: policycode.MidTurnNoteWaitFallback.String(), before: exhausted},
+		{name: "a wait no longer refused that cannot start", call: "wait", runnable: unread, ends: unread, before: exhausted},
+		{name: "batch that cannot start", call: "recall", runnable: unread, ends: unread},
+		{name: "run that was stopped", call: "recall", runnable: errors.New("run stopped")},
+	}
+	for _, in := range settings {
+		for _, tc := range texts {
+			t.Run(in.name+"/"+tc.name, func(t *testing.T) {
+				h := newMidTurnHarness(t, publishingSurface)
+				h.ledger.records = []evidence.Record{read}
+				if tc.unreadable {
+					h.ledger.err = errors.New("offline")
+				}
+				h.loop.Control.Deps.AssertRunnable = func(context.Context, string) error { return in.runnable }
+				calls := []api.ToolCall{{ID: "c1-a", Name: in.call, Args: map[string]any{"timeout_ms": 60000}}}
+				history := append(append([]api.Message{midTurnUser(), observed}, in.before...), api.Message{ID: "c1", Role: api.MessageRoleAssistant, Content: tc.text, ToolCalls: calls})
+				batch, err := h.loop.Batch.executeToolCallsInTurn(t.Context(), h.sess, h.sess.ID, calls,
+					tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, Agent: "coordinator"}}, history, "go", "c1", publishingSurface, midTurnState(t, publishingSurface))
+				if !errors.Is(err, in.ends) {
+					t.Fatalf("batch error = %v, want %v", err, in.ends)
+				}
+				if !slices.ContainsFunc(batch.history, func(m api.Message) bool { return m.ToolResult != nil && m.ToolResult.ToolCallID == "c1-a" }) {
+					t.Fatal("the call has no result")
+				}
+				want := []string{}
+				if tc.code != "" {
+					want = append(want, guidance.MidTurnObservation(cmp.Or(in.code, tc.code)))
+				}
+				if _, shown := noteFor(batch.history, "c1"); shown != (tc.code == "") || !slices.Equal(h.notices, want) {
+					t.Fatalf("shown = %v, notices = %v, want %v", shown, h.notices, want)
+				}
+			})
 		}
 	}
 }

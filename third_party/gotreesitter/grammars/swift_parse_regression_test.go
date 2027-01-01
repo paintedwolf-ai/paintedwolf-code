@@ -61,7 +61,8 @@ func TestSwiftMemberKeywordSelfAfterDotStaysNavigable(t *testing.T) {
 		t.Fatalf("swift member self fixture has parse errors: %s", root.SExpr(lang))
 	}
 	sexpr := root.SExpr(lang)
-	if got, want := strings.Count(sexpr, "(navigation_suffix (simple_identifier))"), 3; got != want {
+	// _HashNode.Storage is one type name, so each line has one member access.
+	if got, want := strings.Count(sexpr, "(navigation_suffix (simple_identifier))"), 2; got != want {
 		t.Fatalf("navigation suffix count = %d, want %d; tree: %s", got, want, sexpr)
 	}
 }
@@ -574,8 +575,8 @@ func TestSwiftForRangeThenMethodRecoversFunction(t *testing.T) {
 			if got := countSwiftNodeType(lang, root, "lambda_literal"); got != 0 {
 				t.Fatalf("range upper bound absorbed a trailing closure: %s", root.SExpr(lang))
 			}
-			if got := countSwiftNodeType(lang, root, "tuple_expression"); got != 0 {
-				t.Fatalf("synthetic parenthesis leaked as tuple_expression: %s", root.SExpr(lang))
+			if got, want := countSwiftNodeType(lang, root, "tuple_expression"), strings.Count(tc.src, "-("); got != want {
+				t.Fatalf("tuple_expression count = %d, want the %d of the source: %s", got, want, root.SExpr(lang))
 			}
 		})
 	}
@@ -716,8 +717,8 @@ func TestSwiftElseIfChainRecoversFunction(t *testing.T) {
 				t.Fatalf("else-if body misparsed as trailing-closure lambda_literal: %s", root.SExpr(lang))
 			}
 			// The synthetic parens injected during recovery must be unwrapped.
-			if got := countSwiftNodeType(lang, root, "tuple_expression"); got != 0 {
-				t.Fatalf("synthetic parenthesis leaked as tuple_expression: %s", root.SExpr(lang))
+			if got, want := countSwiftNodeType(lang, root, "tuple_expression"), strings.Count(tc.src, "-("); got != want {
+				t.Fatalf("tuple_expression count = %d, want the %d of the source: %s", got, want, root.SExpr(lang))
 			}
 		})
 	}
@@ -864,8 +865,8 @@ func TestSwiftComparisonThenBranchMemberAccessRecoversElse(t *testing.T) {
 			if got := countSwiftNodeType(lang, root, "lambda_literal"); got != 0 {
 				t.Fatalf("then-branch misparsed as trailing-closure lambda_literal: %s", root.SExpr(lang))
 			}
-			if got := countSwiftNodeType(lang, root, "tuple_expression"); got != 0 {
-				t.Fatalf("synthetic parenthesis leaked as tuple_expression: %s", root.SExpr(lang))
+			if got, want := countSwiftNodeType(lang, root, "tuple_expression"), strings.Count(tc.src, "-("); got != want {
+				t.Fatalf("tuple_expression count = %d, want the %d of the source: %s", got, want, root.SExpr(lang))
 			}
 			if got := countSwiftNodeType(lang, root, "else"); got < 1 {
 				t.Fatalf("else keyword count = %d, want >= 1 (else clause not reconstructed): %s", got, root.SExpr(lang))
@@ -876,8 +877,7 @@ func TestSwiftComparisonThenBranchMemberAccessRecoversElse(t *testing.T) {
 
 // TestSwiftComparisonThenBranchMemberAccessTreeIsFaithful checks the recovered
 // tree for the 28-byte repro is structurally correct: a proper if_statement
-// whose condition is the bare equality_expression (the synthetic parenthesis
-// used during recovery is stripped), with the then-branch call and the else
+// whose condition is the bare equality_expression, with the then-branch call and the else
 // block both preserved as ordinary siblings of the if_statement.
 func TestSwiftComparisonThenBranchMemberAccessTreeIsFaithful(t *testing.T) {
 	lang := SwiftLanguage()
@@ -942,8 +942,8 @@ func TestSwiftComparisonThenBranchGuardVariantsUnaffected(t *testing.T) {
 			if got := countSwiftNodeType(lang, root, "lambda_literal"); got != 0 {
 				t.Fatalf("clean source misparsed a trailing-closure lambda_literal: %s", root.SExpr(lang))
 			}
-			if got := countSwiftNodeType(lang, root, "tuple_expression"); got != 0 {
-				t.Fatalf("recovery pass wrapped a clean condition in tuple_expression: %s", root.SExpr(lang))
+			if got, want := countSwiftNodeType(lang, root, "tuple_expression"), strings.Count(tc.src, "-("); got != want {
+				t.Fatalf("tuple_expression count = %d, want the %d of the source: %s", got, want, root.SExpr(lang))
 			}
 		})
 	}

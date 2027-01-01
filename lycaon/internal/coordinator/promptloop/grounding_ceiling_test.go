@@ -122,7 +122,7 @@ func TestCloseoutRetryBudget_WorkflowConfiguredLimit(t *testing.T) {
 // markdownRead reads a fresh closeout, on a report phase when its fence is the
 // document.
 func markdownRead(markdown string, reportPhase bool) guidance.CloseoutRead {
-	return guidance.ReadCloseoutReport(markdown, guidance.RetainedCloseout{}, reportPhase, citationmd.Options{})
+	return guidance.ReadCloseoutReport(markdown, guidance.RetainedCloseout{}, reportPhase, citationmd.Options{}, nil)
 }
 
 // activeRetained is a repair cycle holding markdown as its retained draft.
@@ -175,7 +175,7 @@ func TestCitationRepairExhaustionKeepsPinnedReport(t *testing.T) {
 		draftSlotID: "slot-1", draftSlotAppended: true, turnCloseoutState: turnCloseoutState{closeoutRetry: closeoutRetryState{attempt: 1}},
 		history: []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Inspect the marker"}, assistant}, turnBatchState: turnBatchState{turnTools: []string{"read"}},
 	}
-	read := guidance.ReadCloseoutReport(assistant.Content, retained, true, citationmd.Options{})
+	read := guidance.ReadCloseoutReport(assistant.Content, retained, true, citationmd.Options{}, nil)
 	out, err := loop.Closeout.applyAcceptedCloseoutReport(t.Context(), &api.Session{ID: "s1", WorkspacePath: t.TempDir()}, "s1", "implement_investigate", state, assistant, read)
 	testutil.FailErr(t, "finish exhausted citation repair", err)
 	if !out.breakLoop || !state.proseFinishDelivered || committed.Content != "The original marker was amber [notes.txt](notes.txt)." {

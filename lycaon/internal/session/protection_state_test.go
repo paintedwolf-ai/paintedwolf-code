@@ -307,7 +307,6 @@ func TestFormatWorkerCompletionEnvelopeIncludesProofAndReportJSON(t *testing.T) 
 		State:   "complete",
 		Summary: "done",
 		Body:    "done",
-		Digest:  "Host worker digest",
 		Proof: workercompletion.WorkerCompletionProof{
 			ChangedPaths: []string{"src/a.go"},
 			ReceiptCount: 2,
@@ -339,7 +338,7 @@ func TestWorkerFinalizationSuspendsDespiteBlockedCompletion(t *testing.T) {
 	}))}
 	decisionChecks := 0
 	opts := finalizeOpts(resolver, "child", workercloseout.WorkerSummaryFinalizeOpts{
-		DecisionPending: func(context.Context, string) bool { decisionChecks++; return true },
+		DecisionPending: func(context.Context, string) (bool, error) { decisionChecks++; return true, nil },
 	})
 	out, workerEvalErr := workercloseout.FinalizeWorkerSummaryForChild(t.Context(), resolver, resolver, "child", "implementer", opts)
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
@@ -353,7 +352,7 @@ func TestDecisionAppearingDuringFinalizationTakesPrecedence(t *testing.T) {
 	resolver := &stubSummaryResolver{msgs: scoutSurveyFixtureMessages()}
 	checks := 0
 	opts := finalizeOpts(resolver, "child", workercloseout.WorkerSummaryFinalizeOpts{
-		DecisionPending: func(context.Context, string) bool { checks++; return checks > 1 },
+		DecisionPending: func(context.Context, string) (bool, error) { checks++; return checks > 1, nil },
 	})
 	out, workerEvalErr := workercloseout.FinalizeWorkerSummaryForChild(t.Context(), resolver, resolver, "child", "implementer", opts)
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)

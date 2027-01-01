@@ -31,8 +31,10 @@ type SurfaceCardVars struct {
 	OnlyTools []string
 }
 
-// A missing label suppresses the card even when tools are available.
-func CoordinatorSurfaceCardVars(card SurfaceCard, offered []string, commandMutates bool) SurfaceCardVars {
+// CoordinatorSurfaceCardVars derives what a turn may do. commandMutates says its
+// commands may change files and productWrites that those may be project files. A
+// missing label suppresses the card even when tools are available.
+func CoordinatorSurfaceCardVars(card SurfaceCard, offered []string, commandMutates, productWrites bool) SurfaceCardVars {
 	out := SurfaceCardVars{
 		Label:         strings.TrimSpace(card.Label),
 		Rule:          strings.TrimSpace(card.Rule),
@@ -40,10 +42,10 @@ func CoordinatorSurfaceCardVars(card SurfaceCard, offered []string, commandMutat
 	}
 	offeredSet := toolNameSet(offered)
 	out.MayRun = offeredSet[toolcontract.ToolCommand] && commandMutates
-	out.MayEdit = out.MayRun || offeredSet[toolcontract.ToolRestoreVersion]
+	out.MayEdit = productWrites && (out.MayRun || offeredSet[toolcontract.ToolRestoreVersion])
 	out.MayDispatch = anyPresent(surfaceCardDispatchTools, offeredSet)
 
-	if !out.MayEdit && !out.MayDispatch && out.Rule == "" {
+	if !out.MayEdit && !out.MayRun && !out.MayDispatch && out.Rule == "" {
 		if names := presentNames(offered, offeredSet); len(names) > 0 && len(names) <= surfaceCardMaxEnumerated {
 			out.OnlyTools = names
 		}

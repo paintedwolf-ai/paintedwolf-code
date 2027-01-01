@@ -192,13 +192,13 @@ func mutationReceiptMessages() []api.Message {
 		{
 			Role: api.MessageRoleAssistant,
 			ToolCalls: []api.ToolCall{
-				{ID: "tc-edit", Name: "edit", Args: map[string]any{"path": "main.go"}},
+				{ID: "tc-edit", Name: "command", Args: map[string]any{"command": "sed -i s/a/b/ main.go"}},
 			},
 		},
 		{
 			Role:       api.MessageRoleTool,
 			Content:    "edited main.go",
-			ToolResult: &api.ToolResult{ToolCallID: "tc-edit", Outcome: api.ToolResultOutcomeCompleted},
+			ToolResult: &api.ToolResult{ToolCallID: "tc-edit", Outcome: api.ToolResultOutcomeCompleted, FileEdits: []api.FileEditSnapshot{{Path: "main.go", After: "b"}}},
 		},
 	}
 }

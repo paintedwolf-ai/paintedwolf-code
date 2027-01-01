@@ -11143,7 +11143,7 @@ export interface components {
          * @description What qualifies a worker's state.
          * @enum {string}
          */
-        WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "run_paused" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "instructions_unreadable" | "result_unreadable" | "withdrawn" | "session_unusable";
+        WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "run_paused" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "instructions_unreadable" | "result_unreadable" | "round_unreadable" | "withdrawn" | "session_unusable";
         /**
          * @description What became of a worker's latest result. undone is a landing whose files
          *     a rewind took back.
@@ -13851,7 +13851,6 @@ export interface components {
             changes_in_recovery_folder?: boolean;
             /** @description The workspace that alone holds the changes of a worker that was stopped or failed. Absent once a later result or the recovery folder holds them, and when the workspace is gone. */
             changes_in_workspace?: string;
-            mutation_tools?: string[];
             survey_tools?: string[];
             receipt_count?: number;
             diff_stat?: components["schemas"]["WorkerDiffStat"][];

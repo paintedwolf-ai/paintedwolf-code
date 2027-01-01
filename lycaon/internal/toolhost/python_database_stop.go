@@ -157,19 +157,24 @@ func (p programChanges) nameMissing(b *missingChangeBuckets) {
 }
 
 // saved counts the databases and files that the program changed.
-func (p programChanges) saved() int64 {
-	n := 0
+func (p programChanges) saved() int64 { return int64(len(p.names())) }
+
+// names lists what was saved.
+func (p programChanges) names() []string {
+	var names []string
 	if p.databases != nil {
 		for _, root := range p.databases.RootOutcomes {
 			if root.Outcome == portablepython.DatabasePublished {
-				n++
+				names = append(names, root.Root)
 			}
 		}
 	}
 	if p.files != nil {
-		n += len(p.files.Published)
+		for _, change := range p.files.Published {
+			names = append(names, change.Target.RelPath)
+		}
 	}
-	return int64(n)
+	return names
 }
 
 // unresolved counts the files whose change may or may not have been made.

@@ -30,10 +30,12 @@ templates:
   enrich/progress-receipt: structural_guidance
   reject/_reject: structural_guidance
   reject/spec-posture-block: structural_guidance
+  utility/call-result-missing: structural_guidance
   utility/catalog-discovery: structural_guidance
   utility/command-result-missing: structural_guidance
   utility/reserved-paths-unread: structural_guidance
   utility/source-remove-permanent: structural_guidance
+  utility/worker-decision-answer: structural_guidance
   agents-md: structural_inject
   blueprint: structural_inject
   execution-state: structural_inject

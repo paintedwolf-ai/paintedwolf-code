@@ -227,8 +227,9 @@ func TestVerificationMixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 				},
 			},
 			{
-				// The host attaches the failed gate's receipt to this uncited note.
-				text: func(modelcall.CompletionRequest) string { return "Full gate failed; running two-file variant." },
+				text: func(req modelcall.CompletionRequest) string {
+					return "Full gate failed [" + lastObservedHandle(req) + "]; running two-file variant."
+				},
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 					return []wire.ToolCall{{
 						ID:   nextCallID("variant"),

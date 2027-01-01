@@ -8,7 +8,6 @@ type ParentProof struct {
 	WorkspaceDirty          bool                    `json:"workspace_dirty,omitempty"`
 	ChangesInRecoveryFolder bool                    `json:"changes_in_recovery_folder,omitempty"`
 	ChangesInWorkspace      bool                    `json:"changes_in_workspace,omitempty"`
-	MutationTools           []string                `json:"mutation_tools,omitempty"`
 	SurveyTools             []string                `json:"survey_tools,omitempty"`
 	ReceiptCount            int                     `json:"receipt_count,omitempty"`
 	VisualArtifactIDs       []string                `json:"visual_artifact_ids,omitempty"`
@@ -21,7 +20,6 @@ func ParentProofFrom(p WorkerCompletionProof) ParentProof {
 		WorkspaceDirty:          p.WorkspaceDirty,
 		ChangesInRecoveryFolder: p.ChangesInRecoveryFolder,
 		ChangesInWorkspace:      p.ChangesInWorkspace,
-		MutationTools:           append([]string(nil), p.MutationTools...),
 		SurveyTools:             append([]string(nil), p.SurveyTools...),
 		ReceiptCount:            p.ReceiptCount,
 		VisualArtifactIDs:       append([]string(nil), p.VisualArtifactIDs...),
@@ -30,7 +28,7 @@ func ParentProofFrom(p WorkerCompletionProof) ParentProof {
 
 func (p ParentProof) Empty() bool {
 	return (p.Changed == nil || p.Changed.Empty()) && !p.WorkspaceDirty && !p.ChangesInRecoveryFolder && !p.ChangesInWorkspace &&
-		len(p.MutationTools) == 0 && len(p.SurveyTools) == 0 &&
+		len(p.SurveyTools) == 0 &&
 		p.ReceiptCount == 0 && len(p.VisualArtifactIDs) == 0
 }
 
@@ -44,7 +42,6 @@ func (p ParentProof) Proof() WorkerCompletionProof {
 		WorkspaceDirty:          p.WorkspaceDirty,
 		ChangesInRecoveryFolder: p.ChangesInRecoveryFolder,
 		ChangesInWorkspace:      p.ChangesInWorkspace,
-		MutationTools:           append([]string(nil), p.MutationTools...),
 		SurveyTools:             append([]string(nil), p.SurveyTools...),
 		ReceiptCount:            p.ReceiptCount,
 		VisualArtifactIDs:       append([]string(nil), p.VisualArtifactIDs...),

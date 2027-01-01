@@ -704,11 +704,14 @@ func ordInNoticeStates(ord int64, notices []HistoryCoverageNoticeState) bool {
 	return false
 }
 
-// addedAtEnd returns the rows that cur sent after every row prev sent.
-func addedAtEnd(prev, cur HistoryCutState) []int64 {
-	for i := len(cur.RetainedOrds) - 1; i >= 0; i-- {
-		if _, existed := prev.RetainedDigests[cur.RetainedOrds[i]]; existed {
-			return cur.RetainedOrds[i+1:]
+// AddedAtEnd returns the rows of sent, in the order of the request, that stand
+// behind every row the request before it had. The place decides, not the ord: a
+// settled answer joins behind rows with a higher one. Without a row in common
+// there is no such place, and the result is empty.
+func AddedAtEnd[K comparable, V any](sent []K, before map[K]V) []K {
+	for i := len(sent) - 1; i >= 0; i-- {
+		if _, existed := before[sent[i]]; existed {
+			return sent[i+1:]
 		}
 	}
 	return nil
@@ -744,7 +747,7 @@ func diffRetainedRows(prev, cur HistoryCutState, summaryCoveredFrom, summaryCove
 		}
 	}
 	prevWatermark := max(prev.LastRetainedOrd, prev.CoveredThroughOrd)
-	added := addedAtEnd(prev, cur)
+	added := AddedAtEnd(cur.RetainedOrds, prev.RetainedDigests)
 	for ord := range cur.RetainedDigests {
 		if ord > prevWatermark {
 			continue

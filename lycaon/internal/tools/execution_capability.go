@@ -37,16 +37,9 @@ type currentActionReview struct {
 	call         string
 	action       string
 	effectAction string
-	boundary     string
+	launch       *reviewedLaunch
 	arguments    string
 	review       hitl.CurrentActionReview
-}
-
-func invocationMatchesReview(
-	tc ToolContext, args map[string]any, req confine.Request,
-	session, call, action, boundary, arguments string,
-) bool {
-	return boundary == ExecutionBoundaryDigest(req) && invocationMatches(tc, args, session, call, action, arguments)
 }
 
 func invocationMatches(tc ToolContext, args map[string]any, session, call, action, arguments string) bool {
@@ -167,12 +160,12 @@ func (tc *ToolContext) RecordCurrentActionReview(
 	if slices.Contains(result.Decision.Gates(), api.GateAgentPolicyChange) {
 		agentPolicy = uniqueCompactSlice(nil, action.Mutations.AgentPolicy)
 	}
-	boundary, arguments, effectAction := ExecutionBoundaryDigest(req), executionArgumentsDigest(args), tc.EffectActionID()
+	launch, arguments, effectAction := newReviewedLaunch(req), executionArgumentsDigest(args), tc.EffectActionID()
 	if existing := tc.Execution.currentActionReview; existing != nil {
 		existing.mu.Lock()
 		if existing.session == tc.Identity.SessionID && existing.call == tc.Identity.ToolCallID &&
 			existing.action == tc.Invocation.ID && existing.effectAction == effectAction && existing.arguments == arguments {
-			existing.boundary, existing.review.ActionKey = boundary, actionKey
+			existing.launch, existing.review.ActionKey = launch, actionKey
 			existing.review.Cited = uniqueCompactSlice(existing.review.Cited, cited)
 			existing.review.ReasonSegments = uniqueCompactSlice(existing.review.ReasonSegments, segments)
 			if detection != nil {
@@ -187,7 +180,7 @@ func (tc *ToolContext) RecordCurrentActionReview(
 	}
 	tc.Execution.currentActionReview = &currentActionReview{
 		session: tc.Identity.SessionID, call: tc.Identity.ToolCallID, action: tc.Invocation.ID,
-		effectAction: effectAction, boundary: boundary, arguments: arguments,
+		effectAction: effectAction, launch: launch, arguments: arguments,
 		review: hitl.CurrentActionReview{
 			SessionID: tc.Identity.SessionID, ToolCallID: tc.Identity.ToolCallID,
 			InvocationID: tc.Invocation.ID, ActionID: effectAction, ActionKey: actionKey,
@@ -207,7 +200,8 @@ func uniqueCompactSlice[T comparable](dst, src []T) []T {
 }
 
 // CurrentActionReview returns the current-call human review receipt when it
-// matches this invocation's identity, arguments, and confine boundary.
+// matches this invocation's identity and arguments, and req stays within what
+// the person has answered for.
 func (tc ToolContext) CurrentActionReview(args map[string]any, req confine.Request) *hitl.CurrentActionReview {
 	r := tc.Execution.currentActionReview
 	if r == nil {
@@ -223,8 +217,8 @@ func (tc ToolContext) CurrentActionReview(args map[string]any, req confine.Reque
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !invocationMatchesReview(tc, args, req, r.session, r.call, r.action, r.boundary, r.arguments) ||
-		r.effectAction != tc.EffectActionID() {
+	if !invocationMatches(tc, args, r.session, r.call, r.action, r.arguments) ||
+		r.effectAction != tc.EffectActionID() || len(r.launch.exceeds(req, tc.answeredPaths())) > 0 {
 		return nil
 	}
 	out := r.review
@@ -285,7 +279,7 @@ func executionBoundarySet[T comparable](values []T) []T {
 
 // StampExecutionApproval binds reviewed authority to this call and to the boundary that was reviewed.
 func (tc *ToolContext) StampExecutionApproval(args map[string]any, reviewed confine.Request) {
-	tc.Execution.executionPermit = &executionPermit{session: tc.Identity.SessionID, call: tc.Identity.ToolCallID, action: tc.Invocation.ID, processControl: tc.Execution.ProcessControl, credentialStore: tc.Execution.CredentialStore, hostExecution: tc.Execution.HostExecution, launch: &reviewedLaunch{boundary: reviewed}, arguments: executionArgumentsDigest(args)}
+	tc.Execution.executionPermit = &executionPermit{session: tc.Identity.SessionID, call: tc.Identity.ToolCallID, action: tc.Invocation.ID, processControl: tc.Execution.ProcessControl, credentialStore: tc.Execution.CredentialStore, hostExecution: tc.Execution.HostExecution, launch: newReviewedLaunch(reviewed), arguments: executionArgumentsDigest(args)}
 }
 
 // HasExecutionApproval reports whether this invocation reached capability review.

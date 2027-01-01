@@ -2,6 +2,7 @@ package citationmd
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -49,12 +50,61 @@ func quoted(s string) string {
 // nothing.
 func Narrative(doc Document) string {
 	rendered := Render(doc, func(o Occurrence) Rendition {
+		if o.Kind == KindReaderAddress {
+			return Rendition{Text: addressText(*o.Link)}
+		}
 		if o.Link != nil && o.Link.Form != LinkAutolink && !repeatsReference(o) {
 			return Rendition{Text: PlainLabel(*o.Link)}
 		}
 		return Rendition{}
 	})
 	return strings.Join(strings.Fields(rendered), " ")
+}
+
+// addressText is what a reader address says: where it leads, and its label if that
+// says more.
+func addressText(link Link) string {
+	destination := PlainLabel(Link{Form: LinkAutolink, Label: link.Destination})
+	if link.Form == LinkAutolink {
+		return destination
+	}
+	return PlainLabel(link) + " " + destination
+}
+
+// SameNarrative reports whether next says what retained says. An address retained
+// links may stand in next as code: that takes the link away and changes no word.
+func SameNarrative(retained, next Document) bool {
+	linked := map[string]NodeKind{}
+	for _, o := range retained.Occurrences {
+		if o.Kind == KindWebLink || o.Kind == KindReaderAddress {
+			linked[o.Link.Destination] = o.Kind
+		}
+	}
+	return Narrative(codeAsLinks(retained, linked)) == Narrative(codeAsLinks(next, linked))
+}
+
+// codeAsLinks reads each code span that is exactly a linked address as that link.
+func codeAsLinks(doc Document, linked map[string]NodeKind) Document {
+	occurrences, parts := slices.Clone(doc.Occurrences), slices.Clone(doc.parts)
+	for i, p := range parts {
+		if p.kind != partLiteral {
+			continue
+		}
+		address, ok := standaloneCodeBody(doc.Source, p.span)
+		if !ok {
+			continue
+		}
+		destination := bareLinkDestination(address)
+		kind, ok := linked[destination]
+		if !ok {
+			continue
+		}
+		link := &Link{Form: LinkAutolink, Label: address, LabelSpan: p.span, Destination: destination}
+		parts[i] = part{kind: partLink, span: p.span, first: len(occurrences), count: 1, link: link}
+		occurrences = append(occurrences, Occurrence{Index: len(occurrences), Kind: kind, Span: p.span, Node: p.span, Token: address, Link: link})
+	}
+	doc.Occurrences, doc.parts = occurrences, parts
+	return doc
 }
 
 // RetargetLink is a link occurrence's source with a new destination and its label

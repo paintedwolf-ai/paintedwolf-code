@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/toolreach"
 
 	"context"
@@ -122,7 +123,9 @@ type ToolInvocationOut struct {
 	// FileEditsOmitted counts text changes past the bounds of FileEdits.
 	FileEditsOmitted int
 	omittedFileEdits fileedit.Omitted
-	Visual           *VisualCapture
+	// written follows the call's text files for the syntax check.
+	written syntaxhealth.Written
+	Visual  *VisualCapture
 	// ExternalAccess is Den UI metadata for exceptional external-access on this result.
 	ExternalAccess *api.ExternalAccess
 	// Skill is Den UI metadata for the skill a skills_read activation resolved to.

@@ -114,37 +114,7 @@ func eachNode(ctx context.Context, root *gotreesitter.Node, visit func(*gotreesi
 	})
 }
 
-func faultBurden(faults []fault) Burden {
-	spans := make([][2]int, 0, len(faults))
-	for _, item := range faults {
-		start, end := item.start, item.end
-		if end <= start {
-			end = start + 1
-		}
-		spans = append(spans, [2]int{start, end})
-	}
-	sort.Slice(spans, func(i, j int) bool {
-		if spans[i][0] == spans[j][0] {
-			return spans[i][1] < spans[j][1]
-		}
-		return spans[i][0] < spans[j][0]
-	})
-	covered := 0
-	for i := 0; i < len(spans); {
-		start, end := spans[i][0], spans[i][1]
-		i++
-		for i < len(spans) && spans[i][0] <= end {
-			if spans[i][1] > end {
-				end = spans[i][1]
-			}
-			i++
-		}
-		covered += end - start
-	}
-	return Burden{SpanBytes: covered, Faults: len(faults)}
-}
-
-func buildDiagnostics(faults []fault, src []byte, language *gotreesitter.Language) ([]Diagnostic, bool) {
+func buildDiagnostics(faults []fault, src []byte, language *gotreesitter.Language) []Diagnostic {
 	lines := strings.Split(string(src), "\n")
 	all := make([]Diagnostic, 0, len(faults))
 	for _, item := range faults {
@@ -160,8 +130,7 @@ func buildDiagnostics(faults []fault, src []byte, language *gotreesitter.Languag
 			Snippet: snippet, Kind: item.kind, NodeType: item.node.Type(language),
 		})
 	}
-	out, truncated := SelectDiagnostics(all)
-	return out, truncated || len(faults) >= maxCollectedFaults
+	return all
 }
 
 // SelectDiagnostics keeps the most local error per line within one document's

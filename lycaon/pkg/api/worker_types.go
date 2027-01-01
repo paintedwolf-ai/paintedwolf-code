@@ -231,10 +231,20 @@ type overlayChangedEntry struct {
 	Deleted bool   `json:"-"`
 }
 
+// LandedText is one file that a promotion wrote, with its content before and
+// after.
+type LandedText struct {
+	Path    string
+	Before  []byte
+	Existed bool
+	After   []byte
+}
+
 // WorkerMergeResult is the promote_overlay / preview_overlay tool response.
 type WorkerMergeResult struct {
 	// OverlayPromotion is host-only transcript metadata.
 	OverlayPromotion *OverlayPromotion `json:"-"`
+	LandedTexts      []LandedText      `json:"-"`
 	// Host-only projection inputs (never serialized on the Den API).
 	ChangedEntries []overlayChangedEntry `json:"-"`
 	SuggestedPaths []string              `json:"-"`
