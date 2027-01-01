@@ -3317,6 +3317,7 @@ export const WORKER_WORKSPACE_STATE = {
   READY: "ready",
   CLEARED: "cleared",
   GONE: "gone",
+  NONE: "none",
 } as const satisfies Record<string, WorkerWorkspaceState>;
 
 export const WORKFLOW_BOUNDARY_KIND = {

@@ -20,6 +20,7 @@ func TestParserDiagnosticsDescribeStateAcrossSourceUnits(t *testing.T) {
 		{"echo ok |", "expected_following"},
 		{"echo )", "invalid_syntax"},
 		{"echo $'escaped'", "unsupported_form"},
+		{"umask 077; echo ok > file", "creation_mask"},
 		{"\xef\xbb\xbfecho ok", "utf8_bom"},
 		{"echo \x00", "nul_byte"},
 		{"echo \xff", "invalid_utf8"},

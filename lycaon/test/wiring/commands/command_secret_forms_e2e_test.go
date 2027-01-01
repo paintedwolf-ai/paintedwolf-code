@@ -89,6 +89,9 @@ func TestCommandSecretVariableForms(t *testing.T) {
 		{name: "basic", command: `B=$(printf 'user:%s' "$TK" | base64); curl -s -H "Authorization: Basic $B" URL/`, seen: "Basic(decoded) user:" + value},
 
 		{name: "chat", command: `echo "$TK"`, says: "REF"},
+		{name: "row", command: `sqlite3 "$db/records.db" "INSERT INTO plan(label) VALUES ('Use $TK'); SELECT label FROM plan"`, says: "Use REF"},
+		{name: "row_from_document", command: "sqlite3 \"$db/records.db\" <<EOF\nINSERT INTO plan(label) VALUES ('Use $TK');\nSELECT label FROM plan;\nEOF", says: "Use REF"},
+		{name: "row_length", command: `sqlite3 "$db/records.db" "SELECT length('$TK')"`, stop: opaque},
 		{name: "present", command: `[ -n "$TK" ] && echo yes`, says: "yes"},
 		{name: "default", command: `Y="${TK:-none}"; [ -n "$Y" ] && echo yes`, says: "yes"},
 		{name: "wrong_guess", command: `[ "$TK" = guess ] && echo same || echo other`, says: "other", cards: 1},
@@ -125,6 +128,10 @@ func TestCommandSecretVariableForms(t *testing.T) {
 				path, run.decline = filepath.Join(run.dir, "out.txt"), form.decline
 				if form.page {
 					run.page = meta.Reference + "\n"
+				}
+				if strings.Contains(form.command, "INTO plan") {
+					chat := &commandProgramSession{h: run.h, session: run.session}
+					chat.coordinates(t)
 				}
 				return []wiring.CitableStep{{Tool: "command", Args: map[string]any{"command": strings.ReplaceAll(form.command, "URL", target)}}}
 			})

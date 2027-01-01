@@ -80,6 +80,7 @@ func TestEvictionNeverPublishesTheTailOfAStraddlingValue(t *testing.T) {
 	h.write("stdout", strings.Repeat("B", 12))
 	// Move the window head into the protected value.
 	h.write("stdout", strings.Repeat("C", 12))
+	h.write("stdout", strings.Repeat("D", 12))
 
 	if head := h.proc.buffer.Head(); head != 24 {
 		t.Fatalf("window head = %d, want the fixture's mid-value boundary at 24", head)
@@ -98,6 +99,7 @@ func TestReadOutputWithholdsTheTailOfAnEvictedValue(t *testing.T) {
 	h.write("stdout", "secret-value")
 	h.write("stdout", strings.Repeat("B", 12))
 	h.write("stdout", strings.Repeat("C", 12))
+	h.write("stdout", strings.Repeat("D", 12))
 
 	snapshot, err := h.reg.Output.ReadOutput(context.Background(), "s1", "h1")
 	if err != nil {

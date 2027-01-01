@@ -151,9 +151,12 @@ type processIOState struct {
 	publishMu     sync.Mutex
 	safePublished string
 	// withheld stores masked absolute ranges. Guarded by publishMu.
-	withheld   []cursorRange
-	originTool string
-	toolCallID string
+	withheld []cursorRange
+	// screenedThrough is how far the last screening of the buffer reached, and
+	// lostAt the latest buffer start that lies past it. Guarded by publishMu.
+	screenedThrough, lostAt int64
+	originTool              string
+	toolCallID              string
 	// failure is the run error the exit status does not carry.
 	failure *hostcmd.ExecFailure
 }

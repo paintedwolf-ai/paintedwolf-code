@@ -620,6 +620,7 @@ export function FilesTree(props: FilesTreeProps) {
       beginSourceNavigation();
       void disclose(rootId, dir, false, false, workspaceKey).catch(reportTreeError);
     },
+    restoreWorkspace: (workspaceKey) => void restoreWorkspace(workspaceKey),
     openRowMenuAt,
   });
   const activateStickyFolder = (

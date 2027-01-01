@@ -118,16 +118,17 @@ func TestSummaryKeepsEveryPageThatFits(t *testing.T) {
 	}
 }
 
-// longFact leaves room for three facts in the smallest record.
-func longFact(name string) string { return name + " " + strings.Repeat("f", 170) }
+// longFact is near the longest item a page may return. The smallest record has
+// room for three of them.
+func longFact(name string) string { return name + " " + strings.Repeat("f", 145-len(name)) }
 
 func TestSummaryWithoutRoomForEveryPageKeepsBothEnds(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	rows := []ContextMessage{
 		{ID: "m1", Ord: 1, Role: string(api.MessageRoleAssistant), Content: "row-1 " + strings.Repeat("a", 1394)},
-		{ID: "m2", Ord: 2, Role: string(api.MessageRoleAssistant), Content: "row-2 " + strings.Repeat("b", 1304)},
-		{ID: "m3", Ord: 3, Role: string(api.MessageRoleAssistant), Content: "row-3 " + strings.Repeat("c", 1214)},
-		{ID: "m4", Ord: 4, Role: string(api.MessageRoleAssistant), Content: "row-4 " + strings.Repeat("d", 1094)},
+		{ID: "m2", Ord: 2, Role: string(api.MessageRoleAssistant), Content: "row-2 " + strings.Repeat("b", 1124)},
+		{ID: "m3", Ord: 3, Role: string(api.MessageRoleAssistant), Content: "row-3 " + strings.Repeat("c", 974)},
+		{ID: "m4", Ord: 4, Role: string(api.MessageRoleAssistant), Content: "row-4 " + strings.Repeat("d", 974)},
 	}
 	call := 0
 	c := savingsCompactor(t, continuationTestSummarizer(func(context.Context, string, string, int) (string, error) {
@@ -276,9 +277,8 @@ func TestSummarySplitSourceAcrossPagesEvictionSemantics(t *testing.T) {
 func TestSummaryOversizedSingleSourceSplitAcrossThreePagesSameOrdinal(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	// Single oversized source at Ord 7 spanning 3 actual pages (all with [7,7]).
-	// Page 1 returns a single duplicate fact ("shared-same-ord"); Page 3 repeats it,
-	// updating its PageID from 1 to 3 so Page 1 has 0 surviving items even though
-	// Pages 2 and 3 still carry [7,7].
+	// Page 1 returns a single fact that page 3 repeats, so that one item stands
+	// for both pages.
 	replies := [][]string{
 		{"shared-same-ord"},
 		{"p2-fact-a", "p2-fact-b"},
@@ -302,8 +302,8 @@ func TestSummaryOversizedSingleSourceSplitAcrossThreePagesSameOrdinal(t *testing
 	if call != 3 {
 		t.Fatalf("calls = %d, want 3", call)
 	}
-	if sources[0].Disposition != "partial_summary_and_reference" || sources[0].SummaryComplete || !slices.Equal(sources[0].SummaryPages, []uint64{2, 3}) {
-		t.Fatalf("duplicate moving PageID 1->3 did not downgrade source: %+v", sources[0])
+	if sources[0].Disposition != "summary_and_reference" || !sources[0].SummaryComplete || !slices.Equal(sources[0].SummaryPages, []uint64{1, 2, 3}) {
+		t.Fatalf("a repeated fact stopped standing for its first page: %+v", sources[0])
 	}
 	for _, item := range summary.Facts {
 		if item.StartOrd != 7 || item.EndOrd != 7 {
@@ -344,8 +344,8 @@ func TestSynthesisContextSpansEveryPageWithinBudget(t *testing.T) {
 func TestSummaryTwoGenerationsRecomputePriorDispositionsAndCoverage(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 
-	// Generation 1: 2 pages (m1 ord 1, m2 ord 2), one long fact each.
-	gen1Replies := [][]string{{longFact("g1-p1") + strings.Repeat("f", 60)}, {longFact("g1-p2") + strings.Repeat("f", 60)}}
+	// Generation 1: two pages (m1 ord 1, m2 ord 2) whose facts fill the record.
+	gen1Replies := [][]string{{longFact("g1-p1")}, {longFact("g1-p2"), longFact("g1-p2-more")}}
 	gen1Call := 0
 	c1 := savingsCompactor(t, continuationTestSummarizer(func(context.Context, string, string, int) (string, error) {
 		r := gen1Replies[gen1Call]
@@ -364,13 +364,15 @@ func TestSummaryTwoGenerationsRecomputePriorDispositionsAndCoverage(t *testing.T
 	sum1, src1, _, err := c1.summarizePrefix(t.Context(), SessionInfo{ID: "s-two-gen"}, gen1Rows, nil)
 	testutil.FailErr(t, "summarize generation 1", err)
 	gen1Record := continuationFor(SessionInfo{ID: "s-two-gen"}, gen1Rows, sum1, src1, prefixGapState{}, DefaultCompactionConfig().MaxContinuationSources)
-	if gen1Record.SummaryThroughOrd != 2 || len(gen1Record.Summary.Facts) != 2 {
+	if gen1Record.SummaryThroughOrd != 2 || len(gen1Record.Summary.Facts) != 3 {
 		t.Fatalf("gen1 record = %+v", gen1Record)
 	}
 
-	// Generation 2: prior record is input; page 3 (m3 ord 3) leaves no room for the middle page.
+	// Generation 2: the prior record is input; pages 3 and 4 leave no room for page 3.
+	gen2Call := 2
 	c2 := savingsCompactor(t, continuationTestSummarizer(func(context.Context, string, string, int) (string, error) {
-		return marshalSummaryReply(t, []string{longFact("g2-p3") + strings.Repeat("f", 60)}, nil, nil), nil
+		gen2Call++
+		return marshalSummaryReply(t, []string{longFact(fmt.Sprintf("g2-p%d", gen2Call))}, nil, nil), nil
 	}))
 	c2.cfg.ModelContextWindow = 1024
 	c2.cfg.SummaryInputTokens = 600
@@ -378,22 +380,23 @@ func TestSummaryTwoGenerationsRecomputePriorDispositionsAndCoverage(t *testing.T
 	c2.cfg.ChunkMaxPerPass = 8
 
 	gen2Rows := []ContextMessage{
-		{ID: "m3", Ord: 3, Role: string(api.MessageRoleAssistant), Content: "g2-row-3 " + strings.Repeat("c", 1141)},
+		{ID: "m3", Ord: 3, Role: string(api.MessageRoleAssistant), Content: "g2-row-3 " + strings.Repeat("c", 971)},
+		{ID: "m4", Ord: 4, Role: string(api.MessageRoleAssistant), Content: "g2-row-4 " + strings.Repeat("d", 971)},
 	}
 	sum2, src2, _, err := c2.summarizePrefix(t.Context(), SessionInfo{ID: "s-two-gen", PriorContinuation: gen1Record}, gen2Rows, nil)
 	testutil.FailErr(t, "summarize generation 2", err)
 	gen2Record := continuationFor(SessionInfo{ID: "s-two-gen", PriorContinuation: gen1Record}, gen2Rows, sum2, src2, prefixGapState{}, DefaultCompactionConfig().MaxContinuationSources)
 
-	wantFacts := []string{gen1Replies[0][0], longFact("g2-p3") + strings.Repeat("f", 60)}
+	wantFacts := []string{gen1Replies[0][0], gen1Replies[1][0], longFact("g2-p4")}
 	if !slices.Equal(summaryItemTexts(gen2Record.Summary.Facts), wantFacts) {
 		t.Fatalf("gen2 facts = %v, want %v", summaryItemTexts(gen2Record.Summary.Facts), wantFacts)
 	}
 	disps := dispositionByID(gen2Record.Sources)
-	if disps["m1"] != "summary_and_reference" || disps["m2"] != "reference" || disps["m3"] != "summary_and_reference" {
-		t.Fatalf("gen2 dispositions = %+v, want m1=summary_and_reference m2=reference m3=summary_and_reference", disps)
+	if disps["m1"] != "summary_and_reference" || disps["m2"] != "summary_and_reference" || disps["m3"] != "reference" || disps["m4"] != "summary_and_reference" {
+		t.Fatalf("gen2 dispositions = %+v, want only m3 without a summary", disps)
 	}
-	if gen2Record.SummaryThroughOrd != 3 {
-		t.Fatalf("gen2 SummaryThroughOrd = %d, want 3", gen2Record.SummaryThroughOrd)
+	if gen2Record.SummaryThroughOrd != 4 {
+		t.Fatalf("gen2 SummaryThroughOrd = %d, want 4", gen2Record.SummaryThroughOrd)
 	}
 	if gen2Record.Reason != messageview.ContinuationReasonSummarized {
 		t.Fatalf("gen2 Reason = %q, want %q", gen2Record.Reason, messageview.ContinuationReasonSummarized)
@@ -403,14 +406,14 @@ func TestSummaryTwoGenerationsRecomputePriorDispositionsAndCoverage(t *testing.T
 	testutil.FailErr(t, "marshal gen2Record", err)
 	var reloaded messageview.Continuation
 	testutil.FailErr(t, "unmarshal gen2Record", json.Unmarshal(raw, &reloaded))
-	var evictedM2 *messageview.ContinuationSource
+	var evicted *messageview.ContinuationSource
 	for i := range reloaded.Sources {
-		if reloaded.Sources[i].MessageID == "m2" {
-			evictedM2 = &reloaded.Sources[i]
+		if reloaded.Sources[i].MessageID == "m3" {
+			evicted = &reloaded.Sources[i]
 		}
 	}
-	if evictedM2 == nil || !evictedM2.SummaryEvicted {
-		t.Fatalf("reloaded m2 provenance lost SummaryEvicted: %+v", reloaded.Sources)
+	if evicted == nil || !evicted.SummaryEvicted {
+		t.Fatalf("reloaded m3 provenance lost SummaryEvicted: %+v", reloaded.Sources)
 	}
 	if slices.ContainsFunc(reloaded.Sources, messageview.ContinuationSource.IsPendingReference) {
 		t.Fatalf("evicted source falsely reported as pending: %+v", reloaded.Sources)
