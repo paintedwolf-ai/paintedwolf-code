@@ -2,6 +2,8 @@
 {% if can_write.shared_findings_insert %}Tell the other workers the interfaces, assumptions and corrections that they need:
 
 {% include "partials/act-note-finding.md" %}
+`summary` takes one line of at most {{ finding_summary_characters }} characters, `body` exact signatures and examples up to {{ finding_body_bytes }} bytes. `ref` names where you saw it: a file you read, a result handle or a web address.
+
 {% endif %}{% if can_read.shared_findings %}Read what they told: `sqlite3 -readonly {{ coordination_records }} "SELECT seq, agent, summary, body, ref FROM shared_findings ORDER BY seq"`.
 
 {% endif %}{% if can_write.notes_insert %}Tell the coordinator what it should know before you deliver:

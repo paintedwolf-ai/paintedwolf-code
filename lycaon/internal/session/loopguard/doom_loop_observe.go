@@ -27,7 +27,7 @@ func ObserveDoomLoopCodeRepeat(gc *oar.GuardContext, total int, tool, code, code
 }
 
 // ObserveDoomLoopRepeat publishes doom-loop hard-block facts.
-func ObserveDoomLoopRepeat(gc *oar.GuardContext, count int, tool, repeatedCode string, args map[string]any) {
+func ObserveDoomLoopRepeat(gc *oar.GuardContext, count int, tool, repeatedCode string) {
 	if gc == nil {
 		return
 	}
@@ -64,7 +64,7 @@ func ObserveFruitlessSearch(gc *oar.GuardContext, run int, tool, pattern string)
 }
 
 // ObserveDoomLoopWarn publishes soft doom-loop warn facts.
-func ObserveDoomLoopWarn(gc *oar.GuardContext, count, maxAttempts int, tool string, args map[string]any) {
+func ObserveDoomLoopWarn(gc *oar.GuardContext, count, maxAttempts int, tool string) {
 	if gc == nil {
 		return
 	}

@@ -5,5 +5,5 @@ steps:
     say: "Read both sides of each conflict, and the choice the host worked out in `resolution`, with {% if load %}{{ load }}, then {% endif %}{{ call }}."
     otherwise: "Keep the result and report which paths conflict."
   - record: "landings"
-    set: {overlay_id: "{{ paintedwolf.overlay_id }}", resolutions: [{path: "PATH", action: "keep_both"}, {path: "PATH", content: "THE WHOLE MERGED FILE"}]}
+    set: {overlay_id: "{{ paintedwolf.overlay_id }}", resolutions: [{path: "PATH", action: "keep_theirs"}, {path: "PATH", content: "THE WHOLE MERGED FILE"}]}
     say: "Then land it with a choice for every conflicting path: {% if load %}{{ load }}, then {% endif %}{{ call }}."
