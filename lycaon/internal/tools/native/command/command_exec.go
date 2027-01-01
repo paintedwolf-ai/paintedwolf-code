@@ -161,7 +161,6 @@ func runCommandForeground(
 		return RunOutcome{}, tr
 	}
 	// Validate stages before acquiring confinement resources.
-	profile := tctx.ProfileID()
 	if err := runner.ValidateStages(ctx, stages); err != nil {
 		return RunOutcome{}, err
 	}
@@ -175,16 +174,7 @@ func runCommandForeground(
 		bound.close(ctx)
 		return RunOutcome{}, fmt.Errorf("background registry not configured")
 	}
-	req := hostcmd.Request{
-		Launch:     agentCommandLaunch(tctx, toolName, confinement, bound.lease, cmdKey),
-		ProjectDir: cwd,
-		RootID:     tctx.FolderID(cwd),
-		ProfileID:  profile,
-		Stages:     stages,
-		IOParams:   ioParams,
-		PathExtra:  append([]string(nil), tctx.Host.HostResourcePathExtra...),
-		ServiceEnv: append([]string(nil), tctx.Host.HostResourceEnv...),
-	}
+	req := agentCommandRequest(tctx, agentCommandLaunch(tctx, toolName, confinement, bound.lease, cmdKey), cwd, stages, ioParams)
 	spawnFacts := confine.SpawnFacts{Report: CommandConfinementReport(
 		confine.BoundaryOf(confinement), commandNetworkPosture(tctx, toolName, cmdKey),
 		tools.LocalNetworkGrantOf(tctx), tctx.Files.PackageExecution,
@@ -501,6 +491,20 @@ func rejectPwdEnvMismatch(tctx tools.ToolContext, args map[string]any, canonical
 			"cwd":     commandDirDisplay(tctx, cwdDisplay),
 			"pwd":     pwd,
 		},
+	}
+}
+
+// agentCommandRequest is a command launched from cwd with the session's resources.
+func agentCommandRequest(tctx tools.ToolContext, launch exec.LaunchPlan, cwd string, stages []exec.Stage, ioParams hostcmd.IOParams) hostcmd.Request {
+	return hostcmd.Request{
+		Launch:     launch,
+		ProjectDir: cwd,
+		RootID:     tctx.FolderID(cwd),
+		ProfileID:  tctx.ProfileID(),
+		Stages:     stages,
+		IOParams:   ioParams,
+		PathExtra:  append([]string(nil), tctx.Host.HostResourcePathExtra...),
+		ServiceEnv: append([]string(nil), tctx.Host.HostResourceEnv...),
 	}
 }
 
