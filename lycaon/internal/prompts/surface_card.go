@@ -31,18 +31,28 @@ type SurfaceCardVars struct {
 	OnlyTools []string
 }
 
-// CoordinatorSurfaceCardVars derives what a turn may do. commandMutates says its
-// commands may change files and productWrites that those may be project files. A
-// missing label suppresses the card even when tools are available.
-func CoordinatorSurfaceCardVars(card SurfaceCard, offered []string, commandMutates, productWrites bool) SurfaceCardVars {
+// SurfaceReach is what the host admits on a turn beyond its offered tools.
+type SurfaceReach struct {
+	// CommandChanges says that commands may change files, and CommandRuns that
+	// they may do more than read.
+	CommandChanges bool
+	CommandRuns    bool
+	// EveryPath says that the enforced write scope names no limit.
+	EveryPath bool
+}
+
+// CoordinatorSurfaceCardVars derives what a turn may do. A missing label
+// suppresses the card even when tools are available.
+func CoordinatorSurfaceCardVars(card SurfaceCard, offered []string, reach SurfaceReach) SurfaceCardVars {
 	out := SurfaceCardVars{
 		Label:         strings.TrimSpace(card.Label),
 		Rule:          strings.TrimSpace(card.Rule),
 		PublishesText: card.PublishesText,
 	}
 	offeredSet := toolNameSet(offered)
-	out.MayRun = offeredSet[toolcontract.ToolCommand] && commandMutates
-	out.MayEdit = productWrites && (out.MayRun || offeredSet[toolcontract.ToolRestoreVersion])
+	command := offeredSet[toolcontract.ToolCommand]
+	out.MayRun = command && reach.CommandRuns
+	out.MayEdit = reach.EveryPath && (command && reach.CommandChanges || offeredSet[toolcontract.ToolRestoreVersion])
 	out.MayDispatch = anyPresent(surfaceCardDispatchTools, offeredSet)
 
 	if !out.MayEdit && !out.MayRun && !out.MayDispatch && out.Rule == "" {

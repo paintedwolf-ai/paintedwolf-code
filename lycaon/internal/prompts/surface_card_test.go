@@ -11,26 +11,26 @@ import (
 
 func TestSurfaceCardTracksRoster(t *testing.T) {
 	card := prompts.SurfaceCard{Label: "investigate", Rule: "rule", PublishesText: true}
+	all := prompts.SurfaceReach{CommandChanges: true, CommandRuns: true, EveryPath: true}
 	for _, tc := range []struct {
 		offered  []string
-		mutates  bool
-		product  bool
+		reach    prompts.SurfaceReach
 		edit     bool
 		run      bool
 		dispatch bool
 	}{
-		{[]string{"recall"}, true, true, false, false, false},
-		{[]string{"command"}, false, true, false, false, false},
-		{[]string{"command"}, true, true, true, true, false},
-		{[]string{"command"}, true, false, false, true, false},
-		{[]string{"restore_version"}, false, true, true, false, false},
-		{[]string{"restore_version"}, false, false, false, false, false},
-		{[]string{"task"}, false, false, false, false, true},
-		{[]string{"restore_version", "task"}, true, true, true, false, true},
-		{[]string{"command", "task"}, true, true, true, true, true},
-		{[]string{"command", "task"}, true, false, false, true, true},
+		{[]string{"recall"}, all, false, false, false},
+		{[]string{"command"}, prompts.SurfaceReach{EveryPath: true}, false, false, false},
+		{[]string{"command"}, all, true, true, false},
+		{[]string{"command"}, prompts.SurfaceReach{CommandChanges: true, CommandRuns: true}, false, true, false},
+		{[]string{"command"}, prompts.SurfaceReach{CommandRuns: true, EveryPath: true}, false, true, false},
+		{[]string{"restore_version"}, prompts.SurfaceReach{EveryPath: true}, true, false, false},
+		{[]string{"restore_version"}, prompts.SurfaceReach{}, false, false, false},
+		{[]string{"task"}, prompts.SurfaceReach{}, false, false, true},
+		{[]string{"restore_version", "task"}, all, true, false, true},
+		{[]string{"command", "task"}, all, true, true, true},
 	} {
-		got := prompts.CoordinatorSurfaceCardVars(card, tc.offered, tc.mutates, tc.product)
+		got := prompts.CoordinatorSurfaceCardVars(card, tc.offered, tc.reach)
 		if got.MayEdit != tc.edit || got.MayRun != tc.run || got.MayDispatch != tc.dispatch ||
 			got.Label != card.Label || got.Rule != card.Rule || !got.PublishesText || len(got.OnlyTools) != 0 {
 			t.Errorf("roster %+v produced %+v", tc, got)
@@ -41,11 +41,11 @@ func TestSurfaceCardTracksRoster(t *testing.T) {
 func TestSurfaceCardParkAndWrapup(t *testing.T) {
 	tools := []string{"wait", "worker_cancel", "answer_decision", "update_progress", "ask_user"}
 	offered := append([]string{"recall"}, tools...)
-	park := prompts.CoordinatorSurfaceCardVars(prompts.SurfaceCard{Label: "waiting on workers"}, offered, false, false)
+	park := prompts.CoordinatorSurfaceCardVars(prompts.SurfaceCard{Label: "waiting on workers"}, offered, prompts.SurfaceReach{})
 	if !slices.Equal(park.OnlyTools, tools) || park.MayEdit || park.MayRun || park.MayDispatch {
 		t.Fatalf("waiting capabilities = %+v", park)
 	}
-	wrap := prompts.CoordinatorSurfaceCardVars(prompts.SurfaceCard{Label: "wrapup", Rule: "rule"}, offered, false, false)
+	wrap := prompts.CoordinatorSurfaceCardVars(prompts.SurfaceCard{Label: "wrapup", Rule: "rule"}, offered, prompts.SurfaceReach{})
 	if len(wrap.OnlyTools) != 0 || wrap.MayEdit || wrap.MayRun || wrap.MayDispatch {
 		t.Fatalf("wrapup capabilities = %+v", wrap)
 	}

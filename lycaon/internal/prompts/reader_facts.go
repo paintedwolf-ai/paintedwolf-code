@@ -542,7 +542,7 @@ func publishRoleReaderScalars(
 		if err != nil {
 			return err
 		}
-		return publishCoordinatorReaderFacts(coordPub, profiles, surfaceID, offered, requestable, offeredSet, command.mutation, schemas, deps)
+		return publishCoordinatorReaderFacts(coordPub, profiles, surfaceID, offered, requestable, offeredSet, command, schemas, deps)
 	}
 	workerPub, err := pub.ForSource(readerSourceWorkerFacts)
 	if err != nil {
@@ -602,7 +602,7 @@ func publishCoordinatorReaderFacts(
 	surfaceID string,
 	offered, requestable []string,
 	offeredSet map[string]bool,
-	commandMutates bool,
+	command commandFlags,
 	schemas *toolschema.Config,
 	deps *factToolRecorder,
 ) error {
@@ -624,7 +624,11 @@ func publishCoordinatorReaderFacts(
 		if err != nil {
 			return err
 		}
-		cv = CoordinatorSurfaceCardVars(card, offered, commandMutates, toolcontract.SurfaceAdmitsProductWrites(surfaceID))
+		cv = CoordinatorSurfaceCardVars(card, offered, SurfaceReach{
+			CommandChanges: command.mutation,
+			CommandRuns:    command.mutation || command.externalExec,
+			EveryPath:      !sandbox.ScopeSet(scopeData.WriteGlobs),
+		})
 	}
 	return firstErr(
 		PublishReaderScalar(coordPub, ReaderFactReadGlobs, scopeData.ReadGlobs),

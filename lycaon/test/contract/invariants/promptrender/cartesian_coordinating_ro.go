@@ -2,9 +2,9 @@ package promptrender
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
@@ -85,24 +85,25 @@ func checkDirectWorkReturnsInput(directWorkReturns bool, label string, vars map[
 	return ""
 }
 
-// checkEditGrant reports a prompt that grants project edits which the host
-// refuses on that surface. It reads the facts behind the grants, so their
-// wording may change.
-func checkEditGrant(label, surfaceID string, vars map[string]any) []string {
-	if toolcontract.SurfaceAdmitsProductWrites(surfaceID) {
-		if surfacecatalog.ExecutionMode(surfaceID) == surfacecatalog.ExecutionModeOrchestrate {
-			return []string{fmt.Sprintf("%s: an orchestrating surface tells of refused edits and admits them", label)}
-		}
-		return nil
+// checkEditGrant reports a prompt whose word on project edits differs from what
+// the host admits. It reads the facts behind the sentences, so their wording may
+// change.
+func checkEditGrant(label string, st hoststate.CoordinatorState, offered []string, vars map[string]any) []string {
+	edit, _ := vars["card_may_edit"].(bool)
+	limited, _ := vars["write_scope_set"].(bool)
+	mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	if err != nil {
+		return []string{fmt.Sprintf("%s: %v", label, err)}
 	}
-	var out []string
-	if edit, _ := vars["card_may_edit"].(bool); edit {
-		out = append(out, fmt.Sprintf("%s: the step says that it may edit where the host refuses project edits", label))
+	changes := slices.Contains(offered, toolcontract.ToolRestoreVersion) ||
+		slices.Contains(offered, toolcontract.ToolCommand) && st.CommandEffects.Allows(mutation)
+	if admitted := changes && !limited; edit != admitted {
+		return []string{fmt.Sprintf("%s: the prompt says edits=%t where the host admits project edits=%t", label, edit, admitted)}
 	}
-	if limited, ok := vars["write_scope_set"].(bool); !ok || !limited {
-		out = append(out, fmt.Sprintf("%s: the write scope names no limit where the host refuses project edits", label))
+	if limited && toolcontract.SurfaceAdmitsProductWrites(st.TurnProfile.SurfaceID) {
+		return []string{fmt.Sprintf("%s: the prompt limits the write scope where the surface admits every project path", label)}
 	}
-	return out
+	return nil
 }
 
 // coordinatingROAuthKey partitions claim-cache keys by CoordinatingReadOnly so
