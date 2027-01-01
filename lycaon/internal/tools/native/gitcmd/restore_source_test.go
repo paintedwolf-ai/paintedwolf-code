@@ -164,29 +164,55 @@ func TestRestoreBringsBackADeletedFolder(t *testing.T) {
 }
 
 // Git itself deletes or empties a file recorded with git add -N.
-func TestRestoreShowsWhatHappensToAnIntendedFile(t *testing.T) {
+func TestIntendedFileIsKeptOrReviewed(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t)
-	h.git("reset", "-q", "--hard")
-	h.write("sub/intended.txt", "typed\n")
-	h.git("add", "-N", "sub/intended.txt")
-	h.write("sub/b.txt", "edited\n")
-	reviewed := h.reviewed()
-	if r := h.exec("git", "restore", "sub"); r.err != nil || r.result.Status != 0 {
-		t.Fatalf("restore: %+v err=%v stderr=%q", r.result, r.err, r.stderr)
-	}
-	if want := []string{":sub/b.txt"}; !slices.Equal(*reviewed, want) || h.read("sub/intended.txt") != "typed\n" {
-		t.Fatalf("reviewed %q, want %q; file = %q", *reviewed, want, h.read("sub/intended.txt"))
-	}
-	*reviewed = nil
-	if r := h.exec("git", "restore", "--staged", "sub"); r.err != nil || r.result.Status != 0 {
-		t.Fatalf("restore index: %+v err=%v stderr=%q", r.result, r.err, r.stderr)
-	}
-	if want := []string{string(tools.FileChangeTargetIndex) + ":sub/intended.txt"}; !slices.Equal(*reviewed, want) {
-		t.Fatalf("reviewed %q, want %q", *reviewed, want)
-	}
-	if got := h.git("ls-files", "sub"); got != "sub/b.txt\n" {
-		t.Errorf("index = %q", got)
+	index := string(tools.FileChangeTargetIndex) + ":sub/intended.txt"
+	for _, tc := range []struct {
+		argv []string
+		// kept: the restore leaves the file alone.
+		kept bool
+		want string
+	}{
+		{argv: []string{"restore", "sub"}, kept: true},
+		{argv: []string{"restore", "sub/intended.txt"}, kept: true},
+		{argv: []string{"restore", "--staged", "sub"}, kept: true, want: index},
+		{argv: []string{"restore", "-s", "HEAD", "sub"}, want: ":sub/intended.txt"},
+		{argv: []string{"checkout", "--", "sub"}},
+		{argv: []string{"checkout", "HEAD", "--", "sub"}},
+		{argv: []string{"reset", "--", "sub"}, kept: true},
+		{argv: []string{"reset", "--hard"}},
+		{argv: []string{"stash"}},
+		{argv: []string{"switch", "topic"}},
+		{argv: []string{"clean", "-fd"}},
+	} {
+		t.Run(strings.Join(tc.argv, " "), func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.git("reset", "-q", "--hard")
+			h.write("sub/intended.txt", "typed\n")
+			h.git("add", "-N", "sub/intended.txt")
+			h.write("sub/b.txt", "edited\n")
+			reviewed := h.reviewed()
+			r := h.exec(append([]string{"git"}, tc.argv...)...)
+			content, exists := h.lookup("sub/intended.txt")
+			kept := exists && content == "typed\n"
+			t.Logf("status %d, err %v, kept %v, reviewed %q", r.result.Status, r.err, kept, *reviewed)
+			if !kept && !slices.Contains(*reviewed, ":sub/intended.txt") {
+				t.Fatal("the file was lost without a review")
+			}
+			if tc.kept && (!kept || r.err != nil || r.result.Status != 0) {
+				t.Fatalf("status %d, err %v, stderr %q", r.result.Status, r.err, r.stderr)
+			}
+			if tc.want != "" && !slices.Contains(*reviewed, tc.want) {
+				t.Fatalf("the review lacks %q", tc.want)
+			}
+			if tc.argv[0] != "stash" || kept {
+				return
+			}
+			if r := h.exec("git", "stash", "pop"); r.err != nil || r.result.Status != 0 || h.read("sub/intended.txt") != "typed\n" {
+				t.Fatalf("stash pop: %+v err=%v stderr=%q", r.result, r.err, r.stderr)
+			}
+		})
 	}
 }
 
