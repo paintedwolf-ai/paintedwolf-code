@@ -64,13 +64,18 @@ type programOwnerTools struct {
 	owed OwedEnds
 }
 
+// forApprovedOutput is the call with what was approved for its output.
+func forApprovedOutput(current *tools.ToolContext, target tools.CommandOutputTarget) tools.ToolContext {
+	tc := *current
+	tc.Files.ApprovedFileAccess, tc.Files.OutputApproval = target.Approved, target.Approval
+	return tc
+}
+
 func directProgramOutputAdmission(current *tools.ToolContext) tools.CommandOutputAdmission {
 	return tools.CommandOutputAdmission{Begin: func(_ context.Context, _ commandprogram.OutputDestination, target tools.CommandOutputTarget) (tools.CommandOutputWrite, error) {
 		return tools.CommandOutputWrite{
 			Publish: func(ctx context.Context, apply func(context.Context, tools.ToolContext) (commandprogram.OutputPublished, error)) (commandprogram.OutputPublished, error) {
-				tc := *current
-				tc.Files.ApprovedFileAccess = target.Approved
-				return apply(ctx, tc)
+				return apply(ctx, forApprovedOutput(current, target))
 			},
 			Abandon: func(context.Context, error) error { return nil },
 		}, nil
@@ -85,7 +90,7 @@ func editedFileAdmission(name string, current *tools.ToolContext) tools.CommandO
 	direct.Begin = func(ctx context.Context, destination commandprogram.OutputDestination, target tools.CommandOutputTarget) (tools.CommandOutputWrite, error) {
 		write, err := begin(ctx, destination, target)
 		write.PublishText = func(ctx context.Context, text tools.CommandOutputText, apply func(context.Context, tools.ToolContext, string) (commandprogram.OutputPublished, error)) (commandprogram.OutputPublished, error) {
-			tc := *current
+			tc := forApprovedOutput(current, target)
 			if tc.Effects.ResolveFileSecretWrite == nil {
 				return commandprogram.OutputPublished{}, &toolrejection.ToolReject{Code: policycode.SecretReferenceUnavailable}
 			}
