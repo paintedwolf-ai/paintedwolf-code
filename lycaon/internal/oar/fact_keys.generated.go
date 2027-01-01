@@ -683,6 +683,8 @@ var (
 	KeyProgramCompletedEffects                  = NewFactKey[int64]("paintedwolf.program_completed_effects", oarcore.TypeInt)
 	KeyProgramEffectsFinal                      = NewFactKey[bool]("paintedwolf.program_effects_final", oarcore.TypeBool)
 	KeyProgramUncertainEffects                  = NewFactKey[int64]("paintedwolf.program_uncertain_effects", oarcore.TypeInt)
+	KeyProgramUnstarted                         = NewFactKey[int64]("paintedwolf.program_unstarted", oarcore.TypeInt)
+	KeyProgramUnstartedFirst                    = NewFactKey[string]("paintedwolf.program_unstarted_first", oarcore.TypeString)
 	KeyProgress                                 = NewFactKey[string]("paintedwolf.progress", oarcore.TypeString)
 	KeyProgressClosureArmed                     = NewFactKey[bool]("paintedwolf.progress_closure_armed", oarcore.TypeBool)
 	KeyProgressFailedChecks                     = NewFactKey[int64]("paintedwolf.progress_failed_checks", oarcore.TypeInt)
