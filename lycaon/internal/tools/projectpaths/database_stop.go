@@ -241,9 +241,13 @@ func sqlFaultFacts(data map[string]any, err error) {
 	case shell.SQLQuoteOpen:
 		data["database_fault_quote"] = true
 	case shell.SQLNameUnresolved:
-		data["database_fault_name"] = true
+		if fault.At.Line > 0 {
+			data["database_fault_name"] = true
+		}
 	case shell.SQLFunctionRefused:
-		data["database_fault_function"] = true
+		if fault.At.Line > 0 {
+			data["database_fault_function"] = true
+		}
 	case shell.SQLUnexpected, shell.SQLPartRefused, shell.SQLTableMissing, shell.SQLColumnMissing:
 		// The place, or the missing name, says all.
 	}
