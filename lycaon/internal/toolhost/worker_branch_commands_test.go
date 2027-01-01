@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -26,15 +27,25 @@ func (writeLegWorkspace) ValidateMeta(context.Context) error { return nil }
 
 func (writeLegWorkspace) EnsureParents(context.Context, string) error { return nil }
 
+// newWriteLegProgram runs commands as a worker whose folder came from sources
+// without a repository. The worker has its managed Git view, as every worker has.
 func newWriteLegProgram(t *testing.T, job string, configure func(*tools.ToolContext)) *programtest.Fixture {
 	t.Helper()
-	f := newComposedProgramFixture(t)
+	views, err := privategit.NewManager(privategit.ManagerConfig{BackingDir: filepath.Join(t.TempDir(), "pgit")})
+	testutil.FailErr(t, "open private Git", err)
+	f := newWorkerProgramFixture(t, views)
+	viewID := "view-" + job
+	testutil.FailErr(t, "adopt the worker's view", views.AdoptMaterializedView(t.Context(), privategit.MaterializedViewBinding{
+		ViewID: viewID, WorkerID: job, RootID: "primary", TrunkDir: t.TempDir(), WorktreeDir: f.Dir,
+	}))
+	t.Cleanup(func() { _ = views.ReleaseView(viewID) })
 	base := f.Configure
 	f.Configure = func(tc *tools.ToolContext) {
 		if base != nil {
 			base(tc)
 		}
 		tc.Source.SourceWorkspaceKind, tc.Identity.WorkerJobID = api.SourceWorkspaceKindWorker, job
+		tc.Source.WorkerBranchID = job
 		tc.Source.WorkerBranchRoot, tc.Source.BranchWorkspace = f.Dir, writeLegWorkspace{}
 		if configure != nil {
 			configure(tc)
