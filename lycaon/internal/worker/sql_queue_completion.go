@@ -125,7 +125,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	}
 	var viewErr *ViewRecoveryError
 	if errors.As(runErr, &viewErr) && viewErr.Interrupted != nil {
-		applyRecoveryRecord(&kept, viewErr.Interrupted)
+		kept.recovered(workspace.RecoveredFiles(*viewErr.Interrupted))
 	} else if !missing {
 		if err := q.Branches.retainUnpublishedEnd(ctx, task, &kept, nil, false); err != nil {
 			return false, err

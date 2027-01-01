@@ -144,6 +144,8 @@ type WorkerFiles struct {
 	Folder string
 	// Paths are the changed files the recovery folder has.
 	Paths []string
+	// Partial says that more files may have changed than Paths names.
+	Partial bool
 }
 
 // WorkerFiles finds the files of round jobID of the worker whose folder is root.
@@ -154,7 +156,7 @@ func (m *Manager) WorkerFiles(root, jobID string) WorkerFiles {
 	round := recovery.RoundID(jobID)
 	if m.recovery != nil && strings.TrimSpace(jobID) != "" {
 		if records, err := m.recovery.ListInterruptedRecordsForRound(recovery.WorkspaceID(BranchName(root)), round); err == nil && len(records) != 0 {
-			return recoveredFiles(records)
+			return RecoveredFiles(records...)
 		}
 	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
@@ -179,14 +181,17 @@ func LastingFolder(root string) string {
 	return root
 }
 
-func recoveredFiles(records []recovery.InterruptedWorkingRecord) WorkerFiles {
+// RecoveredFiles is where records, of which there is at least one, moved the files of a round.
+func RecoveredFiles(records ...recovery.InterruptedWorkingRecord) WorkerFiles {
 	folder := records[0].QuarantineDir
 	if len(records) > 1 {
 		folder = filepath.Dir(folder)
 	}
 	var paths []string
+	partial := false
 	seen := make(map[string]struct{})
 	for _, rec := range records {
+		partial = partial || rec.UnknownScope
 		for _, p := range rec.AffectedPaths {
 			if _, ok := seen[p.Rel]; p.Rel == "" || ok {
 				continue
@@ -195,7 +200,7 @@ func recoveredFiles(records []recovery.InterruptedWorkingRecord) WorkerFiles {
 			paths = append(paths, p.Rel)
 		}
 	}
-	return WorkerFiles{Place: FilesRecovered, Folder: folder, Paths: paths}
+	return WorkerFiles{Place: FilesRecovered, Folder: folder, Paths: paths, Partial: partial}
 }
 
 func changedWorkingFiles(ctx context.Context, root, baselinePath string, roots []projectroot.RootRef) ([]recovery.ChangedWorkingFile, error) {

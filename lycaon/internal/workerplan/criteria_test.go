@@ -243,6 +243,9 @@ func TestUnreadChangesStayUnreadUntilCloseout(t *testing.T) {
 	const criterion = "file:modified:first.go"
 	unread := &api.WorkerChangeReport{WorkspaceDirty: true}
 	paths := func(paths ...string) *api.WorkerChangeReport { return &api.WorkerChangeReport{ChangedPaths: paths} }
+	partly := func(paths ...string) *api.WorkerChangeReport {
+		return &api.WorkerChangeReport{WorkspaceDirty: true, ChangedPaths: paths}
+	}
 	for name, tc := range map[string]struct {
 		rounds []*api.WorkerChangeReport
 		reject bool
@@ -254,6 +257,9 @@ func TestUnreadChangesStayUnreadUntilCloseout(t *testing.T) {
 		"rejected":               {rounds: []*api.WorkerChangeReport{unread, paths("second.go")}, reject: true, detail: "file_unmodified"},
 		"changed in a later one": {rounds: []*api.WorkerChangeReport{unread, paths("first.go")}},
 		"changed before":         {rounds: []*api.WorkerChangeReport{paths("first.go"), unread}},
+		"partly read":            {rounds: []*api.WorkerChangeReport{partly("second.go")}, detail: "file_unreadable"},
+		"partly read before":     {rounds: []*api.WorkerChangeReport{partly("second.go"), paths("third.go")}, detail: "file_unreadable"},
+		"in the part read":       {rounds: []*api.WorkerChangeReport{partly("first.go")}},
 	} {
 		for _, recorded := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/recorded=%v", name, recorded), func(t *testing.T) {

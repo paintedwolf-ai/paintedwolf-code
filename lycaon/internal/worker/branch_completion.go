@@ -22,6 +22,8 @@ type RoundChanges struct {
 	Err      error
 	CheckErr error
 	observed bool
+	// partial says that more may have changed than Paths names.
+	partial  bool
 	gitOnly  bool
 	changed  *api.ChangedPathSummary
 	source   workercompletion.SourceRevision
