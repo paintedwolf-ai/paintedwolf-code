@@ -430,6 +430,10 @@ func (r lastRead) LastDeliveredSource(context.Context, string, string, string) (
 	return toolcontract.SourcePin{SHA256: digest.Sum(), Representation: toolcontract.OriginalEncodedBytes}, r.content != "", nil
 }
 
+func (lastRead) DeliveredSourcePaths(context.Context, string, string, string) ([]string, error) {
+	return nil, nil
+}
+
 // A refused search for a line says whether the file changed since the session
 // read it, for a public pattern and for one with a secret.
 func TestARefusedSecretEditSaysWhetherTheFileChanged(t *testing.T) {

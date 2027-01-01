@@ -270,7 +270,7 @@ func TestAReplacedFileKeepsItsTextInTheRecord(t *testing.T) {
 			if out := u.run(t, takingCommands[name]); !ran(out) {
 				t.Fatalf("outcome %+v %+v", out, out.Refusal)
 			}
-			if !slices.ContainsFunc(u.out.FileEdits, func(edit api.FileEdit) bool { return edit.Before != nil && *edit.Before == readText }) {
+			if !slices.ContainsFunc(u.out.FileEdits, func(edit api.FileEditSnapshot) bool { return edit.Before != nil && *edit.Before == readText }) {
 				t.Fatalf("recorded edits %+v", u.out.FileEdits)
 			}
 		})
