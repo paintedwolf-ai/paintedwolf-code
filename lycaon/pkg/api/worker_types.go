@@ -234,10 +234,10 @@ type overlayChangedEntry struct {
 // LandedText is one file that a promotion wrote, with its content before and
 // after.
 type LandedText struct {
-	Path    string `json:"-"`
-	Before  []byte `json:"-"`
-	Existed bool   `json:"-"`
-	After   []byte `json:"-"`
+	Path    string
+	Before  []byte
+	Existed bool
+	After   []byte
 }
 
 // WorkerMergeResult is the promote_overlay / preview_overlay tool response.

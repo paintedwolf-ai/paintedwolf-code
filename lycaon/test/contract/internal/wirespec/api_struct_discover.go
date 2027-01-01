@@ -310,7 +310,6 @@ var StructGoInternal = map[string]string{
 	"SpawnChildRequest":         "session store CreateChild argument; tools spawn child sessions, not an endpoint",
 	"TranscriptPageQuery":       "query-string carrier; parameters are declared in docs/openapi/components/parameters.yaml",
 	"ModelReasoning":            "Message carries it as json:\"-\"",
-	"LandedText":                "WorkerMergeResult carries it as json:\"-\"",
 	"WorkerSourceCall":          "WorkerTask carries it as json:\"-\"",
 	"WorkerJobRoot":             "WorkerTask carries it as json:\"-\"; persisted in worker_jobs.workspace_roots_json",
 	"DetectionPackRejectedRule": "pack loader diagnostic; DetectionPack carries the counts",
