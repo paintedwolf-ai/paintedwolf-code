@@ -110,7 +110,7 @@ func TestInstalledPacksReachEngines(t *testing.T) {
 	// The docs writer edits files through command alone.
 	t.Run("agents + tools/profiles → file-changing worker", func(t *testing.T) {
 		for agent, want := range map[string]bool{"example-docs-writer": true, "code-reviewer": false} {
-			if got := conditions.NamedAgentChangesFiles(toolcontract.ToolTask, map[string]any{"agent_type": agent}); got != want {
+			if got := conditions.NamedAgentChangesFiles("workers.insert", map[string]any{"agent_type": agent}); got != want {
 				t.Errorf("%s changes files = %t, want %t", agent, got, want)
 			}
 		}

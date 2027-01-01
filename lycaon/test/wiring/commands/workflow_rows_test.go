@@ -138,6 +138,26 @@ func TestASaveBesideAnotherChangeWritesNothing(t *testing.T) {
 	}
 }
 
+// startsWorkflow starts the newest version of a workflow as the person does, and
+// puts the run in the phase if one is named.
+func (s *commandProgramSession) startsWorkflow(t *testing.T, workflow, phase string) *wire.WorkflowRun {
+	t.Helper()
+	runs := s.h.Workflows.Manager
+	var version string
+	for _, m := range runs.Resolver.Overlay.List() {
+		if m.ID == workflow && !m.Retired {
+			version = m.Version
+		}
+	}
+	run, err := runs.Starts.StartHuman(s.h.OwnerCtx(t, t.Context()), s.session, wire.StartWorkflowRunRequest{WorkflowID: workflow, WorkflowVersion: version})
+	testutil.FailErr(t, "start the workflow", err)
+	if phase != "" {
+		_, err = s.h.DB.ExecContext(t.Context(), `UPDATE workflow_runs SET current_phase = ? WHERE id = ?`, phase, run.ID)
+		testutil.FailErr(t, "put the run in the phase "+phase, err)
+	}
+	return run
+}
+
 // One program plans the legs, leaves the planning phase and reads where the run
 // is. An exit that is not open changes nothing and names the open one.
 func TestAProgramPlansLegsAndLeavesThePhase(t *testing.T) {
@@ -152,14 +172,7 @@ func TestAProgramPlansLegsAndLeavesThePhase(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			posture := wire.SessionPostureOrchestrate
 			s := p.coordinatorRuns(t, recordsScript(c.program), wire.CreateSessionRequest{Posture: posture})
-			var version string
-			for _, m := range s.h.Workflows.Manager.Resolver.Overlay.List() {
-				if m.ID == "recon-pack" && !m.Retired {
-					version = m.Version
-				}
-			}
-			run, err := s.h.Workflows.Manager.Starts.StartHuman(s.h.OwnerCtx(t, t.Context()), s.session, wire.StartWorkflowRunRequest{WorkflowID: "recon-pack", WorkflowVersion: version})
-			testutil.FailErr(t, "start the workflow", err)
+			run := s.startsWorkflow(t, "recon-pack", "")
 			testutil.FailErr(t, "prompt", s.prompt(t.Context()))
 
 			if got := s.toolText(t); !strings.Contains(got, c.says) {
@@ -189,15 +202,8 @@ func TestWorkflowRunOnASealedDefinitionGoesOnWithTheOfferedStatements(t *testing
 	s := p.withClient(t, model, wire.CreateSessionRequest{Posture: wire.SessionPostureOrchestrate}, "")
 	s.coordinates(t)
 	runs := s.h.Workflows.Manager
-	var version string
-	for _, m := range runs.Resolver.Overlay.List() {
-		if m.ID == "recon-pack" && !m.Retired {
-			version = m.Version
-		}
-	}
-	run, err := runs.Starts.StartHuman(s.h.OwnerCtx(t, t.Context()), s.session, wire.StartWorkflowRunRequest{WorkflowID: "recon-pack", WorkflowVersion: version})
-	testutil.FailErr(t, "start the workflow", err)
-	_, err = s.h.DB.ExecContext(t.Context(), `UPDATE workflow_runs SET workflow_version = '1.0.0' WHERE id = ?`, run.ID)
+	run := s.startsWorkflow(t, "recon-pack", "")
+	_, err := s.h.DB.ExecContext(t.Context(), `UPDATE workflow_runs SET workflow_version = '1.0.0' WHERE id = ?`, run.ID)
 	testutil.FailErr(t, "put the run on the sealed definition", err)
 
 	for i, step := range []struct {
@@ -234,10 +240,28 @@ func TestWorkflowRunOnASealedDefinitionGoesOnWithTheOfferedStatements(t *testing
 	}
 }
 
+// blueprint writes a Blueprint with one piece of work, which the person may have
+// approved, and returns its path.
+func (s *commandProgramSession) blueprint(t *testing.T, approved bool) string {
+	t.Helper()
+	const content = "# Plan\n\n<!-- lycaon:tasks [\n  {\"id\":\"first\",\"title\":\"Edit the notes\",\"files\":[\"notes.txt\"]}\n] -->\n"
+	path := blueprint.ConventionPath("notes.md")
+	abs := filepath.Join(s.dir, filepath.FromSlash(path))
+	testutil.FailErr(t, "make the folder", os.MkdirAll(filepath.Dir(abs), 0o755))
+	testutil.FailErr(t, "write the Blueprint", os.WriteFile(abs, []byte(content), 0o600))
+	if approved {
+		_, err := s.h.DB.ExecContext(t.Context(), `INSERT INTO blueprint_approvals
+			(project_id, path, content_digest, workflow_revision, status, approved_at, approved_via, approved_by_person_id, session_id)
+			VALUES (?, ?, ?, 0, 'approved', ?, 'chat', (SELECT id FROM people WHERE role = 'owner'), ?)`,
+			s.project, path, blueprint.ContentDigest(content), timelayout.Format(time.Now().UTC()), s.session)
+		testutil.FailErr(t, "approve the Blueprint", err)
+	}
+	return path
+}
+
 // A plan from an approved Blueprint names its work and starts no worker. A
 // Blueprint that nobody approved plans nothing.
 func TestAProgramPlansWorkersFromABlueprint(t *testing.T) {
-	const content = "# Plan\n\n<!-- lycaon:tasks [\n  {\"id\":\"first\",\"title\":\"Edit the notes\",\"files\":[\"notes.txt\"]}\n] -->\n"
 	path := blueprint.ConventionPath("notes.md")
 	p := newProgramHost(t)
 	for _, approved := range []bool{true, false} {
@@ -247,16 +271,7 @@ func TestAProgramPlansWorkersFromABlueprint(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			s := p.coordinatorRuns(t, recordsScript("INSERT INTO blueprint_plans(blueprint_path) VALUES ('"+path+"');"), wire.CreateSessionRequest{Posture: wire.SessionPostureBuild})
-			abs := filepath.Join(s.dir, filepath.FromSlash(path))
-			testutil.FailErr(t, "make the folder", os.MkdirAll(filepath.Dir(abs), 0o755))
-			testutil.FailErr(t, "write the Blueprint", os.WriteFile(abs, []byte(content), 0o600))
-			if approved {
-				_, err := s.h.DB.ExecContext(t.Context(), `INSERT INTO blueprint_approvals
-					(project_id, path, content_digest, workflow_revision, status, approved_at, approved_via, approved_by_person_id, session_id)
-					VALUES (?, ?, ?, 0, 'approved', ?, 'chat', (SELECT id FROM people WHERE role = 'owner'), ?)`,
-					s.project, path, blueprint.ContentDigest(content), timelayout.Format(time.Now().UTC()), s.session)
-				testutil.FailErr(t, "approve the Blueprint", err)
-			}
+			s.blueprint(t, approved)
 			testutil.FailErr(t, "prompt", s.prompt(t.Context()))
 
 			says := "workers are planned and none has started: first"
