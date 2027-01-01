@@ -293,6 +293,7 @@ var (
 	KeyDatabaseNamespace                        = NewFactKey[string]("paintedwolf.database_namespace", oarcore.TypeString)
 	KeyDatabaseNarrowerPath                     = NewFactKey[string]("paintedwolf.database_narrower_path", oarcore.TypeString)
 	KeyDatabaseObjects                          = NewFactKey[[]string]("paintedwolf.database_objects", oarcore.TypeListString)
+	KeyDatabaseOtherRelation                    = NewFactKey[string]("paintedwolf.database_other_relation", oarcore.TypeString)
 	KeyDatabasePartial                          = NewFactKey[bool]("paintedwolf.database_partial", oarcore.TypeBool)
 	KeyDatabasePython                           = NewFactKey[bool]("paintedwolf.database_python", oarcore.TypeBool)
 	KeyDatabaseQuery                            = NewFactKey[bool]("paintedwolf.database_query", oarcore.TypeBool)

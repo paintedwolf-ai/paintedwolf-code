@@ -386,6 +386,9 @@ var (
 	RecallQueryInvalid                          = Code{"RECALL_QUERY_INVALID", api.ToolResultUiVisibilityBenign}
 	RecallScopeNotPermitted                     = Code{"RECALL_SCOPE_NOT_PERMITTED", api.ToolResultUiVisibilityBenign}
 	RecallUnavailable                           = Code{"RECALL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
+	RecordAfterTurnEnd                          = Code{"RECORD_AFTER_TURN_END", api.ToolResultUiVisibilityBenign}
+	RecordTurnEndNotAlone                       = Code{"RECORD_TURN_END_NOT_ALONE", api.ToolResultUiVisibilityBenign}
+	RecordTurnEndRepeated                       = Code{"RECORD_TURN_END_REPEATED", api.ToolResultUiVisibilityBenign}
 	RecordsValueUnknown                         = Code{"RECORDS_VALUE_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	RemotePackageExecutionCapabilityDenied      = Code{"REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED", api.ToolResultUiVisibilityBenign}
 	RemotePackageExecutionDestinationDenied     = Code{"REMOTE_PACKAGE_EXECUTION_DESTINATION_DENIED", api.ToolResultUiVisibilityBenign}
