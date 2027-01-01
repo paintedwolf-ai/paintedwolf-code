@@ -206,6 +206,12 @@ var openWorkOfStep = map[string]openWork{
 		refuse: "UPDATE ON wait_leases", when: "OLD.session_id = ?chat",
 		settled: `SELECT status = 'canceled' FROM wait_leases WHERE session_id = ?1`,
 	},
+	"watch-query-subscriptions": {
+		leave: insert(`INSERT INTO watch_query_subscriptions (watch_id, handle, project_id, session_id, sql_text, mode, delivery_mode, state, anchor_time, updated_at)
+			VALUES (?1 || '-query', ?1 || '-query', ?2, ?1, 'SELECT 1', 'change', 'wait', 'armed', ?3, ?3)`),
+		refuse: "UPDATE ON watch_query_subscriptions", when: "OLD.session_id = ?chat",
+		settled: `SELECT state = 'terminal' FROM watch_query_subscriptions WHERE session_id = ?1`,
+	},
 	"command-output-publications": {
 		leave: interruptedSave, refuse: "DELETE ON invocation_program_publication_fallbacks", when: "OLD.session_id = ?chat",
 		settled: `SELECT count(*) = 0 FROM invocation_program_publication_fallbacks WHERE session_id = ?1`,
