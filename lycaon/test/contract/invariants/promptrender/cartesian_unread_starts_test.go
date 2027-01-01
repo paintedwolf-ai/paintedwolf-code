@@ -68,7 +68,7 @@ func TestUnreadStartCardsAcrossWaysAndRules(t *testing.T) {
 					result, err := settings.NewRuleApprovalGate(store, sources).Evaluate(t.Context(), hitl.ProposedAction{
 						Invocation: hitl.ActionInvocation{
 							Tool: "command", NativeCommand: toolcontract.ExternalLaunchForm(), ActionEntry: hitl.ActionEntry{EntryTool: "command"},
-							BoundStages: []toolcontract.ExecutionStage{{Argv: start.argv, CommandLine: strings.Join(start.argv, " ")}},
+							BoundStages: []toolcontract.ExecutionStage{{Argv: start.argv}},
 						},
 						Execution: hitl.ActionExecution{Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressProxy}},
 					})

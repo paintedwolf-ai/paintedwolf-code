@@ -239,7 +239,8 @@ func (tc ToolContext) CurrentActionReview(args map[string]any, req confine.Reque
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !invocationMatches(tc, args, r.session, r.call, r.action, r.arguments) ||
+	// A shared record has no boundary until the first answer.
+	if r.launch == nil || !invocationMatches(tc, args, r.session, r.call, r.action, r.arguments) ||
 		r.effectAction != tc.EffectActionID() || len(r.launch.exceeds(req, tc.answeredPaths())) > 0 {
 		return nil
 	}
