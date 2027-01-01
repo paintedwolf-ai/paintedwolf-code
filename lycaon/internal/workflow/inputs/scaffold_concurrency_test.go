@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -47,7 +48,7 @@ func TestScaffoldWritersKeepEachOthersChanges(t *testing.T) {
 				database := testdbfixture.Open(t, "scaffold.db")
 				testdbseed.InsertSession(t, database, sessionID, testdbseed.DefaultProjectID)
 				scaffold := scaffoldOn(database)
-				testutil.FailErr(t, "bind run", workflowpersistence.New(database).State.CreateState(t.Context(), &api.WorkflowRun{
+				testutil.FailErr(t, "bind run", runstatetest.Start(t.Context(), workflowpersistence.New(database), &api.WorkflowRun{
 					SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkflowID: "plan", WorkflowVersion: "1.0.1",
 					Status: api.WorkflowRunStatusRunning, CurrentPhase: "research", BlueprintPath: seeded,
 				}, "", nil))

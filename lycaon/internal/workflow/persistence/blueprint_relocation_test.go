@@ -126,7 +126,7 @@ func TestBlueprintRelocationMovesRunAndWaitingLaunchTogether(t *testing.T) {
 	testdbseed.InsertSessionWithRoot(t, db, "session", testdbseed.DefaultProjectID, t.TempDir())
 	store, scaffold := persistence.New(db), persistence.NewSessionScaffoldSQLStore(db)
 	run := &api.WorkflowRun{SessionID: "session", ProjectID: testdbseed.DefaultProjectID, WorkflowID: "plan", WorkflowVersion: "1.0.0", Status: api.WorkflowRunStatusRunning, CurrentPhase: "research", BlueprintPath: from}
-	testutil.FailErr(t, "create run", store.State.CreateState(t.Context(), run, "", nil))
+	testutil.FailErr(t, "create run", runstatetest.Start(t.Context(), store, run, "", nil))
 	testutil.FailErr(t, "store waiting path", scaffold.ChangeVars(t.Context(), "session", func(vars map[string]any) map[string]any {
 		return runstate.SetPendingBlueprintLaunchPath(vars, from)
 	}))
