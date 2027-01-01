@@ -9,35 +9,32 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func newFindingsStore(t *testing.T, sessionIDs ...string) *findings.SQLStore {
+func newFindingsStore(t *testing.T, sessionIDs ...string) *findingstest.Store {
 	t.Helper()
-	sqlDB := testdbfixture.Open(t, "store.db")
-	for _, sessionID := range sessionIDs {
-		testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
-	}
-	return findings.NewSQLStore(sqlDB)
+	return findingstest.New(t, sessionIDs...)
 }
 
-func appendFinding(t *testing.T, store *findings.SQLStore, sessionID, agent, summary, ref string) bool {
+func appendFinding(t *testing.T, store *findingstest.Store, sessionID, agent, summary, ref string) bool {
 	t.Helper()
 	appended, err := store.Append(context.Background(), sessionID, agent, summary, ref, "")
 	testutil.FailErr(t, "append finding", err)
 	return appended
 }
 
-func listFindings(t *testing.T, store *findings.SQLStore, sessionID string, max int) []findings.Finding {
+func listFindings(t *testing.T, store *findingstest.Store, sessionID string, max int) []findings.Finding {
 	t.Helper()
 	rows, err := store.List(context.Background(), sessionID, max)
 	testutil.FailErr(t, "list findings", err)
 	return rows
 }
 
-func recentFindings(t *testing.T, store *findings.SQLStore, sessionID, exclude string, afterID int64, max int, since time.Time) ([]findings.Finding, int64) {
+func recentFindings(t *testing.T, store *findingstest.Store, sessionID, exclude string, afterID int64, max int, since time.Time) ([]findings.Finding, int64) {
 	t.Helper()
 	rows, next, err := store.Recent(context.Background(), sessionID, exclude, afterID, max, since)
 	testutil.FailErr(t, "recent findings", err)
@@ -95,7 +92,7 @@ func TestSQLStore_RecentCursorExcludesAuthor(t *testing.T) {
 
 func TestSQLStore_RecentSinceSpawn(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "since.db")
-	store := findings.NewSQLStore(sqlDB)
+	store := findingstest.Over(sqlDB, findings.NewSQLStore(sqlDB))
 	pd := "/proj"
 	testdbseed.InsertSession(t, sqlDB, pd, testdbseed.DefaultProjectID)
 	oldTime := time.Now().UTC().Add(-time.Hour)

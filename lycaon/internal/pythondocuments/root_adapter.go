@@ -6,8 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/pythonruntime"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
+
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
 // RootAdapter is a lightweight view over a shared OverlayAdapter bound to one

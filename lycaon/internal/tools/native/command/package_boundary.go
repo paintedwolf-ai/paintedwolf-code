@@ -1,16 +1,13 @@
 package command
 
 import (
-	"maps"
 	"os"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func agentCommandLaunch(tctx tools.ToolContext, subject string, confinement *confine.Confinement, lease *confine.ActionLease, commandLine string) lycexec.LaunchPlan {
@@ -27,17 +24,6 @@ func agentCommandLaunch(tctx tools.ToolContext, subject string, confinement *con
 		launch = launch.WithExtraEnv(credentialStoreSessionEnv()...)
 	}
 	return launch
-}
-
-// withFolderVariables names the call's folders in the environment of the
-// programs it starts. Folder names never take a name that the launcher reserves.
-func withFolderVariables(tctx tools.ToolContext, launch lycexec.LaunchPlan) lycexec.LaunchPlan {
-	folders := projectpaths.FolderVariables(tctx)
-	entries := make([]string, 0, len(folders))
-	for _, name := range slices.Sorted(maps.Keys(folders)) {
-		entries = append(entries, name+"="+folders[name])
-	}
-	return launch.WithExtraEnv(entries...)
 }
 
 func credentialStoreSessionEnv() []string {

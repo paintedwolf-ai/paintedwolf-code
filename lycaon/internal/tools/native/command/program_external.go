@@ -248,7 +248,7 @@ func (l ExternalStages) Installed(name string, environment []string) bool {
 // it and every program inherits it, so a folder has one name in both.
 func programEnvironment(tc tools.ToolContext) ([]string, error) {
 	confinement, _ := confine.ConfinementFor(hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(tc, nil)), "command_review")
-	launch := withFolderVariables(tc, agentCommandLaunch(tc, "command", confinement, nil, ""))
+	launch := projectpaths.WithFolderVariables(tc, agentCommandLaunch(tc, "command", confinement, nil, ""))
 	opts, err := lycexec.AgentLaunchOptions(launch, "", nil, tc.Host.HostResourcePathExtra)
 	if err != nil {
 		return nil, err

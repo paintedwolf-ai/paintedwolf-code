@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/testutil/testpath"
-	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"io"
 	"net"
 	"net/http"
@@ -14,7 +12,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
+
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/llm"

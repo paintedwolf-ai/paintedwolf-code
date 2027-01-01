@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-rod/rod/lib/proto"
+
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testutil"

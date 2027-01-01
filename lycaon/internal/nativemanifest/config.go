@@ -12,10 +12,8 @@ import (
 )
 
 const (
-	BatchSerial       = "serial"
-	BatchShared       = "shared"
-	TurnOrderNormal   = "normal"
-	TurnOrderTerminal = "terminal"
+	BatchSerial = "serial"
+	BatchShared = "shared"
 )
 
 // Outbound screens a catalog tool may name in secret_reference_surface.
@@ -41,8 +39,6 @@ const (
 type FileChangeDeclarations struct {
 	// WhenArg names the argument whose presence makes a call change files.
 	WhenArg map[string]string `yaml:"when_arg"`
-	// LandsWorkerFiles names tools that land changes reviewed where a worker made them.
-	LandsWorkerFiles []string `yaml:"lands_worker_files"`
 }
 
 // Config holds native tools, the operations command reaches, and their contracts.
@@ -54,7 +50,6 @@ type Config struct {
 	Owner                 map[string]string   `yaml:"owner"`
 	BatchPolicy           map[string]string   `yaml:"batch_policy"`
 	BatchConcurrencyLimit map[string]int      `yaml:"batch_concurrency_limit"`
-	TurnOrder             map[string]string   `yaml:"turn_order"`
 	Lifecycle             map[string]string   `yaml:"lifecycle"`
 	AskAllowed            []string            `yaml:"ask_allowed"`
 	GrantTargetScope      map[string]string   `yaml:"grant_target_scope"`
@@ -491,15 +486,6 @@ var executionCapabilities = map[string]struct{ protected bool }{
 func validExecutionCapability(value string) bool {
 	_, ok := executionCapabilities[value]
 	return ok
-}
-
-func validTurnOrder(value string) bool {
-	switch value {
-	case TurnOrderNormal, TurnOrderTerminal:
-		return true
-	default:
-		return false
-	}
 }
 
 func validBatchPolicy(value string) bool {

@@ -170,7 +170,7 @@ phases:
 	}
 }
 
-func TestPersistRefusesWhenAnotherWorkflowTakesTriggerBeforePublishing(t *testing.T) {
+func TestPublishRefusesATriggerTakenSinceThePlan(t *testing.T) {
 	p, store := testPersister(t)
 	projectDir := t.TempDir()
 	manifestFor := func(id string) string {
@@ -198,15 +198,15 @@ phases:
 	testutil.FailErr(t, "seed first draft", store.Upsert(t.Context(), "sess-1", []byte(manifestFor("alpha")), workflowdrafts.Coordinator, nil))
 	testutil.FailErr(t, "seed second draft", store.Upsert(t.Context(), "sess-2", []byte(manifestFor("beta")), workflowdrafts.Coordinator, nil))
 
-	planned, err := p.Plan(t.Context(), workflowcomposition.PersistRequest{
-		SessionID: "sess-1", ProjectDir: projectDir, WorkflowID: "alpha", Version: "1.0.0", Confirm: true, Trigger: "/shared-trigger",
-	})
+	request := func(session, id string) workflowcomposition.PersistRequest {
+		return workflowcomposition.PersistRequest{
+			SessionID: session, ProjectDir: projectDir, WorkflowID: id, Version: "1.0.0", Confirm: true, Trigger: "/shared-trigger",
+		}
+	}
+	planned, err := p.Plan(t.Context(), request("sess-1", "alpha"))
 	testutil.FailErr(t, "plan the first workflow", err)
-	// Another workflow claims the same trigger before the first is written.
-	_, err = p.Persist(t.Context(), workflowcomposition.PersistRequest{
-		SessionID: "sess-2", ProjectDir: projectDir, WorkflowID: "beta", Version: "1.0.0", Confirm: true, Trigger: "/shared-trigger",
-	})
-	testutil.FailErr(t, "save the second workflow", err)
+	_, err = p.Persist(t.Context(), request("sess-2", "beta"))
+	testutil.FailErr(t, "publish the second workflow", err)
 	err = p.Publish(t.Context(), *planned)
 	var vf *workflowcomposition.ComposeValidationFailed
 	if !errors.As(err, &vf) || len(vf.Errors) == 0 || vf.Errors[0].Code != "trigger_collision" {

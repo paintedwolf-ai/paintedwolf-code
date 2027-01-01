@@ -125,7 +125,7 @@ func TestBreakLedgerToolsChangeDoesNotMaskIllegalHistoryEdit(t *testing.T) {
 		req.Provenance = modelcall.BuildPromptProvenance(req.Messages, req.Tools, scope.SessionID, scope.AgentID, "surface")
 		req.Provenance.DispatchSeq = seq
 		req.Provenance.ToolSelection = make(modelcall.ToolSelection)
-		req.Provenance.ToolSelection.Decide(input, meta, modelcall.ToolSurface, modelcall.ToolProgress, meta.ArgsSchema)
+		req.Provenance.ToolSelection.Decide(input, meta, modelcall.ToolSurface, modelcall.ToolCommandEffects, meta.ArgsSchema)
 		req.Provenance.ToolSelection.Decide(lookup, lookup, modelcall.ToolBinding, "", nil)
 		return req
 	}
@@ -146,7 +146,7 @@ func TestBreakLedgerToolsChangeDoesNotMaskIllegalHistoryEdit(t *testing.T) {
 	}
 	var sawToolChange, sawHistoryEdit bool
 	for _, ch := range obs2.SemanticChanges {
-		if ch.SourceID == "tool:submit_verdict" && ch.Cause == observability.BreakCauseAuthorizedChange && ch.ReceiptReason == string(modelcall.ToolProgress) {
+		if ch.SourceID == "tool:submit_verdict" && ch.Cause == observability.BreakCauseAuthorizedChange && ch.ReceiptReason == string(modelcall.ToolCommandEffects) {
 			sawToolChange = true
 		}
 		if ch.SourceID == "history:m1" && ch.Cause == observability.BreakCauseHostEdit && ch.Unattributed {

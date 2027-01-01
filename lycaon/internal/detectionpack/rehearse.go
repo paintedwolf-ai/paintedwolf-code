@@ -5,8 +5,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/gate"
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/gate"
 )
 
 // Rehearsal runs a pack's declared cases through the same adapters the approval

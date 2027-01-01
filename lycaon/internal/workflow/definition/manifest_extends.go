@@ -3,9 +3,10 @@ package definition
 import (
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"gopkg.in/yaml.v3"
 )
 
 // ResolveManifestChain merges extends ancestors into a single effective manifest.

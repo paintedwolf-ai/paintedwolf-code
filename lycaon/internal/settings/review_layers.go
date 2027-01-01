@@ -9,8 +9,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/llm"
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/llm"
 )
 
 // ErrReviewRevisionConflict reports that a full review-settings replacement
