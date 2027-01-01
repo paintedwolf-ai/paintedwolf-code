@@ -777,14 +777,16 @@ WHERE f.agent = sqlc.arg(job_id)
 ORDER BY f.id LIMIT 8;
 
 -- name: LatestAcceptedWorkerReport :one
--- Inspect report-bearing messages before interpreting their tool and outcome.
+-- A message without a result, or whose report is null, bears none; anything
+-- else in the report's place is returned, so that damage is not passed over.
 SELECT m.tool_result_json, m.ts AS accepted_at
 FROM messages m JOIN worker_jobs w ON m.session_id = w.child_session_id AND m.worker_job_id = w.id
 WHERE w.id = sqlc.arg(job_id) AND m.role = 'tool'
   AND CASE WHEN json_valid(m.tool_result_json) THEN
-      json_type(m.tool_result_json) != 'object' OR
-      json_type(m.tool_result_json, '$.worker_report') IS NOT NULL
-      ELSE 1 END
+      CASE json_type(m.tool_result_json)
+        WHEN 'object' THEN COALESCE(json_type(m.tool_result_json, '$.worker_report'), 'null') != 'null'
+        ELSE json_type(m.tool_result_json) != 'null' END
+      ELSE m.tool_result_json IS NOT NULL END
 ORDER BY m.ord DESC LIMIT 1;
 
 -- name: GetWorkerCompletionSubject :one

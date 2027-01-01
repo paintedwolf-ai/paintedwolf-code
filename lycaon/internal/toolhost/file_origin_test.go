@@ -292,6 +292,7 @@ func TestContentKeepsItsOriginThroughTheObjectStore(t *testing.T) {
 		`git worktree add "$scratch/new"`: {"@scratch/new/local.txt": local},
 	} {
 		t.Run(source, func(t *testing.T) {
+			t.Parallel()
 			f := originFixture(t)
 			startOriginRepository(t, f)
 			for line := range strings.SplitSeq(source, "\n") {
@@ -547,6 +548,7 @@ func TestFilesOfUnreadableOriginStayAsTheyAre(t *testing.T) {
 		`tar -xf a.tar -C shelf`, `unzip -q a.zip -d out`, `gunzip a.gz`, `git checkout -q -- page.txt`,
 	} {
 		t.Run(source, func(t *testing.T) {
+			t.Parallel()
 			f := originFixture(t)
 			raw, err := f.Call(t, t.Context(), `tar -cf a.tar page.txt; zip -q a.zip page.txt; gzip -c page.txt > a.gz; git init -q; git add page.txt; cp local.txt page.txt`)
 			testutil.FailErr(t, "make the archives", err)
