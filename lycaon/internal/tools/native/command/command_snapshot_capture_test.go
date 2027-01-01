@@ -152,7 +152,7 @@ func TestCommandSnapshotCaptureOfAProgramThatRunsOn(t *testing.T) {
 		written      bool
 	}{
 		{"writes nothing", "/bin/sleep 600", false},
-		{"stays open after writing", `printf part > "$APP_SNAPSHOT"; /bin/sleep 600`, true},
+		{"stays open after writing", `/bin/cp sample.png "$APP_SNAPSHOT"; /bin/sleep 600`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newSnapshotFixture(t)
