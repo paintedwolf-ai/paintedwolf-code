@@ -46,6 +46,8 @@ type FileChange struct {
 	// the step that makes it has worked out the result. Its answer holds for what
 	// that step does to the file as it was shown.
 	Announced bool
+	// FoundName marks a file whose name neither the call nor a person chose.
+	FoundName bool
 }
 
 // ChangesFiles reports a change to files a person may have to review: their
@@ -71,13 +73,13 @@ func (c FileChange) Target(path string) hitl.NativePathTarget {
 	}
 	if c.Announced {
 		// The command works the result out after the answer, as a shown command does.
-		return hitl.NativePathTarget{Path: path, Write: true, Change: hitl.FileContent, RecoveryLoss: c.RecoveryLoss}
+		return hitl.NativePathTarget{Path: path, Write: true, Change: hitl.FileContent, RecoveryLoss: c.RecoveryLoss, FoundName: c.FoundName}
 	}
 	result := c.Preview.Operation + ":" + c.Preview.AfterSHA256 + ":" + c.Preview.PreviewNote
 	if c.FromPath != "" {
 		result += ":" + c.FromPath + ":" + c.Path
 	}
-	return hitl.NativePathTarget{Path: path, Write: true, Change: kind, Result: result, RecoveryLoss: c.RecoveryLoss}
+	return hitl.NativePathTarget{Path: path, Write: true, Change: kind, Result: result, RecoveryLoss: c.RecoveryLoss, FoundName: c.FoundName}
 }
 
 // Matches reports whether c and other describe the exact same file change
