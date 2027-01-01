@@ -31,6 +31,7 @@ type workerSummaryDraft struct {
 	hintCode      string
 	status        string
 	body          string
+	maxChars      int
 }
 
 // Append adds a terminal worker row to the parent transcript.
@@ -77,6 +78,11 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 	if err != nil {
 		return "", fmt.Errorf("load worker summary parent: %w", err)
 	}
+	// The check of the report and the card it is shown on keep to one limit.
+	maxChars, err := m.limits.WorkerSummaryMaxChars(ctx, parent)
+	if err != nil {
+		return "", err
+	}
 	var proof workercompletion.WorkerCompletionProof
 	var changes workercompletion.WorkspaceChangeObservation
 	if status == string(api.WorkerSummaryStatusNeedsDecision) {
@@ -91,10 +97,6 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 	if !in.ReportEvaluated && feedback == nil && status != string(api.WorkerSummaryStatusFailed) {
 		if report.Brief == "" {
 			report.Brief = summary
-		}
-		maxChars, err := m.limits.WorkerSummaryMaxChars(ctx, parent)
-		if err != nil {
-			return "", err
 		}
 		eval, err := workercompletion.EvaluateWorkerSummary(ctx, workercompletion.WorkerSummaryEvalInput{MaxChars: maxChars, AgentType: in.AgentType, Report: report, MissingReport: summary == "" && report.LegStatus == "", ChildSessionID: in.ChildSessionID, ChildMessages: childMessages, ProjectDir: in.ProjectDir, ProjectRoots: in.ProjectRoots, ActiveRootID: in.ActiveRootID, WorkspaceCheck: m.workspaceCheck, WorkspaceChanges: &changes, Hints: m.workflowHints, Ledger: workercloseout.LedgerForMessages(m.evidenceStore, childMessages), Pipeline: m.oarPipeline})
 		if err != nil {
@@ -128,7 +130,7 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 	}
 	return m.completeWorkerSummary(ctx, parentID, workerSummaryDraft{
 		input: in, parent: parent, task: task, childMessages: childMessages, report: report, proof: proof,
-		summary: summary, hintCode: hintCode, status: status, body: body,
+		summary: summary, hintCode: hintCode, status: status, body: body, maxChars: maxChars,
 	})
 }
 
@@ -282,11 +284,7 @@ func (m *Summaries) completeWorkerSummary(
 		}
 		occurrenceID = fmt.Sprintf("decision:attempt:%d", draft.input.Attempt)
 	}
-	maxChars, err := m.limits.WorkerSummaryMaxChars(ctx, draft.parent)
-	if err != nil {
-		return "", err
-	}
-	budget := workerresults.WithReportBudget(maxChars, project.HostDataDir(m.dataDir, draft.parent.ProjectID))
+	budget := workerresults.WithReportBudget(draft.maxChars, project.HostDataDir(m.dataDir, draft.parent.ProjectID))
 	if err := m.cards.ProjectOccurrence(ctx, parentID, draft.input.JobID, occurrenceID, ws, budget); err != nil {
 		return "", err
 	}
