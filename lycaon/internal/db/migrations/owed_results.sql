@@ -21,6 +21,9 @@ CREATE TABLE owed_results (
     -- 0 for a command's end and for a row an upgrade or a rewind left owed: only
     -- a turn that starts for another reason shows it.
     starts_turn INTEGER NOT NULL DEFAULT 1 CHECK (starts_turn IN (0, 1)),
+    -- 1 for a worker's result that came while the session's checklist had an open
+    -- step: the checklist waits for the session to account for it.
+    checklist_waits INTEGER NOT NULL DEFAULT 0 CHECK (checklist_waits = 0 OR (checklist_waits = 1 AND kind = 'worker_result')),
     closed_at TEXT,
     -- The message or response that showed the result; null when its source is gone.
     closed_ref TEXT CHECK (closed_ref != ''),

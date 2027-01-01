@@ -115,15 +115,22 @@ func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches Worker
 	if !report.Deletable() {
 		return fenceUnresolvedTask(ctx, queue, task.ID)
 	}
-	if report.Reason != recovery.ReasonRecovered {
-		return failRecoveredTask(ctx, queue, task, &ViewRecoveryError{WorkerID: task.ID, Reason: report.Reason, Interrupted: report.Interrupted, Cause: report.Err})
+	failed := ViewRecoveryError{WorkerID: task.ID, Reason: report.Reason, Interrupted: report.Interrupted, Cause: report.Err}
+	switch report.Reason {
+	case recovery.ReasonRecovered:
+		failed.Reason = recovery.ReasonCheckpointUnusable
+	case recovery.ReasonNoCheckpoint:
+		// The working storage can still hold all of the round's work.
+	default:
+		return failRecoveredTask(ctx, queue, task, &failed)
 	}
 	_, lease, _, err := branches.EnsureWorkerBranch(ctx, task.ID)
 	if errors.Is(err, ErrWorkerBranchUnread) {
 		return fenceUnresolvedTask(ctx, queue, task.ID)
 	}
 	if err != nil {
-		return failRecoveredTask(ctx, queue, task, &ViewRecoveryError{WorkerID: task.ID, Reason: recovery.ReasonCheckpointUnusable, Cause: err})
+		failed.Cause = err
+		return failRecoveredTask(ctx, queue, task, &failed)
 	}
 	lease.Release()
 	return nil

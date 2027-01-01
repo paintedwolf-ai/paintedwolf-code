@@ -28,7 +28,6 @@ const sqlQueueGetTimeout = 3 * time.Second
 type CriteriaEvaluator func(
 	ctx context.Context,
 	task *api.WorkerTask,
-	projectDir string,
 	jobComplete bool,
 	summary string,
 	changes RoundChanges,

@@ -55,7 +55,6 @@ type WorkflowTasks interface {
 // that starts the review.
 type ReviewBinder interface {
 	Review(ctx context.Context, actor workerrecords.Actor, resultID string) (workerrecords.ReviewSubject, error)
-	NoteReviewAccounted(sessionID, jobID string)
 	stoppedWorkerReader
 	// WorkerView reads a worker by its name.
 	WorkerView(ctx context.Context, actor workerrecords.Actor, name string) (workerstate.View, error)

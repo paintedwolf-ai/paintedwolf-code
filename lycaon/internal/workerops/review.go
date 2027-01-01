@@ -27,8 +27,7 @@ func (e *ReviewSettledError) Error() string {
 // Review names the subject a review of resultID binds: a settled result with
 // changes neither landed nor rejected, whatever its worker is doing now. It
 // records nothing; StartWorkerRound accounts for the result in the same
-// transaction as the reviewer's round, and NoteReviewAccounted releases the
-// in-memory progress latch after commit.
+// transaction as the reviewer's round.
 func (s *Service) Review(ctx context.Context, actor workerrecords.Actor, resultID string) (workerrecords.ReviewSubject, error) {
 	ref, err := s.Reader.Records.Result(ctx, actor, resultID)
 	if err != nil {
@@ -68,10 +67,4 @@ func (s *Service) Review(ctx context.Context, actor workerrecords.Actor, resultI
 		return workerrecords.ReviewSubject{ResultID: ref.ResultID, WorkerID: ref.WorkerID, JobID: ref.JobID, CheckpointID: source.CheckpointID}, nil
 	}
 	return workerrecords.ReviewSubject{}, workerrecords.ErrRoundNotFound
-}
-
-// NoteReviewAccounted notifies the in-memory progress latch after the
-// reviewer's round and result accounting have committed.
-func (s *Service) NoteReviewAccounted(sessionID, jobID string) {
-	s.accounted(sessionID, jobID)
 }

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -338,7 +337,7 @@ func (d branchDisposal) amendRemovedWorkspaceChangesTx(ctx context.Context, tx *
 	for _, id := range jobs {
 		files := workerFilesIn(d.workspaces, workspaceRoot, id)
 		if rec != nil {
-			files = workspace.WorkerFiles{Place: workspace.FilesRecovered, Folder: rec.QuarantineDir}
+			files = workspace.RecoveredFiles(*rec)
 		} else if files.Place != workspace.FilesRecovered {
 			files = workspace.WorkerFiles{Place: workspace.FilesGone}
 		}
@@ -346,12 +345,7 @@ func (d branchDisposal) amendRemovedWorkspaceChangesTx(ctx context.Context, tx *
 			result.ChangeReport.ChangesInWorkspace = ""
 			renameUnsaved(d.store.failureCatalog, result, files)
 			if rec != nil {
-				result.ChangeReport.ChangesInRecoveryFolder = true
-				for _, p := range rec.AffectedPaths {
-					if p.Rel != "" && !slices.Contains(result.ChangeReport.ChangedPaths, p.Rel) {
-						result.ChangeReport.ChangedPaths = append(result.ChangeReport.ChangedPaths, p.Rel)
-					}
-				}
+				addRecovered(result.ChangeReport, files)
 			}
 			return true
 		}); err != nil {
