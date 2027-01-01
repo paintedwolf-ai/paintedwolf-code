@@ -28,7 +28,7 @@
 {% endif %}{% if round_instructions %}Instructions this round:
 {{ round_instructions }}
 {% endif %}
-{% if profile_has_command %}Report what you observed with file and line. Judge only where the brief gives a measure.{% endif %}{% if recorded_verdicts %}
+{% if command_runs_programs %}Report what you observed with file and line. Judge only where the brief gives a measure.{% endif %}{% if recorded_verdicts %}
 
 Recorded by this run (host state — this is the whole record behind any `evidence_key` your brief names; there is no tool to look one up):
 {% for v in recorded_verdicts %}- **{{ v.evidence_key }}** (phase `{{ v.phase }}`)
@@ -39,7 +39,7 @@ Focus paths:
 {% for path in scope_paths %}- {{ path }}
 {% endfor %}{% endif %}{% if file_orientations %}
 
-File orientation (structural hints for suggested paths — not a substitute for survey first pass on layout or large files{% if profile_has_command %}; for edits, inspect exact source windows through `command`{% endif %}):
+File orientation (structural hints for suggested paths — not a substitute for survey first pass on layout or large files{% if command_runs_programs %}; for edits, inspect exact source windows through `command`{% endif %}):
 {% for file in file_orientations %}- **{{ file.path }}** — {{ file.total_lines }} lines, {{ file.size_bytes }} bytes{% if file.symbols %} ({% for sym in file.symbols %}{{ sym.kind }} {{ sym.name }} L{{ sym.line }}{% if not forloop.Last %}; {% endif %}{% endfor %}{% if file.symbols_elided %}; +{{ file.symbols_elided }} more not listed{% endif %}){% endif %}
 {% endfor %}{% endif %}{% if attachments %}
 
