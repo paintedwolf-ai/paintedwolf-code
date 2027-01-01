@@ -126,7 +126,7 @@ type ToolInvocationOut struct {
 	Facts guidance.ToolResultFacts
 	// Dispatch is a producer-stated worker enqueue outcome.
 	Dispatch *api.WorkerDispatch
-	// Instruction is what an instruct_worker call did.
+	// Instruction is what an instruction to a worker did.
 	Instruction *api.WorkerInstructReceipt
 	// Completion is a producer-stated lifecycle completion outcome.
 	WorkerReport     *api.WorkerReportAcceptance
