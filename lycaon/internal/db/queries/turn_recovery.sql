@@ -125,12 +125,13 @@ ORDER BY created_at, id
 LIMIT 256;
 
 -- name: ListUnpublishedTurnAttempts :many
+-- The recovery of prompts asks for every chat with an empty filter.
 SELECT t.id AS turn_id, a.id AS attempt_id,
        CASE WHEN json_extract(a.checkpoint_json, '$.provider_completed_attempt_id') = a.id
                  AND length(json_extract(a.checkpoint_json, '$.provider_completed_output_id')) > 0
             THEN 1 ELSE 0 END AS provider_completed
 FROM turns t JOIN turn_attempts a ON a.turn_id = t.id AND a.id = t.active_attempt_id
-WHERE t.session_id = sqlc.arg(session_id)
+WHERE (sqlc.arg(session_filter) = '' OR t.session_id = sqlc.arg(session_filter))
   AND t.origin = 'user' AND a.phase = 'model'
   AND ((t.status = 'running' AND a.status = 'running')
        OR (t.status = 'recovering' AND a.status = 'interrupted'
