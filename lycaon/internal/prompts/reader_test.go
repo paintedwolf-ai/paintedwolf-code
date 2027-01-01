@@ -8,6 +8,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/promptunit"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -354,5 +356,39 @@ func TestVarsRefusesDeclaredAndReservedReaderFactsInOccurrence(t *testing.T) {
 	}
 	if merged["surface_id"] != "implement_investigate" {
 		t.Fatalf("reader fact surface_id = %v, want implement_investigate", merged["surface_id"])
+	}
+}
+
+// A command that reaches only the records counts as the command tool nowhere
+// that programs, files or the network are meant.
+func TestReaderTellsARecordsOnlyCommandApart(t *testing.T) {
+	t.Parallel()
+	for _, scope := range []recordrelations.CommandScope{recordrelations.CommandScopeUnscoped, recordrelations.CommandScopeRecords} {
+		programs := scope == recordrelations.CommandScopeUnscoped
+		reader, err := prompts.NewReader(prompts.HostFacts{
+			Profiles: []sandbox.ToolProfile{{
+				ID: "worker", Tools: map[string]bool{"command": true},
+				CommandEffects: toolcontract.AllCommandEffects(), CommandScope: scope,
+			}},
+			RootCount: 1,
+		}, prompts.TurnProjection{ProfileID: "worker", Declared: true})
+		testutil.FailErr(t, "reader", err)
+		facts := reader.Facts()
+		if facts["profile_has_command"] != true {
+			t.Errorf("scope %q: the command tool is not offered", scope)
+		}
+		for _, name := range []string{"command_runs_programs", "profile_command_mutation", "profile_command_external_exec", "profile_command_network_egress"} {
+			if facts[name] != programs {
+				t.Errorf("scope %q: %s = %v, want %t", scope, name, facts[name], programs)
+			}
+		}
+		for _, program := range toolcontract.DeclaredCommandPrograms() {
+			if _, records := recordrelations.LookupRecordsCommandForm(program); reader.CanReachProgram(program) != (programs || records) {
+				t.Errorf("scope %q: %s is reachable = %t", scope, program, reader.CanReachProgram(program))
+			}
+		}
+		if got := (promptunit.Unit{Attaches: []string{"command"}}).AttachedTo(reader.Held()); got != programs {
+			t.Errorf("scope %q: a unit about command is attached = %t, want %t", scope, got, programs)
+		}
 	}
 }

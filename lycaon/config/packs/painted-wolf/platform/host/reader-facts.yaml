@@ -86,6 +86,9 @@ facts:
   - name: on_worker_branch
     type: bool
     states: The workspace is on an isolated worker branch.
+  - name: worker_start_limits
+    type: "[]map[string]any"
+    states: Bounded fields of a worker's start, each with its most entries or characters.
   - name: plan_research_depths
     type: "[]map[string]any"
     states: Research depths a plan may declare, each with its id and when to choose it.
@@ -95,6 +98,9 @@ facts:
   - name: profile_can_park_command
     type: bool
     states: The offered command schema accepts until_complete.
+  - name: command_runs_programs
+    type: bool
+    states: The command tool runs programs on files, not only on the session records and skill files.
   - name: profile_command_external_exec
     type: bool
     states: The executor admits command programs that run external executables.

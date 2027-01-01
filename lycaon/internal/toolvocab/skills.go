@@ -98,7 +98,7 @@ func UnreachableNames(c *Catalog, corpus string, reachable map[string]bool) []st
 		}
 	}
 	for _, name := range analysis.toolsIn {
-		if reachable[name] || toolcontract.CommandLanguageReachable(name, reachable) {
+		if toolcontract.HoldsTool(name, reachable) || toolcontract.CommandLanguageReachable(name, reachable) {
 			continue
 		}
 		add(name)
@@ -524,7 +524,7 @@ func meetsDeclaredNeeds(in SkillAdmission, reader prompts.Reader) bool {
 	}
 	if len(in.AnyOfTools) > 0 {
 		held := reader.Held()
-		if !slices.ContainsFunc(in.AnyOfTools, func(tool string) bool { return held[tool] }) {
+		if !slices.ContainsFunc(in.AnyOfTools, func(tool string) bool { return toolcontract.HoldsTool(tool, held) }) {
 			return false
 		}
 	}
@@ -567,7 +567,7 @@ func evalSkillRenderedReach(
 		}
 	}
 	for _, name := range analysis.toolsIn {
-		if reachable[name] || toolcontract.CommandLanguageReachable(name, reachable) {
+		if toolcontract.HoldsTool(name, reachable) || toolcontract.CommandLanguageReachable(name, reachable) {
 			continue
 		}
 		if !slices.Contains(anyOf, name) {

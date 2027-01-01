@@ -211,6 +211,11 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	if err != nil {
 		return Reader{}, err
 	}
+	if profile.CommandScope == recordrelations.CommandScopeRecords {
+		if effects, err = toolcontract.NewCommandEffects(toolcontract.CommandReadOnly); err != nil {
+			return Reader{}, err
+		}
+	}
 	offered, requestable := projectReach(plan, offeredNames, host, profile)
 	commandOnFloor := plan.Immediate("command") && slices.Contains(offered, "command")
 	if hostKind == promptunit.HostWorker {
@@ -446,6 +451,12 @@ func readerProfileHeldSet(
 		if ok {
 			held[mark] = true
 		}
+	}
+	if profile.CommandScope == recordrelations.CommandScopeRecords {
+		maps.Copy(held, toolcontract.NarrowedCommandMarks(held["command"], func(form string) bool {
+			_, ok := recordrelations.LookupRecordsCommandForm(form)
+			return ok
+		}))
 	}
 	if externalHidden {
 		delete(held, toolcontract.ReachCommandExternalExecSelector)

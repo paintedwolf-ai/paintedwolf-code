@@ -14,7 +14,7 @@ Write workers run their own build/test/lint inside a private view with no remote
 
 ### Dispatch-only
 
-- One theme per write worker across concurrent workers.{% if profile_has_command %} Before a repo-wide codemod, count the matching sites with a `command` search; size the assignment from that count, not one file.{% endif %}
+- One theme per write worker across concurrent workers.{% if command_runs_programs %} Before a repo-wide codemod, count the matching sites with a `command` search; size the assignment from that count, not one file.{% endif %}
 - After implementer batch: verifier or send **partial** workers back{% if can_write.instructions_insert %} with an instruction{% endif %}; synthesis after follow-up settles.
 {% if can_command_verify and verify_command %}- Run **`verify`** in `command` (the project's tests) when useful.
 {% endif %}{% else %}
