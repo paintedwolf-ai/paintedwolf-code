@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -13,7 +14,8 @@ import (
 
 // Whoever did not change a file's content never causes a conflict over it and never undoes the other
 // side's change, whatever the file holds and whoever's version is chosen. What that side did change
-// about the file lands with it.
+// about the file lands with it. Where the project has a folder or a link by then, a file that the
+// worker left as it was takes nothing away.
 func TestUnchangedContentNeverConflicts(t *testing.T) {
 	kinds := map[string]func(version string) []byte{
 		"text":     func(version string) []byte { return []byte("version " + version + "\n") },
@@ -45,15 +47,24 @@ func TestUnchangedContentNeverConflicts(t *testing.T) {
 			testutil.FailErr(t, "write", err)
 		}},
 	}
+	elsewhere := map[string]func(t *testing.T, file string){
+		"folder": func(t *testing.T, file string) {
+			testutil.FailErr(t, "project makes a folder", os.Mkdir(file, 0o755))
+			testutil.FailErr(t, "project fills it", os.WriteFile(filepath.Join(file, "kept"), []byte("the project's work"), 0o640))
+		},
+		"link": func(t *testing.T, file string) {
+			testutil.FailErr(t, "project links", os.Symlink("elsewhere", file))
+		},
+	}
 	for kind, content := range kinds {
 		for does, worker := range workers {
-			projects := []string{"1", "3", ""}
+			projects := []string{"1", "3", "", "folder", "link"}
 			if worker.version != "1" {
 				projects = []string{"1"}
 			}
 			for _, project := range projects {
 				choices := []bool{false}
-				if project != "" {
+				if project != "" && elsewhere[project] == nil {
 					choices = append(choices, true)
 				}
 				for _, chosen := range choices {
@@ -65,8 +76,11 @@ func TestUnchangedContentNeverConflicts(t *testing.T) {
 						t.Cleanup(func() { _ = core.ReleaseView() })
 						worker.edit(t, core, content)
 						promoter, preview := previewView(t, core, primary, func() {
-							if project == "" {
+							if replace := elsewhere[project]; project == "" || replace != nil {
 								testutil.FailErr(t, "project deletes", os.Remove(file))
+								if replace != nil {
+									replace(t, file)
+								}
 							} else {
 								testutil.FailErr(t, "project edit", os.WriteFile(file, content(project), 0o640))
 							}
@@ -76,17 +90,31 @@ func TestUnchangedContentNeverConflicts(t *testing.T) {
 							preview, err = promoter.Preview(t.Context(), PreviewRequest{CheckpointID: "cp-linked", Resolutions: choices})
 							testutil.FailErr(t, "preview the choice", err)
 						}
-						if project == "" && worker.mode != 0o640 {
-							if len(preview.Conflicts) != 1 || preview.Conflicts[0].Cause != CauseProjectDeleted {
-								t.Fatalf("conflicts = %+v, want the deletion against the worker's change", preview.Conflicts)
+						if (project == "" || elsewhere[project] != nil) && worker.mode != 0o640 {
+							cause := CauseProjectDeleted
+							if project != "" {
+								cause = CauseProjectNotFile
+							}
+							if len(preview.Conflicts) != 1 || preview.Conflicts[0].Cause != cause {
+								t.Fatalf("conflicts = %+v, want the project's change against the worker's", preview.Conflicts)
 							}
 							return
 						}
+						before := projectState(t, primary, true)
 						if len(preview.Conflicts) != 0 {
 							t.Fatalf("conflicts = %+v, want none", preview.Conflicts)
 						}
 						_, err = promoteAndCommit(t, promoter, ApplyRequest{Preview: preview})
 						testutil.FailErr(t, "land", err)
+						if elsewhere[project] != nil {
+							after := projectState(t, primary, true)
+							for _, line := range before[1:] {
+								if !slices.Contains(after, line) {
+									t.Errorf("the project no longer has %s, but\n%v", line, after)
+								}
+							}
+							return
+						}
 						got, err := os.ReadFile(file)
 						if project == "" {
 							if !os.IsNotExist(err) {
