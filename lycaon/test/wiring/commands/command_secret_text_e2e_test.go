@@ -119,12 +119,19 @@ func TestCommandSavesAStatedTextWithItsSecrets(t *testing.T) {
 	}
 	messages, err := run.h.Store.Transcript.GetMessages(t.Context(), run.session)
 	testutil.FailErr(t, "messages", err)
-	for _, message := range messages {
-		for _, line := range strings.Split(secretKeyLines, "\n") {
-			if strings.Contains(message.Content, line) {
-				t.Fatalf("a line of the key reached the %s transcript", message.Role)
+	lines := strings.Split(secretKeyLines, "\n")
+	headingShown := false
+	for m, message := range messages {
+		// The first and the last line say what the block holds, which is public.
+		headingShown = headingShown || message.Role == "tool" && strings.Contains(message.Content, lines[0])
+		for n := 1; n < len(lines)-1; n++ {
+			if strings.Contains(message.Content, lines[n]) {
+				t.Errorf("line %d of the key reached message %d (%s)", n+1, m+1, message.Role)
 			}
 		}
+	}
+	if !headingShown {
+		t.Error("reading the key back hid its heading, which is the same in every key")
 	}
 	if t.Failed() {
 		run.logResults(t)
