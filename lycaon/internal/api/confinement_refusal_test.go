@@ -200,6 +200,7 @@ func setupConfinementRefusalCases(t *testing.T, notices *usernotice.Catalog, raw
 		cases[id] = tc
 	}
 	cases["restoreWorkerWorkspace"] = workerRestoreRefusalCase(t, notices, baseCause)
+	cases["exportBackup"] = backupRefusalCase(t, notices, baseCause)
 	return cases
 }
 
