@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"unicode"
 
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -178,9 +179,32 @@ func midTurnSyntaxOffenders(draft CloseoutDraft) []string {
 	return offenders
 }
 
-// HasRepairDirective reports a readable `[cite: c1 => …]` in text.
-func HasRepairDirective(text string) bool {
-	return len(draftRepairs(ParseCloseoutDraft(text, midTurnStructuralOptions()))) > 0
+// SplitRepairDirectives separates the readable `[cite: c1 => …]` directives in text
+// from its other words. A line that holds nothing else leaves none.
+func SplitRepairDirectives(text string) (words string, directives []string) {
+	const taken = "\x00"
+	var rest strings.Builder
+	at := 0
+	for _, occurrence := range citationmd.Parse(text, midTurnStructuralOptions()).Occurrences {
+		if occurrence.Kind != citationmd.KindRepair {
+			continue
+		}
+		directives = append(directives, occurrence.Token)
+		rest.WriteString(text[at:occurrence.Node.Start] + taken)
+		at = occurrence.Node.End
+	}
+	if len(directives) == 0 {
+		return text, nil
+	}
+	rest.WriteString(text[at:])
+	var kept []string
+	for line := range strings.Lines(rest.String()) {
+		left := strings.ReplaceAll(line, taken, "")
+		if left == line || strings.ContainsFunc(left, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+			kept = append(kept, left)
+		}
+	}
+	return strings.TrimSpace(strings.Join(kept, "")), directives
 }
 
 // midTurnStructuralOptions parse text with no ledger at hand: registered handle

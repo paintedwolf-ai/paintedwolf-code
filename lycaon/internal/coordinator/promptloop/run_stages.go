@@ -362,6 +362,7 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 		st.toollessResponses = 0
 	}
 	settleRetained := l.Closeout.keepRetainedForObservers(ctx, sessionID, st, completion.ToolCalls)
+	repairs := l.Closeout.repairsRetained(ctx, sess, surfaceID, assistantMsg.Content)
 	if st != nil && st.turnID != "" && st.attemptID != "" && l.Projection.Deps.CheckpointTurn != nil {
 		checkpoint := fmt.Sprintf(`{"model_output_id":%q,"assistant_message_id":%q}`, st.output.id, assistantMsg.ID)
 		if err := l.Projection.Deps.CheckpointTurn(ctx, st.turnID, st.attemptID, store.TurnPhaseTools, checkpoint); err != nil {
@@ -377,6 +378,24 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 	}
 	l.observeBatchCompletionCue(sess, sessionID, st, st.history, batchResult)
 	settleRetained(st.history, assistantMsg.ID)
+	out, err = l.endOrContinueAfterBatch(ctx, sess, sessionID, surfaceID, st, assistantMsg, completion, batchResult)
+	if repairs {
+		return l.settleRepairBesideTools(ctx, sess, sessionID, surfaceID, st, assistantMsg, lastTurn, out, err)
+	}
+	return out, err
+}
+
+// endOrContinueAfterBatch is what a settled batch alone decides about the run.
+func (l *PromptLoop) endOrContinueAfterBatch(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID, surfaceID string,
+	st *promptLoopTurnState,
+	assistantMsg api.Message,
+	completion *modelcall.Completion,
+	batchResult toolBatchOutcome,
+) (promptLoopAssistantTurnResult, error) {
+	var out promptLoopAssistantTurnResult
 	batchTurnTools := batchResult.turnTools
 	taskEnqueuedThisTurn := batchResult.taskEnqueuedThisTurn
 	breakToolLoop := batchResult.breakToolLoop
@@ -409,12 +428,10 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 		out.exit = loopExitToolBoundary
 		return out, nil
 	}
+	var err error
 	st.history, err = l.Tools.reloadHistoryAfterToolCompaction(ctx, sessionID, sess, surfaceID, st.history, st)
 	if err != nil {
 		return out, err
-	}
-	if repaired, applied, err := l.applyRepairBesideTools(ctx, sess, sessionID, surfaceID, st, assistantMsg, lastTurn); err != nil || applied {
-		return repaired, err
 	}
 	out.continueLoop = true
 	return out, nil
