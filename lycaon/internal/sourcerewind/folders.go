@@ -85,19 +85,11 @@ func (f File) abs(at string) string {
 // fileAbove names the file or link that stands where at needs a folder. A link
 // counts as such an entry: what it leads to is not below the name.
 func (f File) fileAbove(at string) string {
-	for i, c := range at {
-		if c != '/' {
-			continue
-		}
-		info, err := os.Lstat(f.abs(at[:i]))
-		if err != nil {
-			return ""
-		}
-		if !info.IsDir() {
-			return at[:i]
-		}
+	above, err := fspath.FolderBlocker(f.RootPath, at)
+	if err != nil {
+		return ""
 	}
-	return ""
+	return filepath.ToSlash(above)
 }
 
 // check reports how the disk differs from a version.
@@ -130,8 +122,8 @@ func (o *Operation) leavers(index int, reverse bool) map[string]sourceledger.Res
 	return found
 }
 
-// listFolders records the folders at the file's name and returns the first
-// entry in them that no earlier step of this rewind takes away.
+// listFolders records the folders at the file's name, empty ones included, and
+// returns the first other entry in them that no earlier step takes away.
 func (o *Operation) listFolders(index int) (string, error) {
 	f := &o.Files[index]
 	leaving := o.leavers(index, false)
@@ -150,14 +142,6 @@ func (o *Operation) listFolders(index int) (string, error) {
 			if _, planned := leaving[rel]; planned {
 				return nil
 			}
-			blocker = rel
-			return filepath.SkipAll
-		}
-		holdsLeaver := false
-		for leaver := range leaving {
-			holdsLeaver = holdsLeaver || below(rel, leaver)
-		}
-		if !holdsLeaver {
 			blocker = rel
 			return filepath.SkipAll
 		}
@@ -198,7 +182,6 @@ func (o *Operation) checkFolders(index int) error {
 		return nil
 	}
 	blocker, err := o.listFolders(index)
-	o.Files[index].Folders = f.Folders
 	if err != nil {
 		return err
 	}

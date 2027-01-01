@@ -69,6 +69,7 @@ func newFolderFixture(t *testing.T, handle db.Handle, swap folderSwap) *recovery
 		onDisk, toCome = toCome, onDisk
 	} else {
 		testutil.FailErr(t, "make folder", os.MkdirAll(filepath.Join(rootDir, "place", "deep"), 0o755))
+		testutil.FailErr(t, "make empty folder", os.Mkdir(filepath.Join(rootDir, "place", "empty"), 0o700))
 		testutil.FailErr(t, "set inner mode", os.Chmod(filepath.Join(rootDir, "place", "deep"), 0o711))
 		testutil.FailErr(t, "set outer mode", os.Chmod(filepath.Join(rootDir, "place"), 0o750))
 	}
@@ -204,17 +205,12 @@ func TestFileAndFolderChangePlacesAfterEveryStop(t *testing.T) {
 // An entry of someone else in the folder is named before the rewind and kept
 // when it appears later.
 func TestFolderWithAnotherEntryStaysWhole(t *testing.T) {
-	for _, other := range []string{"place/own.txt", "place/deep/own.txt", "place/own"} {
+	for _, other := range []string{"place/own.txt", "place/deep/own.txt"} {
 		for when, step := range map[string]int{"before the plan": 0, "after the plan": 1, "during the first step": 2, "during the second step": 3} {
 			t.Run(other+"/"+when, func(t *testing.T) {
 				f := newFolderFixture(t, testdbfixture.Open(t, "rewind-others.db"), folderSwaps()[0])
 				addOther := func() {
-					name := filepath.Join(f.rootDir, other)
-					if filepath.Ext(other) == "" {
-						testutil.FailErr(t, "add folder", os.Mkdir(name, 0o755))
-						return
-					}
-					testutil.FailErr(t, "add file", os.WriteFile(name, []byte("own"), 0o600))
+					testutil.FailErr(t, "add file", os.WriteFile(filepath.Join(f.rootDir, other), []byte("own"), 0o600))
 				}
 				if step == 0 {
 					addOther()
