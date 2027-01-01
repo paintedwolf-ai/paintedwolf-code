@@ -24,6 +24,9 @@ values:
   - id: unknown_object
     comment: is SQL that does not compile. SQLite reports a missing name and most invalid SQL alike.
     groups: [stopped, request]
+  - id: value_count
+    comment: is an INSERT whose row has more or fewer values than the columns it names.
+    groups: [stopped, request]
   - id: unknown_name
     comment: is an operand that names no database in the caller's view.
     groups: [request, recovery_safe]
@@ -82,4 +85,7 @@ values:
     groups: [recovery_safe]
   - id: records_held
     comment: is a write that stopped while waiting for an earlier commit to settle.
+    groups: [stopped]
+  - id: records_failed
+    comment: is a record change that an unexpected error in the host stopped.
     groups: [stopped]

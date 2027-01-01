@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
 )
 
 // Position is one statement of the submitted script. Text is a bounded excerpt
@@ -191,8 +192,12 @@ func (c *connected) lost(ctx context.Context, store *workspaceStore, parameters 
 		state.TempTables = err != nil || n > 0
 		state.TempRows = len(c.tempFilled) > 0 && state.TempTables
 	}
+	rowID := c.rowID
+	if recordsql.StagedRowID(rowID) {
+		rowID = 0
+	}
 	// Filling temporary tables again changes even a result of 0.
-	for _, f := range []FunctionResult{{"changes", c.changes}, {"last_insert_rowid", c.rowID}} {
+	for _, f := range []FunctionResult{{"changes", c.changes}, {"last_insert_rowid", rowID}} {
 		if f.Value != 0 || state.TempTables {
 			state.Functions = append(state.Functions, f)
 		}

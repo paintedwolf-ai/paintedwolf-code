@@ -64,7 +64,7 @@ func generateMidTurnNoteWindow(rng *rand.Rand, trial int) ([]api.Message, []stri
 	for step := range steps {
 		cid := fmt.Sprintf("c-%d-%d", trial, step)
 		tcid := fmt.Sprintf("tc-%d-%d", trial, step)
-		tool := []string{"command", "task", "read"}[rng.IntN(3)]
+		tool := []string{"command", "python", "read"}[rng.IntN(3)]
 		content := fmt.Sprintf("Progress update for step %d.", step)
 		msgs = append(msgs, api.Message{
 			ID:        cid,

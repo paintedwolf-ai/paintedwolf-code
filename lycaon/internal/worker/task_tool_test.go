@@ -184,7 +184,7 @@ func TestABriefIsLimited(t *testing.T) {
 		},
 	})
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["max_runes"] != spawn.MaxTaskCharterRunes {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["brief_limit"] != spawn.MaxTaskCharterRunes || reject.Data["brief_characters"] != spawn.MaxTaskCharterRunes+len("done") {
 		t.Fatalf("err = %v want aggregate brief cap reject", err)
 	}
 

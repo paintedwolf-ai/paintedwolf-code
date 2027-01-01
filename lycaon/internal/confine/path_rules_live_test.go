@@ -112,7 +112,7 @@ func (f pathRuleFixture) at(name string) string { return filepath.Join(f.project
 func (f pathRuleFixture) put(t *testing.T, name string) {
 	t.Helper()
 	testutil.FailErr(t, "folder of "+name, os.MkdirAll(filepath.Dir(f.at(name)), 0o700))
-	testutil.FailErr(t, "file "+name, os.WriteFile(f.at(name), []byte("#!/bin/sh\necho secret\n"), 0o700)) //nolint:gosec // The fixture is a program.
+	testutil.FailErr(t, "file "+name, os.WriteFile(f.at(name), []byte("#!/bin/sh\necho secret\n"), 0o700))
 }
 
 // reach runs reachFiles under rules. Files in late appear after the start.

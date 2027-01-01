@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 import yaml
 import focused_outcomes
 import plan_rows
+import record_rows
 from capture_storage import config_directory, ledger_path, outcomes_directory
 from preparation import validate_service_controls, validate_worker_controls
 import smoke
@@ -92,32 +93,24 @@ class CompletionWakeTests(unittest.TestCase):
             self.assertFalse(completion_wake(db, 'session', allowed))
 
     def test_worker_job_and_handle_lookups_scope_to_parent_session(self):
-        self.assertEqual(smoke_workers.worker_name({'content': '{"worker":"implementer-2"}'}), 'implementer-2')
-        self.assertEqual(smoke_workers.worker_name({'content': 'plain'}), '')
-        self.assertEqual(smoke_workers.job_id({'dispatch': {'job_id': 'direct-job'}}), 'direct-job')
-        with self.assertRaisesRegex(RuntimeError, 'did not return a job id'):
-            smoke_workers.job_id({'content': '{}'})
-
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
             config_directory(root).mkdir()
             with sqlite3.connect(ledger_path(root)) as db:
-                db.execute('CREATE TABLE worker_jobs(id, parent_session_id, child_session_id)')
+                db.execute('CREATE TABLE worker_jobs(id, parent_session_id, child_session_id, created_at)')
                 db.execute('CREATE TABLE workers(name, child_session_id)')
                 db.execute('CREATE TABLE worker_results(id, worker_job_id)')
-                db.execute("INSERT INTO worker_jobs VALUES('job-other','sess-other','child-other')")
-                db.execute("INSERT INTO worker_jobs VALUES('job-1','sess-1','child-1')")
-                db.execute("INSERT INTO worker_jobs VALUES('job-2','sess-1','child-2')")
+                db.execute("INSERT INTO worker_jobs VALUES('job-other','sess-other','child-other','1')")
+                db.execute("INSERT INTO worker_jobs VALUES('job-1','sess-1','child-1','1')")
+                db.execute("INSERT INTO worker_jobs VALUES('job-2','sess-1','child-2','3')")
+                db.execute("INSERT INTO worker_jobs VALUES('job-3','sess-1','child-1','2')")
                 db.execute("INSERT INTO workers VALUES('implementer-1','child-1')")
                 db.execute("INSERT INTO worker_results VALUES('res-1','job-1')")
             app = Mock(directory=root)
-            seen = set()
-            self.assertEqual(smoke_workers.job_id({}, app, seen, session='sess-1'), 'job-1')
-            self.assertEqual(smoke_workers.job_id({}, app, seen, session='sess-1'), 'job-2')
-            self.assertEqual(smoke_workers.job_id({}, app, session='sess-1'), 'job-2')
-            self.assertEqual(smoke_workers.worker_name_for_job(app, 'job-1', 'explicit'), 'explicit')
-            self.assertEqual(smoke_workers.worker_name_for_job(app, 'job-1'), 'implementer-1')
-            self.assertEqual(smoke_workers.worker_name_for_job(app, 'job-missing'), 'job-missing')
+            self.assertEqual(smoke_workers.worker_job(app, 'sess-1', 'implementer-1'), 'job-3')
+            self.assertEqual(smoke_workers.worker_of_child(app, 'child-1'), 'implementer-1')
+            with self.assertRaisesRegex(RuntimeError, 'no job was started'):
+                smoke_workers.worker_job(app, 'sess-other', 'implementer-1')
             self.assertEqual(smoke_workers.result_handle_for_job(app, 'job-1'), 'res-1')
             self.assertEqual(smoke_workers.result_handle_for_job(app, 'job-missing'), 'job-missing')
 
@@ -158,7 +151,6 @@ class WorkerDecisionRoutingTests(unittest.TestCase):
         dispatches = [{"label": label, "mode": "write", "paths": [label]} for label in ("first", "second")]
         spec = {"id": "routing", "prompt": "work", "setup": {"dispatches": dispatches}}
         operation = {"decisions": {"second": {"option": "B"}, "first": {"option": "A"}}}
-        results = [{"dispatch": {"job_id": job}} for job in ("job-8", "job-3")]
         for status in ("failed", "canceled", "unknown"):
             with self.subTest(settlement=status), tempfile.TemporaryDirectory() as directory:
                 app = Mock(directory=directory, flows=[])
@@ -168,33 +160,31 @@ class WorkerDecisionRoutingTests(unittest.TestCase):
                 db_path.parent.mkdir(parents=True)
                 with closing(sqlite3.connect(db_path)) as db:
                     db.executescript("""
-                        CREATE TABLE worker_jobs(id TEXT, child_session_id TEXT, status TEXT, merge_status TEXT, error TEXT);
+                        CREATE TABLE worker_jobs(id TEXT, parent_session_id TEXT, child_session_id TEXT, status TEXT, merge_status TEXT, error TEXT, created_at TEXT);
                         CREATE TABLE workers(child_session_id TEXT, name TEXT);
                         CREATE TABLE worker_results(id TEXT, worker_job_id TEXT);
-                        INSERT INTO workers VALUES ('s3','Beta'), ('s8','Alpha');
-                        INSERT INTO worker_jobs VALUES ('job-3','s3','held','',NULL), ('job-8','s8','held','pending',NULL);
+                        INSERT INTO workers VALUES ('s3','second'), ('s8','first');
+                        INSERT INTO worker_jobs VALUES ('job-3','root','s3','held','',NULL,'1'), ('job-8','root','s8','held','pending',NULL,'1');
                         INSERT INTO worker_results VALUES ('overlay-7','job-8');
                     """)
-                    answers, rejected = {}, []
+                    first, second = record_rows.answer("first", "B"), record_rows.answer("second", "A")
+                    commands = []
 
                     def invoke(_, session, tool, args):
                         self.assertEqual(session, "root")
-                        if tool == "answer_decision":
-                            self.assertNotIn(args["worker"], answers)
-                            answers[args["worker"]] = args["answer"]
-                        elif tool == "wait":
-                            self.assertEqual(answers, {"Alpha": "B", "Beta": "A"})
+                        self.assertEqual(tool, "command")
+                        commands.append(args)
+                        if args == record_rows.wait(record_rows.WORKERS_AT_REST, 30):
+                            self.assertEqual(commands[1:-1], [first, second])
                             with db:
                                 db.execute("UPDATE worker_jobs SET status=CASE id WHEN 'job-8' THEN 'complete' ELSE ? END", (status,))
-                        elif tool == "reject_overlay":
-                            rejected.append(args["overlay_id"])
 
-                    with patch.object(smoke_workers, "respond", return_value=results), \
-                         patch.object(smoke_workers, "invoke", side_effect=invoke), \
+                    with patch.object(smoke_workers, "invoke", side_effect=invoke), \
                          patch.object(smoke_workers, "reconcile_progress"), patch.object(smoke_workers, "finish"):
                         if status == "failed":
                             smoke_workers.swapped_decisions(app, spec, operation)
-                            self.assertEqual(rejected, ["overlay-7"])
+                            self.assertEqual([c for c in commands if record_rows.writes(c, "rejections")],
+                                             [record_rows.reject("overlay-7", "This result is not needed.")])
                             self.assertEqual(app.flows[0]["must_pass"], ["decision-answer-count"])
                             self.assertCountEqual(app.flows[0]["must_fail"], ["decision-answered-first", "decision-answered-second"])
                         else:
@@ -373,9 +363,7 @@ class RelationalProgressReconciliationTests(unittest.TestCase):
                 return {'status': 'failed', 'merge_status': '', 'child_session_id': 'c2', 'error': 'worker stopped'}
 
             with patch.object(smoke_workers, 'invoke', side_effect=fake_invoke), \
-                    patch.object(smoke_workers, 'respond', return_value=[
-                        {'dispatch': {'job_id': 'j-ok'}}, {'dispatch': {'job_id': 'j-fail'}},
-                    ]), \
+                    patch.object(smoke_workers, 'start_workers', return_value={'Write A': 'j-ok', 'Fail B': 'j-fail'}), \
                     patch.object(smoke_workers, 'settled', side_effect=fake_settled), \
                     patch.object(smoke_workers, 'outcome', return_value={'code': 'HARNESS_STAGE_FAIL'}):
                 observed, _ = smoke_workers.intended_dispatches(app, 'sess-1', project, dispatches, existing=True)
@@ -399,6 +387,8 @@ class RelationalProgressReconciliationTests(unittest.TestCase):
             with sqlite3.connect(ledger_path(root)) as db:
                 db.execute('CREATE TABLE messages(session_id, ord, role, origin, kind, host_signal_id, tool_result_call_id, tool_result_json)')
                 db.execute('CREATE TABLE prompt_submissions(id, session_id, admission_seq)')
+                db.execute('CREATE TABLE workers(name, child_session_id)')
+                db.execute("INSERT INTO workers VALUES('implementer-1', 'child-1')")
                 db.execute('CREATE TABLE worker_jobs(id, parent_session_id, child_session_id, status, merge_status, error, result_json)')
                 db.execute('CREATE TABLE session_progress_items(session_id, item_id, ord, state, label)')
                 db.execute('CREATE TABLE worker_results(id, worker_job_id, created_at)')
@@ -461,7 +451,7 @@ class RelationalProgressReconciliationTests(unittest.TestCase):
             dispatches = [{'label': 'Survey', 'mode': 'read', 'paths': ['app.py'],
                            'stages': [{'kind': 'complete', 'findings': [{'path': 'app.py', 'line': 1, 'excerpt': 'x'}]}]}]
             with patch.object(smoke_workers, 'invoke', return_value={}), \
-                    patch.object(smoke_workers, 'respond', return_value=[{'dispatch': {'job_id': 'job-1'}}]), \
+                    patch.object(smoke_workers, 'start_workers', return_value={'Survey': 'job-1'}), \
                     patch.object(smoke_workers, 'settled', return_value={'status': 'complete', 'merge_status': '', 'child_session_id': 'child-1', 'error': ''}):
                 observed, _ = smoke_workers.intended_dispatches(app, 'sess-1', project, dispatches, existing=True)
             self.assertEqual([o['label'] for o in observed], ['Survey'])

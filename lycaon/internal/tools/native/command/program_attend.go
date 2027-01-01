@@ -501,7 +501,7 @@ func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink,
 	raised := run.tc.Effects.Out.TakeFeedback()
 	committed := run.tc.Effects.Out.TakeCommitted()
 	late := tools.ProgramEffects{
-		FilesChanged: committed.FilesChanged(), RecordsChanged: committed.RecordsWritten(), FileEdits: committed.FileEdits, OmittedEdits: committed.OmittedEdits,
+		FilesChanged: committed.FilesChanged(), RecordsChanged: committed.RecordsWritten(), WorkerStarts: committed.WorkerStarts(), FileEdits: committed.FileEdits, OmittedEdits: committed.OmittedEdits,
 		SourceContext: committed.SourceContext, Observation: observed, WorkerReport: committed.WorkerReport,
 	}
 	if effects != nil && !late.Empty() {
@@ -626,6 +626,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	e.park.settle()
 	// Attribution ends with evaluation: a detached job must not hold other
 	// sessions' attribution or claim a person's edits for its whole life.
+	run.window.reportSavesDuring(ctx, run.tc)
 	run.window.settle(ctx)
 	run.window.window.stateChanges(ctx, run.tc, r.Effects)
 	invocationErr := e.invokeSettlement(ctx)

@@ -19,7 +19,7 @@ import (
 func TestExecuteToolCallsInTurnCommitsAssistantBeforeFirstTool(t *testing.T) {
 	var events []string
 	reg := toolstest.NewRegistry()
-	_ = reg.Register("instruct_worker", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+	_ = reg.Register("command", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 		events = append(events, "tool_run")
 		return `{"status":"resumed"}`, nil
 	})
@@ -37,7 +37,7 @@ func TestExecuteToolCallsInTurnCommitsAssistantBeforeFirstTool(t *testing.T) {
 		Visibility: api.MessageVisibilityInternal,
 		Content:    "Two workers need instructions.",
 		ToolCalls: []api.ToolCall{
-			{ID: "tc1", Name: "instruct_worker", Args: map[string]any{"worker": "w-1"}},
+			{ID: "tc1", Name: "command", Args: startWorkerArgs("implementer", "a")},
 		},
 	}}
 
@@ -75,8 +75,8 @@ func TestExecuteToolCallsInTurnCommitsAssistantBeforeFirstTool(t *testing.T) {
 	)
 	turnTools := batchResult.turnTools
 	testutil.FailErr(t, "executeToolCallsInTurn", err)
-	if len(turnTools) != 1 || turnTools[0] != "instruct_worker" {
-		t.Fatalf("turnTools = %v want [instruct_worker]", turnTools)
+	if len(turnTools) != 1 || turnTools[0] != "command" {
+		t.Fatalf("turnTools = %v want [command]", turnTools)
 	}
 	if len(appended) != 1 || appended[0].Role != api.MessageRoleTool {
 		t.Fatalf("appended = %+v want one tool row", appended)
@@ -200,10 +200,10 @@ func TestDispatchRejectionsPreserveIndependentPeersAndHistory(t *testing.T) {
 		t.Run(fmt.Sprint(rejected), func(t *testing.T) {
 			reg := toolstest.NewRegistry()
 			var ran []int
-			testutil.FailErr(t, "register task", reg.Register("task", func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+			testutil.FailErr(t, "register command", reg.Register("command", func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 				index := args["index"].(int)
 				ran = append(ran, index)
-				tctx.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: fmt.Sprint(index)}
+				startsWorker(tctx)
 				return "queued", nil
 			}))
 			rejects := map[int]bool{}
@@ -236,9 +236,9 @@ func TestDispatchRejectionsPreserveIndependentPeersAndHistory(t *testing.T) {
 			})
 			calls := make([]api.ToolCall, 6)
 			for i := range calls {
-				args := taskCallArgs("implementer", fmt.Sprint(i))
+				args := startWorkerArgs("implementer", fmt.Sprint(i))
 				args["index"] = i
-				calls[i] = api.ToolCall{ID: fmt.Sprint("call-", i), Name: "task", Args: args}
+				calls[i] = api.ToolCall{ID: fmt.Sprint("call-", i), Name: "command", Args: args}
 			}
 			history := []api.Message{{ID: "assistant", Role: api.MessageRoleAssistant, ToolCalls: calls, CreatedAt: time.Now().UTC()}}
 			state := &promptLoopTurnState{}
@@ -264,8 +264,8 @@ func TestDispatchRejectionsPreserveIndependentPeersAndHistory(t *testing.T) {
 					if result.Outcome != api.ToolResultOutcomeRejected || result.Content != fmt.Sprintf("Invalid brief %d", i) {
 						t.Fatalf("result %d lost its own rejection: %+v", i, result)
 					}
-				} else if result.Outcome != api.ToolResultOutcomeCompleted || result.Dispatch == nil {
-					t.Fatalf("accepted peer %d lost dispatch receipt: %+v", i, result)
+				} else if result.Outcome != api.ToolResultOutcomeCompleted {
+					t.Fatalf("accepted peer %d lost its result: %+v", i, result)
 				}
 			}
 			if len(stored) < 6 {

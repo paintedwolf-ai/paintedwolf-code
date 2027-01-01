@@ -58,32 +58,13 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	if sess, err = m.sessionStore.Get(ctx, id); err != nil {
 		return nil, err
 	}
-	ctx, err = m.Workspace.WithOverlays(ctx, sess)
-	if err != nil {
+	if ctx, err = m.withTurnSettings(ctx, sess); err != nil {
 		return nil, err
 	}
-	if m.llmSvc != nil && m.llmSvc.Policy != nil {
-		overlayRoots, err := m.Workspace.SettingsRoots(ctx, sess)
-		if err != nil {
-			return nil, err
-		}
-		policy, policyErr := m.llmSvc.Policy.GetForProjectRoots(overlayRoots)
-		if policyErr != nil {
-			return nil, policyErr
-		}
-		ctx = llm.WithThinkingPolicy(ctx, policy)
-	}
 
-	// A user prompt can only continue a turn that is already running. When the
-	// session is idle (for example after a restart), clear the mark before
-	// admission or refusal reads it, unless the chat already holds the prompt
-	// as direction inside its turn.
-	if in.Continuation && in.IsUserTurn() && sess.Status != api.SessionStatusBusy {
-		if in.Continuation, err = m.Transcript.HoldsContinuation(ctx, id, in); err != nil {
-			return nil, err
-		}
+	if in.Continuation, err = m.continuesTurn(ctx, sess, in); err != nil {
+		return nil, err
 	}
-
 	if err := m.checkTurnAdmission(ctx, id, sess, in); err != nil {
 		return nil, err
 	}
@@ -217,6 +198,37 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	}
 	promptFailed = false
 	return execution.Response, nil
+}
+
+// continuesTurn reports whether the prompt goes on with a turn. A person's
+// prompt needs one that is running. In an idle session, for example after a
+// restart, it does so only when the chat holds it as direction inside its turn.
+// Admission and refusal read the answer.
+func (m *Service) continuesTurn(ctx context.Context, sess *api.Session, in promptinput.Input) (bool, error) {
+	if !in.Continuation || !in.IsUserTurn() || sess.Status == api.SessionStatusBusy {
+		return in.Continuation, nil
+	}
+	return m.Transcript.HoldsContinuation(ctx, sess.ID, in)
+}
+
+// withTurnSettings adds the settings overlays and the thinking policy of the session's folders.
+func (m *Service) withTurnSettings(ctx context.Context, sess *api.Session) (context.Context, error) {
+	ctx, err := m.Workspace.WithOverlays(ctx, sess)
+	if err != nil {
+		return nil, err
+	}
+	if m.llmSvc != nil && m.llmSvc.Policy != nil {
+		overlayRoots, err := m.Workspace.SettingsRoots(ctx, sess)
+		if err != nil {
+			return nil, err
+		}
+		policy, policyErr := m.llmSvc.Policy.GetForProjectRoots(overlayRoots)
+		if policyErr != nil {
+			return nil, policyErr
+		}
+		ctx = llm.WithThinkingPolicy(ctx, policy)
+	}
+	return ctx, nil
 }
 
 // writeOwedNotices keeps no turn from its work: what fails stays owed.

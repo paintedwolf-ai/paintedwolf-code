@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -115,6 +116,17 @@ func (f *Fixture) LastDeliveredSource(_ context.Context, _, _, path string) (too
 		}
 	}
 	return toolcontract.SourcePin{}, false, nil
+}
+
+// DeliveredSourcePaths names the files in one folder with a confirmed delivery.
+func (f *Fixture) DeliveredSourcePaths(_ context.Context, _, _, folder string) ([]string, error) {
+	var paths []string
+	for _, rec := range f.Delivered() {
+		if rec.SourceDelivery != nil && strings.HasPrefix(rec.Path, folder+"/") && !slices.Contains(paths, rec.Path) {
+			paths = append(paths, rec.Path)
+		}
+	}
+	return paths, nil
 }
 
 // Delivered returns all confirmed source deliveries recorded in this fixture.

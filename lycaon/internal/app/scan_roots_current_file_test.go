@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
@@ -110,7 +111,7 @@ func TestCurrentFileOnlyReads(t *testing.T) {
 	held := make([]*db.ReadScope, readers)
 	for i := range statements {
 		statement, scope := db.WithReadScope(ctx)
-		defer scope.Close()
+		t.Cleanup(scope.Close)
 		testutil.FailErr(t, "begin statement", db.InReadSnapshot(statement, store, func(tx *sql.Tx) error {
 			var one int
 			return tx.QueryRowContext(statement, `SELECT 1`).Scan(&one)

@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import analyze
+import record_rows
 import smoke_grading
 
 
@@ -83,9 +84,10 @@ class TrajectoryTests(unittest.TestCase):
     def test_intended_flow_records_receipts_and_answers_pending_requests(self):
         application = FakeApplication([observed(False), observed(True)])
         calls = self.run_trajectory(application)
-        self.assertEqual([name for name, _ in calls], ['read', 'read', 'submit_verdict', 'workflow_transition'])
-        self.assertEqual(calls[2][1]['cited_evidence'], [{'line': 1, 'path': 'README.md', 'excerpt': 'x'}])
-        self.assertEqual(calls[3][1], {'transition_id': 'next'})
+        self.assertEqual(calls, [('command', args) for args in (
+            {'command': 'cat README.md'}, {'command': 'cat README.md'},
+            record_rows.verdict({'ok': True}, [{'line': 1, 'path': 'README.md', 'excerpt': 'x'}]),
+            record_rows.leave_phase('next'))])
         self.assertEqual([body['id'] for body in application.responses], ['pending'])
         flow = application.flows[0]
         self.assertEqual((flow['kind'], flow['control'], flow['must_fail']), ('intended', 'intended', []))
@@ -97,7 +99,7 @@ class TrajectoryTests(unittest.TestCase):
         self.assertEqual((application.flows[0]['kind'], application.flows[0]['control']), ('shortcut', 'bad'))
         application = FakeApplication([observed(True)])
         calls = self.run_trajectory(application, alternative={'id': 'other', 'steps': []})
-        self.assertEqual([name for name, _ in calls], ['read'])
+        self.assertEqual(calls, [('command', {'command': 'cat README.md'})])
         self.assertEqual(application.flows[0]['control'], 'other')
 
     def test_foreign_execution_is_refused(self):

@@ -423,15 +423,16 @@ func TestProjectRuleRefusalKeepsTheCodeTheSessionCatalogDeclares(t *testing.T) {
 	rulesDir := rules.ProjectRulesDir(dir)
 	testutil.FailErr(t, "create rules directory", os.MkdirAll(rulesDir, 0o755))
 	testutil.FailErr(t, "write project rule", os.WriteFile(filepath.Join(rulesDir, "house.yaml"),
-		[]byte("rules:\n  - when: tool_is_write\n    code: "+code+"\n    phase_required: review\n"), 0o644))
+		[]byte("rules:\n  - when: tool_is_write\n    code: "+code+"\n    message: Read only.\n    phase_required: review\n"), 0o644))
 	eng := NewEngine(EngineDeps{Rules: posture})
 
 	for session, want := range map[string]policycode.Code{"declares": registered.Row(row), "undeclared": policycode.ApprovalRuleDenied} {
 		err := eng.EvaluateInvoke(t.Context(), &api.Session{ID: session, ProjectID: "p1", Posture: api.SessionPostureBuild, WorkspacePath: dir}, "write", nil)
 		refusal, ok := guidance.RefusalFromError(err)
 		reject := toolrejection.AsToolReject(err)
-		if !ok || refusal.Code() != want || reject == nil || reject.Code != want || reject.Data["phase_required"] != "review" {
-			t.Fatalf("session %s: refusal = %+v, want code %v and review phase", session, reject, want)
+		if !ok || refusal.Code() != want || reject == nil || reject.Code != want || reject.Data["phase_required"] != "" ||
+			reject.Data["rule_pattern"] != code || reject.Data["rule_message"] != "Read only." || reject.Data["rule_file"] != filepath.Join(rulesDir, "house.yaml") {
+			t.Fatalf("session %s: refusal = %+v, want code %v and the rule with its file", session, reject, want)
 		}
 	}
 }

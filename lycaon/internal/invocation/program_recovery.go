@@ -34,8 +34,8 @@ func (r *SQLRecorder) InterruptPrograms(ctx context.Context, sessionID, detailRe
 	return count, nil
 }
 
-// InterruptProgram reconciles one open program and any unsettled progress row
-// after a settlement failure without affecting other programs in the session.
+// InterruptProgram reconciles one open program after a settlement failure
+// without affecting other programs in the session.
 func (r *SQLRecorder) InterruptProgram(ctx context.Context, sessionID, programID, detailReference string) error {
 	if r == nil || r.database == nil {
 		return fmt.Errorf("invocation recorder is not configured")
@@ -49,9 +49,6 @@ func (r *SQLRecorder) InterruptProgram(ctx context.Context, sessionID, programID
 	}
 	defer func() { _ = tx.Rollback() }()
 	at := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err := tx.ExecContext(ctx, `UPDATE invocation_program_progress SET state='unknown',detail_ref=?,settled_at=? WHERE program_id=? AND session_id=? AND state='running'`, detailReference, at, programID, sessionID); err != nil {
-		return err
-	}
 	result, err := tx.ExecContext(ctx, interruptProgramSQL, detailReference, at, programID, sessionID)
 	if err != nil {
 		return err
@@ -71,10 +68,6 @@ func (r *SQLRecorder) InterruptProgram(ctx context.Context, sessionID, programID
 func interruptProgramRows(ctx context.Context, tx db.DBTX, sessionID, detailReference, at string) (int64, error) {
 	detail := `CASE WHEN ?='' THEN 'invocation:'||parent_receipt_id ELSE ? END`
 	_, err := tx.ExecContext(ctx, `UPDATE invocation_program_executions SET state='interrupted',status_code=NULL,host_stop_code='TOOL_OWNER_INTERRUPTED',output_publishable=0,complete=0,publication_eligible=0,effect_certainty='unknown',detail_ref=COALESCE((SELECT `+detail+interruptExecutionRowsSQL, detailReference, detailReference, at, sessionID, sessionID)
-	if err != nil {
-		return 0, err
-	}
-	_, err = tx.ExecContext(ctx, `UPDATE invocation_program_progress SET state='unknown',detail_ref=COALESCE((SELECT `+detail+` FROM invocation_programs p WHERE p.id=program_id),''),settled_at=? WHERE state='running' AND (?='' OR session_id=?)`, detailReference, detailReference, at, sessionID, sessionID)
 	if err != nil {
 		return 0, err
 	}

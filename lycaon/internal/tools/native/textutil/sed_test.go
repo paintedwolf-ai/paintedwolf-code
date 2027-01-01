@@ -340,7 +340,7 @@ func TestInPlacePublicationConflictIsTyped(t *testing.T) {
 	r.expectOutput(t, "setup", "a\n", 0)
 	request := commandprogramRequest(r.execution + "-conflict")
 	inv := &invocation{ctx: t.Context(), owners: h.owners, ports: h.ports(), spec: h.owners.specs["sed"], request: request}
-	stage, err := inv.openDestination(commandprogram.Field{Value: "f"})
+	stage, err := inv.openDestination(commandprogram.Field{Value: "f"}, true)
 	testutil.FailErr(t, "open destination", err)
 	h.seed("f", "moved\n")
 	_, err = stage.Write([]byte("b\n"))

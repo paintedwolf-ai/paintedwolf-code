@@ -32,7 +32,7 @@ func formatObserved(t *testing.T, fmttr *guidance.StaticRejectFormatter, gc *oar
 	if fmttr == nil {
 		return code
 	}
-	formatted, err := fmttr.Format(code, gc.RejectData[code])
+	formatted, err := fmttr.Format(t.Context(), code, gc.RejectData[code])
 	testutil.FailErr(t, "Format", err)
 	return formatted
 }
@@ -390,7 +390,7 @@ func checkWorkerCapacityPublication(t *testing.T, gc *oar.GuardContext) {
 	testutil.FailErr(t, "load dispatch formatter", err)
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	formatter := guidance.NewStaticRejectFormatter(cfg)
-	formatted, err := formatter.Format(code, result.Decision.Data)
+	formatted, err := formatter.Format(t.Context(), code, result.Decision.Data)
 	testutil.FailErr(t, "format dispatch from public data", err)
 	block, err := formatter.Parse(formatted)
 	testutil.FailErr(t, "parse dispatch block", err)

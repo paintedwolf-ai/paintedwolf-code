@@ -18,9 +18,17 @@ func executionReceipt(tool, digest string, status api.InvocationStatus, code str
 	return api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: tool, ToolCallID: r.ToolCallID, Invocation: r, ToolArgs: map[string]any{"path": "test.py"}}}
 }
 
+// recordWrite is a command that changed rows of the record.
+func recordWrite(digest, record string) api.Message {
+	message := executionReceipt("command", digest, api.InvocationStatusCompleted, "")
+	message.ToolResult.ToolArgs = map[string]any{"command": "sqlite3"}
+	message.ToolResult.RecordsChanged = []string{record}
+	return message
+}
+
 func TestExecutionStateRetainsRejectedOperationAfterChecklist(t *testing.T) {
 	rejected := executionReceipt("restore_version", "first", api.InvocationStatusRejected, "PROGRESS_MISSING")
-	progress := executionReceipt("update_progress", "progress", api.InvocationStatusCompleted, "")
+	progress := recordWrite("progress", "plan")
 	history := []api.Message{rejected, progress}
 	vars := executionStateVars(t.Context(), history, ExecutionStateScope{})
 	if len(vars["operations"].([]map[string]any)) != 1 || vars["operations"].([]map[string]any)[0]["record_after"] != true {
@@ -132,7 +140,7 @@ func TestExecutionStateRenderIsConditionalAndUsesHostFacts(t *testing.T) {
 	if got := RenderExecutionStateMessage(ctx, renderer, "sess-inject-test", nil, ExecutionStateScope{Check: "project-check"}); got.Content != "" {
 		t.Fatalf("empty history added guidance: %q", got.Content)
 	}
-	history := []api.Message{executionReceipt("write", "first", api.InvocationStatusRejected, "PROGRESS_MISSING"), executionReceipt("update_progress", "progress", api.InvocationStatusCompleted, "")}
+	history := []api.Message{executionReceipt("write", "first", api.InvocationStatusRejected, "PROGRESS_MISSING"), recordWrite("progress", "plan")}
 	block := RenderExecutionStateMessage(ctx, renderer, "sess-inject-test", history, ExecutionStateScope{})
 	for _, want := range []string{"call-first", "test.py", "did not execute"} {
 		if !strings.Contains(block.Content, want) {
@@ -182,7 +190,7 @@ func TestExecutionStateKeepsArgumentsOutOfInstructionAuthority(t *testing.T) {
 
 func TestExecutionStatePrerequisitesAreOrderedPerRejectedCall(t *testing.T) {
 	first := executionReceipt("write", "first", api.InvocationStatusRejected, "PROGRESS_MISSING")
-	progress := executionReceipt("update_progress", "progress", api.InvocationStatusCompleted, "")
+	progress := recordWrite("progress", "plan")
 	second := executionReceipt("write", "second", api.InvocationStatusRejected, "TOOL_NOT_OFFERED")
 	loaded := executionReceipt("request_tools", "loaded", api.InvocationStatusCompleted, "")
 	history := []api.Message{first, progress, second, loaded}
@@ -199,14 +207,14 @@ func TestExecutionStatePrerequisitesAreOrderedPerRejectedCall(t *testing.T) {
 }
 
 func TestExecutionStatePrerequisiteScopingAndPathRetirement(t *testing.T) {
-	for _, code := range []string{"PROGRESS_ITEM_NOT_CLOSED", "PROGRESS_RECONCILIATION_REQUIRED"} {
+	for code, record := range map[string]string{"PROGRESS_MISSING": "plan", "PROGRESS_RECONCILIATION_REQUIRED": "result_acknowledgements"} {
 		t.Run(code, func(t *testing.T) {
 			restoreReject := executionReceipt("restore_version", "restore-old", api.InvocationStatusRejected, "EDITOR_DOCUMENT_READ_REQUIRED")
 			restoreReject.ToolResult.ToolArgs = map[string]any{"path": "game.js"}
-			progress := executionReceipt("update_progress", "progress", api.InvocationStatusCompleted, "")
+			progress := recordWrite("progress", record)
 			taskReject := executionReceipt("task", "task-item", api.InvocationStatusRejected, code)
 			taskReject.ToolResult.ToolArgs = nil
-			progress2 := executionReceipt("update_progress", "progress2", api.InvocationStatusCompleted, "")
+			progress2 := recordWrite("progress2", record)
 
 			history := []api.Message{restoreReject, progress, taskReject, progress2}
 			vars := executionStateVars(t.Context(), history, ExecutionStateScope{})

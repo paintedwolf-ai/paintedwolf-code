@@ -98,15 +98,16 @@ func TestManagedSecretAndPythonHostProductionAuthorities(t *testing.T) {
 		py                hoststate.PythonHostClass
 		wantPySecrets     bool
 		wantProcessEnvAdm bool
+		loading           hoststate.WorkerLoadingMode
 	}
 	workerCases := []workerCase{
-		{"impl_on_branch_full", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchIsolatedWorker, hoststate.PythonHostInstalledProject, true, true},
-		{"impl_on_branch_no_resolver", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchIsolatedWorker, hoststate.PythonHostNoResolver, false, true},
-		{"impl_on_branch_no_runtime", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchIsolatedWorker, hoststate.PythonHostNoRuntime, false, true},
-		{"impl_on_branch_unavailable", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchIsolatedWorker, hoststate.PythonHostUnavailable, false, true},
-		{"impl_on_branch_no_project", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchIsolatedWorker, hoststate.PythonHostNoProject, false, true},
-		{"impl_main_branch_full", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchMainGit, hoststate.PythonHostInstalledProject, false, true},
-		{"researcher_ask_full", "repo-researcher", api.SessionModeAsk, api.SessionPostureSpec, hoststate.BranchMainGit, hoststate.PythonHostInstalledProject, false, false},
+		{"impl_on_branch_full", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchIsolatedWorker, hoststate.PythonHostInstalledProject, true, true, hoststate.WorkerLoadingAllLoaded},
+		{"impl_on_branch_no_resolver", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchIsolatedWorker, hoststate.PythonHostNoResolver, false, true, hoststate.WorkerLoadingAllLoaded},
+		{"impl_on_branch_no_runtime", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchIsolatedWorker, hoststate.PythonHostNoRuntime, false, true, hoststate.WorkerLoadingAllLoaded},
+		{"impl_on_branch_unavailable", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchIsolatedWorker, hoststate.PythonHostUnavailable, false, true, hoststate.WorkerLoadingAllLoaded},
+		{"impl_on_branch_no_project", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchIsolatedWorker, hoststate.PythonHostNoProject, false, true, hoststate.WorkerLoadingAllLoaded},
+		{"impl_main_branch_full", "implementer", api.SessionModeAgent, api.SessionPostureBuild, hoststate.BranchMainGit, hoststate.PythonHostInstalledProject, false, true, hoststate.WorkerLoadingAllLoaded},
+		{"researcher_ask_full", "repo-researcher", api.SessionModeAsk, api.SessionPostureSpec, hoststate.BranchMainGit, hoststate.PythonHostInstalledProject, false, false, hoststate.WorkerLoadingStickyOnly},
 	}
 
 	var posWorkerAuth, negWorkerAuth hoststate.TurnAuthority
@@ -117,7 +118,7 @@ func TestManagedSecretAndPythonHostProductionAuthorities(t *testing.T) {
 			Posture:           tc.posture,
 			BranchView:        tc.branch,
 			RootCount:         1,
-			Loading:           hoststate.WorkerLoadingAllLoaded,
+			Loading:           tc.loading,
 			ParentSessionMode: tc.parentMode,
 			WebSearch:         true,
 			ApprovalPosture:   gate.PostureBalanced,

@@ -5,10 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"path/filepath"
+	"sort"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -19,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command/messagereads"
 	"github.com/lycaon/lycaon/internal/tools/native/command/outputwindow"
@@ -173,9 +178,12 @@ func (r *ProgramRuntime) commitStreamSourceDeliveries(ctx context.Context, run *
 		return
 	}
 	// Without its locations the answer is still whole and citable.
-	if sources, err := r.RecordSources(ctx, run.tc, shown); err == nil {
-		run.tc.RecordSourceContext(sources)
+	sources, err := r.RecordSources(ctx, run.tc, shown)
+	if err != nil {
+		slog.WarnContext(ctx, "locations of shown records not read", "session_id", run.tc.Identity.SessionID, "program_id", programID, "error", err)
+		return
 	}
+	run.tc.RecordSourceContext(sources)
 }
 
 // commitRecordDelivery credits one delivered record row, once in a stream.
@@ -571,4 +579,48 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 		run.tc.Effects.Out.AddUncreditedRecordRead(read)
 		recordUncredited(read)
 	}
+}
+
+// RecordShownSource records the lines of a file that the refusal of a tool outside
+// a program shows as read, by the same rules as the refusal of an operation.
+func (r *ProgramRuntime) RecordShownSource(ctx context.Context, tc tools.ToolContext, reject *toolrejection.ToolReject) {
+	if r == nil || r.Projector == nil || reject == nil || reject.Shown == nil {
+		return
+	}
+	screened, err := r.Projector.Text(ctx, captureprojection.Scope{ProjectID: tc.Identity.ProjectID, RootSessionID: tc.ChatSessionID(), SessionID: tc.Identity.SessionID}, reject.Shown.Path, tc.Effects.Secrets.ReferenceEchoes(reject.Shown.Text))
+	if err != nil {
+		slog.WarnContext(ctx, "the shown part of a file is not recorded as read", "error", err)
+		return
+	}
+	run := &programRun{tc: tc, parentReceipt: tc.Invocation.ID}
+	recordShownSource(ctx, run, r.SourceObserver, tc.Identity.ToolCallID, reject.Shown, "\n"+screened.Value)
+}
+
+// recordShownSource records the lines of a file that a refusal shows as read, up
+// to the first byte that screening changed.
+func recordShownSource(ctx context.Context, run *programRun, observer invocation.ProgramSourceObserver, operationID string, shown *toolrejection.ShownSource, rendered string) {
+	if shown == nil || observer == nil {
+		return
+	}
+	size := sort.Search(len(shown.Text), func(n int) bool { return !strings.Contains(rendered, "\n"+shown.Text[:n+1]) })
+	for size > 0 && !utf8.ValidString(shown.Text[:size]) {
+		size--
+	}
+	responseID := run.parentReceipt
+	if responseID == "" {
+		responseID = operationID
+	}
+	obs, err := evidence.ConfirmDeliveredSource(shown.Path, shown.Source, shown.Captured, []byte(shown.Text[:size]), toolcontract.StreamSourceMapping{
+		Source: shown.Source, SourceStartByte: int64(shown.Start), SourceEndByte: int64(shown.Start + size), OutputEndByte: int64(size),
+	}, responseID, "refusal:"+operationID)
+	if err != nil {
+		slog.WarnContext(ctx, "the shown part of a file is not recorded as read", "error", err)
+		return
+	}
+	reference, err := observer.CommitDeliveredSource(ctx, run.tc.Identity.SessionID, obs)
+	if err != nil {
+		slog.WarnContext(ctx, "the shown part of a file is not recorded as read", "error", err)
+		return
+	}
+	tagDelivery(run, reference, shown.Path, obs)
 }

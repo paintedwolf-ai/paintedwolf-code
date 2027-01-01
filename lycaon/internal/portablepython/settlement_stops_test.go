@@ -342,7 +342,7 @@ func (c *changedChat) start(t *testing.T, at *interruption) *changedEngine {
 		Settlement:   portablepython.SettlementOptions{ProjectID: "project", Call: portablepython.SettlementCall{ToolCallID: stopsProgram}},
 	}
 	e.useEditor()
-	if c.change.databases > 0 {
+	if c.databases > 0 {
 		e.openDatabases(t)
 	}
 	e.store.SetPlaces(portablepython.SettlementPlaces{
@@ -437,7 +437,7 @@ func (e *changedEngine) runChange(t *testing.T) (*portablepython.ToolResponse, e
     db.execute("INSERT INTO notes VALUES('program')")
     db.commit()
     db.close()
-`+e.change.files+"\n")
+`+e.files+"\n")
 }
 
 // saved lists the databases that hold the program's row, as their next reader
@@ -594,6 +594,7 @@ func TestAStoppedSettlementArrivesWholeOrNotAtAll(t *testing.T) {
 // A command that opens a database first sees what the program saved, without a
 // start of the engine that finished it.
 func TestAStoppedDatabaseIsWholeBeforeItIsRead(t *testing.T) {
+	t.Parallel()
 	shapes := slices.DeleteFunc(changeShapes(), func(c change) bool { return c.databases == 0 })
 	eachStepOf(t, shapes, func(t *testing.T, svc *portablepython.Service, shape change, step int) {
 		chat := newChangedChat(t, svc, shape)

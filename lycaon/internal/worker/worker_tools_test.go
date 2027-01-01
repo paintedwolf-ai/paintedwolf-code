@@ -267,6 +267,33 @@ func TestAnInstructionToAWorkingWorkerIsQueued(t *testing.T) {
 	}
 }
 
+// The last round before the spend limit starts nothing new, but what a working
+// worker is told costs no round.
+func TestTheSpendLimitHoldsOnlyNewRounds(t *testing.T) {
+	for name, working := range map[string]bool{"working": true, "between rounds": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newWorkerToolsFixture(t)
+			if working {
+				startRunningRound(t, f, "job-1")
+			} else {
+				f.deliver(t, "job-1")
+			}
+			tc := f.callContext("call-last")
+			tc.Turn.TurnWorkerRoster = f.observedRoster(t)
+			tc.Turn.SpendWindDown = true
+			_, err := f.rowHost.Write(t, InstructRow, tc, map[string]any{"worker_id": "surveyor", "text": "also check imports"})
+			if working {
+				testutil.FailErr(t, "instruct", err)
+			} else {
+				wantReject(t, err, policycode.SpendLimitHoldsWorkers.String())
+			}
+			if countJobs(t, f.db) != 1 {
+				t.Fatalf("the instruction left %d jobs", countJobs(t, f.db))
+			}
+		})
+	}
+}
+
 // The rules judge an instruction by the agent of its worker, which the row may
 // leave out. One that begins a round needs what a start of that agent needs.
 func TestAnInstructionIsJudgedByItsWorker(t *testing.T) {

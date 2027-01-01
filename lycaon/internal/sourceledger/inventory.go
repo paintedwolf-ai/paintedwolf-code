@@ -237,23 +237,23 @@ func (s *Inventory) reconcileInventoryRequest(
 	if gitErr != nil {
 		transitionByRoot = nil
 	}
-	outcome, err = s.reconcileSnapshot(
-		ctx, req.ProjectID,
-		snapshot, req.Roots, transitionByRoot, s.commands.attributionWindow(req.ProjectID, req.Roots),
-	)
+	cause := observationCause{}
+	cause.window, cause.inDoubt = s.commands.attributionWindow(req.ProjectID, req.Roots)
+	outcome, err = s.reconcileSnapshot(ctx, req.ProjectID, snapshot, req.Roots, transitionByRoot, cause)
 	if err != nil {
 		return outcome, snapshot.ID, req.requestedEpoch, err
 	}
-	if snapshot.Quality == sourcesnapshot.CaptureExact && gitErr == nil {
+	// A file that never rests makes the pass inexact, not the position.
+	if gitErr == nil {
 		s.notePositions(req, positions)
 	}
 	return outcome, snapshot.ID, req.requestedEpoch, nil
 }
 
 // HeadMovedSincePass reports whether any root's own Git position differs from
-// the one the last complete pass read before it listed the files. Branches that
-// other checkouts of the repository move raise the same notice. An unknown
-// position counts as moved.
+// the one the last pass read before it listed the files. A commit that the app
+// makes is announced by the app and by the watch. An unknown position counts as
+// moved.
 func (s *Inventory) HeadMovedSincePass(ctx context.Context, projectID string, roots []RootSpec) bool {
 	now := s.git.positions(ctx, roots)
 	s.inventoryMu.Lock()
@@ -375,7 +375,7 @@ type observationRecorder interface {
 }
 
 type inventoryCommandsPort interface {
-	attributionWindow(projectID string, roots []RootSpec) *openCommandWindow
+	attributionWindow(projectID string, roots []RootSpec) (claimant *openCommandWindow, inDoubt bool)
 	notePassCompleted(projectID string, roots []RootSpec)
 	unclaimedWindows(projectID string, roots []RootSpec) []*openCommandWindow
 }

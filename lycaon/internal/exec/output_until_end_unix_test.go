@@ -38,6 +38,8 @@ func (o *lockedOutput) String() string {
 
 // Whatever a command's programs wrote until its session ended is in its output,
 // however it ends and whatever they do about that.
+//
+//nolint:tparallel // It sets a process-wide config directory.
 func TestOutputHoldsAllThatWasWrittenBeforeTheEnd(t *testing.T) {
 	testutil.RequireConfinement(t, confine.Available())
 	t.Setenv(configdir.EnvDev, "1")

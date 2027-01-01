@@ -103,7 +103,7 @@ func (r *fileMutation) remove() error {
 			if _, err := os.Lstat(native.GitEntryAbs(r.repo.Root, entry.path)); err == nil {
 				present = append(present, entry)
 				onDisk[entry.path] = true
-			} else if !os.IsNotExist(err) {
+			} else if !missingWorkFile(err) {
 				return err
 			}
 		}
@@ -180,6 +180,12 @@ func (r *fileMutation) removeFile(tc tools.ToolContext, entry trackedEntry) erro
 	return err
 }
 
+// missingWorkFile reports whether a tracked file is absent from the working
+// tree, which includes a file in the place of one of its folders.
+func missingWorkFile(err error) bool {
+	return os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR)
+}
+
 // --cached may discard the index when either the saved file or HEAD still
 // contains its content. A normal removal must preserve both comparisons.
 func (r *fileMutation) removable(entry trackedEntry) (string, error) {
@@ -192,7 +198,7 @@ func (r *fileMutation) removable(entry trackedEntry) (string, error) {
 	}
 	abs := native.GitEntryAbs(r.repo.Root, entry.path)
 	info, err := os.Lstat(abs)
-	missing := os.IsNotExist(err)
+	missing := missingWorkFile(err)
 	if missing && !has(r.p.Argv, "--cached") {
 		return "", nil
 	}
@@ -418,7 +424,12 @@ func (r *fileMutation) holdsOnly(dir string, gone map[string]bool) bool {
 	if err != nil || r.behindLink(dir) {
 		return false
 	}
-	folder, err := projectpaths.OpenForHost(r.repo.Root, rel)
+	root, err := fseffect.OpenReadRoot(r.repo.Root)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	folder, err := projectpaths.OpenFolder(root, rel)
 	if err != nil {
 		return false
 	}

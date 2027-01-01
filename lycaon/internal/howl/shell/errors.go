@@ -8,6 +8,9 @@ import (
 	"io"
 	"io/fs"
 
+	"modernc.org/sqlite"
+	lib "modernc.org/sqlite/lib"
+
 	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
@@ -17,8 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
-	"modernc.org/sqlite"
-	lib "modernc.org/sqlite/lib"
 )
 
 // ErrUnknownName reports an operand that names no database in the caller's
@@ -270,6 +271,9 @@ func causeKind(err error) ErrorKind {
 	if _, ok := RecordsCodedReject(err); ok {
 		return RecordsCoded
 	}
+	if _, ok := errors.AsType[*recordrelations.HostFaultError](err); ok {
+		return RecordsFailed
+	}
 	var duplicate *AlreadyCommittedError
 	if errors.As(err, &duplicate) {
 		return AlreadyPublished
@@ -360,6 +364,9 @@ func prepareError(tokens []string, err error) error {
 	}
 	if depth != 0 {
 		return classify(Syntax, err)
+	}
+	if count := miscounted(tokens); count != nil {
+		return classify(ValueCount, errors.Join(count, err))
 	}
 	return classify(UnknownObject, err)
 }

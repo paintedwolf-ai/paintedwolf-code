@@ -92,7 +92,7 @@ func TestUnrenderedRejectIsRenderedAtTheBoundary(t *testing.T) {
 		"reason": "socks_proxy must be a boolean",
 	}}
 
-	out := exec.Rejections.renderUnrenderedReject("command", bare)
+	out := exec.Rejections.renderUnrenderedReject(t.Context(), "command", bare)
 	refusal, rendered := guidance.RefusalFromError(out)
 	if !rendered {
 		t.Fatalf("bare reject left the boundary unrendered: %#v", out)
@@ -111,11 +111,11 @@ func TestUnrenderedRejectIsRenderedAtTheBoundary(t *testing.T) {
 // The backstop renders refusals; it does not invent them.
 func TestBoundaryLeavesPlainErrorsAlone(t *testing.T) {
 	exec := NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
-	if got := exec.Rejections.renderUnrenderedReject("command", nil); got != nil {
+	if got := exec.Rejections.renderUnrenderedReject(t.Context(), "command", nil); got != nil {
 		t.Fatalf("nil error became %#v", got)
 	}
 	plain := context.Canceled
-	if got := exec.Rejections.renderUnrenderedReject("command", plain); !errors.Is(got, plain) {
+	if got := exec.Rejections.renderUnrenderedReject(t.Context(), "command", plain); !errors.Is(got, plain) {
 		t.Fatalf("plain error rewritten to %#v", got)
 	}
 }

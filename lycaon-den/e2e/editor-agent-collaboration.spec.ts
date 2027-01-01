@@ -46,13 +46,10 @@ webE2e("agent commands read the person's unsaved text and edit it while they kee
     const prompt = await apiPostPrompt(request, sessionId, { text: "Read shared.txt and replace Agent target with Agent changed, preserving the person's edits." });
     expect(prompt.ok(), await prompt.text()).toBe(true);
     const driver = manualHarnessTools(request, sessionId);
-    await driver.loadTools("update_progress");
-    await driver.completed(await driver.invoke("update_progress", {
-      replace: [
-        { label: "Update shared.txt while preserving the person's edits" },
-        { label: "Verify the shared document" },
-      ],
-    }));
+    await driver.insert("plan",
+      { label: "Update shared.txt while preserving the person's edits" },
+      { label: "Verify the shared document" },
+    );
     const read = await driver.completed(await driver.invoke("command", { command: "cat shared.txt" }));
     expect(read).toContain("Unsaved person 🐺");
     await typeAtBoundary(editor, "End", "Typed after agent read 世界");
