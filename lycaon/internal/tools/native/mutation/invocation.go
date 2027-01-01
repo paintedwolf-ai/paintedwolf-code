@@ -129,7 +129,7 @@ func (inv *invocation) resolve(operand string, write bool) (projectpaths.BoundPa
 func (inv *invocation) bindStructured(operand string) (projectpaths.BoundPath, error) {
 	bound, err := inv.resolve(operand, true)
 	if err != nil {
-		return projectpaths.BoundPath{}, err
+		return projectpaths.BoundPath{}, selectionError(operand, err)
 	}
 	if bound.Null {
 		return projectpaths.BoundPath{}, inv.usage(operand, "a filesystem path, not the null device")
