@@ -11,7 +11,8 @@ import (
 
 func TestStandingDriftFindsAPromptThatCountsWorkers(t *testing.T) {
 	t.Parallel()
-	st := hoststate.CoordinatorState{SessionMode: api.SessionModeAgent, Posture: api.SessionPostureBuild,
+	// In Ask mode one surface serves every progress of the workers.
+	st := hoststate.CoordinatorState{SessionMode: api.SessionModeAsk, Posture: api.SessionPostureBuild,
 		ImplementState: surface.ImplementSessionState{WorkersDelivered: 1, PendingOverlayIDs: []string{"job"}}}
 	st.TurnProfile = surface.ResolveTurnProfile(st.RunContext, &api.Session{Mode: st.SessionMode, Posture: st.Posture}, nil, st.ImplementState)
 	for name, tc := range map[string]struct {
@@ -20,7 +21,7 @@ func TestStandingDriftFindsAPromptThatCountsWorkers(t *testing.T) {
 	}{
 		"surface only": {render: func(s hoststate.CoordinatorState) (string, error) { return s.TurnProfile.SurfaceID, nil }},
 		"counts workers": {drifts: true, render: func(s hoststate.CoordinatorState) (string, error) {
-			return fmt.Sprint(s.ImplementState.WorkersDelivered), nil
+			return fmt.Sprint(s.ImplementState.WorkersInFlight), nil
 		}},
 	} {
 		got, err := standingDrift(st, tc.render)
