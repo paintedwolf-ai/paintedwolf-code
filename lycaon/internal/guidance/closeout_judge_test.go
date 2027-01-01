@@ -93,7 +93,7 @@ func TestALinkMeansTheLinesLastReadInOneFile(t *testing.T) {
 		return evidence.Record{
 			Handle: evidence.FormatHandle("read", ordinal), Kind: "read", Shape: evidence.ShapeFileRegion, Path: "src/board.go",
 			Body: []string{fmt.Sprintf("%d\t%s", line, text)}, LineRanges: []evidence.LineRange{{Start: line, End: line}},
-			SourceDelivery: &evidence.SourceDelivery{Source: toolcontract.SourcePin{SourceID: "copy/src/board.go", Revision: revision}, StartLine: line, EndLine: line, LineNumbered: true},
+			SourceDelivery: &evidence.SourceDelivery{ResponseID: "response", DeliveryID: "delivery", Source: toolcontract.SourcePin{SourceID: "copy/src/board.go", Revision: revision}, StartLine: line, EndLine: line, LineNumbered: true},
 		}
 	}
 	older := []evidence.Record{read(1, 270, "r1", "old describe"), read(2, 383, "r1", "old prompt")}
