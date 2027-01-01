@@ -586,26 +586,29 @@ func TestMoveAndRemoveRefuseForeignIndexChangeBetweenReadAndStage(t *testing.T) 
 	t.Run("mv", func(t *testing.T) {
 		t.Parallel()
 		h := newApplyHarness(t)
-		h.write("mvsrc.txt", "original\n")
-		h.git("add", "--", "mvsrc.txt")
+		h.write("mvsrc/kept.txt", "original\n")
+		h.write("mvsrc/gone.txt", "gone\n")
+		h.git("add", "--", "mvsrc")
 		h.git("commit", "-q", "-m", "add mvsrc")
+		testutil.FailErr(t, "remove a tracked file", os.Remove(filepath.Join(h.root, "mvsrc", "gone.txt")))
 
 		// Let the worktree move review (call 1) succeed; stage a foreign change
-		// during the index stage review (call 2), after the worktree move landed.
+		// during the index review of the missing file (call 2), after the
+		// worktree move landed.
 		reviews := 0
 		h.tc.Files.FileChangeReview = func(ctx context.Context, _ []tools.FileChange) error {
 			reviews++
 			if reviews == 2 {
-				stageIndexBlob(t, ctx, h.root, "mvsrc.txt", "foreign-staged-mv\n")
+				stageIndexBlob(t, ctx, h.root, "mvsrc/kept.txt", "foreign-staged-mv\n")
 			}
 			return nil
 		}
-		got := h.exec("git", "mv", "--", "mvsrc.txt", "mvdst.txt")
+		got := h.exec("git", "mv", "--", "mvsrc", "mvdst")
 		if got.err == nil && got.result.Status == 0 {
 			t.Fatalf("git mv succeeded over foreign staged change: stdout=%q stderr=%q", got.stdout, got.stderr)
 		}
-		if gotIdx := h.git("show", ":mvsrc.txt"); gotIdx != "foreign-staged-mv\n" {
-			t.Fatalf("foreign staged mvsrc.txt lost: got %q", gotIdx)
+		if gotIdx := h.git("show", ":mvsrc/kept.txt"); gotIdx != "foreign-staged-mv\n" {
+			t.Fatalf("foreign staged mvsrc/kept.txt lost: got %q", gotIdx)
 		}
 		if !strings.Contains(got.stderr, "working tree files were written, but the index was not updated") {
 			t.Fatalf("stderr = %q, want working-tree-written warning", got.stderr)

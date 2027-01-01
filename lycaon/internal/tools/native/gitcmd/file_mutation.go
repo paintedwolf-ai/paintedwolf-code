@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
@@ -37,6 +38,9 @@ type fileMutation struct {
 	effects      bool
 	indexUnknown bool
 	indexChanged bool
+	// followed holds the files whose change on disk was reviewed already, while
+	// the index takes over that same change.
+	followed map[string]bool
 }
 
 func readBoundedGitFile(root, rel string, maxBytes int64) ([]byte, error) {
@@ -162,8 +166,16 @@ func (r *fileMutation) reviewContext(expected map[string]trackedEntry, check fun
 		if err := verify(); err != nil {
 			return err
 		}
-		if err := r.tc.ReviewFileChanges(ctx, changes...); err != nil {
-			return err
+		// The index follows a file the operation has just had reviewed, so only
+		// the other changes raise a question here.
+		changes = slices.DeleteFunc(slices.Clone(changes), func(change tools.FileChange) bool {
+			rel, err := filepath.Rel(r.repo.Root, change.Path)
+			return err == nil && r.followed[filepath.ToSlash(rel)]
+		})
+		if len(changes) > 0 {
+			if err := r.tc.ReviewFileChanges(ctx, changes...); err != nil {
+				return err
+			}
 		}
 		return verify()
 	}

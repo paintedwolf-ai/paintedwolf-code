@@ -97,7 +97,7 @@ var changingCalls = map[string][]string{
 	"git worktree":  {"worktree add '{d}/made'"},
 	"git apply":     {"apply --directory=data/secrets change.patch"},
 	"git add":       {"add '{r}'", "add data/secrets"},
-	"git mv":        {"mv '{r}' made.json", "mv notes.txt data/secrets/made.txt"},
+	"git mv":        {"mv '{r}' made.json", "mv notes.txt data/secrets/made.txt", "mv data/secrets moved"},
 	"git rm":        {"rm -f '{r}'", "rm -r -f data/secrets"},
 	"git commit":    {"commit -m change -- '{r}'"},
 	"git restore":   {"restore '{r}'"},
