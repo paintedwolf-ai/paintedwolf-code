@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -8,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -26,6 +28,8 @@ const insertInstructionRow = "instructions.insert"
 // preparedInstruction is an instruction as a commit record keeps it. Task is
 // the job of the round that it starts.
 type preparedInstruction struct {
+	// Agent is the agent that does the work, which the row may leave out.
+	Agent  string                    `json:"agent"`
 	Plan   workerops.InstructionPlan `json:"plan"`
 	Task   *api.WorkerTask           `json:"task,omitempty"`
 	Host   storedTaskHost            `json:"host,omitzero"`
@@ -40,7 +44,7 @@ func decodeInstruction(r recordrelations.WriteRequest) (preparedInstruction, err
 	if err := json.Unmarshal(r.Prepared, &p); err != nil {
 		return p, fmt.Errorf("%w: instruction %d: %w", recordcommits.ErrPreparedUnreadable, r.Position, err)
 	}
-	if p.Plan.WorkerID == "" || p.Plan.Starts != (p.Task != nil) {
+	if p.Agent == "" || p.Plan.WorkerID == "" || p.Plan.Starts != (p.Task != nil) {
 		return p, fmt.Errorf("%w: instruction %d is incomplete", recordcommits.ErrPreparedUnreadable, r.Position)
 	}
 	if p.Task != nil {
@@ -100,7 +104,10 @@ func (p WorkerRowPreparer) instruct(ctx context.Context, c recordcommits.Commit,
 			return out, p.Rows.instructionRefusal(ctx, p.Tool, w.Name, in, err)
 		}
 	}
-	out.Plan = plan
+	out.Plan, out.Agent = plan, cmp.Or(plan.AgentType, w.AgentType)
+	if err := p.judgeInstruction(ctx, c.SessionID, args, out); err != nil {
+		return out, err
+	}
 	if !plan.Starts {
 		return out, nil
 	}
@@ -115,6 +122,28 @@ func (p WorkerRowPreparer) instruct(ctx context.Context, c recordcommits.Commit,
 		out.Review = &storedReview{Binding: review.Binding, RunRevision: review.RunRevision}
 	}
 	return out, nil
+}
+
+// judgeInstruction has the rules judge the instruction by the worker that it is
+// for. One that begins a round is also judged as a start of the agent that the
+// round has, so it brings about nothing that a start may not.
+func (p WorkerRowPreparer) judgeInstruction(ctx context.Context, sessionID string, args map[string]any, in preparedInstruction) error {
+	judged := []string{insertInstructionRow}
+	if in.Plan.Starts {
+		judged = append(judged, insertWorkerRow)
+	}
+	row := maps.Clone(args)
+	row["agent_type"] = in.Agent
+	for _, id := range judged {
+		op, ok := recordrelations.OperationNamed(id)
+		if !ok {
+			return fmt.Errorf("the operation %s is not declared", id)
+		}
+		if err := p.Rows.guard.Rules(ctx, sessionID, op, row); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // observedRound reads the worker roster that the turn was compiled with.

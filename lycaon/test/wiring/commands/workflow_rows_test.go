@@ -68,6 +68,28 @@ func TestAProgramComposesAndProposesAWorkflow(t *testing.T) {
 	}
 }
 
+// A composition that is only checked, and one that is refused, leave the chat
+// without a workflow. A workflow that the chat does not have is not proposed.
+func TestAProgramKeepsNoWorkflowItOnlyChecksOrMayNotCompose(t *testing.T) {
+	p := newProgramHost(t)
+	s := p.coordinatorRuns(t, "true", wire.CreateSessionRequest{})
+	for name, c := range map[string]struct{ sql, says string }{
+		"checked":     {`INSERT INTO workflow_compositions(template_id, params, check_only) VALUES ('hotfix-template', json_object('workflow_id', 'quick-fix'), 1);`, "quick-fix@1.0.0"},
+		"two sources": {`INSERT INTO workflow_compositions(template_id, manifest) VALUES ('hotfix-template', 'id: quick-fix');`, policycode.WorkflowCompositionInvalid.String()},
+		"not here":    {proposesHotfix, policycode.WorkflowCompositionInvalid.String()},
+	} {
+		if got := s.runs(t, p, recordsScript(c.sql)); !strings.Contains(got, c.says) {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+	if got := s.column(t, `SELECT workflow_id FROM session_workflows WHERE session_id = ?`); len(got) != 0 {
+		t.Errorf("the chat keeps %v", got)
+	}
+	if got := s.proposedWorkflow(t); got != "" {
+		t.Errorf("proposed %q", got)
+	}
+}
+
 func savedWorkflows(t *testing.T, dir string) []string {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(dir, ".paintedwolf", "workflows", "*", "*"))

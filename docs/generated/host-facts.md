@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 1069 |
+| OAR host facts | 1070 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 89 |
 | Reader fact families | 8 |
@@ -631,6 +631,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.observed_paths_omitted` | `int` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `INVEST_CITATIONS_REQUIRED (copy)`, `SYNTH_CITATIONS_REQUIRED (copy)` |
 | `paintedwolf.observed_paths_sample` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `INVEST_CITATIONS_REQUIRED (copy)`, `SYNTH_CITATIONS_REQUIRED (copy)` |
 | `paintedwolf.observed_revision` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COMMAND_REVISION_CONFLICT (copy)` |
+| `paintedwolf.observed_round_ended` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `INSTRUCT_WORKER_STALE_ROUND (copy)` |
 | `paintedwolf.observed_urls_count` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | 0 shipped consumers; available to extensions |
 | `paintedwolf.observed_urls_sample` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `INVEST_CITATIONS_REQUIRED (copy)`, `SYNTH_CITATIONS_REQUIRED (copy)`, `WORKER_URL_NOT_OBSERVED (copy)` |
 | `paintedwolf.occurrences` | `string` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `EDIT_OLD_STRING_AMBIGUOUS (copy)` |
