@@ -602,6 +602,7 @@ relations:
     untrusted: [summary, suggested_next_task, objectives_met, remaining_risk, findings, coverage_gaps]
     persistable: false
     completeness: delivery_only
+    subject: workers
     reader: none
     write:
       own_rows: true
