@@ -16,6 +16,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fssync"
+	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 // RetentionRecord tracks the immutable blobs and private Git objects pinned by a checkpoint.
@@ -195,55 +196,70 @@ func flushBlob(path string) error {
 	return errors.Join(f.Chmod(0o400), fssync.File(f), f.Close())
 }
 
-// VerifyBlob checks that the immutable blob exists and matches the expected SHA-256 and size.
-func (s *Store) VerifyBlob(sha string, expectedSize int64) (string, error) {
-	if sha == "" {
-		return "", ErrMissingBaseBlob
-	}
-	if !isHexSHA256(sha) {
-		return "", fmt.Errorf("%w: invalid blob sha256 %q", ErrCorruptBlob, sha)
-	}
-	p := s.BlobPath(sha)
-	f, err := os.Open(p)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return "", fmt.Errorf("%w: %s", ErrMissingBaseBlob, sha)
-		}
-		return "", err
-	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	n, err := io.Copy(h, f)
-	if err != nil {
-		return "", err
-	}
-	actual := hex.EncodeToString(h.Sum(nil))
-	if actual != sha || (expectedSize >= 0 && n != expectedSize) {
-		return "", fmt.Errorf("%w: blob %s got sha=%s size=%d, want size=%d", ErrCorruptBlob, sha, actual, n, expectedSize)
-	}
-	return p, nil
-}
-
-// ReadBlob reads and verifies the full contents of a content-addressed blob.
-func (s *Store) ReadBlob(sha string) ([]byte, error) {
+func (s *Store) openBlob(sha string) (*os.File, error) {
 	if sha == "" {
 		return nil, ErrMissingBaseBlob
 	}
 	if !isHexSHA256(sha) {
 		return nil, fmt.Errorf("%w: invalid blob sha256 %q", ErrCorruptBlob, sha)
 	}
-	raw, err := os.ReadFile(s.BlobPath(sha))
+	f, err := os.Open(s.BlobPath(sha))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w: %s", ErrMissingBaseBlob, sha)
+	}
+	return f, err
+}
+
+// VerifyBlob checks that the immutable blob exists and matches the expected SHA-256 and size.
+func (s *Store) VerifyBlob(sha string, expectedSize int64) (string, error) {
+	f, err := s.openBlob(sha)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("%w: %s", ErrMissingBaseBlob, sha)
-		}
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	actual, n, err := hashCopy(io.Discard, f)
+	if err != nil {
+		return "", err
+	}
+	if actual != sha || (expectedSize >= 0 && n != expectedSize) {
+		return "", fmt.Errorf("%w: blob %s got sha=%s size=%d, want size=%d", ErrCorruptBlob, sha, actual, n, expectedSize)
+	}
+	return s.BlobPath(sha), nil
+}
+
+// ReadBlob reads and verifies the full contents of a content-addressed blob.
+func (s *Store) ReadBlob(sha string) ([]byte, error) {
+	return s.readBlob(sha, -1)
+}
+
+// ReadBlobLimited refuses a blob above limit with textfile.ErrRawTooLarge, without reading it.
+func (s *Store) ReadBlobLimited(sha string, limit int64) ([]byte, error) {
+	return s.readBlob(sha, limit)
+}
+
+func (s *Store) readBlob(sha string, limit int64) ([]byte, error) {
+	f, err := s.openBlob(sha)
+	if err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256(raw)
-	if hex.EncodeToString(sum[:]) != sha {
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if limit >= 0 && info.Size() > limit {
+		return nil, textfile.ErrRawTooLarge
+	}
+	var body bytes.Buffer
+	body.Grow(int(info.Size()) + bytes.MinRead)
+	actual, _, err := hashCopy(&body, f)
+	if err != nil {
+		return nil, err
+	}
+	if actual != sha {
 		return nil, fmt.Errorf("%w: %s", ErrCorruptBlob, sha)
 	}
-	return raw, nil
+	return body.Bytes(), nil
 }
 
 func (s *Store) stageManifest(m Manifest, beforeSync func() error) error {
@@ -269,15 +285,16 @@ func (s *Store) stageManifest(m Manifest, beforeSync func() error) error {
 	return err
 }
 
-// DiscardUnpublished removes what was written for a checkpoint that was never published.
-func (s *Store) DiscardUnpublished(checkpointID string) error {
+// discardUnpublished removes what was written for a checkpoint unless it is published.
+func (s *Store) discardUnpublished(checkpointID string) error {
 	if !isSafeStoreID(checkpointID) {
-		return fmt.Errorf("%w: invalid checkpoint id %q", ErrInvalidManifest, checkpointID)
+		return nil
 	}
 	dir := filepath.Join(s.checkpointsDir, checkpointID)
-	if _, err := os.Lstat(filepath.Join(dir, "manifest.json")); err == nil {
-		return fmt.Errorf("checkpoint %q is published", checkpointID)
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(filepath.Join(dir, "manifest.json")); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.Remove(filepath.Join(s.retentionDir, checkpointID+".json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return os.RemoveAll(dir)

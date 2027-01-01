@@ -64,7 +64,7 @@ func TestDigestSummaryForConflictPrefersBranchDeltaOnLineShift(t *testing.T) {
 		Branch:  "a\nb\n+ new line\n",
 		Hunks:   make([]api.WorkerMergeHunk, 15),
 	}
-	summary := digestSummaryForConflict(c, api.WorkerPromoteConflictTierLineShift)
+	summary := digestSummaryForConflict(c, api.WorkerPromoteConflictTierLineShift, nil)
 	if len(summary) == 0 || !strings.Contains(summary[0], "+") {
 		t.Fatalf("summary = %v", summary)
 	}
@@ -94,16 +94,16 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 	for baseState, baseCapture := range bases {
 		for _, projectState := range []string{"read", "unread", "large", "opaque", "absent", "link"} {
 			for _, workerState := range []string{"read", "unread", "large", "opaque", "encoded", "absent"} {
-				conf := checkpoint.PromotionConflict{Kind: checkpoint.ConflictContentOverlap, Message: "both changed", Base: baseCapture}
-				prim := promotePrimarySnapshot{content: []byte(project), exists: true}
+				conf := checkpoint.PromotionConflict{Kind: checkpoint.ConflictContentOverlap, Cause: checkpoint.CauseEditsOverlap, Base: baseCapture}
+				prim := promotePrimarySnapshot{content: checkpoint.HeldContent([]byte(project)), exists: true}
 				conf.TargetObservation.Kind = layeredfs.EntryRegular
 				switch projectState {
 				case "unread":
 					prim = promotePrimarySnapshot{unread: true}
 				case "opaque":
-					prim.content = []byte("c\x00d")
+					prim.content = checkpoint.HeldContent([]byte("c\x00d"))
 				case "large":
-					prim.content = []byte(large)
+					prim.content = checkpoint.HeldContent([]byte(large))
 				case "absent":
 					prim, conf.TargetObservation.Kind = promotePrimarySnapshot{}, layeredfs.EntryAbsent
 				case "link":
@@ -121,11 +121,11 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 				case "large":
 					conf.WorkerFinal.SHA256 = blob(large)
 				}
-				got := convertCheckpointConflict(store, prim, conf, "f")
+				got := convertCheckpointConflict(store, prim, conf, "f", "")
 				state := baseState + " base, " + projectState + " project, " + workerState + " worker"
 
 				unread := baseState == "unread" || projectState == "unread" || workerState == "unread"
-				if (got.Reason == promoteReasonUnreadable) != unread {
+				if (got.Reason == api.WorkerPromoteReasonUnreadable) != unread {
 					t.Errorf("%s: reason %q", state, got.Reason)
 				}
 				opaque := baseState == "opaque" || projectState == "opaque" || workerState == "opaque"
@@ -139,14 +139,10 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 				if hidden && got.Base+got.Primary+got.Branch != "" {
 					t.Errorf("%s: shows text beside a version it cannot show", state)
 				}
-				for side, sideState := range map[string]string{"base": baseState, "project": projectState, "worker": workerState} {
-					for listed, wantState := range map[string]string{"could not read: ": "unread", "too large to show: ": "large"} {
-						names := slices.ContainsFunc(got.Summary, func(line string) bool {
-							list, ok := strings.CutPrefix(line, listed)
-							return ok && slices.Contains(strings.Split(list, ", "), side)
-						})
-						if names != (sideState == wantState) {
-							t.Errorf("%s: %q in %q", state, listed+side, got.Summary)
+				for side, sideState := range map[conflictSide]string{sideBase: baseState, sideProject: projectState, sideWorker: workerState} {
+					for cause, wantState := range map[checkpoint.ConflictCause]string{CauseSideUnreadable: "unread", CauseSideTooLarge: "large", CauseSideNotText: "opaque"} {
+						if names := slices.Contains(got.why, conflictWhy{Cause: cause, Side: side}); names != (sideState == wantState) {
+							t.Errorf("%s: %s %s in %+v", state, side, cause, got.why)
 						}
 					}
 				}
@@ -154,9 +150,9 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 				told := !hidden && workerState == "read" && (baseState == "read" || baseState == "absent")
 				assessment := PromoteAssessment{Conflicts: []PromoteConflict{got}}
 				for reader, delta := range map[string]string{
-					"menu":          projectConflictForOutput(got, PromoteDetailFull).BaseDelta,
+					"menu":          projectConflictForOutput(got, PromoteDetailFull, nil).BaseDelta,
 					"saved preview": buildPromoteSpillResult(api.WorkerMergeResult{}, assessment).Conflicts[0].BaseDelta,
-					"digest":        buildConflictDigest(assessment.Conflicts)[0].BaseDelta,
+					"digest":        buildConflictDigest(assessment.Conflicts, [][]string{nil})[0].BaseDelta,
 				} {
 					if workerState == "read" && (delta != "") != told {
 						t.Errorf("%s: %s tells the worker's change as %q", state, reader, delta)
@@ -166,6 +162,23 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 				if !ready.NeedsReview || ready.ProposedContent != "" || ready.ProposedReconciled {
 					t.Errorf("%s: needs review %v, proposes %q (%v)", state, ready.NeedsReview, ready.ProposedContent, ready.ProposedReconciled)
 				}
+			}
+		}
+	}
+}
+
+// What is added about the versions does not change what there is to choose.
+func TestVersionNotesKeepTheChoice(t *testing.T) {
+	notes := []conflictWhy{{Cause: CauseSideEncoding, Side: sideWorker, Encoding: "utf-16le"}, {Cause: CauseSideTooLarge, Side: sideBase}}
+	for cause, want := range map[checkpoint.ConflictCause]readyChoice{
+		checkpoint.CauseAttributesOverlap: readyChoiceAttributes,
+		checkpoint.CauseLinkedFilesDiffer: readyChoiceLinked,
+		checkpoint.CauseEditsOverlap:      readyChoiceOverlapping,
+	} {
+		for count := range len(notes) + 1 {
+			c := PromoteConflict{Path: "f", Reason: api.WorkerPromoteReasonThreeWayUnresolved, why: append([]conflictWhy{{Cause: cause}}, notes[:count]...)}
+			if _, got := readyResolutionForConflict(c); got != want {
+				t.Errorf("%s with %d notes offers %q, want %q", cause, count, got, want)
 			}
 		}
 	}
@@ -199,12 +212,12 @@ func TestWhoChangedAFileDecidesWhetherItConflicts(t *testing.T) {
 					state := kind + ": base " + base + ", project " + project + ", worker " + worker
 					var held promotePrimarySnapshot
 					if project != "" {
-						held = promotePrimarySnapshot{exists: true, content: content(project), mode: 0o644}
+						held = promotePrimarySnapshot{exists: true, content: checkpoint.HeldContent(content(project)), mode: 0o644}
 					}
-					var left []byte
+					var left checkpoint.Content
 					live := &liveLanding{mode: 0o644, worker: promotePrimarySnapshot{mode: 0o644}}
 					if worker != "" {
-						left = content(worker)
+						left = checkpoint.HeldContent(content(worker))
 						live.worker = promotePrimarySnapshot{exists: true, content: left, mode: 0o644}
 					}
 					got := assessFileContent(t.Context(), "f", baseline, held, live, left, worker != "")
@@ -220,8 +233,33 @@ func TestWhoChangedAFileDecidesWhetherItConflicts(t *testing.T) {
 					case pinned && worker == base:
 						lands = project
 					default:
-						if !got.isConflict || got.landed != nil {
+						if !got.isConflict || got.landed.SHA256 != "" {
 							t.Errorf("%s: no conflict", state)
+						}
+						if text, err := got.conflict.whyText(t.Context()); err != nil || len(text) == 0 {
+							t.Errorf("%s: causes %+v read %q: %v", state, got.conflict.why, text, err)
+						}
+						var want conflictWhy
+						switch {
+						case base == "":
+							want.Cause = checkpoint.CauseBothAdded
+						case !pinned && worker == "":
+							want = conflictWhy{Cause: CauseBaseTooLarge, Side: sideWorker}
+						case !pinned && project == "":
+							want = conflictWhy{Cause: CauseBaseTooLarge, Side: sideProject}
+						case !pinned:
+							want.Cause = CauseBaseTooLarge
+						case worker == "":
+							want.Cause = checkpoint.CauseWorkerDeleted
+						case project == "":
+							want.Cause = checkpoint.CauseProjectDeleted
+						case kind == "text", kind == "text with a mark":
+							want.Cause = checkpoint.CauseEditsOverlap
+						default:
+							want.Cause = checkpoint.CauseBothChanged
+						}
+						if len(got.conflict.why) == 0 || got.conflict.why[0] != want {
+							t.Errorf("%s: causes %+v, want %+v first", state, got.conflict.why, want)
 						}
 						continue
 					}
@@ -238,7 +276,7 @@ func TestWhoChangedAFileDecidesWhetherItConflicts(t *testing.T) {
 						if !got.noop {
 							t.Errorf("%s: the project does not stay as it is", state)
 						}
-					case !bytes.Equal(got.landed, content(lands)):
+					case !bytes.Equal(got.landed.Body, content(lands)):
 						t.Errorf("%s: other bytes land than %q", state, lands)
 					}
 				}

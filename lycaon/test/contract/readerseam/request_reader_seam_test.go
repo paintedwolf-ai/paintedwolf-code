@@ -16,15 +16,18 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/decide"
+	howlschema "github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/readerfacts"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -333,8 +336,8 @@ func (heldReview) ReviewBinding(_ context.Context, job string) (*reviewcoverage.
 	return &reviewcoverage.Binding{ID: "review-of-" + job}, nil
 }
 
-// A worker is told of the reviews in the session records exactly while the
-// host has given it one.
+// A worker is told of the reviews in the session records, and its turn admits
+// reading them, exactly while the host has given it one.
 func TestWorkerRequestNamesReviewsItHolds(t *testing.T) {
 	relation, ok := recordrelations.Lookup(string(recordrelations.ReviewSubjects))
 	if !ok {
@@ -350,7 +353,18 @@ func TestWorkerRequestNamesReviewsItHolds(t *testing.T) {
 			dir := t.TempDir()
 			contractcheck.FailErr(t, "write fixture file", os.WriteFile(filepath.Join(dir, "README.md"), []byte("fixture\n"), 0o600))
 			gittest.InitCommit(t, dir, "fixture")
-			req, _ := runWorker(t, h, mock, dir)
+			req, claimed := runWorker(t, h, mock, dir)
+			ctx := sandbox.WithSessionID(workercontext.WithJob(t.Context(), claimed.ID), req.Debug.SessionID)
+			turn := toolreach.Offered([]string{toolreach.ProgramTool}).
+				WithProgramTable(h.Sessions.Manager.Coordinator.Guards.ProgramTable(ctx, req.Debug.ProfileID, ""))
+			for statement, want := range map[string]bool{
+				"SELECT 1": true,
+				howlschema.RecordRead(recordrelations.ReviewSubjects, map[string]string{"assignment_id": "review-of-" + claimed.ID}): held,
+			} {
+				if got := turn.ProgramInvocation(ctx, "sqlite3", "-readonly", `"$db/`+recordrelations.RecordsName+`"`, statement); got != want {
+					t.Errorf("a worker holding a review = %t: its turn admits %q = %t, want %t", held, statement, got, want)
+				}
+			}
 			above, _, listed := strings.Cut(req.SystemPrompt(), recordrelations.RecordsName)
 			if !listed {
 				t.Fatal("a worker who runs commands is not shown the session records")

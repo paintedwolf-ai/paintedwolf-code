@@ -336,8 +336,15 @@ func (d branchDisposal) amendRemovedWorkspaceChangesTx(ctx context.Context, tx *
 		return fmt.Errorf("find results with changes in workspace %s: %w", name, err)
 	}
 	for _, id := range jobs {
+		files := workerFilesIn(d.workspaces, workspaceRoot, id)
+		if rec != nil {
+			files = workspace.WorkerFiles{Place: workspace.FilesRecovered, Folder: rec.QuarantineDir}
+		} else if files.Place != workspace.FilesRecovered {
+			files = workspace.WorkerFiles{Place: workspace.FilesGone}
+		}
 		if _, err := amendResultTx(ctx, q, id, func(result *api.WorkerResult) bool {
 			result.ChangeReport.ChangesInWorkspace = ""
+			renameUnsaved(d.store.failureCatalog, result, files)
 			if rec != nil {
 				result.ChangeReport.ChangesInRecoveryFolder = true
 				for _, p := range rec.AffectedPaths {

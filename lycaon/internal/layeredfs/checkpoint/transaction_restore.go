@@ -132,14 +132,14 @@ func (txn *Transaction) captureRetainedTarget(slot string) (targetImage, error) 
 	if err != nil {
 		return targetImage{}, err
 	}
-	body, err := io.ReadAll(file)
+	sha, _, err := hashCopy(io.Discard, file)
 	if err != nil {
 		return targetImage{}, err
 	}
 	return targetImage{
 		Kind:     layeredfs.EntryRegular,
 		Mode:     info.Mode().Perm(),
-		SHA256:   sha256Hex(body),
+		SHA256:   sha,
 		Size:     info.Size(),
 		Xattrs:   attrs,
 		identity: id,
@@ -224,18 +224,10 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 			return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)
 		}
 	}
-	original, err := txn.readOriginal(before.SHA256)
-	if err != nil {
-		return err
+	if !safeComponent(before.SHA256) {
+		return ErrInvalidManifest
 	}
-	change := PlannedChange{
-		Path:        target.Path,
-		Action:      ActionWriteRegular,
-		Mode:        before.Mode,
-		MergedBytes: original,
-		Xattrs:      before.Xattrs,
-	}
-	if err := txn.targets.applyPlannedChange(change); err != nil {
+	if err := txn.targets.applyPlannedChange(txn.originalContent(target.Path, before)); err != nil {
 		return err
 	}
 	return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)
@@ -316,21 +308,16 @@ func (txn *Transaction) findHardLinkPeer(root *targetRoot, skipRel string, want 
 	return peer, err
 }
 
-func (txn *Transaction) readOriginal(sha string) ([]byte, error) {
-	if !safeComponent(sha) {
-		return nil, ErrInvalidManifest
+// originalContent writes back what a target held before the landing.
+func (txn *Transaction) originalContent(path layeredfs.QualifiedPath, before targetImage) PlannedChange {
+	return PlannedChange{
+		Path:         path,
+		Action:       ActionWriteRegular,
+		Mode:         before.Mode,
+		MergedSHA256: before.SHA256,
+		Source:       FileContent(txn.originalsDir(), before.SHA256),
+		Xattrs:       before.Xattrs,
 	}
-	body, err := os.ReadFile(filepath.Join(txn.originalsDir(), sha))
-	if err != nil {
-		return nil, fmt.Errorf("checkpoint: original bytes unavailable: %w", err)
-	}
-	if sha256Hex(body) != sha {
-		return nil, fmt.Errorf("%w: original bytes diverged", ErrCorruptBlob)
-	}
-	if body == nil {
-		body = []byte{}
-	}
-	return body, nil
 }
 
 func (txn *Transaction) removeTargetEntry(path layeredfs.QualifiedPath) error {

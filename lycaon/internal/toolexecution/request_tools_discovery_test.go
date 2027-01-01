@@ -24,6 +24,7 @@ import (
 )
 
 func TestRequestDiscoveryOutageToExactActivation(t *testing.T) {
+	wireFixtureGuidanceRenderer(t)
 	for _, tc := range []struct {
 		name   string
 		err    error

@@ -25,21 +25,32 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// refusingStore is a database that answers nothing while it refuses. It counts what it is asked.
+// refusingStore is a database that refuses what happens in a failure and counts what a pass asks.
+// Changes of folders are told to every host in the process, so what comes from elsewhere is
+// answered and not counted.
 type refusingStore struct {
 	db.Handle
-	refuses atomic.Bool
-	asked   atomic.Int64
+	asked atomic.Int64
 }
 
+// askedIn is the context key that names the part of the test a question belongs to.
+type askedIn struct{}
+
+const (
+	inFailure = "failure"
+	inPass    = "pass"
+)
+
 func (r *refusingStore) context(ctx context.Context) context.Context {
-	r.asked.Add(1)
-	if !r.refuses.Load() {
-		return ctx
+	switch ctx.Value(askedIn{}) {
+	case inPass:
+		r.asked.Add(1)
+	case inFailure:
+		refused, cancel := context.WithCancel(ctx)
+		cancel()
+		return refused
 	}
-	refused, cancel := context.WithCancel(ctx)
-	cancel()
-	return refused
+	return ctx
 }
 
 func (r *refusingStore) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
@@ -96,25 +107,25 @@ func newFailingWatchHost(t *testing.T, wrap func(*db.Store) db.Handle) (*serveBu
 
 // However often a thing happens while the store takes nothing, it is told once when the store does.
 func TestWhatIsHeldDoesNotGrowWithTheFailure(t *testing.T) {
-	for name, happens := range map[string]func(*testing.T, *serveBuilder, string, string){
-		"a file changes": func(t *testing.T, _ *serveBuilder, _, root string) {
-			repochange.Notify(t.Context(), repochange.Event{Kind: repochange.WorktreeChanged, ProjectDir: root})
+	for name, happens := range map[string]func(context.Context, *testing.T, *serveBuilder, string, string){
+		"a file changes": func(ctx context.Context, _ *testing.T, _ *serveBuilder, _, root string) {
+			repochange.Notify(ctx, repochange.Event{Kind: repochange.WorktreeChanged, ProjectDir: root})
 		},
-		"the branch moves": func(t *testing.T, _ *serveBuilder, _, root string) {
-			repochange.Notify(t.Context(), repochange.Event{Kind: repochange.HeadMoved, ProjectDir: root})
+		"the branch moves": func(ctx context.Context, _ *testing.T, _ *serveBuilder, _, root string) {
+			repochange.Notify(ctx, repochange.Event{Kind: repochange.HeadMoved, ProjectDir: root})
 		},
-		"a worker asks": func(t *testing.T, b *serveBuilder, _, _ string) {
-			if _, putErr := b.sessions.Decisions.Put(t.Context(), api.WorkerDecisionRequest{
+		"a worker asks": func(ctx context.Context, t *testing.T, b *serveBuilder, _, _ string) {
+			if _, putErr := b.sessions.Decisions.Put(ctx, api.WorkerDecisionRequest{
 				ChildSessionID: failingChild, WorkerID: failingJob, Question: "Which one?",
 			}); putErr != nil {
 				testutil.FailErr(t, "ask", putErr)
 			}
 		},
-		"a worker goes on": func(t *testing.T, b *serveBuilder, parent, _ string) {
-			b.sessions.Manager.Coordinator.Workers.OnWatchRunning(t.Context(), parent, failingJob, watchkind.WorkerEventState, "", "occurrence", "")
+		"a worker goes on": func(ctx context.Context, _ *testing.T, b *serveBuilder, parent, _ string) {
+			b.sessions.Manager.Coordinator.Workers.OnWatchRunning(ctx, parent, failingJob, watchkind.WorkerEventState, "", "occurrence", "")
 		},
-		"a worker stops": func(t *testing.T, b *serveBuilder, parent, _ string) {
-			b.sessions.Manager.Coordinator.Workers.OnWatchTerminal(t.Context(), parent, failingJob)
+		"a worker stops": func(ctx context.Context, _ *testing.T, b *serveBuilder, parent, _ string) {
+			b.sessions.Manager.Coordinator.Workers.OnWatchTerminal(ctx, parent, failingJob)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -126,15 +137,13 @@ func TestWhatIsHeldDoesNotGrowWithTheFailure(t *testing.T) {
 				})
 				pass := func() int64 {
 					store.asked.Store(0)
-					ws.AskAgain(t.Context())
+					ws.AskAgain(context.WithValue(t.Context(), askedIn{}, inPass))
 					return store.asked.Load()
 				}
 				idle := pass()
-				store.refuses.Store(true)
 				for range times {
-					happens(t, b, owner.SessionID, root)
+					happens(context.WithValue(t.Context(), askedIn{}, inFailure), t, b, owner.SessionID, root)
 				}
-				store.refuses.Store(false)
 				asked := pass()
 				if again := pass(); again != idle {
 					t.Fatalf("a second pass asked %d times, a pass with nothing held %d times", again, idle)
