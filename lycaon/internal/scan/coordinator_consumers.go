@@ -12,9 +12,9 @@ func (c *CoordinatorImpl) reuseDedup(
 	delegationID, canonicalPath, queueIdentity, scannerID string,
 	categories []api.ScanCategory,
 	paths []string,
-	reuseKey, supersedes, assessmentID, workflowRunID, sessionID string,
+	reuseKey, assessmentID, workflowRunID, sessionID string,
 ) (*api.CodeScan, error) {
-	existing, err := c.findDedup(ctx, delegationID, canonicalPath, queueIdentity, scannerID, categories, paths, reuseKey, supersedes)
+	existing, err := c.findDedup(ctx, delegationID, canonicalPath, queueIdentity, scannerID, categories, paths, reuseKey)
 	if err != nil || existing == nil {
 		return existing, err
 	}

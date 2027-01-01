@@ -69,6 +69,7 @@ import type {
   ConsequenceBand,
   ConsequenceCode,
   ContentApplyDecision,
+  ContentApplyUncomparedReason,
   ContentAuthority,
   ContentReviewSkipDuration,
   ContentTrustTier,
@@ -1285,6 +1286,12 @@ export const CONTENT_APPLY_DECISION = {
   APPROVE_PARTIAL: "approve_partial",
 } as const satisfies Record<string, ContentApplyDecision>;
 
+export const CONTENT_APPLY_UNCOMPARED_REASON = {
+  TOO_LARGE: "too_large",
+  NOT_TEXT: "not_text",
+  SAME_TEXT: "same_text",
+} as const satisfies Record<string, ContentApplyUncomparedReason>;
+
 export const CONTENT_AUTHORITY = {
   SYSTEM: "system",
   DEVELOPER: "developer",
@@ -2382,6 +2389,7 @@ export const SCAN_WARNING_KIND = {
   FILE_PARTIAL_SEMANTICS: "file_partial_semantics",
   TARGET_UNSCANNED: "target_unscanned",
   SOURCE_MOVED: "source_moved",
+  RUN_UNFINISHED: "run_unfinished",
 } as const satisfies Record<string, ScanWarningKind>;
 
 export const SEARCH_BUDGET = {

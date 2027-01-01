@@ -21,11 +21,11 @@ func TestCreateInPlaceDoesNotTakeAFailedLookForAnotherFile(t *testing.T) {
 		t.Run("holds "+content, func(t *testing.T) {
 			root := t.TempDir()
 			testutil.FailErr(t, "stage file", os.WriteFile(filepath.Join(root, "staged"), []byte(content), 0o600))
-			parent, err := openParent(Location{Root: root, Rel: "saved"}, false, 0)
+			parent, err := openParent(Location{Root: root, Rel: "saved"}, existingParent, 0)
 			testutil.FailErr(t, "open folder", err)
 			defer parent.close()
 			sum := sha256.Sum256([]byte(content))
-			got, err := createInPlace(parent, "staged", 0o640, Result{SHA256: hex.EncodeToString(sum[:])}, nil, func(int) error {
+			got, err := createInPlace(parent, parent, "staged", 0o640, Result{SHA256: hex.EncodeToString(sum[:])}, nil, func(int) error {
 				parent.name = strings.Repeat("x", 300) // The look then fails: the name is too long.
 				return nil
 			})
@@ -74,7 +74,7 @@ func TestCreateInPlaceKeepsWhatAnotherProgramSaves(t *testing.T) {
 			if tc.before != nil {
 				testutil.FailErr(t, "take the name first", tc.before(target))
 			}
-			parent, err := openParent(Location{Root: root, Rel: "saved"}, false, 0)
+			parent, err := openParent(Location{Root: root, Rel: "saved"}, existingParent, 0)
 			testutil.FailErr(t, "open folder", err)
 			defer parent.close()
 			reviewed := tc.staged
@@ -82,7 +82,7 @@ func TestCreateInPlaceKeepsWhatAnotherProgramSaves(t *testing.T) {
 				reviewed = "document"
 			}
 			sum := sha256.Sum256([]byte(reviewed))
-			state, err := createInPlace(parent, "staged", 0o640, Result{SHA256: hex.EncodeToString(sum[:])}, nil, func(int) error {
+			state, err := createInPlace(parent, parent, "staged", 0o640, Result{SHA256: hex.EncodeToString(sum[:])}, nil, func(int) error {
 				if tc.during != nil {
 					testutil.FailErr(t, "act meanwhile", tc.during(target))
 				}

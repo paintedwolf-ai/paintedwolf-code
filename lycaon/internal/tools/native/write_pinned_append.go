@@ -23,7 +23,7 @@ type appendLanding struct {
 // landPinnedAppend copies the held original followed by the suffix through
 // the existing stream door. Both the copied prefix and target must still name
 // the original captured bytes; no approval or source pin is refreshed.
-func landPinnedAppend(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, pin toolcontract.ExecutionRevision, suffix io.Reader, suffixBytes int64, admitSources func() error) (landing appendLanding, finalErr error) {
+func landPinnedAppend(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, pin toolcontract.ExecutionRevision, suffix io.Reader, suffixBytes int64, admitSources func() error, review contentReviewer) (landing appendLanding, finalErr error) {
 	file, err := resolved.OpenForHost()
 	if err != nil {
 		return appendLanding{}, err
@@ -48,7 +48,7 @@ func landPinnedAppend(ctx context.Context, tc tools.ToolContext, resolved projec
 	}
 	prefixHash := sha256.New()
 	prefix := io.TeeReader(io.NewSectionReader(file, 0, info.Size()), prefixHash)
-	result, err := applyAgentStream(ctx, tc, agentStreamRequest{Target: resolvedMutationTarget(resolved), Source: io.MultiReader(prefix, io.LimitReader(suffix, suffixBytes+1)), BeforeCommit: func(current fseffect.Target, staged fseffect.Result) error {
+	result, err := applyAgentStream(ctx, tc, agentStreamRequest{ReviewContent: review, Target: resolvedMutationTarget(resolved), Source: io.MultiReader(prefix, io.LimitReader(suffix, suffixBytes+1)), BeforeCommit: func(current fseffect.Target, staged fseffect.Result) error {
 		if staged.Bytes != info.Size()+suffixBytes {
 			return errors.New("exact append stream length changed")
 		}

@@ -18,6 +18,10 @@ const SnippetMaxChars = 400
 
 const historyText = `COALESCE(NULLIF(content,''),json_extract(NULLIF(tool_result_json,''),'$.content'),'')`
 
+// historyReadable selects what this session showed its reader: the chat itself
+// and the workers' reports delivered into it, which the chat shows as cards.
+const historyReadable = `(search_visible OR NULLIF(worker_summary_json,'') IS NOT NULL)`
+
 const historyCalls = `(SELECT json_group_array(json(json_remove(value,'$.extra_content','$.wire_id')))
   FROM json_each(COALESCE(NULLIF(tool_calls_json,''),'[]')))`
 

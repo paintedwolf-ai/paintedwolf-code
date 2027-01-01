@@ -33,6 +33,15 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 		Check:   bindingIdentitiesRefuseUnknownProviders,
 	},
 	{
+		Name:  "source-comparisons-ask-what-was-left-out",
+		Claim: "Whoever compares two source generations asks whether a missing path was looked for, so an unreadable file never counts as deleted.",
+		Anchors: []invariants.Anchor{
+			invariants.Decl(sourceSnapshotDir, "Comparison"),
+			invariants.Decl(sourceSnapshotDir, "Gaps"),
+		},
+		Check: sourceComparisonsAskWhatWasLeftOut,
+	},
+	{
 		Name:  "installed-commands-have-one-reading",
 		Claim: "A rule about a program or its subcommand holds however the installed program is called.",
 		Anchors: []invariants.Anchor{
@@ -107,9 +116,6 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 			{Call: "check", Finding: "violation", Key: "internal/authzcontext/store.go:scanEventRow", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
 			{Call: "check", Finding: "violation", Key: "internal/project/worktrees/inventory.go:checkoutFromRow", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
 			{Call: "check", Finding: "violation", Key: "internal/project/worktrees/usage.go:SummarizeChatRepoUsages", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
-			{Call: "check", Finding: "violation", Key: "internal/scan/finding_history.go:FixedFindingsSince", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
-			{Call: "check", Finding: "violation", Key: "internal/scan/metadata.go:scanMetadata", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
-			{Call: "check", Finding: "violation", Key: "internal/scan/store_rows.go:codeScanFromRow", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
 			{Call: "check", Finding: "violation", Key: "internal/session/store/sql_compaction.go:readCompactionView", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
 			{Call: "check", Finding: "violation", Key: "internal/session/store/sql_transcript_write.go:updateMessageSQL", Reason: "pre-existing row reader tracked for follow-up outside PR #4132"},
 		},

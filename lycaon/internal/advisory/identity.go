@@ -76,7 +76,7 @@ func IDs(ref *api.AdvisoryRef) []string {
 	}
 	normalized := *ref
 	Normalize(&normalized)
-	return sortedUnique(collect(&normalized))
+	return slices.DeleteFunc(sortedUnique(collect(&normalized)), func(id string) bool { return id == "" })
 }
 
 // BuildAdvisoryRef normalizes a record id and its aliases into advisory

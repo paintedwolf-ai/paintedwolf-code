@@ -11,10 +11,9 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 )
 
-// BranchWorkspace validates and prepares a complete worker branch.
+// BranchWorkspace validates a complete worker branch.
 type BranchWorkspace interface {
 	ValidateMeta(ctx context.Context) error
-	EnsureParents(ctx context.Context, branchRel string) error
 }
 
 // RequireBranchWorkspace validates worker-branch context wiring.

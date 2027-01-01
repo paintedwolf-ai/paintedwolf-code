@@ -160,6 +160,9 @@ func (p *process) read(stdout io.Reader, release func()) {
 	default:
 		exitErr := &ExitError{Status: exitStatus(state, waitErr, readErr), Diagnostics: p.stderr.String()}
 		p.exitErr = exitErr
+		if state == nil {
+			p.exitErr = errors.Join(exitErr, waitErr)
+		}
 		log.Warn("document core ended unexpectedly", "status", exitErr.Status, "stderr", p.stderr.String())
 	}
 	close(p.done)

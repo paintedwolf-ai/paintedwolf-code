@@ -25,15 +25,17 @@ func (m *Service) ProgramProgressState(ctx context.Context, sessionID string) (p
 	if sess == nil || sess.ID != sessionID {
 		return progress.PrerequisiteState{}, fmt.Errorf("session progress identity unavailable")
 	}
-	state, err := m.progressPrerequisitesOf(ctx, sess)
-	return state, errors.Join(err, ctx.Err())
+	return m.progressPrerequisitesOf(ctx, sess), ctx.Err()
 }
 
-func (m *Service) progressPrerequisitesOf(ctx context.Context, sess *api.Session) (progress.PrerequisiteState, error) {
+func (m *Service) progressPrerequisitesOf(ctx context.Context, sess *api.Session) progress.PrerequisiteState {
 	root := sessiontree.Root(sess)
 	var snapshot progress.Snapshot
+	var unread []error
 	if m.progress != nil {
-		snapshot, _ = m.progress.Snapshot(ctx, root)
+		var err error
+		snapshot, err = m.progress.Snapshot(ctx, root)
+		unread = append(unread, err)
 	}
 	state := progress.PrerequisiteState{
 		SessionID:     sess.ID,
@@ -44,17 +46,12 @@ func (m *Service) progressPrerequisitesOf(ctx context.Context, sess *api.Session
 	}
 	if m.workflows != nil && m.workflows.Policy != nil {
 		active, err := m.workflows.Policy.ActivePhaseHasReviewLoop(ctx, sess.ID)
-		if err != nil {
-			return progress.PrerequisiteState{}, err
-		}
-		state.ReviewLoopActive = active
+		state.ReviewLoopActive, unread = active, append(unread, err)
 	}
 	if m.ProgressClosure != nil {
 		waiting, err := m.ProgressClosure.Shown(ctx, root)
-		if err != nil {
-			return progress.PrerequisiteState{}, err
-		}
-		state.Reconciliation = waiting
+		state.Reconciliation, unread = waiting, append(unread, err)
 	}
-	return state, nil
+	state.Unread = errors.Join(unread...)
+	return state
 }

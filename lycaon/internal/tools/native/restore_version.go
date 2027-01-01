@@ -91,13 +91,8 @@ func (t *RestoreVersionTool) Run(ctx context.Context, args map[string]any, tctx 
 		return "", err
 	}
 
-	review, err := prepareContentReview(ctx, t.ContentApply, "restore_version", resolved, tctx)
-	if err != nil {
-		return "", err
-	}
-
 	if targetVer.State == api.SourceVersionStateAbsent {
-		return restoreAbsentVersion(ctx, tctx, resolved, targetVersionID, review)
+		return restoreAbsentVersion(ctx, tctx, resolved, targetVersionID)
 	}
 
 	targetContent, err := targetVer.Text()
@@ -111,6 +106,10 @@ func (t *RestoreVersionTool) Run(ctx context.Context, args map[string]any, tctx 
 				"detail":         fmt.Sprintf("exact content for version %s is unavailable", targetVersionID),
 			},
 		}
+	}
+	review, err := prepareContentReview(ctx, t.ContentApply, "restore_version", resolved, tctx)
+	if err != nil {
+		return "", err
 	}
 	return t.restoreContent(ctx, tctx, resolved, targetContent, targetVersionID, review)
 }
@@ -226,7 +225,6 @@ func restoreAbsentVersion(
 	tctx tools.ToolContext,
 	resolved projectpaths.Resolved,
 	targetVersionID string,
-	review ContentReview,
 ) (string, error) {
 	path := resolved.DisplayPath
 	var (
@@ -256,11 +254,6 @@ func restoreAbsentVersion(
 		beforeSHA = textfile.SHA256(raw)
 	} else {
 		return "", fmt.Errorf("read failed: %w", err)
-	}
-	if review != nil {
-		if err := review.ApproveRemoval(ctx, before, tctx); err != nil {
-			return "", err
-		}
 	}
 
 	limits, err := toolcontract.CatalogProgramMemoryLimits()

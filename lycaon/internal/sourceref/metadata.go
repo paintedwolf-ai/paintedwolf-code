@@ -3,7 +3,6 @@ package sourceref
 import (
 	"database/sql"
 	"fmt"
-	"path"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/jsonblob"
@@ -123,5 +122,5 @@ func validateNavigationRefs(refs []api.NavigationReference) error {
 // ValidNavigationPath is the single rule for stored navigation paths.
 func ValidNavigationPath(value string) bool {
 	trimmed := strings.TrimSpace(value)
-	return trimmed != "" && trimmed == value && !strings.ContainsAny(trimmed, "\\\x00\r\n") && !strings.HasPrefix(trimmed, "/") && path.Clean(trimmed) == trimmed && trimmed != "." && trimmed != ".." && !strings.HasPrefix(trimmed, "../")
+	return trimmed != "" && trimmed == value && value != "." && canonicalSourcePath(value)
 }

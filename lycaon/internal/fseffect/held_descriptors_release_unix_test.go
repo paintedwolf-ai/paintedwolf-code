@@ -9,9 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"golang.org/x/sys/unix"
 )
 
 func TestReleaseCachedParentsRespectsPathBoundariesAndReopen(t *testing.T) {
@@ -33,7 +34,7 @@ func TestReleaseCachedParentsRespectsPathBoundariesAndReopen(t *testing.T) {
 
 	// Sibling prefix and whitespace-distinct roots must not be evicted by ReleaseCachedParents(root).
 	for _, protected := range []string{sibling, trailingSpace} {
-		parent, err := openParent(Location{Root: protected, Rel: "sub/file.txt"}, true, 0o755)
+		parent, err := openParent(Location{Root: protected, Rel: "sub/file.txt"}, makeParent, 0o755)
 		testutil.FailErr(t, "open protected parent", err)
 		protectedFD := parent.fd
 		parent.close()
@@ -53,7 +54,7 @@ func TestReleaseCachedParentsRespectsPathBoundariesAndReopen(t *testing.T) {
 	}
 
 	// Populate cache with a nested directory beneath root and release through symlink alias.
-	nestedParent, err := openParent(Location{Root: nested, Rel: "model-content/ab/blob"}, true, 0o755)
+	nestedParent, err := openParent(Location{Root: nested, Rel: "model-content/ab/blob"}, makeParent, 0o755)
 	testutil.FailErr(t, "open nested parent", err)
 	nestedFD := nestedParent.fd
 	nestedParent.close()
@@ -72,7 +73,7 @@ func TestReleaseCachedParentsRespectsPathBoundariesAndReopen(t *testing.T) {
 	}
 
 	// Repeated reopen beneath the same root succeeds and repopulates the cache cleanly.
-	reopened, err := openParent(Location{Root: nested, Rel: "model-content/ab/blob"}, true, 0o755)
+	reopened, err := openParent(Location{Root: nested, Rel: "model-content/ab/blob"}, makeParent, 0o755)
 	testutil.FailErr(t, "reopen nested parent", err)
 	if err := unix.Fstat(reopened.fd, &st); err != nil {
 		reopened.close()
@@ -88,7 +89,7 @@ func TestReleaseCachedParentsPreservesConcurrentCallerRef(t *testing.T) {
 	testutil.FailErr(t, "mkdir", os.MkdirAll(nested, 0o755))
 	t.Cleanup(func() { ReleaseCachedParents(root) })
 
-	held, err := openParent(Location{Root: nested, Rel: "model-content/cd/blob"}, true, 0o755)
+	held, err := openParent(Location{Root: nested, Rel: "model-content/cd/blob"}, makeParent, 0o755)
 	testutil.FailErr(t, "open held parent", err)
 	heldFD := held.fd
 

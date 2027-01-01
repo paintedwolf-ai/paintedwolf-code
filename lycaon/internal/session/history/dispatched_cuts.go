@@ -51,7 +51,7 @@ func buildHistoryCutState(
 	anchorsRebuilt bool,
 ) modelcall.HistoryCutState {
 	notices := snapshotCoverageNotices(fitted)
-	fitOmissions := newHistorySource(original, nil, original).omitted(disjointOmissionIntervals(original, fitted))
+	fitOmissions := newHistorySource(original, store.EarlierMessages{}, original).omitted(disjointOmissionIntervals(original, fitted))
 	omissions := fittedOmissionIntervals(fitOmissions, notices)
 
 	state := modelcall.HistoryCutState{

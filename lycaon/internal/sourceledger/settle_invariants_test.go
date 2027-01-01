@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // TestCommandWindowStartInventoryContainsEveryEarlierWrite verifies I2 (and I1)
@@ -528,4 +529,95 @@ func TestCommandWindowStartMeasuredCost(t *testing.T) {
 
 	t.Logf("500-file command window start (ordered=%v): first_open=%v repeat_open=%v standalone_anchorStart=%v",
 		repochange.PlatformBarrierOrdered, firstOpenDur, repeatOpenDur, anchorDur)
+}
+
+// A command's last write belongs to its window whatever the watcher has to say
+// about it by then, and whether the window closes or only falls idle.
+func TestWindowClaimsTheLastWriteWhateverTheWatcherAnswers(t *testing.T) {
+	quiet := func(t testing.TB, root string) {
+		repochangetest.ControlStream(t, root, repochange.SettleQuiet)
+		repochangetest.Watch(t, root)
+	}
+	watchers := map[string]struct {
+		watch func(testing.TB, string)
+		// turn is what becomes of the watcher after the window opened.
+		turn func(ctx context.Context, t testing.TB, root string)
+	}{
+		"delivers":        {quiet, func(ctx context.Context, _ testing.TB, root string) { deliverWrites(ctx, root, "gen.txt") }},
+		"stops settling":  {quiet, func(_ context.Context, t testing.TB, root string) { repochangetest.StallStream(t, root) }},
+		"proves no order": {watchDelayed, nil},
+		"is closed":       {quiet, func(_ context.Context, _ testing.TB, root string) { repochange.CloseRoot(root) }},
+		"never ran":       {nil, nil},
+	}
+	endings := map[string]func(*testing.T, context.Context, *Store, *OpenCommandWindow){
+		"closes": func(t *testing.T, ctx context.Context, _ *Store, window *OpenCommandWindow) {
+			closeAndSettle(t, ctx, window)
+		},
+		"falls idle": func(t *testing.T, ctx context.Context, store *Store, window *OpenCommandWindow) {
+			window.ReleaseOpener(ctx)
+			testutil.WaitFor(t, "the window falls idle", func() bool {
+				open := store.Commands.OpenSessionWindows("p1", "s1")
+				return len(open) == 1 && !open[0].Active
+			})
+		},
+	}
+	for name, watcher := range watchers {
+		for ending, end := range endings {
+			t.Run(name+"/"+ending, func(t *testing.T) {
+				ctx := t.Context()
+				store, root := setupCommandWindowStartLedger(t, ctx, watcher.watch, sourcesnapshot.QuietWait)
+				elapsed := make(chan time.Time)
+				close(elapsed)
+				setWindowTimer(store.Commands, func() <-chan time.Time { return elapsed })
+				window := openTestWindow(t, store, ctx, root, "./gen.sh")
+				writeRootFile(t, root, "gen.txt", "generated\n")
+				if watcher.turn != nil {
+					watcher.turn(ctx, t, root)
+				}
+				end(t, ctx, store, window)
+				if effect := newestEffects(t, store, ctx)["gen.txt"]; effect.CommandWindowID != window.ID {
+					t.Fatalf("the last write = %+v, want window %s", effect, window.ID)
+				}
+			})
+		}
+	}
+}
+
+// Without its start a window cannot tell what its command created, so it does
+// not call its folder observed.
+func TestWindowWithoutItsStartObservedNothing(t *testing.T) {
+	ctx := t.Context()
+	store, root := setupCommandWindowStartLedger(t, ctx, nil, sourcesnapshot.QuietWait)
+	window := openTestWindow(t, store, ctx, root, "./gen.sh")
+	window.window.moveStart("a start that is gone")
+	writeRootFile(t, root, "gen.txt", "generated\n")
+	closeAndSettle(t, ctx, window)
+	coverage := window.Coverage()
+	stored, err := store.Commands.CommandWindows(ctx, []string{window.ID})
+	testutil.FailErr(t, "read the settled window", err)
+	for name, folders := range map[string][]FolderCoverage{"result": coverage, "record": stored[window.ID].Coverage} {
+		if len(folders) != 1 || folders[0].State != api.SourceWindowCoverageNotObserved || folders[0].Reason != api.SourceWindowGapBaselineIncomplete {
+			t.Errorf("%s coverage = %+v, want the folder not observed", name, folders)
+		}
+	}
+}
+
+// Once the watcher has delivered everything, a window's start and end check no
+// file's content again, and take no pass at all where its word is proof.
+func TestWindowOnASettledWatcherChecksNoFileAgain(t *testing.T) {
+	ctx := t.Context()
+	store, root := setupCommandWindowStartLedger(t, ctx, func(t testing.TB, root string) {
+		repochangetest.ControlStream(t, root, repochange.SettleQuiet)
+		repochangetest.Watch(t, root)
+	}, sourcesnapshot.QuietWait)
+	proof := sourcesnapshot.ChangeTokenTrusted([]sourcesnapshot.Root{{Path: root}})
+	for _, moment := range []string{"start", "end"} {
+		req, err := store.Commands.boundaryRequest(ctx, "p1", onDiskRoots(root))
+		testutil.FailErr(t, "request at the "+moment, err)
+		if req.Force == proof || req.Verify == sourcesnapshot.VerifyContent {
+			t.Errorf("%s request = force %v, verify %q, with delivery proven %v", moment, req.Force, req.Verify, proof)
+		}
+		writeRootFile(t, root, "gen.txt", "generated\n")
+		deliverWrites(ctx, root, "gen.txt")
+	}
 }

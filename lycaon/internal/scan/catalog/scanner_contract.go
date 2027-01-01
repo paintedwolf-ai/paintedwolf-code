@@ -157,10 +157,13 @@ func scannerDefinitionFingerprint(e ScannerEntry) string {
 	write(strconv.Itoa(runtime.HardLimitSec))
 	write(strconv.Itoa(runtime.CPUUnits))
 	write(strconv.Itoa(runtime.Parallelism))
-	write(strconv.Itoa(len(e.OkExitCodes)))
-	for _, code := range e.OkExitCodes {
-		write(strconv.Itoa(code))
+	for _, codes := range [][]int{completedExitCodes(e.OkExitCodes), e.FindingsExitCodes} {
+		write(strconv.Itoa(len(codes)))
+		for _, code := range codes {
+			write(strconv.Itoa(code))
+		}
 	}
+	write(strconv.FormatBool(e.ErrorsOnStderr))
 	sum := sha256.Sum256([]byte(canonical.String()))
 	return hex.EncodeToString(sum[:])
 }

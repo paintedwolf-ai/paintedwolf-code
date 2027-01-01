@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/protectedpath"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
 type agentPolicyRegistration struct{ roots func() []string }
@@ -67,9 +68,26 @@ func AgentPolicyPath(path string, roots ...string) (protectedpath.AgentPolicyLoc
 	return AgentPolicyClassifier(roots...)(path)
 }
 
+// policyPlace is a folder whose files the loaders find below name in a project.
+type policyPlace struct{ folder, name string }
+
+// policyPlaces lists each root, and where a link keeps its settings folder.
+func policyPlaces(roots []string) []policyPlace {
+	resolved := agentPolicyRoots(roots)
+	places := make([]policyPlace, 0, len(resolved))
+	for _, root := range resolved {
+		places = append(places, policyPlace{folder: root})
+		entry := settingsoverlay.Dir(root)
+		if folder := fspath.CanonicalPath(entry); folder != "" && !PathEqual(folder, entry) {
+			places = append(places, policyPlace{folder: folder, name: settingsoverlay.DirName()})
+		}
+	}
+	return places
+}
+
 // AgentPolicyClassifier resolves the roots once for classifying many paths.
 func AgentPolicyClassifier(roots ...string) func(path string) (protectedpath.AgentPolicyLocation, bool) {
-	resolved := agentPolicyRoots(roots)
+	places := policyPlaces(roots)
 	var mu sync.Mutex
 	var lastDir, lastCanonicalDir string
 	return func(path string) (protectedpath.AgentPolicyLocation, bool) {
@@ -105,12 +123,12 @@ func AgentPolicyClassifier(roots ...string) func(path string) (protectedpath.Age
 		if p == "" {
 			p = fspath.CanonicalPath(cleaned)
 		}
-		for _, root := range resolved {
-			if !PathAtOrUnder(p, root) || len(p) <= len(root) {
+		for _, place := range places {
+			if !PathAtOrUnder(p, place.folder) || len(p) <= len(place.folder) {
 				continue
 			}
 			// The prefix matched, possibly with folded case; the tail is the relative path.
-			rel := strings.TrimPrefix(p[len(root):], string(filepath.Separator))
+			rel := filepath.Join(place.name, strings.TrimPrefix(p[len(place.folder):], string(filepath.Separator)))
 			for _, location := range protectedpath.AgentPolicyLocations() {
 				if location.Contains(rel) {
 					return location, true
