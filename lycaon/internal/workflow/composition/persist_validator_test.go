@@ -170,7 +170,7 @@ phases:
 	}
 }
 
-func TestPersistRefusesWhenAnotherWorkflowTakesTriggerDuringReview(t *testing.T) {
+func TestPublishRefusesATriggerTakenSinceThePlan(t *testing.T) {
 	p, store := testPersister(t)
 	projectDir := t.TempDir()
 	manifestFor := func(id string) string {
@@ -198,29 +198,19 @@ phases:
 	testutil.FailErr(t, "seed first draft", store.Upsert(t.Context(), "sess-1", []byte(manifestFor("alpha")), workflowdrafts.Coordinator, nil))
 	testutil.FailErr(t, "seed second draft", store.Upsert(t.Context(), "sess-2", []byte(manifestFor("beta")), workflowdrafts.Coordinator, nil))
 
-	_, err := p.Persist(t.Context(), workflowcomposition.PersistRequest{
-		SessionID:  "sess-1",
-		ProjectDir: projectDir,
-		WorkflowID: "alpha",
-		Version:    "1.0.0",
-		Confirm:    true,
-		Trigger:    "/shared-trigger",
-		Review: func(ctx context.Context, _ workflowcomposition.PersistFile) error {
-			// Another workflow claims the same trigger while this review is open.
-			_, rErr := p.Persist(ctx, workflowcomposition.PersistRequest{
-				SessionID:  "sess-2",
-				ProjectDir: projectDir,
-				WorkflowID: "beta",
-				Version:    "1.0.0",
-				Confirm:    true,
-				Trigger:    "/shared-trigger",
-			})
-			return rErr
-		},
-	})
+	request := func(session, id string) workflowcomposition.PersistRequest {
+		return workflowcomposition.PersistRequest{
+			SessionID: session, ProjectDir: projectDir, WorkflowID: id, Version: "1.0.0", Confirm: true, Trigger: "/shared-trigger",
+		}
+	}
+	planned, err := p.Plan(t.Context(), request("sess-1", "alpha"))
+	testutil.FailErr(t, "plan the first workflow", err)
+	_, err = p.Persist(t.Context(), request("sess-2", "beta"))
+	testutil.FailErr(t, "publish the second workflow", err)
+	err = p.Publish(t.Context(), *planned)
 	var vf *workflowcomposition.ComposeValidationFailed
 	if !errors.As(err, &vf) || len(vf.Errors) == 0 || vf.Errors[0].Code != "trigger_collision" {
-		t.Fatalf("Persist err = %v, want trigger_collision", err)
+		t.Fatalf("Publish err = %v, want trigger_collision", err)
 	}
 	// Refused workflow was never written, and its draft remains in the session store.
 	if _, statErr := os.Stat(filepath.Join(projectDir, settingsoverlay.DirName(), "workflows", "alpha", "workflow.yaml")); !os.IsNotExist(statErr) {

@@ -293,24 +293,47 @@ func (p *Persister) Publish(ctx context.Context, pub Publication) error {
 		return err
 	}
 	defer unlock()
-	check := func() error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		current, exists, err := readManifest(pub.target())
-		if err != nil {
-			return err
-		}
-		published := exists && bytes.Equal(current, []byte(pub.YAML))
-		if !published && (exists != pub.Exists || !bytes.Equal(current, pub.Before)) {
-			return ErrManifestMoved
-		}
-		return p.checkPublication(&pub)
-	}
-	if err := check(); err != nil {
+	if err := p.Check(ctx, pub); err != nil {
 		return err
 	}
-	return replaceManifest(pub.target(), []byte(pub.YAML), func(fseffect.Target, fseffect.Result) error { return check() })
+	return replaceManifest(pub.target(), []byte(pub.YAML), func(fseffect.Target, fseffect.Result) error { return p.Check(ctx, pub) })
+}
+
+// Check reports what keeps a prepared workflow from being published now.
+func (p *Persister) Check(ctx context.Context, pub Publication) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	current, exists, err := readManifest(pub.target())
+	if err != nil {
+		return err
+	}
+	published := exists && bytes.Equal(current, []byte(pub.YAML))
+	if !published && (exists != pub.Exists || !bytes.Equal(current, pub.Before)) {
+		return ErrManifestMoved
+	}
+	return p.checkPublication(&pub)
+}
+
+// Beside refuses a publication that cannot be in the project together with
+// others that are prepared with it: one file holds one workflow, and one
+// trigger starts one.
+func (p Publication) Beside(others []Publication) error {
+	for _, other := range others {
+		switch {
+		case other.File() == p.File():
+			return &ComposeValidationFailed{Errors: []api.ComposeValidationError{{
+				Field: "workflow_id", Code: "workflow_file_taken",
+				Message: fmt.Sprintf("workflow %q is saved twice at once; the project keeps one version of it", p.Draft.WorkflowID),
+			}}}
+		case p.Trigger != "" && other.Trigger == p.Trigger:
+			return &ComposeValidationFailed{Errors: []api.ComposeValidationError{{
+				Field: "trigger", Code: "trigger_collision",
+				Message: fmt.Sprintf("trigger %q already declared by %s", p.Trigger, workflowdef.ManifestKey(other.Draft.WorkflowID, other.Draft.Version)),
+			}}}
+		}
+	}
+	return nil
 }
 
 func replaceManifest(target fseffect.Location, content []byte, unmoved func(fseffect.Target, fseffect.Result) error) error {
