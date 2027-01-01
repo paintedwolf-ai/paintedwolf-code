@@ -3,7 +3,6 @@ package native
 import (
 	"context"
 	"errors"
-	"math"
 
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
