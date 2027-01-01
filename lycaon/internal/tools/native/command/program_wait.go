@@ -107,7 +107,7 @@ func waitForSessionJobs(ctx context.Context, jobs *SessionJobs, request commandp
 		if result.Terminal == toolcontract.ProducerRefused {
 			return result, err
 		}
-		return ownerFailure(err), err
+		return readFailure(err), err
 	}
 	if next {
 		if len(exact) == 0 {
