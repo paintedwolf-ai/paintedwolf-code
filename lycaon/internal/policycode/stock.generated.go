@@ -507,6 +507,7 @@ var stock = map[string]Code{
 	"SANDBOX_PATH_TOO_LONG":                            {"SANDBOX_PATH_TOO_LONG", api.ToolResultUiVisibilityBenign},
 	"SANDBOX_PROJECT_FOLDER_REFUSED":                   {"SANDBOX_PROJECT_FOLDER_REFUSED", api.ToolResultUiVisibilityBenign},
 	"SANDBOX_READ_PATH_DENIED":                         {"SANDBOX_READ_PATH_DENIED", api.ToolResultUiVisibilityBenign},
+	"SANDBOX_RECOVERY_STORE_REFUSED":                   {"SANDBOX_RECOVERY_STORE_REFUSED", api.ToolResultUiVisibilityBenign},
 	"SANDBOX_REFUSAL_REPORT_SILENT":                    {"SANDBOX_REFUSAL_REPORT_SILENT", api.ToolResultUiVisibilityBenign},
 	"SANDBOX_REFUSED_PROGRAM_FAILED":                   {"SANDBOX_REFUSED_PROGRAM_FAILED", api.ToolResultUiVisibilityBenign},
 	"SANDBOX_REFUSED_PROGRAM_STOPPED":                  {"SANDBOX_REFUSED_PROGRAM_STOPPED", api.ToolResultUiVisibilityBenign},

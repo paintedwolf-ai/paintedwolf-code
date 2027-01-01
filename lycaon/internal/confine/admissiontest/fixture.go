@@ -5,6 +5,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/internal/admissionstate"
 )
 
@@ -31,4 +32,17 @@ func Enable(t testing.TB) {
 			admissionstate.ProcessEnabled.Store(before)
 		}
 	})
+}
+
+// Require keeps the policy active like Enable and ends the test unless programs
+// really start inside the sandbox. A process without the policy runs them
+// unconfined, and confine.RequireApplied accepts that.
+func Require(t *testing.T) {
+	t.Helper()
+	Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
+	t.Setenv("LYCAON_BYPASS_APPROVALS", "")
+	if !confine.Enforcing() {
+		t.Fatal("this test needs the sandbox, and programs would start without it")
+	}
 }

@@ -391,7 +391,11 @@ func compileFilesystemPlan(rules FilesystemRules) (linuxsandbox.Filesystem, erro
 		case opStart: // The path rules above decide starts.
 		case opUnlink:
 			for _, match := range rule.matches {
-				pc.fs.PinnedAncestors = append(pc.fs.PinnedAncestors, match.literal)
+				if match.byName {
+					pc.fs.HeldEntries = append(pc.fs.HeldEntries, match.literal)
+				} else {
+					pc.fs.PinnedAncestors = append(pc.fs.PinnedAncestors, match.literal)
+				}
 			}
 		case opCreate:
 			for _, match := range rule.matches {

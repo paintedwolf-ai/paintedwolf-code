@@ -33,13 +33,17 @@ func verdictFixture(t *testing.T, outside string) (confine.Confinement, []bounda
 	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
 	project := t.TempDir()
 	workerSource := t.TempDir()
+	linked := t.TempDir()
+	testutil.FailErr(t, "create overlay", os.Mkdir(filepath.Join(linked, settingsoverlay.DirName()), 0o700))
+	testutil.FailErr(t, "create kept copies", os.Mkdir(filepath.Join(linked, "kept"), 0o700))
+	testutil.FailErr(t, "link the recovery store", os.Symlink(filepath.Join(linked, "kept"), settingsoverlay.RecoveryDir(linked)))
 	scratch := filepath.Join(home, "scratch")
 	testutil.FailErr(t, "create scratch root", os.MkdirAll(scratch, 0o700))
 	granted := filepath.Join(project, "pkg", "granted", "AGENTS.md")
 	writeFixtureFile(t, granted)
 
 	c := confine.Confinement{
-		Roots:             []string{project},
+		Roots:             []string{project, linked},
 		Workspaces:        confine.WorkspaceRoots{SessionScratch: scratch},
 		ReadDenyPaths:     []string{workerSource},
 		PolicyWriteGrants: []confine.ProtectedPathGrant{confine.NewProtectedPathGrant(granted)},
@@ -53,6 +57,9 @@ func verdictFixture(t *testing.T, outside string) (confine.Confinement, []bounda
 		{"granted instruction file", confine.AccessWrite, granted, true, allowed},
 		{"overlay approvals settings", confine.AccessWrite, overlaySink, false, confine.FloorVerdict{Layer: confine.FloorAgentPolicy}},
 		{"project skill", confine.AccessWrite, filepath.Join(project, ".agents", "skills", "review", "SKILL.md"), false, confine.FloorVerdict{Layer: confine.FloorAgentPolicy}},
+		{"recovery store, not there yet", confine.AccessWrite, filepath.Join(settingsoverlay.RecoveryDir(project), "copy"), false, confine.FloorVerdict{Layer: confine.FloorRecoveryStore}},
+		{"recovery store through a link", confine.AccessWrite, filepath.Join(settingsoverlay.RecoveryDir(linked), "copy"), true, confine.FloorVerdict{Layer: confine.FloorRecoveryStore}},
+		{"recovery store read", confine.AccessRead, filepath.Join(settingsoverlay.RecoveryDir(linked), "copy"), true, allowed},
 		{"instruction file outside every project", confine.AccessWrite, filepath.Join(home, "scratch", "AGENTS.md"), false, allowed},
 		{"control plane file", confine.AccessWrite, filepath.Join(control, "approvals.yaml"), false, confine.FloorVerdict{Layer: confine.FloorControlPlane}},
 		{"key material write", confine.AccessWrite, filepath.Join(home, ".ssh", "id_ed25519"), false, confine.FloorVerdict{Layer: confine.FloorProtected}},

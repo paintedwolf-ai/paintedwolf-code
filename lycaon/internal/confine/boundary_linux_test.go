@@ -351,9 +351,10 @@ func TestCompileFilesystemPlanReadsMountedViewPolicyFilesFromItsInventory(t *tes
 		return p, inv
 	}
 
+	before := core.Stats()
 	effPlan, inv1 := compileWithInventory()
-	if st := core.Stats(); st.LowerDirReads != 0 || st.LowerLookups != 0 {
-		t.Fatalf("PolicyInventory touched lower provider: %+v", st)
+	if after := core.Stats(); after.LowerDirReads != before.LowerDirReads || after.LowerLookups != before.LowerLookups {
+		t.Fatalf("PolicyInventory touched lower provider: before %+v, after %+v", before, after)
 	}
 	for _, rel := range []string{
 		"parent-dir/" + protectedpath.AgentsMDFileName,
