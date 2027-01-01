@@ -301,6 +301,8 @@ tool_classes:
   # Hands planned work to workers (OAR tool_is_delegation).
   delegation:
     - instruct_worker
+  # Puts a workflow in front of the person (OAR tool_is_state).
+  workflow_state: []
   # The call's result is where a worker round it admits completes; its
   # agent_type argument names the worker's agent.
   starts_worker_round:
@@ -435,6 +437,20 @@ retired_tool_classes:
   code_rewrite: [partial_file_change]
   delegate_dispatch: [starts_worker_round]
   verify: [command_surface, execution_receipt, program_execution]
+  state_start: [workflow_state]
+  workflow_advance: [defers_phase_exit]
+  workflow_transition: [defers_phase_exit]
+  submit_verdict: [defers_phase_exit]
+
+# Classes of record writes that no released tool stands for. A condition on a
+# class holds for them as it does for a tool.
+# Codegen: ./task codegen:native-tool-contracts
+operation_classes:
+  blueprint_plans.insert: [delegation]
+
+# Subsystem owners whose records no native tool serves.
+# Codegen: ./task codegen:record-relations
+record_owners: [blueprints, workflows]
 
 # In-process tools execute synchronously within the caller's context deadline.
 # Codegen: ./task codegen:native-tool-contracts

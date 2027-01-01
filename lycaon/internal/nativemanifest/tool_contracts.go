@@ -213,6 +213,13 @@ func (c Config) ValidateToolClasses(known func(string) bool) error {
 			return err
 		}
 	}
+	for operation, classes := range c.OperationClasses {
+		for _, class := range classes {
+			if _, ok := c.ToolClasses[class]; !ok {
+				return fmt.Errorf("operation_classes.%s: unknown class %q", operation, class)
+			}
+		}
+	}
 	return c.validateExecutionReceipts()
 }
 

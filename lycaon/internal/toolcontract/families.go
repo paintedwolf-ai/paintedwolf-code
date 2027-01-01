@@ -224,9 +224,9 @@ func InvocationClassesOf(name string) InvocationClasses {
 		Delegation: classes.Has(ClassDelegation),
 		Python:     classes.Has(ClassPythonExecution),
 		Program:    classes.Has(ClassProgramExecution),
+		State:      classes.Has(ClassWorkflowState),
 	}
 	if contract, ok := Lookup(strings.TrimSpace(strings.ToLower(name))); ok {
-		out.State = contract.Owner == OwnerWorkflowState
 		out.PayloadChunkable = contract.ChunkablePayload
 		out.ChangesFiles = contract.Supports(CapabilityFileChange)
 	}

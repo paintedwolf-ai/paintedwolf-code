@@ -26,7 +26,7 @@ var toolPropertyBindings = []ToolPropertyBinding{
 		Property:     "state",
 		FactName:     "paintedwolf.tool_is_state",
 		SourceSymbol: ToolPropertySourceSymbol,
-		Description:  "catalog tool contract owner is workflow_state",
+		Description:  "catalog tool class workflow_state",
 		Read:         func(c InvocationClasses) bool { return c.State },
 	},
 	{
