@@ -36,6 +36,7 @@ const (
 	ListeningPorts         Name = "listening_ports"
 	MessageParts           Name = "message_parts"
 	Messages               Name = "messages"
+	Search Name = "search"
 	Network                Name = "network"
 	Notes                  Name = "notes"
 	ObservationLines       Name = "observation_lines"
@@ -2169,3 +2170,7 @@ func (r *Readers) Bounds(ctx context.Context, name Name) (Bounds, error) {
 	}
 	return Bounds{}, ErrNoReader
 }
+
+var rowCountText = RowCountText{}
+
+var unmatchedText = UnmatchedText{}

@@ -96,6 +96,20 @@ func ProfileReach(
 	}
 }
 
+var recordsOnlyEffects, _ = toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandNetworkEgress)
+
+// ForRecordsOnly is p for a session without a folder: a command reads and writes
+// the host's records as p allows, and reaches no file, program or local endpoint.
+// The network effect stays for the tools that fetch; no records command uses it.
+func (p ToolProfile) ForRecordsOnly() ToolProfile {
+	if p.CommandScope != recordrelations.CommandScopeRecords {
+		p.CommandScope, p.RootRelations = recordrelations.CommandScopeRecords, nil
+	}
+	loopback, _ := toolcontract.NewCommandTokens(toolcontract.TokenLoopbackProbe)
+	p.CommandEffects = p.CommandEffects.RestrictClasses(recordsOnlyEffects) &^ loopback
+	return p
+}
+
 // relationsWithoutTool lists the relations whose required tool the live or the
 // frozen profile does not allow.
 func relationsWithoutTool(live ToolProfile, frozen *ToolProfile) map[recordrelations.Name]bool {
