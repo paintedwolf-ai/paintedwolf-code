@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -174,9 +175,15 @@ func (f printfFormat) apply(inv *invocation, out io.Writer, args []string) (cons
 			d = d.sized(func() int64 { return numbers.integer(next()) })
 			arg := next()
 			switch d.verb {
-			case 's':
-				err = pad(out, d, arg)
-			case 'b':
+			case 's', 'b':
+				if commandprogram.HoldsSecretMark(arg) && (d.verb == 'b' || d.width != "") {
+					_, err = io.WriteString(out, inv.request.Marks.Derive(arg, d.text))
+					break
+				}
+				if d.verb == 's' {
+					err = pad(out, d, arg)
+					break
+				}
 				var decoded bytes.Buffer
 				stopped = decodeEscapes(&decoded, arg, escapeEcho)
 				err = pad(out, d, decoded.String())
@@ -202,6 +209,20 @@ func (f printfFormat) apply(inv *invocation, out io.Writer, args []string) (cons
 		}
 	}
 	return consumed, false, nil
+}
+
+// text is the conversion of a secret's value, built once it is approved.
+func (d directive) text(value string) (string, error) {
+	var out bytes.Buffer
+	if d.verb == 'b' {
+		if decodeEscapes(&out, value, escapeEcho) {
+			return "", errors.New("the secret's value ends the output of printf at \\c")
+		}
+		value = out.String()
+		out.Reset()
+	}
+	err := pad(&out, d, value)
+	return out.String(), err
 }
 
 // printfNumbers converts numeric arguments, reporting invalid ones on the

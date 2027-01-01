@@ -30,6 +30,16 @@ func (r *Resolution) ApproveRelease(release Release) {
 	})
 }
 
+// Releases are the reviewed handoffs so far, for a later part of the same one.
+func (r *Resolution) Releases() []Release {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.permissions)
+}
+
 // UseCovered reports whether an approved handoff covers fingerprint for recipient.
 func (r *Resolution) UseCovered(fingerprint secretmatch.SecretFingerprint, recipient secretmatch.Recipient) bool {
 	if r == nil || !recipient.Surface.AcceptsDestination(recipient.Kind) {

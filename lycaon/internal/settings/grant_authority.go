@@ -53,6 +53,9 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
 	}
 	predicate := GrantPredicateForAction(action)
+	if row := action.Invocation.Row; row != nil {
+		predicate.Pattern = rowAnswerSubject(action.Invocation, result.MatchedRules)
+	}
 	if action.Invocation.Tool == "write_root" && predicate.Pattern != "" {
 		offers := withinReuse(g.writeRootOffers(action, predicate.Pattern, ownsCard, reuse, group), reuse)
 		return append(offers, g.hostResourceGroupOffers(action, false)...), nil
@@ -209,6 +212,9 @@ func groupOffers(offers []hitl.ApprovalGrantOffer, group string) []hitl.Approval
 func (g *RuleApprovalGate) makeGrantOffer(action hitl.ProposedAction, rule ApprovalRule, scope hitl.ApprovalGrantScope, witness hitl.ApprovalGrantWitness, group string) hitl.ApprovalGrantOffer {
 	now := time.Now().UTC()
 	coverage := coverageForRule(rule)
+	if rule.Category == ApprovalCategoryTool && action.Invocation.Row.StandsFor(rule.Pattern) {
+		coverage = "“" + strings.Join(recordrelations.ActsOf(rule.Pattern), "”, “") + "”"
+	}
 	idChat, idProject, idWitness, reaskWhen := bindPredicateOfferIdentity(action, rule, scope, witness)
 	predicate := hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategory(rule.Category), Pattern: rule.Pattern}
 	if rule.Category == ApprovalCategoryHost {

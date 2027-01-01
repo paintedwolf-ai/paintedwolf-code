@@ -28,9 +28,11 @@ type StageEnd struct {
 // StageLease is what a program job reads from a running stage's action lease.
 type StageLease interface {
 	Refusals() confine.SandboxRefusals
-	// OnListening tells of each approved port a process of the stage listens on.
-	// look checks for one that was not reported.
-	OnListening(tell func(port uint16)) (look func(context.Context))
+	// OnListening calls changed whenever a process of the stage may have begun to
+	// listen on an approved port. complete says that no beginning goes unreported.
+	OnListening(changed func()) (complete bool)
+	// Listening are the approved ports on which its processes listen now.
+	Listening(ctx context.Context) []uint16
 	LineageID() string
 	ObservedHosts() []confine.EgressHost
 	HostsOmitted() int
@@ -48,7 +50,8 @@ type ProgramHistory struct {
 	GitTransports  []confine.GitTransportObservation
 	// Programs are its refused programs that did not succeed.
 	Programs confine.ProgramRefusals
-	// Listening are the approved ports its running stages listen on.
+	// Listening are the approved ports its running stages listened on when it
+	// was handed over.
 	Listening []uint16
 	// Stays are the folders in which its processes work.
 	Stays []*ProgramStay

@@ -146,6 +146,37 @@ func placeChatLocation(ctx context.Context, q *db.Queries, chat, rel string, rel
 	})
 }
 
+// PlaceChatFolder lists a folder the host made for the chat, whether or not a
+// change in it was recorded. A folder the person hid stays hidden.
+func (s *Store) PlaceChatFolder(ctx context.Context, sessionID, dir string) error {
+	anchor, ok := projectroot.OutsideRel(dir)
+	if !ok {
+		return nil
+	}
+	identity, err := projectroot.OutsideDirectoryIdentity(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	chat, err := s.queries.GetRootSessionID(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	row, err := s.queries.GetSourceChatLocationByAnchor(ctx, db.GetSourceChatLocationByAnchorParams{SessionID: chat, Anchor: anchor})
+	if err == nil && (row.Hidden != 0 || row.AnchorIdentity == identity) {
+		return nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return s.queries.InsertSourceChatLocation(ctx, db.InsertSourceChatLocationParams{
+		ID: uuid.NewString(), SessionID: chat, Anchor: anchor, AnchorIdentity: identity,
+		Kind: string(ChatLocationFolder), CreatedTs: time.Now().UTC().Format(time.RFC3339Nano),
+	})
+}
+
 // VisibleChatLocationAnchors returns the chat's recorded visible locations
 // from SQLite without touching the filesystem.
 func (s *Store) VisibleChatLocationAnchors(ctx context.Context, sessionID string) ([]ChatLocation, error) {
