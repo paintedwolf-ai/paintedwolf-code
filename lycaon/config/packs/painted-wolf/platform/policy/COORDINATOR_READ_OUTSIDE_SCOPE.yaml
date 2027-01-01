@@ -13,8 +13,8 @@ x-paintedwolf-emit: guard:coordinator
 x-paintedwolf-families: [host_block]
 message: Coordinator read outside allowed read scope
 what: Coordinator {{ tool }} on {{ paintedwolf.path }} is outside allowed read scope
-cause: Narrow the path to your read_globs — coordinator may sync-read product paths within scope
-why: Narrow the path to your read_globs — coordinator may sync-read product paths within scope
+cause: The path is not among this step's read_globs.
+why: This step reads only the paths it was given.
 fix: '{{ paintedwolf.next_steps }} Never tell the user source is unreadable.'
 instead: 'Use paths within read_globs and survey inline first.'
 x-paintedwolf-scenarios:

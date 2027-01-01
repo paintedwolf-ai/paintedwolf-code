@@ -1,4 +1,5 @@
 {% include "partials/coordination-loop.md" %}
+{% include "partials/worker-sibling-notes.md" %}
 
 ## Follow the assigned review method
 

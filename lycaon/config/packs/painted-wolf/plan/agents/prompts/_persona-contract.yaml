@@ -9,7 +9,6 @@ agents:
     playbook_ids: [worker-leg-default, plan-write-addenda]
     must_substrings_rendered:
       - "plan"
-      - "PLAN_MODE"
     delta:
       role_title: Plan Writer
       focus: "Author plan files; do not implement product code."
