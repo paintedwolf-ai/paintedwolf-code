@@ -83,9 +83,6 @@ func (p WorkerRowPreparer) instruct(ctx context.Context, c recordcommits.Commit,
 			return out, &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": column, "reason": "missing_required"}}
 		}
 	}
-	if err := p.withinSpendLimit(); err != nil {
-		return out, err
-	}
 	if err := p.Rows.guard.Instruct(ctx, c.SessionID, args); err != nil {
 		return out, err
 	}
@@ -102,6 +99,11 @@ func (p WorkerRowPreparer) instruct(ctx context.Context, c recordcommits.Commit,
 	if starting[w.ID] {
 		if plan, err = ops.FollowsInstruction(ctx, actor, plan); err != nil {
 			return out, p.Rows.instructionRefusal(ctx, p.Tool, w.Name, in, err)
+		}
+	}
+	if plan.Starts {
+		if err := p.withinSpendLimit(); err != nil {
+			return out, err
 		}
 	}
 	out.Plan, out.Agent = plan, cmp.Or(plan.AgentType, w.AgentType)

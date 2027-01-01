@@ -321,6 +321,23 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 	if !decWorkerTarget.Allowed || decWorkerTarget.OwnerRole != OwnerCoordinatorWorkers {
 		t.Fatalf("worker target = %+v, want OwnerCoordinatorWorkers", decWorkerTarget)
 	}
+	for what, tc := range map[string]struct {
+		row    map[string]any
+		admits bool
+	}{
+		"by name":                          {map[string]any{"worker_id": "helper"}, true},
+		"started by the same command":      {map[string]any{"worker_id": "w-new"}, true},
+		"without a name":                   {map[string]any{"worker_id": ""}, false},
+		"in a session that is not its own": {map[string]any{"worker_id": "w1", "session_id": "sess-other"}, false},
+	} {
+		got := coord.AuthorizeWrite(dualRel, WriteAttempt{
+			Form: WriteFormInsert, Columns: []string{"note"}, TargetRow: tc.row,
+			Context: WriteContextForegroundSQLite, Mode: WriteModeNormal,
+		})
+		if got.Allowed != tc.admits {
+			t.Errorf("a new row for a worker %s = %+v, want admitted: %t", what, got, tc.admits)
+		}
+	}
 	decSessionTarget := coord.AuthorizeWrite(dualRel, WriteAttempt{
 		Form:      WriteFormInsert,
 		Columns:   []string{"note"},
