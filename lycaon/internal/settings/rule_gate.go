@@ -58,9 +58,8 @@ func (g *RuleApprovalGate) Evaluate(ctx context.Context, action hitl.ProposedAct
 		), nil
 	}
 
-	promptsDisabled := confine.BypassEnabled() || (cfg.NeverAsk != nil && *cfg.NeverAsk)
-	if promptsDisabled {
-		return &hitl.ApprovalResult{}, nil
+	if promptsDisabled(cfg) {
+		return g.evaluateUnheldPathRules(action, cfg.Posture), nil
 	}
 	uncovered := withoutReviewedControlPlaneReads(ctx, action)
 	facts, citation, matchedRules := g.factsForAction(uncovered, cfg, layers)
@@ -78,6 +77,34 @@ func (g *RuleApprovalGate) Evaluate(ctx context.Context, action hitl.ProposedAct
 		res.GrantDelta = "This action was not in the approved action set."
 	}
 	return res, nil
+}
+
+func promptsDisabled(cfg ApprovalConfig) bool {
+	return confine.BypassEnabled() || cfg.NeverAsk != nil && *cfg.NeverAsk
+}
+
+// evaluateUnheldPathRules asks the one question that turned-off approvals keep:
+// deny rules go on holding, and outside the sandbox nothing holds these. The
+// host-wide bypass asks nothing.
+func (g *RuleApprovalGate) evaluateUnheldPathRules(action hitl.ProposedAction, posture gate.Posture) *hitl.ApprovalResult {
+	res := &hitl.ApprovalResult{}
+	if confine.BypassEnabled() || len(action.Execution.Contained.UnheldPathRules) == 0 {
+		return res
+	}
+	verdict, decision := gate.Evaluate(gate.Facts{
+		Stage: gate.StagePreSpawn,
+		Ran: gate.ProducerContainment | gate.ProducerDetection | gate.ProducerLease | gate.ProducerRule |
+			gate.ProducerConsent | gate.ProducerFilePath,
+		Containment:               containmentFor(action),
+		ExecutionCapabilityLeased: g.executionCapabilityCovers(action),
+		LeasedExact:               g.actionExactLeaseCovers(g.effectiveConfig(action), action),
+		Recoverable:               true,
+	}, posture)
+	if verdict != gate.Ask || hitl.CurrentActionReviewCovers(action, decision, nil, nil) {
+		return res
+	}
+	res.Decision = decision
+	return res
 }
 
 // deniedByRules renders an enforcement block with rule citations.
@@ -384,12 +411,7 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 		}
 		return false
 	case ApprovalCategoryPath:
-		for _, f := range action.Invocation.Files {
-			if matchGlob(r.Pattern, f) || matchGlob(r.Pattern, filepath.Base(f)) {
-				return true
-			}
-		}
-		return false
+		return pathRuleCoversAction(r, action)
 	case ApprovalCategoryHostResource:
 		for _, id := range append(append([]string(nil), action.Resources.HostResources...), action.Resources.HostResourceFamilies...) {
 			if matchGlob(r.Pattern, id) {

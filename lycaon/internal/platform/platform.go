@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -42,8 +43,10 @@ type PolicyContext struct {
 	// Durable leases bind to ProjectID, not ProjectDir.
 	ProjectID  string
 	ProjectDir string
-	SessionID  string
-	ActionID   string
+	// Folders are the project folders of the call.
+	Folders   []pathrule.Folder
+	SessionID string
+	ActionID  string
 	// ParentSessionID scopes worker grants to the coordinator session.
 	ParentSessionID string
 	RootSessionID   string

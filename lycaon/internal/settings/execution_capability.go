@@ -34,12 +34,22 @@ func (g *RuleApprovalGate) executionCapabilityCovers(action hitl.ProposedAction)
 				grant.Scope == hitl.ApprovalGrantScopeChat &&
 				grant.ProjectID == action.Scope.ProjectID &&
 				grant.ChatSessionID == action.Scope.ChatSession() &&
+				namesUnheldRules(grant, capability, action) &&
 				(grant.ExpiresAt == nil || grant.ExpiresAt.After(now))
 		}) {
 			return false
 		}
 	}
 	return true
+}
+
+// namesUnheldRules reports whether the card of an approval to leave the sandbox
+// named every path rule that will not hold. A rule added later asks again.
+func namesUnheldRules(grant hitl.ApprovalGrant, capability string, action hitl.ProposedAction) bool {
+	return capability != string(hitl.ExecutionCapabilityHostExecution) ||
+		!slices.ContainsFunc(action.Execution.Contained.UnheldPathRules, func(rule string) bool {
+			return !slices.Contains(grant.Witness.UnheldPathRules, rule)
+		})
 }
 
 func executionCapabilityDecision(result *hitl.ApprovalResult) bool {

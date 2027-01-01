@@ -7,7 +7,8 @@ import (
 )
 
 // Cover matches the places a pattern names below a folder, and everything
-// below each of them. A pattern without "/" names an entry at any depth.
+// below each of them. A pattern without "/" names an entry at any depth. A name
+// that cannot be read as a pattern stands for itself.
 type Cover struct {
 	segments []coverSegment
 }
@@ -43,13 +44,25 @@ func NewCover(below, pattern string) (Cover, error) {
 		c.segments = append(c.segments, coverSegment{text: "**"})
 	}
 	for _, text := range strings.Split(strings.TrimPrefix(pattern, "/"), "/") {
-		if text != "**" {
-			text = translatePOSIXClass(text)
-			if _, err := filepath.Match(text, ""); err != nil || text == "" {
-				return Cover{}, fmt.Errorf("path pattern %q cannot be read", pattern)
-			}
+		switch text {
+		case "", ".":
+			continue
+		case "..":
+			c.segments = c.segments[:max(len(c.segments)-1, 0)]
+			continue
+		case "**":
+			c.segments = append(c.segments, coverSegment{text: text})
+			continue
 		}
-		c.segments = append(c.segments, coverSegment{text: text})
+		translated := translatePOSIXClass(text)
+		if _, err := filepath.Match(translated, ""); err != nil {
+			c.segments = append(c.segments, coverSegment{text: text, literal: true})
+		} else {
+			c.segments = append(c.segments, coverSegment{text: translated})
+		}
+	}
+	if len(c.segments) == 0 {
+		return Cover{}, fmt.Errorf("path pattern %q names no place", pattern)
 	}
 	return c, nil
 }
@@ -100,6 +113,12 @@ func (c Cover) At(path string) Progress {
 	return Progress{open: string(open)}
 }
 
+// literalName escapes what a pattern reads as its own.
+var literalName = strings.NewReplacer(`\`, `\\`, "*", `\*`, "?", `\?`, "[", `\[`)
+
+// Literal is name as a pattern that matches only itself.
+func Literal(name string) string { return literalName.Replace(name) }
+
 // Below gives the patterns that cover, below a folder standing in for from,
 // what c covers below from. It reports true when c covers from itself.
 func (c Cover) Below(from string) ([]string, bool) {
@@ -114,7 +133,11 @@ func (c Cover) Below(from string) ([]string, bool) {
 		}
 		var pattern strings.Builder
 		for _, segment := range c.segments[i:] {
-			pattern.WriteString("/" + segment.text)
+			text := segment.text
+			if segment.literal {
+				text = literalName.Replace(text)
+			}
+			pattern.WriteString("/" + text)
 		}
 		out = append(out, pattern.String())
 	}

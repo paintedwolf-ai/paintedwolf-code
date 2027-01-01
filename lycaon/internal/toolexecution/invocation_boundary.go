@@ -165,6 +165,7 @@ func (e *Executor) applyPreInvokeBoundary(
 		tc.Files.PathGrantsSource = e.Boundary.pathGrantsSource
 	}
 	e.Boundary.readPathGrants(&tc)
+	e.Boundary.readPathRules(ctx, &tc)
 	if err := e.Process.reviewChangedLaunch(ctx, tool, inspectArgs, &tc); err != nil {
 		return nil, tc, false, err
 	}
@@ -274,6 +275,7 @@ func (e *Executor) ReviewProgramCallCapabilities(
 	if err := e.Process.preflightExecutionCapability(ctx, tool, inspectArgs, &tc); err != nil {
 		return ctx, nil, tc, err
 	}
+	e.Boundary.readPathRules(ctx, &tc)
 	confReq := e.Boundary.actionConfineRequest(ctx, tc)
 	tc.Files.GrantedWriteRoots = append([]string(nil), confReq.GrantedWriteRoots...)
 	tc.Files.StandingWriteRoots = e.Boundary.standingWriteRoots(ctx, tc)

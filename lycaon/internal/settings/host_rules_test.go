@@ -76,7 +76,7 @@ func TestEvaluateHostAndWriteRootLayersAreAdditive(t *testing.T) {
 			Category: settings.ApprovalCategoryPath, Pattern: root, Effect: settings.ApprovalEffectAsk,
 		}},
 	}
-	if rule, ok := settings.EvaluateWriteRootRuleLayers(rootLayers, root); !ok || rule.Effect != settings.ApprovalEffectDeny {
+	if rule, ok := settings.EvaluatePathRule(rootLayers, nil, root); !ok || rule.Effect != settings.ApprovalEffectDeny {
 		t.Fatalf("write-root rule = %#v matched=%v", rule, ok)
 	}
 }
@@ -90,21 +90,22 @@ func TestEvaluateHostRulePreservesAuthoredPattern(t *testing.T) {
 	}
 }
 
-func TestEvaluateWriteRootRuleReturnsAskAndDeny(t *testing.T) {
-	rules := []settings.ApprovalRule{
+func TestPathRuleCoversTheFolderAndWhatIsInIt(t *testing.T) {
+	rules := settings.ApprovalRuleLayers{Device: []settings.ApprovalRule{
 		{Category: settings.ApprovalCategoryPath, Pattern: "/opt/cache", Effect: settings.ApprovalEffectAsk},
 		{Category: settings.ApprovalCategoryPath, Pattern: "/srv/data", Effect: settings.ApprovalEffectDeny},
-	}
+	}}
 	for root, effect := range map[string]settings.ApprovalEffect{
-		"/opt/cache/": settings.ApprovalEffectAsk,
-		"/srv/data":   settings.ApprovalEffectDeny,
+		"/opt/cache/":       settings.ApprovalEffectAsk,
+		"/opt/cache/subdir": settings.ApprovalEffectAsk,
+		"/srv/data":         settings.ApprovalEffectDeny,
 	} {
-		rule, ok := settings.EvaluateWriteRootRule(rules, root)
+		rule, ok := settings.EvaluatePathRule(rules, nil, root)
 		if !ok || rule.Effect != effect {
 			t.Fatalf("root %q = %+v/%v, want %q", root, rule, ok, effect)
 		}
 	}
-	if _, ok := settings.EvaluateWriteRootRule(rules, "/opt/cache/subdir"); ok {
-		t.Fatal("write-root rule must not silently widen to descendant roots")
+	if _, ok := settings.EvaluatePathRule(rules, nil, "/opt/cached"); ok {
+		t.Fatal("the rule covers a folder beside the one it names")
 	}
 }

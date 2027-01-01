@@ -17,7 +17,7 @@ func TestCoverFollowsTheSharedTable(t *testing.T) {
 			t.Errorf("%q below %q covers %q = %v, want %v", tc.Pattern, tc.Below, tc.Path, got, tc.Want)
 		}
 	}
-	for _, pattern := range []string{"", "/", "[a", "a//b", `a\`} {
+	for _, pattern := range []string{"", "/", ".", "a/.."} {
 		if _, err := pathglob.NewCover("/", pattern); err == nil {
 			t.Errorf("NewCover accepted %q", pattern)
 		}

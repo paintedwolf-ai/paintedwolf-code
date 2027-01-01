@@ -3,6 +3,7 @@ package hitl
 
 import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"slices"
 	"strings"
 	"time"
@@ -165,8 +166,10 @@ type NativePathTarget struct {
 
 // ActionScope binds an action to its project and session context.
 type ActionScope struct {
-	ProjectID          string
-	ProjectDir         string
+	ProjectID  string
+	ProjectDir string
+	// Folders are the project folders of the call. Empty means ProjectDir.
+	Folders            []pathrule.Folder
 	SessionID          string
 	RootSessionID      string
 	SessionScratchRoot string

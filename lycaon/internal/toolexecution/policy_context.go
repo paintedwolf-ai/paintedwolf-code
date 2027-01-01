@@ -29,6 +29,7 @@ func (e *Boundary) preInvokePolicyContext(
 		HostResourceFamilies:            append([]string(nil), tc.Host.HostResourceFamilies...),
 		ProjectID:                       tc.Identity.ProjectID,
 		ProjectDir:                      tc.ActiveRootPath(),
+		Folders:                         tc.RuleFolders(),
 		SessionID:                       tc.Identity.SessionID,
 		ActionID:                        tc.EffectActionID(),
 		ParentSessionID:                 tc.Identity.ParentSessionID,

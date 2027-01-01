@@ -45,7 +45,4 @@ func TestAPatternCoversThePlaceHoweverItIsSpelled(t *testing.T) {
 	if pathrule.Covers("closed/key", folders["chat"], filepath.Join(base, "elsewhere", "closed", "key")) {
 		t.Error("a place in the project covers a file elsewhere")
 	}
-	if !pathrule.Covers("[a", folders["chat"], filepath.Join(project, "open")) {
-		t.Error("a rule that cannot be read must not be left out")
-	}
 }

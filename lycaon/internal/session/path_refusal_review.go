@@ -56,7 +56,7 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 			}
 			_, _ = b.authorizeReadPath(ctx, command.SandboxReadPathAsk{
 				AfterRefusal: true, SessionID: in.SessionID, ParentSessionID: in.ParentSessionID, ProjectID: in.ProjectID,
-				ToolCallID: in.ToolCallID, ProjectDir: in.ProjectDir, ToolName: in.ToolName, Command: in.Command,
+				ToolCallID: in.ToolCallID, ProjectDir: in.ProjectDir, Folders: in.Folders, ToolName: in.ToolName, Command: in.Command,
 				SessionScratchRoot: in.SessionScratchRoot, SessionOutputRoot: in.SessionOutputRoot,
 				ProposedReadPath: subject.Path, Subject: &subject, ReadDenyPaths: in.ReadDenyPaths,
 			}, reviews.prepare)

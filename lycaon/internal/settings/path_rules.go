@@ -1,0 +1,86 @@
+package settings
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathrule"
+)
+
+// EvaluatePathRule returns the path rule that decides about path in the call's
+// folders: a deny over any ask, then the most specific pattern.
+func EvaluatePathRule(layers ApprovalRuleLayers, folders []pathrule.Folder, path string) (ApprovalRule, bool) {
+	var winners []ApprovalRule
+	for _, rules := range [][]ApprovalRule{layers.Device, layers.Project} {
+		var matches []ApprovalRule
+		for _, rule := range rules {
+			if rule.Category == ApprovalCategoryPath && pathrule.Covers(rule.Pattern, folders, path) {
+				matches = append(matches, rule)
+			}
+		}
+		if rule, ok := winningRule(matches); ok {
+			winners = append(winners, rule)
+		}
+	}
+	if len(winners) == 0 {
+		return ApprovalRule{}, false
+	}
+	// The device decides between two rules of one effect.
+	if i := slices.IndexFunc(winners, func(rule ApprovalRule) bool { return rule.Effect == ApprovalEffectDeny }); i >= 0 {
+		return winners[i], true
+	}
+	return winners[0], true
+}
+
+// actionFiles are the absolute places an action's files lead to.
+func actionFiles(action hitl.ProposedAction) []string {
+	files, resolved := action.Invocation.Files, action.Invocation.ResolvedFiles
+	folders := pathrule.FoldersIn(action.Scope.Folders, action.Scope.ProjectDir)
+	var out []string
+	for i, file := range files {
+		if len(resolved) == len(files) && filepath.IsAbs(resolved[i]) {
+			out = append(out, resolved[i])
+		}
+		switch {
+		case filepath.IsAbs(file):
+			out = append(out, file)
+		case len(resolved) != len(files) && strings.TrimSpace(file) != "" && len(folders) > 0:
+			out = append(out, filepath.Join(folders[0].Here, file))
+		}
+	}
+	return out
+}
+
+func pathRuleCoversAction(rule ApprovalRule, action hitl.ProposedAction) bool {
+	folders := pathrule.FoldersIn(action.Scope.Folders, action.Scope.ProjectDir)
+	return slices.ContainsFunc(actionFiles(action), func(path string) bool {
+		return pathrule.Covers(rule.Pattern, folders, path)
+	})
+}
+
+// PathRules are the path rules that hold for the programs of an action. Ask
+// rules are left out while approvals are off, since nothing would ask.
+func (g *RuleApprovalGate) PathRules(ctx context.Context, scope hitl.ActionScope) []pathrule.Rule {
+	if g == nil || g.store == nil {
+		return nil
+	}
+	action := hitl.ProposedAction{Scope: scope}
+	settingsScope, ref := approvalScopeRef(action)
+	layers := EffectiveApprovalRuleLayers(ctx, g.store, g.sources.ApprovalRules, settingsScope, ref)
+	asks := !promptsDisabled(g.store.EffectiveConfig(ref))
+	folders := pathrule.FoldersIn(scope.Folders, scope.ProjectDir)
+	var out []pathrule.Rule
+	for _, rule := range slices.Concat(layers.Device, layers.Project) {
+		if rule.Category != ApprovalCategoryPath || rule.Effect == ApprovalEffectAsk && !asks {
+			continue
+		}
+		for _, held := range pathrule.For(rule.Pattern, folders) {
+			held.Asks = rule.Effect == ApprovalEffectAsk
+			out = append(out, held)
+		}
+	}
+	return out
+}

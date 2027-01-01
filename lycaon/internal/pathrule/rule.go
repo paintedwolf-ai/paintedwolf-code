@@ -13,6 +13,11 @@ import (
 type Rule struct {
 	Below   string `json:"below"`
 	Pattern string `json:"pattern"`
+	// Named is the pattern as the person wrote it.
+	Named string `json:"named,omitempty"`
+	// Asks reports that the person can open places in the rule. Otherwise it
+	// stays closed.
+	Asks bool `json:"asks,omitempty"`
 	// Reads and Writes are approved places, with everything below them. An
 	// approved write also reads.
 	Reads  []string `json:"reads,omitempty"`
@@ -39,6 +44,21 @@ type Compiled struct {
 func (r Rule) Compile() (Compiled, error) {
 	cover, err := pathglob.NewCover(r.Below, r.Pattern)
 	return Compiled{cover: cover, reads: r.Reads, writes: r.Writes}, err
+}
+
+// Open adds an approval for a place the rule covers. An approval for a wider
+// folder was not given for this rule and opens nothing in it.
+func (r Rule) Open(place string, access Access) Rule {
+	compiled, err := r.Compile()
+	if err != nil || !r.Asks || !compiled.cover.Covers(place) {
+		return r
+	}
+	if access == Write {
+		r.Writes = append(slices.Clone(r.Writes), place)
+	} else {
+		r.Reads = append(slices.Clone(r.Reads), place)
+	}
+	return r
 }
 
 // At is how far path has come through the rule's pattern.

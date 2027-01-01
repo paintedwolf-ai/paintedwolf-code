@@ -57,7 +57,7 @@ func TestPathRulesHoldBelowAFolderThatCannotBeSpelled(t *testing.T) {
 
 func TestPlanRefusesAPathRuleItCannotRead(t *testing.T) {
 	t.Parallel()
-	for _, rule := range []pathrule.Rule{{Below: "/", Pattern: "[a"}, {Below: "/", Pattern: ""}, {Below: "p", Pattern: "a"}, {Below: "/p/../q", Pattern: "a"}} {
+	for _, rule := range []pathrule.Rule{{Below: "/", Pattern: ""}, {Below: "p", Pattern: "a"}, {Below: "/p/../q", Pattern: "a"}} {
 		plan := Plan{Version: PlanVersion, Network: Network{Mode: NetworkDeny}, Filesystem: Filesystem{PathRules: []pathrule.Rule{rule}}}
 		if plan.Validate() == nil {
 			t.Errorf("plan accepted %+v", rule)

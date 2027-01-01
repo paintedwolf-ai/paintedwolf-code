@@ -3,6 +3,7 @@ package hitl
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -26,6 +27,8 @@ func BoundaryWitness(c Contained) ApprovalGrantWitness {
 		FSJailed:    c.FSJailed,
 		Egress:      strings.TrimSpace(c.Egress),
 		RootsDigest: RootsDigest(c.Roots),
+
+		UnheldPathRules: slices.Clone(c.UnheldPathRules),
 	}
 }
 
@@ -33,5 +36,6 @@ func BoundaryWitness(c Contained) ApprovalGrantWitness {
 func WitnessEqual(a, b ApprovalGrantWitness) bool {
 	return a.FSJailed == b.FSJailed &&
 		a.Egress == b.Egress &&
-		a.RootsDigest == b.RootsDigest
+		a.RootsDigest == b.RootsDigest &&
+		slices.Equal(a.UnheldPathRules, b.UnheldPathRules)
 }

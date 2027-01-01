@@ -593,7 +593,11 @@ func unobservedChannel(f Facts) (bool, []Fact, string) {
 			if f.Containment.HostExecution {
 				subject = string(UnobservedHostExecution)
 			}
-			return true, []Fact{fact(FactBoundaryExecution, subject, "host")}, subject
+			cited := []Fact{fact(FactBoundaryExecution, subject, "host")}
+			for _, rule := range f.Containment.UnheldPathRules {
+				cited = append(cited, fact(FactUnheldPathRule, rule, "rule"))
+			}
+			return true, cited, subject
 		}
 		if f.Containment.HostExecution || f.ProcessAccess != "" {
 			return false, nil, ""

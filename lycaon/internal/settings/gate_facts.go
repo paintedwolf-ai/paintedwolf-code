@@ -159,6 +159,7 @@ func askRulesForLayer(rules []ApprovalRule, action hitl.ProposedAction, actionLe
 func containmentFor(action hitl.ProposedAction) gate.Containment {
 	c := gate.Containment{
 		ProcessControl: action.Execution.Contained.ProcessControl, CredentialStore: action.Execution.Contained.CredentialStore, HostExecution: action.Execution.Contained.HostExecution,
+		UnheldPathRules:   action.Execution.Contained.UnheldPathRules,
 		SpawnsProcess:     isProcessSpawningTool(action.Invocation.Tool),
 		FSJailed:          action.Execution.Contained.FSJailed,
 		Egress:            action.Execution.Contained.Egress,

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -85,17 +86,14 @@ func (r *AuthorityServices) ApprovalsDisabled(projectDir string) bool {
 	return cfg.NeverAsk != nil && *cfg.NeverAsk
 }
 
-func (r *AuthorityServices) WriteRootRule(ctx context.Context, projectID, projectDir, root string) (settings.ApprovalRule, bool) {
+// PathRule returns the path rule that decides about path for a call.
+func (r *AuthorityServices) PathRule(ctx context.Context, call hitl.ActionScope, path string) (settings.ApprovalRule, bool) {
 	if r == nil || r.approvals == nil {
 		return settings.ApprovalRule{}, false
 	}
-	scope := llm.SettingsScopeGlobal
-	ref := settings.ProjectRef{ID: projectID, Dir: projectDir}
-	if projectID != "" || projectDir != "" {
-		scope = llm.SettingsScopeProject
-	}
+	scope, ref := settings.ScopeForProjectRef(settings.ProjectRef{ID: call.ProjectID, Dir: call.ProjectDir})
 	layers := settings.EffectiveApprovalRuleLayers(ctx, r.approvals, r.approvalRules, scope, ref)
-	return settings.EvaluateWriteRootRuleLayers(layers, root)
+	return settings.EvaluatePathRule(layers, pathrule.FoldersIn(call.Folders, call.ProjectDir), path)
 }
 
 func (r *AuthorityServices) SetMCPToolPinSource(src settings.MCPToolPinSource) {

@@ -1590,7 +1590,7 @@ func TestAPersonsProtectionHoldsInTheCallsOwnFolders(t *testing.T) {
 	own := pathgrant.Canonical(t.TempDir())
 	for effect, asked := range map[settings.ApprovalEffect]bool{settings.ApprovalEffectDeny: false, settings.ApprovalEffectAsk: true} {
 		ruled := &WriteRootCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: &cannedWriteRootCheckpoints{}, Runtime: rt, ReadRuntime: rt,
-			Rule: func(context.Context, string, string, string) (settings.ApprovalRule, bool) {
+			Rule: func(context.Context, hitl.ActionScope, string) (settings.ApprovalRule, bool) {
 				return settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: own, Effect: effect}, true
 			}}
 		got, err := ruled.Authorize(t.Context(), command.SandboxWriteRootAsk{
