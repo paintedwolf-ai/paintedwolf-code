@@ -97,7 +97,7 @@ A profile declares what a role may request: tools, filesystem scope, `command_ef
 
 Each model call compiles one typed tool plan from the surface, profile, attached folders, live resources, activations and MCP definitions, which provider schemas, invocation reachability and `request_tools` all read. A surface's `floor` is always offered; `loadable` tools join when predicted, requested or previously used. Unoffered calls receive `TOOL_NOT_OFFERED` without running so the model can load them. A surface that fails to compile is closed, never unrestricted.
 
-Calls in one response run together only per `batch_policy`: `serial` for mutations, spawns or resources; `shared` for bounded reads; `same_tool` for one name. Each keeps its own receipt.
+Calls in one response run together only per `batch_policy`: `serial` for mutations, spawns or resources; `shared` for bounded reads. Each keeps its own receipt.
 
 ## Long-running work
 

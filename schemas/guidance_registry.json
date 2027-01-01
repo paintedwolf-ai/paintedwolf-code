@@ -1027,10 +1027,10 @@
       "summary": "fetch_url refused the destination: {{ paintedwolf.detail }}."
     },
     "FETCH_URL_BODY_TOO_LARGE": {
-      "branch_instruction": "Branch on Code FETCH_URL_BODY_TOO_LARGE; choose a bounded source",
+      "branch_instruction": "Download it and read it in parts, or hand the address on.",
       "category": "recoverable",
       "emit": "guard:fetch_url",
-      "summary": "fetch_url response exceeded the {{ paintedwolf.max_bytes }}-byte body cap (observed at least {{ paintedwolf.bytes }} bytes)."
+      "summary": "This document or picture is larger than the {{ paintedwolf.max_bytes }} bytes that fetch_url reads."
     },
     "FETCH_URL_BUDGET_EXCEEDED": {
       "branch_instruction": "Use retained evidence until the actual session window permits another fetch",
@@ -1078,7 +1078,7 @@
       "branch_instruction": "Use supported evidence or report the gap.",
       "category": "recoverable",
       "emit": "guard:fetch_url",
-      "summary": "fetch_url cannot read Content-Type {{ paintedwolf.content_type }}."
+      "summary": "fetch_url could not read this {% if paintedwolf.content_type %}`{{ paintedwolf.content_type }}` {% endif %}source."
     },
     "FILE_CHANGE_APPROVAL_UNAVAILABLE": {
       "branch_instruction": "Do not retry the file change through another command while approval is unavailable.",
@@ -2124,6 +2124,11 @@
       "category": "recoverable",
       "emit": "guard:python_runtime_stop",
       "summary": "The Python run stopped when it used a session database as an ordinary file."
+    },
+    "PYTHON_LOOK_OUTSIDE_FOLDERS": {
+      "category": "advisory",
+      "emit": "guard:python",
+      "summary": "This Python cannot see outside its folders, so it reports {% if paintedwolf.python_outside_looks_display %}{{ paintedwolf.python_outside_looks_display }}{% else %}a path there{% endif %} as missing whether or not anything is there."
     },
     "PYTHON_MEMORY_LIMIT_EXCEEDED": {
       "category": "recoverable",

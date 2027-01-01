@@ -81,10 +81,13 @@ func (c *providerSeedChannel) Probe(ctx context.Context, req seedRequest, emit f
 	start := time.Now()
 	outcome, cached := c.d.registry.cachedProviderSeed(c.providerID, req.Query, budget, c.d.settings)
 	if !cached {
-		outcome = p.Search(withProviderGateWait(ctx, firstAttemptGateWait), c.d.settings, req.Query, budget)
+		outcome = p.Search(ctx, c.d.settings, req.Query, budget)
 		c.d.registry.storeProviderSeed(c.providerID, req.Query, budget, c.d.settings, outcome)
 	}
 	if !outcome.ok {
+		if outcome.reason == ReasonPaced {
+			statsFrom(ctx).noteUnasked(c.providerID)
+		}
 		wrlog.Info("seed channel skip",
 			"channel", c.ID(),
 			"reason", outcome.reason,

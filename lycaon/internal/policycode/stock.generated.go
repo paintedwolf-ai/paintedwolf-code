@@ -424,6 +424,7 @@ var stock = map[string]Code{
 	"PROJECT_HAS_NO_ROOTS":                             {"PROJECT_HAS_NO_ROOTS", api.ToolResultUiVisibilityNormal},
 	"PYTHON_CANCELLED":                                 {"PYTHON_CANCELLED", api.ToolResultUiVisibilityBenign},
 	"PYTHON_DATABASE_PROTECTED":                        {"PYTHON_DATABASE_PROTECTED", api.ToolResultUiVisibilityBenign},
+	"PYTHON_LOOK_OUTSIDE_FOLDERS":                      {"PYTHON_LOOK_OUTSIDE_FOLDERS", api.ToolResultUiVisibilityBenign},
 	"PYTHON_MEMORY_LIMIT_EXCEEDED":                     {"PYTHON_MEMORY_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign},
 	"PYTHON_OUTPUT_LIMIT_EXCEEDED":                     {"PYTHON_OUTPUT_LIMIT_EXCEEDED", api.ToolResultUiVisibilityBenign},
 	"PYTHON_PATH_OUTSIDE_FOLDERS":                      {"PYTHON_PATH_OUTSIDE_FOLDERS", api.ToolResultUiVisibilityBenign},

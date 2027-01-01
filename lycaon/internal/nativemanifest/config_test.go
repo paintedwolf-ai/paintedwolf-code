@@ -34,26 +34,9 @@ func TestBundledToolContractsAreClosed(t *testing.T) {
 		t.Fatalf("turn_order = %+v", cfg.TurnOrder)
 	}
 	for _, tool := range []string{"fetch_url", "web_search"} {
-		if cfg.BatchPolicy[tool] != nativemanifest.BatchSameTool || cfg.BatchOptInArg[tool] != "parallel" || cfg.BatchConcurrencyLimit[tool] != 4 {
-			t.Fatalf("%s batch contract = policy %q opt-in %q cap %d", tool, cfg.BatchPolicy[tool], cfg.BatchOptInArg[tool], cfg.BatchConcurrencyLimit[tool])
+		if cfg.BatchPolicy[tool] != nativemanifest.BatchShared || cfg.BatchConcurrencyLimit[tool] != 4 {
+			t.Fatalf("%s batch contract = policy %q cap %d", tool, cfg.BatchPolicy[tool], cfg.BatchConcurrencyLimit[tool])
 		}
-	}
-	if got := cfg.BatchSerialWhenArg["fetch_url"]; got != "" {
-		t.Fatalf("fetch_url batch_serial_when_arg = %q want no write condition", got)
-	}
-}
-
-func TestValidateToolContractsRejectsIncompleteOptInBatch(t *testing.T) {
-	cfg := nativemanifest.Config{
-		ApprovalReversibility: map[string]string{"fetch_url": nativemanifest.TierRecoverable},
-		Owner:                 map[string]string{"fetch_url": "web_research"},
-		BatchPolicy:           map[string]string{"fetch_url": nativemanifest.BatchSameTool},
-		BatchOptInArg:         map[string]string{"fetch_url": "parallel"},
-		Lifecycle:             map[string]string{"fetch_url": nativemanifest.LifecycleEffectAttempt},
-		Families:              map[string][]string{"web": {"fetch_url"}},
-	}
-	if err := cfg.ValidateToolContracts(); err == nil || !strings.Contains(err.Error(), "missing batch_concurrency_limit") {
-		t.Fatalf("ValidateToolContracts error = %v", err)
 	}
 }
 

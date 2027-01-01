@@ -28,6 +28,7 @@ type InvocationFacts struct {
 	HTTPRequestLoopbackOtherSession bool
 	GitChangeUnrecorded             bool
 	PythonOutsideAttempts           int64
+	PythonOutsideLooks              int64
 	PythonOutsideReadRoute          PythonOutsideReadRoute
 	compiledClasses                 toolcontract.InvocationClasses
 	compiledClassesTool             string

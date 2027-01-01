@@ -273,17 +273,9 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 	b.WriteString(rev)
 	b.WriteString(", Batch: ")
 	b.WriteString(batch)
-	if row.BatchOptInArg != "" {
-		b.WriteString(", BatchOptInArg: ")
-		b.WriteString(strconv.Quote(row.BatchOptInArg))
-	}
 	if row.BatchConcurrencyLimit > 0 {
 		b.WriteString(", BatchConcurrencyLimit: ")
 		b.WriteString(strconv.Itoa(row.BatchConcurrencyLimit))
-	}
-	if row.BatchSerialWhenArg != "" {
-		b.WriteString(", BatchSerialWhenArg: ")
-		b.WriteString(strconv.Quote(row.BatchSerialWhenArg))
 	}
 	b.WriteString(", Order: ")
 	b.WriteString(order)
@@ -541,8 +533,6 @@ func batchConstant(value string) (string, error) {
 		return "BatchSerial", nil
 	case nativemanifest.BatchShared:
 		return "BatchShared", nil
-	case nativemanifest.BatchSameTool:
-		return "BatchSameTool", nil
 	default:
 		return "", fmt.Errorf("unknown batch %q", value)
 	}

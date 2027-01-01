@@ -445,6 +445,10 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 						Path:   "/etc/hosts",
 						PathID: sha256.Sum256([]byte("/etc/hosts")),
 					}},
+					Looked: []pythonruntime.OutsidePathSample{{
+						Path:   "/opt/data.csv",
+						PathID: sha256.Sum256([]byte("/opt/data.csv")),
+					}},
 				},
 				FolderVars: []string{"repo"},
 			})
