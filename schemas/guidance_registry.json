@@ -1766,7 +1766,7 @@
     "MID_TURN_NOTE_UNGROUNDED": {
       "category": "recoverable",
       "emit": "guard:mid_turn_note",
-      "summary": "Not shown to the user: your text beside these calls cites nothing."
+      "summary": "Not shown to the user: your text beside the last tool calls cites nothing. Those calls were not affected; their results say what ran."
     },
     "MID_TURN_NOTE_URL_ONLY_UNGROUND": {
       "branch_instruction": "Branch on Code MID_TURN_NOTE_URL_ONLY_UNGROUND; continue from the tool results above and observe the page before citing it",
@@ -1778,7 +1778,7 @@
       "branch_instruction": "Branch on Code MID_TURN_NOTE_WAIT_FALLBACK; carry the explanation forward",
       "category": "recoverable",
       "emit": "guard:mid_turn_note",
-      "summary": "`wait` proceeds, but your earlier text remains an unpublished draft: the user has not received it."
+      "summary": "The user has not received your latest text beside tool calls. The host no longer refuses `wait` over it."
     },
     "MKDIR_BULK_DENIED": {
       "branch_instruction": "Keep each batch bounded and preserve completed results",
