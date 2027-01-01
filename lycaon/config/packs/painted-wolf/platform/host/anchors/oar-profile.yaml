@@ -1123,6 +1123,9 @@ host_facts:
  - name: paintedwolf.path_not_text
    type: bool
    diagnostic: true
+ - name: paintedwolf.path_no_session_folder
+   type: bool
+   diagnostic: true
  - name: paintedwolf.path_unknown_name
    type: bool
    diagnostic: true
@@ -1131,7 +1134,7 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.path_problem
    type: string
-   observation: Why an entry of a capability request cannot be read as a path — not_text, empty, characters, too_long, no_folder or unknown_name.
+   observation: Why an entry of a capability request cannot be read as a path — not_text, empty, characters, too_long, no_folder, no_session_folder or unknown_name.
    diagnostic: true
  - name: paintedwolf.approval_refused_automatically
    type: bool

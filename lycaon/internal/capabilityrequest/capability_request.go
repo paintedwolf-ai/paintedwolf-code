@@ -321,7 +321,12 @@ func pathProblem(raw any) string {
 	case len(path) > maxCapabilityPathBytes:
 		return "too_long"
 	case !filepath.IsAbs(path):
-		if namedFolder(strings.TrimSpace(entry)) {
+		// A start that is still relative stood for no folder; a shell may open another.
+		entry = strings.TrimSpace(entry)
+		if _, _, session := projectroot.SessionAddress(entry); session {
+			return "no_session_folder"
+		}
+		if projectroot.StartsWithExpansion(entry) {
 			return "unknown_name"
 		}
 		return "no_folder"
@@ -329,26 +334,18 @@ func pathProblem(raw any) string {
 	return ""
 }
 
-// namedFolder reports an entry that starts with $name or a session folder. One
-// that is still relative stood for no folder, and a shell may open another.
-func namedFolder(entry string) bool {
-	_, _, variable := projectroot.ParseVariablePrefix(entry)
-	_, _, session := projectroot.SessionAddress(entry)
-	return variable || session
-}
-
 // pathProblemFacts name the field, the entry and what is wrong with it.
 func pathProblemFacts(field string, raw any, problem string) map[string]any {
 	data := map[string]any{"field": "capability_request." + field, "path_problem": problem}
 	switch problem {
-	case "not_text", "empty", "characters", "unknown_name":
+	case "not_text", "empty", "characters", "unknown_name", "no_session_folder":
 		data["path_"+problem] = true
 	case "no_folder":
 		data["path_without_folder"] = true
 	case "too_long":
 		data["limit"] = maxCapabilityPathBytes
 	}
-	if problem == "characters" || problem == "no_folder" || problem == "unknown_name" {
+	if problem != "not_text" && problem != "empty" && problem != "too_long" {
 		data["requested_path"] = strings.ToValidUTF8(strings.ReplaceAll(raw.(string), "\x00", `\0`), "?")
 	}
 	return data

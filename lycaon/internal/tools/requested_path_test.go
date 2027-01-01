@@ -97,11 +97,15 @@ func TestRequestedPathsRefuseNamesWithoutAFolder(t *testing.T) {
 		{ID: "app", Path: t.TempDir(), Label: "app", Variable: "app", IsPrimary: true},
 	}}}
 	place := func(entry string) (string, bool) { return tools.RequestedPath(tc, "", entry) }
-	for _, entry := range []string{"$BUILD_DIR/out", "${BUILD_DIR}/out", "$BUILD_DIR", "$scratch/out", "@scratch/out"} {
+	for entry, problem := range map[string]string{
+		"$BUILD_DIR/out": "unknown_name", "${BUILD_DIR}/out": "unknown_name", "$BUILD_DIR": "unknown_name",
+		"$1/out": "unknown_name", "${1}/out": "unknown_name", "${BUILD_DIR:-build}/out": "unknown_name", "$(pwd)/out": "unknown_name",
+		"$scratch/out": "no_session_folder", "@scratch/out": "no_session_folder", "@output/log": "no_session_folder",
+	} {
 		for _, field := range []string{"read_path", "write_root", "socket_paths"} {
 			args := map[string]any{"capability_request": map[string]any{field: []any{entry}}}
 			_, reject := capabilityrequest.ParseCapabilityRequest(capabilityrequest.CanonicalArguments(args, place))
-			if reject == nil || reject.Data["path_problem"] != "unknown_name" || reject.Data["requested_path"] != entry {
+			if reject == nil || reject.Data["path_problem"] != problem || reject.Data["requested_path"] != entry {
 				t.Errorf("%s %s: %+v", field, entry, reject)
 			}
 		}
