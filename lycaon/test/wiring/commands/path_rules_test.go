@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -28,6 +30,13 @@ func (s *commandProgramSession) add(t *testing.T, files map[string]string) {
 		path := filepath.Join(s.dir, filepath.FromSlash(rel))
 		testutil.FailErr(t, "make the folder of "+rel, os.MkdirAll(filepath.Dir(path), 0o755))
 		testutil.FailErr(t, "write "+rel, os.WriteFile(path, []byte(text), 0o600))
+	}
+}
+
+func (s *commandProgramSession) link(t *testing.T, links map[string]string) {
+	t.Helper()
+	for rel, target := range links {
+		testutil.FailErr(t, "link "+rel, os.Symlink(target, filepath.Join(s.dir, rel)))
 	}
 }
 
@@ -213,6 +222,73 @@ func TestPathRulesHoldForFilesThatAWorkersWalkComesTo(t *testing.T) {
 						}
 					}
 				})
+			}
+		}
+	}
+}
+
+// A rule is about a file, not about the way a command writes its path or the
+// program that opens it. Without the rule each of these commands works.
+func TestAPathRuleHoldsForEverySpellingAndProgram(t *testing.T) {
+	p := newProgramHost(t)
+	service := p.h.Server.Admin.Settings.Service
+	save := func(t *testing.T, rules ...settings.ApprovalRule) {
+		t.Helper()
+		testutil.FailErr(t, "save the rules", service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureBalanced, Rules: rules}))
+	}
+	links := map[string]string{"linked": "box"}
+	for _, access := range []struct{ name, command string }{
+		{"built-in read", "cat %s"},
+		{"built-in write", "sed -i 's/closed/changed/' %s"},
+		{"redirect", "printf 'changed' > %s"},
+		{"installed read", "/bin/cat %s"},
+		{"installed write", "/bin/sh -c 'printf changed > \"$0\"' %s"},
+	} {
+		for _, spelling := range []struct{ name, path string }{
+			{"relative", "box/private/key.txt"},
+			{"absolute", `"$PWD/box/private/key.txt"`},
+			{"through a link", "linked/private/key.txt"},
+		} {
+			for _, place := range []string{"chat", "worker"} {
+				for _, form := range []string{"no rule", "folder", "full path"} {
+					t.Run(strings.Join([]string{access.name, spelling.name, place, form}, "/"), func(t *testing.T) {
+						save(t)
+						command := fmt.Sprintf(access.command, spelling.path) + " && printf 'it %s' worked"
+						var c ruledCall
+						if place == "worker" {
+							c = p.inWorker(t, ruledAttempt{calls: toolcontract.ToolCommand, args: map[string]any{"command": command}, files: boxFiles, links: links}, "")
+						} else {
+							s := p.program(t, command, "")
+							s.add(t, boxFiles)
+							s.link(t, links)
+							c = ruledCall{s, func() error { return s.prompt(t.Context()) }}
+						}
+						rule := settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: "box/private", Effect: settings.ApprovalEffectDeny}
+						if form == "full path" {
+							rule.Pattern = filepath.Join(c.dir, "box", "private", "key.txt")
+						}
+						if form != "no rule" {
+							save(t, rule)
+						}
+						testutil.FailErr(t, "run", c.run())
+						got := c.result(t)
+						if form == "no rule" {
+							if !strings.Contains(got, "it worked") {
+								t.Fatalf("without a rule the command gave %s", got)
+							}
+							return
+						}
+						if strings.Contains(got, "it worked") || strings.Contains(got, closedText) {
+							t.Errorf("the rule did not hold: %s", got)
+						}
+						if !strings.Contains(got, policycode.ApprovalRuleDenied.String()) && !strings.Contains(got, policycode.SandboxPathRuleRefused.String()) {
+							t.Errorf("the refusal does not name the rule: %s", got)
+						}
+						if kept, err := os.ReadFile(filepath.Join(c.dir, "box/private/key.txt")); err != nil || string(kept) != closedText+"\n" {
+							t.Errorf("the project's file holds %q, %v", kept, err)
+						}
+					})
+				}
 			}
 		}
 	}
