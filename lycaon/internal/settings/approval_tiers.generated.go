@@ -32,7 +32,6 @@ var (
 		"secret_list",
 		"shelve_overlay",
 		"skills_read",
-		"source_history",
 		"state_start",
 		"submit_verdict",
 		"update_progress",

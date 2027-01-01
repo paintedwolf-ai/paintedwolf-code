@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 70946ef98de9a3851ec5ef7e962f18ade62a95866e74d51f141bc946ce63cd52
+DDL SHA-256 748b575060b584661c9f2fc9aba7551fd087b4569abf5ce7a1b7ea69365283fd
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -398,7 +398,7 @@ CREATE TABLE source_files(root_id TEXT NOT NULL, path TEXT NOT NULL, branch TEXT
 ## source_changes
 
 ```sql
-CREATE TABLE source_changes(seq INTEGER NOT NULL, epoch TEXT NOT NULL, root_id TEXT, path TEXT NOT NULL, actor TEXT NOT NULL, effect_kind TEXT NOT NULL CHECK(effect_kind IN ('write', 'create', 'rename', 'delete')), change_class TEXT NOT NULL, detail TEXT, turn INTEGER, tool TEXT, cause TEXT, from_path TEXT, git_kind TEXT, git_from_ref TEXT, git_to_ref TEXT, git_from_commit TEXT, git_to_commit TEXT, git_detail TEXT, version_id TEXT, parent_version_id TEXT, version_path TEXT, parent_version_path TEXT, worker_id TEXT, timestamp TEXT NOT NULL, PRIMARY KEY(epoch,seq));
+CREATE TABLE source_changes(seq INTEGER NOT NULL, epoch TEXT NOT NULL, root_id TEXT, path TEXT NOT NULL, actor TEXT NOT NULL, effect_kind TEXT NOT NULL CHECK(effect_kind IN ('write', 'create', 'rename', 'delete')), change_class TEXT NOT NULL, detail TEXT, turn INTEGER, tool TEXT, cause TEXT, from_path TEXT, git_kind TEXT, git_from_ref TEXT, git_to_ref TEXT, git_from_commit TEXT, git_to_commit TEXT, git_detail TEXT, during_your_command INTEGER NOT NULL, version_id TEXT, parent_version_id TEXT, version_path TEXT, parent_version_path TEXT, worker_id TEXT, timestamp TEXT NOT NULL, PRIMARY KEY(epoch,seq));
 ```
 
 ## source_lines
