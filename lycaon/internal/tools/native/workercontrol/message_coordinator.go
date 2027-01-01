@@ -45,8 +45,8 @@ func MessageCoordinatorHandler(deps MessageCoordinatorDeps) tools.ToolHandler {
 		if child == "" || parent == "" || callID == "" {
 			return "", fmt.Errorf("message_coordinator requires a worker session and tool call")
 		}
-		raw, _ := args["text"].(string)
-		text := strings.TrimSpace(raw)
+		text, _ := args["text"].(string)
+		text = strings.TrimSpace(text)
 		if text == "" {
 			return "", fmt.Errorf("text is required")
 		}

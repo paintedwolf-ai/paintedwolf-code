@@ -35,6 +35,7 @@ var longRunningSet = map[string]struct{}{
 	"python":          {},
 	"task":            {},
 	"wait":            {},
+	"workers_insert":  {},
 }
 
 // IsLongRunning reports whether tool activity is visible before its result.
@@ -66,6 +67,7 @@ var activityRoles = map[string]string{
 	"complete_leg":                   "coordination",
 	"copy":                           "mutation",
 	"delete":                         "mutation",
+	"deliveries_insert":              "coordination",
 	"diff":                           "investigation",
 	"edit":                           "mutation",
 	"extract_archive":                "mutation",
@@ -161,6 +163,7 @@ var activityRoles = map[string]string{
 	"web_search":                     "research",
 	"worker_cancel":                  "coordination",
 	"worker_history":                 "investigation",
+	"workers_insert":                 "coordination",
 	"workflow_advance":               "coordination",
 	"workflow_catalog_summaries":     "coordination",
 	"workflow_compose":               "coordination",
@@ -188,6 +191,7 @@ var activityHeadlines = map[string]string{
 	"complete_leg":                   "delegating work",
 	"copy":                           "managing files",
 	"delete":                         "managing files",
+	"deliveries_insert":              "delegating work",
 	"diff":                           "comparing changes",
 	"edit":                           "editing files",
 	"extract_archive":                "archiving files",
@@ -283,6 +287,7 @@ var activityHeadlines = map[string]string{
 	"web_search":                     "researching",
 	"worker_cancel":                  "directing workers",
 	"worker_history":                 "reviewing workers",
+	"workers_insert":                 "delegating work",
 	"workflow_advance":               "managing workflow",
 	"workflow_catalog_summaries":     "managing workflow",
 	"workflow_compose":               "managing workflow",
@@ -310,6 +315,7 @@ var actionLabels = map[string]string{
 	"complete_leg":                   "Complete leg",
 	"copy":                           "Copy",
 	"delete":                         "Delete",
+	"deliveries_insert":              "Deliver result",
 	"diff":                           "Compare files",
 	"edit":                           "Edit file",
 	"extract_archive":                "Extract archive",
@@ -405,6 +411,7 @@ var actionLabels = map[string]string{
 	"web_search":                     "Search the web",
 	"worker_cancel":                  "Cancel worker",
 	"worker_history":                 "Read worker history",
+	"workers_insert":                 "Start worker",
 	"workflow_advance":               "Workflow step",
 	"workflow_catalog_summaries":     "Workflow catalog",
 	"workflow_compose":               "Workflow",
@@ -459,6 +466,7 @@ var titleFallbacks = map[string]string{
 	"watch":            "Watch conditions",
 	"watch_control":    "Watch",
 	"worker_cancel":    "Worker",
+	"workers_insert":   "Worker",
 	"workflow_compose": "Workflow definition",
 }
 
@@ -474,6 +482,7 @@ var titleKeys = map[string][]string{
 	"complete_leg":                   {"brief"},
 	"copy":                           {"copies"},
 	"delete":                         {"paths"},
+	"deliveries_insert":              {"summary"},
 	"diff":                           {"path_a", "path_b"},
 	"edit":                           {"path"},
 	"extract_archive":                {"path", "dest"},
@@ -563,6 +572,7 @@ var titleKeys = map[string][]string{
 	"web_search":                     {"query", "period"},
 	"worker_cancel":                  {"worker", "reason"},
 	"worker_history":                 {"worker"},
+	"workers_insert":                 {"name"},
 	"workflow_advance":               {},
 	"workflow_catalog_summaries":     {},
 	"workflow_compose":               {},
@@ -603,7 +613,7 @@ var retiredPresentedAs = map[string]string{
 	"parse_decomposition":         "plan_from_blueprint",
 	"parse_delegation_plan":       "plan_from_blueprint",
 	"plan_append_review_evidence": "submit_verdict",
-	"request_budget":              "complete_leg",
+	"request_budget":              "command",
 	"state_update":                "workflow_advance",
 	"verify":                      "command",
 }

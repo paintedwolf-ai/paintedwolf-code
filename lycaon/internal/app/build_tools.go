@@ -278,11 +278,19 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 			return b.sessions.Manager.Verification.SourceVerifyCommand(ctx, task.WorkspacePath)
 		},
 	}
-	b.workerRuntime.Merge = workerMergeSvc
+	b.workerRuntime.Merge, b.workerRuntime.Ops = workerMergeSvc, workerOps
 	if err := b.registerRecovery(bootrecovery.Entry{
 		// Reconcile database and worktree state under the lease after graph wiring.
 		Name: "worker-merge-applies", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
 		Run: workerMergeSvc.RecoverOrphanedMergeApplies,
+	}); err != nil {
+		return err
+	}
+	if err := b.registerRecovery(bootrecovery.Entry{
+		// What became of a decision is known once its commit and its landing are settled.
+		Name: "result-decisions", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
+		After: []string{"record-commits", "worker-merge-applies"},
+		Run:   b.storage.Sessions.ResultDecisions.SettleLeft,
 	}); err != nil {
 		return err
 	}
@@ -293,13 +301,14 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	if err := worker.RegisterWorkerCancelTool(b.execution.Host.Registry, cancelDeps); err != nil {
 		return fmt.Errorf("worker_cancel tool: %w", err)
 	}
+	decided := &worker.ResultDecisionRows{Store: b.storage.Sessions.ResultDecisions, Merge: workerMergeSvc, Results: workerOps}
 	guard := func(ctx context.Context, sessionID string, args map[string]any, earlier []wire.WorkerTask) error {
 		if err := validateWorkerRowTask(b.sessions.Manager.Catalog.ViewForSessionID(ctx, sessionID), args); err != nil {
 			return err
 		}
 		return b.sessions.Manager.Coordinator.Guards.BeforeWorkerRow(ctx, sessionID, args, earlier)
 	}
-	if err := b.bindRecordWrites(worker.NewWorkerRows(taskDeps, cancelDeps, b.workerRuntime.Queue, guard)); err != nil {
+	if err := b.bindRecordWrites(worker.NewWorkerRows(taskDeps, cancelDeps, b.workerRuntime.Queue, guard), decided); err != nil {
 		return err
 	}
 	b.sessions.Manager.ProjectControl.SetOpenChanges(workerMergeSvc)

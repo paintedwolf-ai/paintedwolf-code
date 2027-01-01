@@ -3705,10 +3705,10 @@
       "summary": "The worker round ended without an accepted completion report."
     },
     "WORKER_EVIDENCE_HANDLE_UNKNOWN": {
-      "branch_instruction": "Fix or drop only the listed citations and keep the rest of the report; round status reflects whether the remaining evidence delivers the assignment. Do not repeat a worker assignment solely to replace a bad citation.",
+      "branch_instruction": "Send the same row with those findings changed and everything else as it was.",
       "category": "recoverable",
       "emit": "guard:worker_summary",
-      "summary": "Worker cited {{ paintedwolf.offender_count }} finding reference(s) that did not resolve in this round evidence."
+      "summary": "The delivery was refused: {{ paintedwolf.offender_count }} citation(s) do not match what this round observed. The round stays open."
     },
     "WORKER_EXCERPT_HANDLE_MISMATCH": {
       "branch_instruction": "Traced findings complete the leg; prefer verbatim excerpts to reduce reviewer-confirm noise",

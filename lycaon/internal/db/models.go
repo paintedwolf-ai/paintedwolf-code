@@ -1551,6 +1551,21 @@ type RecoveryStorage struct {
 	State string `json:"state"`
 }
 
+type ResultDecisions struct {
+	ID                   string         `json:"id"`
+	SessionID            string         `json:"session_id"`
+	Relation             string         `json:"relation"`
+	ResultID             string         `json:"result_id"`
+	RequestJson          string         `json:"request_json"`
+	ToolCallID           string         `json:"tool_call_id"`
+	Outcome              string         `json:"outcome"`
+	Code                 string         `json:"code"`
+	ConflictingPathsJson string         `json:"conflicting_paths_json"`
+	ReportJson           string         `json:"report_json"`
+	RequestedAt          string         `json:"requested_at"`
+	SettledAt            sql.NullString `json:"settled_at"`
+}
+
 type RewindOperations struct {
 	ID                      string         `json:"id"`
 	SessionID               string         `json:"session_id"`
@@ -2922,6 +2937,15 @@ type WorkerDecisions struct {
 	CreatedAt      string         `json:"created_at"`
 	ID             string         `json:"id"`
 	DeliveredAt    sql.NullString `json:"delivered_at"`
+}
+
+type WorkerDeliveries struct {
+	JobID            string `json:"job_id"`
+	ReportJson       string `json:"report_json"`
+	ToolCallID       string `json:"tool_call_id"`
+	SourceRevision   string `json:"source_revision"`
+	SourceRootDigest string `json:"source_root_digest"`
+	AcceptedAt       string `json:"accepted_at"`
 }
 
 type WorkerDependencies struct {
