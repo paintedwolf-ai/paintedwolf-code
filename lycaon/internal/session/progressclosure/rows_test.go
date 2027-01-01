@@ -51,17 +51,15 @@ func (f *ackFixture) commitRows(t *testing.T, op string, requests ...recordrelat
 func TestAnAcknowledgementRowAccountsForAResultOnce(t *testing.T) {
 	f := newAckFixture(t)
 	f.seedRows(t, progress.RowSpec{Label: "Deliver"})
-	_, h1 := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
-	_, h2 := f.seedWorkerResult(t, "session", "docs", "child-2", "job-2")
-	f.closure.Arm(t.Context(), "session", "job-1")
-	f.closure.Arm(t.Context(), "session", "job-2")
+	_, h1 := f.seedWorkerResult(t, "session", "fixer", "job-1")
+	_, h2 := f.seedWorkerResult(t, "session", "docs", "job-2")
 	for i, changed := range []bool{true, false} {
 		record, err := f.commitRows(t, fmt.Sprint("op", i), acknowledgement("job-1"))
 		testutil.FailErr(t, "acknowledge", err)
 		if rows := record.CommitOutcome.Rows; len(rows) != 1 || rows[0].Changed != changed {
 			t.Fatalf("time %d: %+v", i+1, rows)
 		}
-		if got := unaccountedHandles(f.closure, "session"); !slices.Equal(got, []string{h2}) {
+		if got := f.waiting(t); !slices.Equal(got, []string{h2}) {
 			t.Fatalf("still unaccounted %v, want [%s] without %s", got, h2, h1)
 		}
 	}
@@ -73,9 +71,8 @@ func TestAnUnknownResultRefusesTheWholeCommit(t *testing.T) {
 		t.Run(task, func(t *testing.T) {
 			f := newAckFixture(t)
 			before := f.seedRows(t, progress.RowSpec{Label: "Deliver"})
-			_, handle := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
-			f.seedWorkerResult(t, "foreign", "foreigner", "child-foreign", "job-foreign")
-			f.closure.Arm(t.Context(), "session", "job-1")
+			_, handle := f.seedWorkerResult(t, "session", "fixer", "job-1")
+			f.seedWorkerResult(t, "foreign", "foreigner", "job-foreign")
 			id, err := f.store.MintItem(t.Context(), "session")
 			testutil.FailErr(t, "number item", err)
 			item := recordrelations.WriteRequest{
@@ -89,7 +86,7 @@ func TestAnUnknownResultRefusesTheWholeCommit(t *testing.T) {
 			}
 			after, err := f.store.Snapshot(t.Context(), "session")
 			testutil.FailErr(t, "read plan", err)
-			if got := unaccountedHandles(f.closure, "session"); !slices.Equal(got, []string{handle}) || len(after.Rows) != len(before.Rows) {
+			if got := f.waiting(t); !slices.Equal(got, []string{handle}) || len(after.Rows) != len(before.Rows) {
 				t.Fatalf("refused commit left plan %+v, unaccounted %v", after.Rows, got)
 			}
 		})
@@ -101,17 +98,15 @@ func TestAnUnknownResultRefusesTheWholeCommit(t *testing.T) {
 func TestAnAcknowledgementRowKeepsThatItsWorkerStopped(t *testing.T) {
 	f := newAckFixture(t)
 	f.seedRows(t, progress.RowSpec{Label: "Deliver"})
-	_, stopped := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
-	_, finished := f.seedWorkerResult(t, "session", "docs", "child-2", "job-2")
-	f.closure.Arm(t.Context(), "session", "job-1")
-	f.closure.Arm(t.Context(), "session", "job-2")
+	_, stopped := f.seedWorkerResult(t, "session", "fixer", "job-1")
+	_, finished := f.seedWorkerResult(t, "session", "docs", "job-2")
 
 	unreadable := errors.New("the worker cannot be read")
 	f.closure.SetStoppedWithWorkLeft(func(context.Context, workerrecords.Actor, string) (string, bool, error) { return "", false, unreadable })
 	if _, err := f.commitRows(t, "unread", acknowledgement("job-1")); !errors.Is(err, unreadable) {
 		t.Fatalf("acknowledged with an unreadable worker: %v", err)
 	}
-	if got := unaccountedHandles(f.closure, "session"); len(got) != 2 {
+	if got := f.waiting(t); len(got) != 2 {
 		t.Fatalf("still unaccounted %v, want %s and %s", got, stopped, finished)
 	}
 

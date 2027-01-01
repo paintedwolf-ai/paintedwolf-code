@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/owedresults/owedtest"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -230,7 +231,7 @@ func (f *workerFlow) lane(name string) workerrecords.PreparationRecord {
 // which accounts for every worker finish the coordinator has been shown.
 func (f *workerFlow) account(item string) {
 	f.t.Helper()
-	unaccounted := f.h.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(f.sess.ID)
+	unaccounted := owedtest.Waiting(f.t, f.h.Sessions.Manager.Coordinator.ProgressClosure, f.sess.ID)
 	if len(unaccounted) == 0 {
 		f.t.Fatal("no worker finish awaits acknowledgement")
 	}

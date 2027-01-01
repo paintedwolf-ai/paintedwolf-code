@@ -196,7 +196,7 @@ func TestAWorkersEndMatchesItsWatchOnceWhicheverStepFails(t *testing.T) {
 				parent := &parentOfOneWorker{task: workeroutcomes.SummaryInput{
 					JobID: failingJob, ParentSessionID: owner.SessionID, ChildSessionID: failingChild, ProjectID: owner.ProjectID,
 				}}
-				bridge := &worker.SessionOutcomeBridge{Workers: parent, Results: parent, Closure: parent}
+				bridge := &worker.SessionOutcomeBridge{Workers: parent, Results: parent}
 				bindWorkerOutcomeWatches(b, bridge)
 
 				faults.ArmAny(nth)

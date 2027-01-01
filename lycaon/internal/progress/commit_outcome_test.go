@@ -30,29 +30,17 @@ func (f failingTranscript) AppendMessagesWith(ctx context.Context, id string, mu
 	})
 }
 
-type trackingReconciler struct {
-	txCalls  int
-	releases int
-}
+type waitingReconciler struct{}
 
-func (r *trackingReconciler) Reconciliation(string) *Reconciliation {
+func (waitingReconciler) ReconciliationTx(context.Context, *sql.Tx, string) (*Reconciliation, error) {
 	return &Reconciliation{
 		Jobs:        []string{"job-1"},
 		Unaccounted: []UnaccountedResult{{Handle: "scout#1", Worker: "scout"}},
-	}
+	}, nil
 }
 
-func (r *trackingReconciler) UnaccountedResults(string) []UnaccountedResult {
-	return []UnaccountedResult{{Handle: "scout#1", Worker: "scout"}}
-}
-
-func (r *trackingReconciler) AcknowledgeTx(_ context.Context, _ *sql.Tx, _, _ string, _ []string) (AckOutcome, error) {
-	r.txCalls++
-	return AckOutcome{AccountedJobIDs: []string{"job-1"}}, nil
-}
-
-func (r *trackingReconciler) Release(string, []string) {
-	r.releases++
+func (waitingReconciler) AcknowledgeTx(context.Context, *sql.Tx, string, string, []string) (AckOutcome, error) {
+	return AckOutcome{}, nil
 }
 
 func TestApplyPublishesOnlySettledStoreOutcomes(t *testing.T) {
@@ -84,20 +72,19 @@ func TestApplyPublishesOnlySettledStoreOutcomes(t *testing.T) {
 			})
 			defer release()
 
-			reconciler := &trackingReconciler{}
 			done := ProgressStateDone
 			result, err := failingStore.Apply(ctx, "unsettled", Mutation{
 				Update:             []UpdateRowSpec{{ID: "p1", State: &done}},
 				AcknowledgeResults: []string{"scout#1"},
-			}, ApplyOptions{Reconciler: reconciler})
+			}, ApplyOptions{Reconciler: waitingReconciler{}})
 			if !errors.Is(err, sentinel) {
 				t.Fatalf("unsettled result error: %v", err)
 			}
 			if result.Updated || result.StateChanged || len(result.ClosedItemIDs) != 0 || result.ReconciliationStatus != "not_requested" {
 				t.Fatalf("uncommitted proposal escaped as outcome: %+v", result)
 			}
-			if publications != 0 || reconciler.releases != 0 {
-				t.Fatalf("failed commit published events=%d releases=%d", publications, reconciler.releases)
+			if publications != 0 {
+				t.Fatalf("failed commit published events=%d", publications)
 			}
 			after, err := store.Snapshot(t.Context(), "unsettled")
 			testutil.FailErr(t, "read preserved snapshot", err)

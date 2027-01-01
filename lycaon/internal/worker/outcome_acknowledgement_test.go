@@ -174,7 +174,7 @@ func TestSessionBridgeReleasesCycleOnlyAfterDeliveryAcknowledgement(t *testing.T
 	for _, status := range api.WorkerStatusTerminalValues() {
 		t.Run(string(status), func(t *testing.T) {
 			sessions := &proofCountSessions{}
-			bridge := &SessionOutcomeBridge{Workers: sessions, Results: sessions, Closure: sessions}
+			bridge := &SessionOutcomeBridge{Workers: sessions, Results: sessions}
 			var err error
 			switch status {
 			case api.WorkerStatusComplete:
@@ -313,8 +313,6 @@ func (p *outcomeDeliveryProbe) Terminal(context.Context, string, string) {
 	p.terminal.Add(1)
 }
 
-func (p *outcomeDeliveryProbe) Arm(context.Context, string, string) {}
-
 func seedTerminalWorkerTask(t *testing.T, q *SQLQueue, status api.WorkerStatus) api.WorkerTask {
 	t.Helper()
 	ctx := t.Context()
@@ -392,7 +390,6 @@ func TestDeliverOutcomeRetriesTransientTaskReadErrorOnce(t *testing.T) {
 			bridge := &SessionOutcomeBridge{
 				Workers: probe,
 				Results: probe,
-				Closure: probe,
 			}
 			delivery := NewOutcomeDelivery(q, q.reads, bridge)
 
@@ -528,7 +525,6 @@ func TestDeliverOutcomeAbsentJobPreservesExistingBehavior(t *testing.T) {
 			bridge := &SessionOutcomeBridge{
 				Workers: probe,
 				Results: probe,
-				Closure: probe,
 			}
 
 			var err error

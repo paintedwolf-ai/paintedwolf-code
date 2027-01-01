@@ -36,7 +36,7 @@ type ProgressReader interface {
 	Snapshot(context.Context, string) (progress.Snapshot, error)
 }
 type ProgressReconciliationReader interface {
-	Reconciliation(string) *progress.Reconciliation
+	Reconciliation(context.Context, string) (*progress.Reconciliation, error)
 }
 
 type VerificationFacts interface {
@@ -476,7 +476,7 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 			progressErr = err
 		} else {
 			if m.reconciliation != nil {
-				snapshot.Reconciliation = m.reconciliation.Reconciliation(rootID)
+				snapshot.Reconciliation, progressErr = m.reconciliation.Reconciliation(ctx, rootID)
 			}
 			progressSnapshot = snapshot
 			// Progress reads project stored facts. Explicit tool results supply source identities.

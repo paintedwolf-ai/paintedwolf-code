@@ -733,8 +733,6 @@ func TestReviewStartsAndReportsAnUnreadableSubjectWorker(t *testing.T) {
 // rounds keep that subject while its agent stays sealed.
 func TestTaskStartsAReviewerOnASealedResult(t *testing.T) {
 	f := newWorkerToolsFixture(t)
-	var accounted []string
-	f.ops.Accounted = func(_ string, jobs []string) { accounted = append(accounted, jobs...) }
 	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{Coordination: admissiontest.Allow(),
 		Lanes: f.lanes,
 		Queue: f.queue, Tasks: f.queue.reads, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(),
@@ -776,8 +774,8 @@ func TestTaskStartsAReviewerOnASealedResult(t *testing.T) {
 	for _, d := range ds {
 		reviewedAccounted = reviewedAccounted || (d.ResultID == "result-job-1" && d.AccountedAt != "")
 	}
-	if !reviewedAccounted || len(accounted) != 1 || accounted[0] != "job-1" {
-		t.Fatalf("review did not account for its subject: %+v %v", ds, accounted)
+	if !reviewedAccounted {
+		t.Fatalf("review did not account for its subject: %+v", ds)
 	}
 
 	// The reviewer's next round reads the same result; its agent is sealed.

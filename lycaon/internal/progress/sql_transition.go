@@ -40,7 +40,6 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 	var (
 		before, after       Snapshot
 		edited              rowEditOutcome
-		accountedJobIDs     []string
 		stoppedWithWorkLeft []string
 	)
 	err := s.exclusively(ctx, key, func(tx *sql.Tx) ([]api.Message, error) {
@@ -48,6 +47,9 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 		before, txErr = querySnapshot(ctx, tx, key)
 		after = before
 		if txErr != nil {
+			return nil, txErr
+		}
+		if before.Reconciliation, txErr = reconciliationTx(ctx, tx, opts.Reconciler, key); txErr != nil {
 			return nil, txErr
 		}
 		if len(mutation.AcknowledgeResults) > 0 {
@@ -68,10 +70,9 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 			if len(ack.UnknownHandles) > 0 {
 				return nil, &MutationRejection{
 					Code: policycode.ProgressResultHandleUnknown,
-					Data: map[string]any{"unknown_handles": ack.UnknownHandles},
+					Data: map[string]any{"unknown_handles": ack.UnknownHandles, "unaccounted_results": before.unaccounted()},
 				}
 			}
-			accountedJobIDs = ack.AccountedJobIDs
 			stoppedWithWorkLeft = ack.StoppedWithWorkLeft
 		}
 		edited, txErr = applyRowMutation(before, mutation, opts.Basis)
@@ -95,17 +96,14 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 		if txErr != nil {
 			return nil, txErr
 		}
+		if after.Reconciliation, txErr = reconciliationTx(ctx, tx, opts.Reconciler, key); txErr != nil {
+			return nil, txErr
+		}
 		return transitionMessages(before, after), nil
 	})
 	if err != nil {
 		var rejection *MutationRejection
 		if errors.As(err, &rejection) {
-			if opts.Reconciler != nil {
-				before.Reconciliation = opts.Reconciler.Reconciliation(key)
-				if rejection.Code.String() == policycode.ProgressResultHandleUnknown.String() {
-					rejection.Data["unaccounted_results"] = opts.Reconciler.UnaccountedResults(key)
-				}
-			}
 			result.Snapshot = before
 			if rejection.Data == nil {
 				rejection.Data = map[string]any{}
@@ -118,16 +116,12 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 	}
 
 	if len(mutation.AcknowledgeResults) > 0 {
-		opts.Reconciler.Release(key, accountedJobIDs)
 		result.ReconciliationStatus = ReconciliationAcknowledged
 		result.AcknowledgedResults = slices.Clone(mutation.AcknowledgeResults)
 		result.StoppedWithWorkLeft = stoppedWithWorkLeft
 	}
 	if before.DocumentVersion() != after.DocumentVersion() {
 		NotifyWriteObservers(ctx, WriteEvent{SessionID: key, Before: before, After: after})
-	}
-	if opts.Reconciler != nil {
-		after.Reconciliation = opts.Reconciler.Reconciliation(key)
 	}
 	result.Snapshot = after
 	result.Updated = !equalRows(before.Rows, after.Rows)
@@ -141,6 +135,13 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 	result.AddedItemIDs = edited.addedIDs
 	result.RemovedItemIDs = edited.removedIDs
 	return result, nil
+}
+
+func reconciliationTx(ctx context.Context, tx *sql.Tx, reconciler TxReconciler, sessionID string) (*Reconciliation, error) {
+	if reconciler == nil {
+		return nil, nil
+	}
+	return reconciler.ReconciliationTx(ctx, tx, sessionID)
 }
 
 // BindRun binds unbound progress to runID and resets items on run changes or terminal bootstrap.

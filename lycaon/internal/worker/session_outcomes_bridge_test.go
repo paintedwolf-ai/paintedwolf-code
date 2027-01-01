@@ -16,7 +16,6 @@ import (
 type proofCountSessions struct {
 	proofCalls    atomic.Int32
 	terminalCalls atomic.Int32
-	armedJobs     []string
 	proofErr      error
 }
 
@@ -62,47 +61,9 @@ func (s *proofCountSessions) Terminal(context.Context, string, string) {
 	s.terminalCalls.Add(1)
 }
 
-func (s *proofCountSessions) Arm(_ context.Context, _ string, jobID string) {
-	s.armedJobs = append(s.armedJobs, jobID)
-}
-
-// Only work that completed latches the parent checklist; a partial, failed,
-// or cancelled leg has closed nothing and its resume must not be blocked.
-func TestOnlyCompletedWorkArmsTheProgressLatch(t *testing.T) {
-	for _, tc := range []struct {
-		status string
-		armed  bool
-	}{
-		{"complete", true},
-		{"open", true},
-		{"partial", false},
-		{"needs_decision", false},
-		{"cancelled", false},
-	} {
-		t.Run(tc.status, func(t *testing.T) {
-			sessions := &proofCountSessions{}
-			bridge := &SessionOutcomeBridge{Workers: sessions, Results: sessions, Closure: sessions}
-			if err := bridge.OnWorkerComplete(t.Context(), "job-1", api.WorkerResult{Status: tc.status}); err != nil {
-				t.Fatalf("OnWorkerComplete: %v", err)
-			}
-			if armed := len(sessions.armedJobs) == 1 && sessions.armedJobs[0] == "job-1"; armed != tc.armed {
-				t.Fatalf("%s armed jobs = %v want armed=%v", tc.status, sessions.armedJobs, tc.armed)
-			}
-		})
-	}
-	sessions := &proofCountSessions{}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Results: sessions, Closure: sessions}
-	if err := bridge.OnWorkerFailed(t.Context(), "job-1", errors.New("provider failed")); err != nil {
-		t.Fatalf("OnWorkerFailed: %v", err)
-	}
-	if len(sessions.armedJobs) != 0 {
-		t.Fatalf("failed worker armed %v", sessions.armedJobs)
-	}
-}
-
 func TestOnWorkerCompleteRecordsTerminalProofOnce(t *testing.T) {
 	sessions := &proofCountSessions{}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Results: sessions, Closure: sessions}
+	bridge := &SessionOutcomeBridge{Workers: sessions, Results: sessions}
 	ctx := context.Background()
 	result := api.WorkerResult{Status: "complete"}
 	if err := bridge.OnWorkerComplete(ctx, "job-1", result); err != nil {
@@ -117,7 +78,7 @@ func TestOnWorkerCompleteStopsBeforeInnerWhenProofFails(t *testing.T) {
 	proofErr := errors.New("workflow run revision conflict")
 	sessions := &proofCountSessions{proofErr: proofErr}
 	inner := &outcomeCountRecorder{}
-	bridge := &SessionOutcomeBridge{Workers: sessions, Results: sessions, Closure: sessions, Inner: inner}
+	bridge := &SessionOutcomeBridge{Workers: sessions, Results: sessions, Inner: inner}
 	err := bridge.OnWorkerComplete(t.Context(), "job-1", api.WorkerResult{Status: "complete"})
 	if err == nil {
 		t.Fatal("terminal proof failure must still surface as an error")
@@ -151,7 +112,7 @@ func TestOnWorkerCompleteRecordsProofForDelegationLeg(t *testing.T) {
 		proofCountSessions: sessions,
 		legID:              "leg-1",
 	}
-	bridge := &SessionOutcomeBridge{Workers: leg, Results: leg, Closure: leg}
+	bridge := &SessionOutcomeBridge{Workers: leg, Results: leg}
 	ctx := context.Background()
 	result := api.WorkerResult{Status: "complete"}
 	if err := bridge.OnWorkerComplete(ctx, "job-2", result); err != nil {
@@ -199,7 +160,6 @@ func (m *partWakeBridgeMock) RecordTerminalProof(context.Context, string, string
 	return nil
 }
 func (m *partWakeBridgeMock) Terminal(context.Context, string, string) {}
-func (m *partWakeBridgeMock) Arm(context.Context, string, string)      {}
 
 // A part its worker carries on from is projected and told to no watch.
 func TestContinuingPartReachesNoWatch(t *testing.T) {
@@ -253,7 +213,6 @@ func TestContinuingPartReachesNoWatch(t *testing.T) {
 	bridge := &SessionOutcomeBridge{
 		Workers: mock,
 		Results: mock,
-		Closure: mock,
 		OnWorkerWatchTerminal: func(_ context.Context, _, jobID, _, _ string) error {
 			mock.mu.Lock()
 			mock.watchWakes = append(mock.watchWakes, jobID)

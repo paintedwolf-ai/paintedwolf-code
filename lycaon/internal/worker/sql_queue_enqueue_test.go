@@ -590,11 +590,6 @@ func TestInstructWorkerSameCallReplayPreservesFullOperationReceiptAndEffects(t *
 	testutil.FailErr(t, "admit round 1", err)
 	handle := f.settleJobWithCheckpoint(t, "replay-inst-j1", "")
 
-	var accounted []string
-	f.ops.Accounted = func(_ string, jobIDs []string) {
-		accounted = append(accounted, jobIDs...)
-	}
-
 	const callID = "replay-inst-call"
 	args := map[string]any{"worker": "steady", "instructions": "continue with full receipt"}
 	firstRaw, firstEffects, err := f.runTool(t, InstructWorkerTool, callID, args, false)
@@ -618,9 +613,6 @@ func TestInstructWorkerSameCallReplayPreservesFullOperationReceiptAndEffects(t *
 	testutil.FailErr(t, "decode instruct output", json.Unmarshal([]byte(secondRaw), &out))
 	if out["accounted"] != handle {
 		t.Fatalf("replayed accounted = %v, want %s", out["accounted"], handle)
-	}
-	if len(accounted) != 2 || accounted[0] != "replay-inst-j1" || accounted[1] != "replay-inst-j1" {
-		t.Fatalf("accounted callbacks = %v, want [replay-inst-j1 replay-inst-j1]", accounted)
 	}
 }
 

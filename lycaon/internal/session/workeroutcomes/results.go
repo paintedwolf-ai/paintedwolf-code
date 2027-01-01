@@ -42,7 +42,6 @@ type Results struct {
 	workflowSource ActiveWorkflow
 	sessions       Sessions
 	limits         SessionLimits
-	closure        ProgressClosureReader
 	workerNames    workercompletion.WorkerNames
 	resultNotices  ResultNotices
 	resultFacts    ResultFactsLookup
@@ -61,18 +60,16 @@ type ResultPorts struct {
 	WorkflowSource ActiveWorkflow
 	Sessions       Sessions
 	Limits         SessionLimits
-	Closure        ProgressClosureReader
 }
 
 func NewResults(ports ResultPorts) *Results {
-	return &Results{tasks: ports.Tasks, summaries: ports.Summaries, cancellations: ports.Cancellations, proofs: ports.Proofs, decisions: ports.Decisions, workflowSource: ports.WorkflowSource, sessions: ports.Sessions, limits: ports.Limits, closure: ports.Closure}
+	return &Results{tasks: ports.Tasks, summaries: ports.Summaries, cancellations: ports.Cancellations, proofs: ports.Proofs, decisions: ports.Decisions, workflowSource: ports.WorkflowSource, sessions: ports.Sessions, limits: ports.Limits}
 }
 func (m *Results) SetSummaries(summaries SummaryProjection) { m.summaries = summaries }
 func (m *Results) SetWorkers(tasks FencedTasks)             { m.tasks = tasks }
 func (m *Results) SetProofs(proofs TerminalProofs)          { m.proofs = proofs }
 func (m *Results) SetDecisions(decisions WorkerDecisions)   { m.decisions = decisions }
 func (m *Results) SetWorkflowSource(source ActiveWorkflow)  { m.workflowSource = source }
-func (m *Results) SetClosure(closure ProgressClosureReader) { m.closure = closure }
 
 // SetWorkerNames names the worker a job's round belongs to in its facts.
 func (m *Results) SetWorkerNames(names workercompletion.WorkerNames) {

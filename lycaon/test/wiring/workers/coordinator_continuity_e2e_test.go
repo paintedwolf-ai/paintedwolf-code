@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/owedresults/owedtest"
 	"github.com/lycaon/lycaon/internal/progress"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
@@ -227,7 +228,7 @@ func buildWorkerRoundCoordinatorStep(
 			}
 			if len(handles) != wantHandles {
 				t.Errorf("stage 3 durable unaccounted handles = %d, want %d (closure baseline=%d)",
-					len(handles), wantHandles, len((*h).Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sessID)))
+					len(handles), wantHandles, len(owedtest.Waiting(t, (*h).Sessions.Manager.Coordinator.ProgressClosure, sessID)))
 			}
 			assertHandlesVisibleInRequest(t, "stage 3", req, handles)
 			if len(handles) > 0 {
@@ -243,7 +244,7 @@ func buildWorkerRoundCoordinatorStep(
 			if rem := ackHandles(t, ctx, *h, projectID, sessID); len(rem) != 0 {
 				t.Errorf("durable unaccounted handles at early bad draft = %v, want 0", rem)
 			}
-			if rem := (*h).Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sessID); len(rem) != 0 {
+			if rem := owedtest.Waiting(t, (*h).Sessions.Manager.Coordinator.ProgressClosure, sessID); len(rem) != 0 {
 				t.Errorf("unaccounted results at early bad draft = %d, want 0", len(rem))
 			}
 			snap, snapErr := progress.NewSQLStore((*h).DB, sessionstore.NewSQL((*h).DB)).Snapshot(ctx, sessID)
@@ -643,7 +644,7 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 	}
 	assertTracedFileGrounding(t, finalMsg, "notes.txt", 1)
 	// Verify acknowledgements and terminal progress from persisted state.
-	if rem := h.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sess.ID); len(rem) != 0 {
+	if rem := owedtest.Waiting(t, h.Sessions.Manager.Coordinator.ProgressClosure, sess.ID); len(rem) != 0 {
 		t.Fatalf("persisted unaccounted results after final report = %d, want 0", len(rem))
 	}
 	progSnap, err := progress.NewSQLStore(h.DB, sessionstore.NewSQL(h.DB)).Snapshot(ctx, sess.ID)

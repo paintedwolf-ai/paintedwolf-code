@@ -124,14 +124,6 @@ func (s *WorkerStarts) alreadyStarted(ctx context.Context, actor workerrecords.A
 	if !ok {
 		return StartedWorker{}, fmt.Errorf("job %s has no worker round", task.ID)
 	}
-	subject, reviewer, err := round.Subject()
-	if err != nil {
-		return StartedWorker{}, err
-	}
-	if reviewer && s.deps.Reviews != nil {
-		// The result may have been accounted for before this process started.
-		s.deps.Reviews.NoteReviewAccounted(actor.SessionID, subject.JobID)
-	}
 	w, err := s.deps.WorkerRecords.Worker(ctx, actor, round.WorkerID)
 	return StartedWorker{Task: task, Worker: w.Name}, err
 }
@@ -343,7 +335,6 @@ func (s *WorkerStarts) Start(ctx context.Context, p PreparedStart) (StartedWorke
 	}
 	started.Task.WorkspaceKind = workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{Task: &started.Task}).Kind
 	if p.Subject != nil {
-		s.deps.Reviews.NoteReviewAccounted(p.actor().SessionID, p.Subject.JobID)
 		started.Reviewed = resultWorkerState(ctx, s.deps.Reviews, p.actor(), p.Subject.ResultID)
 	}
 	return started, nil

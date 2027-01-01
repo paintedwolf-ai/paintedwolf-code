@@ -378,6 +378,16 @@ func (s *Store) ResolveResultForAckTx(ctx context.Context, tx *sql.Tx, actor Act
 	}, nil
 }
 
+// ReadSnapshot starts a consistent read of the records.
+func (s *Store) ReadSnapshot(ctx context.Context) (*sql.Tx, error) {
+	return db.BeginReadSnapshot(ctx, s.handle)
+}
+
+// ChecklistResultsTx lists the results the session's checklist waits for.
+func (s *Store) ChecklistResultsTx(ctx context.Context, tx *sql.Tx, sessionID string) ([]db.ListChecklistResultsRow, error) {
+	return s.q.WithTx(tx).ListChecklistResults(ctx, sessionID)
+}
+
 // AccountJobsTx records durable result accounting for jobIDs inside tx.
 func (s *Store) AccountJobsTx(ctx context.Context, tx *sql.Tx, jobIDs []string) error {
 	q := s.q

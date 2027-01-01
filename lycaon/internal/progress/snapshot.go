@@ -69,6 +69,14 @@ func (s Snapshot) NextItemSeq() uint64 {
 	return s.nextItemSeq
 }
 
+// unaccounted lists the results the checklist waits for.
+func (s Snapshot) unaccounted() []UnaccountedResult {
+	if s.Reconciliation == nil {
+		return []UnaccountedResult{}
+	}
+	return slices.Clone(s.Reconciliation.Unaccounted)
+}
+
 func (s Snapshot) nextCheck() uint64 { return max(s.nextCheckSeq, 1) }
 
 func (s Snapshot) plan() plan {

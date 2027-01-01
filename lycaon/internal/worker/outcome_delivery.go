@@ -19,7 +19,6 @@ import (
 type SessionOutcomeBridge struct {
 	Workers      WorkerTerminalEvents
 	Results      WorkerResultProjection
-	Closure      ProgressClosureArm
 	Inner        OutcomeProjection
 	OnJobSettled func(ctx context.Context, childSessionID, jobID string) error
 	// OnWorkerWatchTerminal tells the parent's watches. After an error the
@@ -80,10 +79,6 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 			return fmt.Errorf("tell the watches on worker %s: %w", jobID, err)
 		}
 	}
-	if !standing.StartsCoordinatorTurn() {
-		return errors.Join(errs...)
-	}
-	b.armClosure(ctx, parentID, jobID, status)
 	return errors.Join(errs...)
 }
 
@@ -147,12 +142,6 @@ func (b *SessionOutcomeBridge) OnOutcomeDelivered(ctx context.Context, task api.
 	}
 }
 
-func (b *SessionOutcomeBridge) armClosure(ctx context.Context, parentID, jobID, status string) {
-	if b.Closure != nil && api.WorkerSummaryStatus(status).IsSucceeded() {
-		b.Closure.Arm(ctx, parentID, jobID)
-	}
-}
-
 type WorkerTerminalEvents interface {
 	Terminal(context.Context, string, string)
 }
@@ -161,9 +150,6 @@ type WorkerResultProjection interface {
 	ProjectResult(context.Context, workeroutcomes.SummaryInput, api.WorkerResult) (string, error)
 	ProjectFailure(context.Context, workeroutcomes.SummaryInput, error) error
 	RecordTerminalProof(context.Context, string, string, string) error
-}
-type ProgressClosureArm interface {
-	Arm(context.Context, string, string)
 }
 
 // OutcomeDelivery hands each committed worker outcome to its coordinator and

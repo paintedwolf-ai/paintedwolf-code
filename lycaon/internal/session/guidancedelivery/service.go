@@ -5,7 +5,6 @@ import (
 	"database/sql"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -56,7 +55,7 @@ type Progress interface {
 	Snapshot(context.Context, string) (progress.Snapshot, error)
 }
 type Closure interface {
-	Baseline(string) (guard.ProgressClosureBaseline, bool)
+	Reconciliation(context.Context, string) (*progress.Reconciliation, error)
 }
 
 // RequestReader projects a session's next model request.

@@ -158,9 +158,6 @@ type Service struct {
 	Coordination *workeradmission.Coordination
 	Reader       Reader
 	Agents       AgentLane
-	// Accounted hears of results an operation accounted for, by job, so the
-	// checklist latch can release them.
-	Accounted func(sessionID string, jobIDs []string)
 	// ResumeReadyWaits resumes workers whose waits are over, which an unread
 	// instruction makes them. The queue asks on its own; asking after a stored
 	// instruction only has the worker read it sooner.
@@ -176,12 +173,6 @@ func (s *Service) lockWorker(workerID string) func() {
 	m := mu.(*sync.Mutex)
 	m.Lock()
 	return m.Unlock
-}
-
-func (s *Service) accounted(sessionID, jobID string) {
-	if s.Accounted != nil && jobID != "" {
-		s.Accounted(sessionID, []string{jobID})
-	}
 }
 
 func (s *Service) resolveIdentity(ctx context.Context, actor workerrecords.Actor, name string) (Snapshot, error) {
@@ -332,7 +323,6 @@ func answeredResult(snap Snapshot) string {
 
 // Replaying a commit also finishes its checklist notification.
 func (s *Service) started(actor workerrecords.Actor, w workerrecords.Worker, start workerrecords.RoundReceipt) Receipt {
-	s.accounted(actor.SessionID, start.AccountedJob)
 	return Receipt{
 		Worker: w.Name, Outcome: api.WorkerInstructOutcomeStarted, State: api.WorkerStateWorking, Round: start.Ordinal,
 		WorkerID: start.WorkerID, JobID: start.JobID, ChildSessionID: start.ChildSessionID, AgentType: start.AgentType, InstructionSeq: start.InstructionSeq, Accounted: start.Accounted,
@@ -469,7 +459,6 @@ func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op work
 	}
 	// The lane carried earlier pending changes into this result; they wait with it.
 	items := make([]workerrecords.ChangeItem, 0, len(carried)+1)
-	jobIDs := make([]string, 0, len(carried)+1)
 	for _, r := range carried {
 		carriedOp := workerrecords.Op{ID: op.ID + ":carried:" + r.ResultID}
 		items = append(items, workerrecords.ChangeItem{
@@ -481,9 +470,6 @@ func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op work
 				AccountOperationID: carriedOp.ID + ":account",
 			},
 		})
-		if r.JobID != "" {
-			jobIDs = append(jobIDs, r.JobID)
-		}
 	}
 	items = append(items, workerrecords.ChangeItem{
 		Op:       op,
@@ -494,15 +480,9 @@ func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op work
 			AccountOperationID: op.ID + ":account",
 		},
 	})
-	if ref.JobID != "" {
-		jobIDs = append(jobIDs, ref.JobID)
-	}
 	dispositions, err := s.Reader.Records.SetChanges(ctx, actor, items)
 	if err != nil {
 		return workerrecords.Disposition{}, err
-	}
-	if s.Accounted != nil && len(jobIDs) > 0 {
-		s.Accounted(actor.SessionID, jobIDs)
 	}
 	return dispositions[len(dispositions)-1], nil
 }
@@ -799,7 +779,6 @@ func (s *Service) AccountVerdictJobs(ctx context.Context, sessionID, toolCallID 
 		Role:        workerrecords.RoleCoordinator,
 		PrincipalID: sessionID,
 	}
-	var accounted []string
 	for _, jobID := range jobIDs {
 		jobID = strings.TrimSpace(jobID)
 		if jobID == "" {
@@ -816,10 +795,6 @@ func (s *Service) AccountVerdictJobs(ctx context.Context, sessionID, toolCallID 
 		if _, err := s.Reader.Records.AccountResult(ctx, actor, op, names.Handle); err != nil && !errors.Is(err, workerrecords.ErrAlreadyAccounted) {
 			return err
 		}
-		accounted = append(accounted, jobID)
-	}
-	if s.Accounted != nil {
-		s.Accounted(sessionID, accounted)
 	}
 	return nil
 }
