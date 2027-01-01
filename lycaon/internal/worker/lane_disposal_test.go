@@ -379,7 +379,8 @@ func TestCancellationWithoutSpaceForInspectionDiscardsEarlierPaths(t *testing.T)
 		t.Fatalf("uninspected cancellation = %+v", got)
 	}
 	for _, report := range []*api.WorkerChangeReport{result.ChangeReport, got.Result.ChangeReport} {
-		if report == nil || !report.WorkspaceDirty || len(report.ChangedPaths) != 0 || report.Changed != nil || report.ReceiptCount != 2 {
+		// The recovery record names main.go. Nothing says that it is all that changed.
+		if !workercompletion.ChangesUnread(report) || !slices.Equal(report.ChangedPaths, []string{"main.go"}) || report.ReceiptCount != 2 {
 			t.Fatalf("uninspected changes = %+v", report)
 		}
 	}
