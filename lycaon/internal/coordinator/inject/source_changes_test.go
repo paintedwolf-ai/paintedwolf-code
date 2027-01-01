@@ -213,10 +213,10 @@ func TestTruncatedLineStatesEachClass(t *testing.T) {
 		return inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, true, true), "sess-brief-test", brief)
 	}
 	const row = `"files":[{"path":"a.go","actor":"user","op":"write","at":"14:02 UTC","effects":1}]`
-	complete := render(`{`+row+`}`)
-	foreign := render(`{`+row+`,"truncated":true}`)
-	ownOnly := render(`{`+row+`,"own_truncated":true}`)
-	both := render(`{`+row+`,"truncated":true,"own_truncated":true}`)
+	complete := render(`{` + row + `}`)
+	foreign := render(`{` + row + `,"truncated":true}`)
+	ownOnly := render(`{` + row + `,"own_truncated":true}`)
+	both := render(`{` + row + `,"truncated":true,"own_truncated":true}`)
 	if foreign == complete || ownOnly == complete || ownOnly == foreign {
 		t.Fatalf("classes rendered alike:\ncomplete: %s\nforeign: %s\nown: %s", complete, foreign, ownOnly)
 	}
