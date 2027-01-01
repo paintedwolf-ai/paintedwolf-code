@@ -23,6 +23,21 @@ func WorkerBranchRelative(roots []RootRef, activeRootID, modelPath string) (bran
 	return filepath.ToSlash(filepath.Join(dir, scopeRel)), displayPath, nil
 }
 
+// BranchDisplayPath is the display spelling of a branch-relative path. Branch
+// metadata belongs to no folder and keeps its own path.
+func BranchDisplayPath(roots []RootRef, activeRootID, branchRel string) string {
+	rel := filepath.ToSlash(filepath.Clean(branchRel))
+	if len(roots) == 1 {
+		return DisplayPath(roots, activeRootID, roots[0].ID, rel)
+	}
+	root, ok := RootForBranchRel(roots, rel)
+	if !ok {
+		return rel
+	}
+	_, within, _ := strings.Cut(rel, "/")
+	return DisplayPath(roots, activeRootID, root.ID, within)
+}
+
 // BranchTargetDirs maps each root ID to its directory inside branchRoot.
 // A single-root branch fills branchRoot; a multi-root branch gives each root
 // its own subdirectory and leaves no project root at the container itself.

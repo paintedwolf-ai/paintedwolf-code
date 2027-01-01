@@ -299,7 +299,7 @@ func TestDisposeAwaitedSessionStopsOnlyUnpromotedAwaitedCommands(t *testing.T) {
 	}
 }
 
-func TestProcessesUnderRootAndStopUnderRootCanonicalContainment(t *testing.T) {
+func TestCommandsAreStoppedWithTheirFolder(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("sleep/symlink fixture is unix-oriented")
 	}
@@ -335,22 +335,41 @@ func TestProcessesUnderRootAndStopUnderRootCanonicalContainment(t *testing.T) {
 	}, runner)
 	testutil.FailErr(t, "start symlinkA", err)
 
+	hMoved, err := startBackground(t.Context(), reg, "sess-2", "proj-1", hostcmd.Request{
+		ProjectDir: t.TempDir(), RootID: "root-a", Stages: []exec.Stage{{Name: "sleep", Args: []string{"26"}}},
+	}, runner)
+	testutil.FailErr(t, "start before the move", err)
+
 	hRootB, err := startBackground(t.Context(), reg, "sess-1", "proj-1", hostcmd.Request{
 		ProjectDir: rootB, Stages: []exec.Stage{{Name: "sleep", Args: []string{"27"}}},
 	}, runner)
 	testutil.FailErr(t, "start rootB", err)
 
-	underA := reg.ProcessesUnderRoot("proj-1", nil, rootA)
-	if len(underA) != 3 {
-		t.Fatalf("ProcessesUnderRoot(rootA) = %+v, want 3 processes", underA)
+	// The folder moved after its first command started.
+	moved := bgprocess.Folder{RootID: "root-a", Dir: rootA}
+	underA := reg.ProjectProcessesUnderRoot(t.Context(), "proj-1", nil, moved)
+	if len(underA) != 4 {
+		t.Fatalf("commands in rootA = %+v, want 4", underA)
 	}
+	handles := make([]bgprocess.RootProcess, 0, len(underA))
 	for _, p := range underA {
 		if p.Handle == hRootB {
-			t.Fatalf("ProcessesUnderRoot(rootA) included rootB handle %s", hRootB)
+			t.Fatalf("commands in rootA included rootB handle %s", hRootB)
 		}
+		handles = append(handles, bgprocess.RootProcess{Handle: p.Handle, SessionID: p.SessionID})
 	}
 
-	testutil.FailErr(t, "StopUnderRoot(rootA)", reg.Lifecycle.StopUnderRoot(t.Context(), "proj-1", nil, rootA, underA, bgprocess.TerminationRootDetached))
+	if err := reg.Lifecycle.StopUnderRoot(t.Context(), "proj-1", nil, bgprocess.Folder{}, handles, bgprocess.TerminationRootDetached); err == nil {
+		t.Error("accepted a missing folder")
+	}
+	if err := reg.Lifecycle.StopForProjectDeletion(t.Context(), "", nil); err == nil {
+		t.Error("accepted missing project")
+	}
+	if live := reg.AllRunningBackgroundProcesses(t.Context()); len(live) != 5 {
+		t.Fatalf("invalid stop affected commands, still running = %+v", live)
+	}
+
+	testutil.FailErr(t, "StopUnderRoot(rootA)", reg.Lifecycle.StopUnderRoot(t.Context(), "proj-1", nil, moved, nil, bgprocess.TerminationRootDetached))
 
 	for _, stoppedHandle := range []struct {
 		sess   string
@@ -359,6 +378,7 @@ func TestProcessesUnderRootAndStopUnderRootCanonicalContainment(t *testing.T) {
 		{"sess-1", hRootA},
 		{"sess-1", hNestedA},
 		{"sess-2", hSymlinkA},
+		{"sess-2", hMoved},
 	} {
 		snap, err := reg.Snapshot(t.Context(), stoppedHandle.sess, stoppedHandle.handle, 0)
 		testutil.FailErr(t, "snapshot stopped handle", err)

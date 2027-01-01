@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -117,19 +118,131 @@ func buildPathStatus(assessment PromoteAssessment, applied []string, dropped []s
 	return out
 }
 
-// RejectOverlay closes an overlay and every open result that carries its changes.
+// RejectOverlay closes an overlay for its chat and orphans its stacked children.
 func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, reason string) (api.OverlayRejectOutcome, error) {
-	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
-	overlayID = strings.TrimSpace(overlayID)
-	if overlayID == "" {
-		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": overlayID})
+	return withLockedOverlay(s, ctx, overlayID, func(ctx context.Context, task *api.WorkerTask) (api.OverlayRejectOutcome, error) {
+		if strings.TrimSpace(task.ParentSessionID) != sessionID {
+			return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteSessionMismatch, map[string]any{"job_id": task.ID})
+		}
+		if !task.MergeStatus.IsUnclaimed() {
+			return api.OverlayRejectOutcome{}, rejectNotPending(s, ctx, task)
+		}
+		return closeOverlay(s, ctx, task, reason, "")
+	})
+}
+
+// GiveUpOverlay closes an open overlay because its folder or project goes,
+// whether or not its chat still exists. A merge that a crash interrupted is
+// rolled back first. Where that is refused its files stay as they are, and the
+// outcome names them, also next to an error; leaves gets them before the change
+// is closed, and its error keeps the change. Only a merge that still runs is
+// refused.
+func (s *MergeService) GiveUpOverlay(ctx context.Context, overlayID, reason string, leaves func([]string) error) (api.OverlayRejectOutcome, error) {
+	return withLockedOverlay(s, ctx, overlayID, func(ctx context.Context, task *api.WorkerTask) (api.OverlayRejectOutcome, error) {
+		if task.MergeStatus.IsUnclaimed() {
+			return closeOverlay(s, ctx, task, reason, "")
+		}
+		if task.MergeStatus != api.WorkerMergeStatusApplying || s.Store == nil {
+			return api.OverlayRejectOutcome{}, rejectNotPending(s, ctx, task)
+		}
+		claim, lapsed, err := s.Store.ReclaimExpiredMergeApply(ctx, task.ID)
+		if err != nil {
+			return api.OverlayRejectOutcome{}, err
+		}
+		if !lapsed {
+			return api.OverlayRejectOutcome{}, rejectNotPending(s, ctx, task)
+		}
+		restored, merged, err := endInterruptedMerge(s, ctx, task)
+		if err != nil {
+			return api.OverlayRejectOutcome{}, err
+		}
+		if err := leaves(merged); err != nil {
+			return api.OverlayRejectOutcome{MergedFiles: merged}, err
+		}
+		out, err := closeOverlay(s, ctx, task, reason, claim)
+		if err != nil {
+			if restored {
+				err = errors.Join(err, reopenRestoredMerge(s, ctx, task.ID, claim))
+			}
+			return api.OverlayRejectOutcome{MergedFiles: merged}, err
+		}
+		out.MergedFiles = merged
+		if err := s.removeLandingRecord(ctx, task); err != nil {
+			slog.WarnContext(ctx, "merge journal of a given up change kept", "job_id", task.ID, "err", err)
+		}
+		return out, nil
+	})
+}
+
+// endInterruptedMerge restores the files of a merge whose claim the caller took
+// over. Where it cannot, it names the ones it left changed, as far as the record
+// of the merge can still be read.
+func endInterruptedMerge(s *MergeService, ctx context.Context, task *api.WorkerTask) (restored bool, left []string, err error) {
+	roots := s.taskRootRefs(ctx, task)
+	if err := s.recoverLanding(ctx, task, task.ID); err != nil {
+		if ctx.Err() != nil {
+			return false, nil, context.Cause(ctx)
+		}
+		slog.WarnContext(ctx, "interrupted merge cannot be rolled back; its files stay as they are", "job_id", task.ID, "err", err)
+		return false, projectroot.DisplayMergedFiles(roots, s.inspectLanding(ctx, task, roots).Changed), nil
 	}
+	return true, nil, nil
+}
+
+// reopenRestoredMerge ends the claim on a change that could not be closed, so
+// that the next attempt need not wait for it to lapse. A merge that was not
+// restored stays an interrupted one, so that the next attempt treats it as such.
+func reopenRestoredMerge(s *MergeService, ctx context.Context, jobID, claim string) error {
+	cleanupCtx, cancel := promoteCleanupContext(ctx)
+	defer cancel()
+	return s.Store.ReleaseMergeApply(cleanupCtx, jobID, claim)
+}
+
+// LeftByInterruptedMerge names the files that a crash during this overlay's
+// merge left changed and that cannot be restored. It changes nothing.
+func (s *MergeService) LeftByInterruptedMerge(ctx context.Context, overlayID string) ([]string, error) {
+	if s == nil || s.Queue == nil || s.Store == nil {
+		return nil, fmt.Errorf("merge service not configured")
+	}
+	task, ok := s.Queue.Get(strings.TrimSpace(overlayID))
+	if !ok || task == nil || task.MergeStatus != api.WorkerMergeStatusApplying {
+		return nil, nil
+	}
+	lapsed, err := s.Store.MergeApplyLapsed(ctx, task.ID)
+	if err != nil || !lapsed {
+		return nil, err
+	}
+	roots := s.taskRootRefs(ctx, task)
+	remains := s.inspectLanding(ctx, task, roots)
+	if remains.Blocked == nil {
+		return nil, nil
+	}
+	return projectroot.DisplayMergedFiles(roots, remains.Changed), nil
+}
+
+func rejectNotPending(s *MergeService, ctx context.Context, task *api.WorkerTask) error {
+	return s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
+		"job_id": task.ID, "merge_status": string(task.MergeStatus),
+	})
+}
+
+// withLockedOverlay hands over the overlay as it is once no merge of its
+// project runs in this process.
+func withLockedOverlay(s *MergeService, ctx context.Context, overlayID string, act func(context.Context, *api.WorkerTask) (api.OverlayRejectOutcome, error)) (api.OverlayRejectOutcome, error) {
 	if s == nil || s.Queue == nil {
 		return api.OverlayRejectOutcome{}, fmt.Errorf("merge service not configured")
 	}
+	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
+	overlayID = strings.TrimSpace(overlayID)
+	notFound := func() (api.OverlayRejectOutcome, error) {
+		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": overlayID})
+	}
+	if overlayID == "" {
+		return notFound()
+	}
 	task, ok := s.Queue.Get(overlayID)
 	if !ok || task == nil {
-		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": overlayID})
+		return notFound()
 	}
 	lock, err := s.lockPromotion(ctx, task)
 	if err != nil {
@@ -138,16 +251,15 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 	defer lock.release()
 	task, ok = s.Queue.Get(overlayID)
 	if !ok || task == nil {
-		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": overlayID})
+		return notFound()
 	}
-	if strings.TrimSpace(task.ParentSessionID) != sessionID {
-		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteSessionMismatch, map[string]any{"job_id": overlayID})
-	}
-	if !task.MergeStatus.IsUnclaimed() {
-		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
-			"job_id": overlayID, "merge_status": string(task.MergeStatus),
-		})
-	}
+	return act(ctx, task)
+}
+
+// closeOverlay rejects an overlay with the later rounds that carry its changes
+// and orphans the ones stacked on it. claim ends the merge that holds it.
+func closeOverlay(s *MergeService, ctx context.Context, task *api.WorkerTask, reason, claim string) (api.OverlayRejectOutcome, error) {
+	overlayID, sessionID := task.ID, strings.TrimSpace(task.ParentSessionID)
 	if s.Store != nil {
 		busy, err := s.Store.WorkerBusy(ctx, overlayID)
 		if err != nil {
@@ -165,7 +277,7 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 		OverlayID: overlayID,
 		Reason:    strings.TrimSpace(reason),
 	}
-	updates := []MergeStatusUpdate{{JobID: overlayID, Status: api.WorkerMergeStatusRejected}}
+	updates := []MergeStatusUpdate{{JobID: overlayID, Status: api.WorkerMergeStatusRejected, ClaimToken: claim}}
 	carriers, unread := chat.CarriedBy(overlayID)
 	if len(unread) > 0 {
 		// None of them can land either: a landing reads the same lineage first.

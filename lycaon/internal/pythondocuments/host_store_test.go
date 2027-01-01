@@ -43,7 +43,7 @@ func (b *testEditorBridge) setDraft(rel string, data []byte) EditorDraft {
 		DocumentID: "ed-" + rel,
 		Revision:   b.revSeq,
 		Bytes:      append([]byte(nil), data...),
-		Dirty:      true,
+		Unsaved:    true,
 	}
 	b.drafts[rel] = d
 	return d
@@ -65,7 +65,7 @@ func (b *testEditorBridge) StatDraft(_ context.Context, _, _, rel string) (Edito
 		Revision:   d.Revision,
 		Size:       int64(len(d.Bytes)),
 		BaseSHA256: d.BaseSHA256,
-		Dirty:      d.Dirty,
+		Unsaved:    d.Unsaved,
 		Absent:     d.Absent,
 	}, true, nil
 }
@@ -98,7 +98,7 @@ func (b *testEditorBridge) PublishDraft(_ context.Context, _, rootID, branch, re
 		DocumentID:   cur.DocumentID,
 		Version:      cur.Revision,
 		DiskSHA256:   SHA256Hex(cur.Bytes),
-		UnsavedDraft: cur.Dirty,
+		UnsavedDraft: cur.Unsaved,
 	}
 	if base.ID() != cur.DocumentID || base.Revision() != cur.Revision {
 		return DocumentRevision{}, true, &RevisionConflictError{
@@ -130,7 +130,7 @@ func (b *testEditorBridge) PublishDraft(_ context.Context, _, rootID, branch, re
 		DocumentID: cur.DocumentID,
 		Revision:   b.revSeq,
 		Bytes:      append([]byte(nil), data...),
-		Dirty:      false,
+		Unsaved:    false,
 	}
 	b.drafts[rel] = updated
 	return DocumentRevision{

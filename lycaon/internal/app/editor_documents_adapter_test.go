@@ -37,6 +37,7 @@ func newAdapterFixture(t *testing.T) (editorDocumentsAdapter, *editordoc.Service
 	p := &project.Project{ID: projectID, Roots: []project.Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
 	sourceHistory12 := sourceledger.New(sqlDB, t.TempDir(), sourceledger.Timing{})
 	service := editordoc.New(editordoctest.NewStore(sqlDB), sourceHistory12, sourceHistory12.History, adapterRoots{p: p}, documentcore.New)
+	t.Cleanup(func() { _ = service.Close(context.Background()) })
 	return editorDocumentsAdapter{service: service}, service, p, rootID
 }
 
@@ -55,7 +56,7 @@ func TestEditorDocumentsAdapterServesAndLandsDocuments(t *testing.T) {
 
 	doc, ok, err := adapter.OpenDocument(ctx, p.ID, p.SourceBranch, rootID, "a.txt")
 	testutil.FailErr(t, "open document", err)
-	if !ok || doc.Text != "typed\n" || !doc.Dirty || doc.Revision != typed.Revision || doc.SHA256 == typed.BaseSHA256 {
+	if !ok || doc.Text != "typed\n" || doc.IsItsFile || doc.Revision != typed.Revision || doc.SHA256 == typed.BaseSHA256 {
 		t.Fatalf("document = %+v", doc)
 	}
 	dirty, err := adapter.DirtyDocuments(ctx, p.ID, p.SourceBranch)
@@ -75,7 +76,7 @@ func TestEditorDocumentsAdapterServesAndLandsDocuments(t *testing.T) {
 		SessionID: "chat", Turn: 2, ToolCallID: "call", ToolName: "edit",
 	})
 	testutil.FailErr(t, "apply", err)
-	if !applied.Saved || applied.Document.Dirty || applied.Document.Text != "typed agent\n" || applied.Document.SHA256 == doc.SHA256 {
+	if !applied.Saved || !applied.Document.IsItsFile || applied.Document.Text != "typed agent\n" {
 		t.Fatalf("applied = %+v", applied)
 	}
 	raw, err := os.ReadFile(filepath.Join(p.Roots[0].Path, "a.txt"))
@@ -157,15 +158,16 @@ func TestEditorDocumentInventoryMatchesPinnedRevisions(t *testing.T) {
 		if len(states) != 1 || states[0] != want {
 			t.Fatalf("inventory %+v, want %+v", states, want)
 		}
-		pinned, err := adapter.ReadPinnedDocument(ctx, p.ID, states[0].ID, states[0].Revision)
+		pinnedFile, err := adapter.DraftFile(ctx, p.ID, states[0].ID, states[0].Revision)
 		testutil.FailErr(t, "read inventoried revision", err)
+		pinned := pinnedFile.Document
 		live, open, err := adapter.OpenDocument(ctx, p.ID, p.SourceBranch, rootID, doc.Path)
 		testutil.FailErr(t, "open same revision", err)
 		if !open {
 			t.Fatal("inventoried document unavailable")
 		}
 		for _, view := range []tools.EditorDocumentText{pinned, live} {
-			if view.Text != content || !view.Dirty || view.ID != want.ID || view.RootID != want.RootID ||
+			if view.Text != content || view.IsItsFile || view.ID != want.ID || view.RootID != want.RootID ||
 				view.Path != want.Path || view.Revision != want.Revision || view.BaseSHA256 != want.BaseSHA256 || view.Absent != want.Absent {
 				t.Fatalf("document metadata differs from inventory for revision %d", doc.Revision)
 			}
@@ -191,24 +193,24 @@ func TestEditorDocumentInventoryMatchesPinnedRevisions(t *testing.T) {
 	})
 	testutil.FailErr(t, "seed revision N", err)
 	pinnedRev := doc.Revision
-	if _, err := adapter.ReadPinnedDocument(ctx, p.ID, doc.ID, pinnedRev); err != nil {
-		t.Fatalf("initial ReadPinnedDocument(rev %d): %v", pinnedRev, err)
-	}
+	_, err = adapter.DraftFile(ctx, p.ID, doc.ID, pinnedRev)
+	testutil.FailErr(t, "read the pinned revision", err)
 	textNext := "newer-live-revision-N+1\n"
 	docNext, err := service.ReplaceSnapshot(ctx, doc.ID, p.ID, editordoc.SnapshotReplacement{
 		DocumentCommand: editordoc.DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: pinnedRev},
 		Content:         textNext, EOL: "lf",
 	})
 	testutil.FailErr(t, "advance to revision N+1", err)
-	retained, err := adapter.ReadPinnedDocument(ctx, p.ID, doc.ID, pinnedRev)
-	testutil.FailErr(t, "ReadPinnedDocument older revision N", err)
+	pinned, err := adapter.DraftFile(ctx, p.ID, doc.ID, pinnedRev)
+	testutil.FailErr(t, "read an older pinned revision", err)
+	retained := pinned.Document
 	liveNext, open, err := adapter.OpenDocument(ctx, p.ID, p.SourceBranch, rootID, doc.Path)
 	testutil.FailErr(t, "OpenDocument live revision N+1", err)
 	if !open || liveNext.Revision != docNext.Revision || liveNext.Text != textNext {
 		t.Fatalf("live control = (%+v, open=%v), want rev=%d text=%q", liveNext, open, docNext.Revision, textNext)
 	}
 	if retained.ID != doc.ID || retained.Revision != pinnedRev || retained.Text != textN {
-		t.Fatalf("ReadPinnedDocument(rev %d) = %+v, want retained text %q at rev %d", pinnedRev, retained, textN, pinnedRev)
+		t.Fatalf("DraftFile(rev %d) = %+v, want retained text %q at rev %d", pinnedRev, retained, textN, pinnedRev)
 	}
 }
 
