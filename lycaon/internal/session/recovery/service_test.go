@@ -60,7 +60,7 @@ func (recordedChat) TurnReceipts(context.Context, string) ([]store.PromptSubmiss
 // turn, whatever its receipts say. Only a chat without a recorded outcome is
 // judged by them, and a waiting prompt always comes first.
 func TestTheRecordedOutcomeDecidesRecovery(t *testing.T) {
-	ended := []api.SessionIdleDisposition{"", api.SessionIdleDispositionCompleted, api.SessionIdleDispositionTurnError, api.SessionIdleDispositionInterrupted, api.SessionIdleDispositionUserStopped}
+	ended := append([]api.SessionIdleDisposition{""}, api.AllSessionIdleDispositionValues()...)
 	for _, outcome := range ended {
 		for _, receipt := range store.AllPromptSubmissionStatusValues() {
 			t.Run(fmt.Sprintf("%q/%s", outcome, receipt), func(t *testing.T) {
