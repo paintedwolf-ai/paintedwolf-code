@@ -95,7 +95,6 @@ var declaredReaderFactScalarNames = []string{
 	"worker_check_ins",
 	"worker_leg",
 	"write_globs",
-	"write_scope_set",
 }
 
 var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
@@ -189,7 +188,6 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"worker_check_ins":                    {Name: "worker_check_ins", Type: "[]map[string]any", States: "Worker tools, offered or loadable, that reach the coordinator, each with the chat item its presentation catalog entry declares (note or question); empty for coordinators."},
 	"worker_leg":                          {Name: "worker_leg", Type: "bool", States: "The session was started by a coordinator and reports to it."},
 	"write_globs":                         {Name: "write_globs", Type: "[]string", States: "Writable path globs for this reader scope."},
-	"write_scope_set":                     {Name: "write_scope_set", Type: "bool", States: "The profile or surface names the project paths that can be written. Without names, every project path is in the write scope."},
 }
 
 var readerFactFamilies = []readerfactspec.Family{
@@ -313,7 +311,6 @@ var (
 	ReaderFactWorkerCheckIns                  = ReaderScalarKey[[]map[string]any]{Name: "worker_check_ins", Type: "[]map[string]any"}
 	ReaderFactWorkerLeg                       = ReaderScalarKey[bool]{Name: "worker_leg", Type: "bool"}
 	ReaderFactWriteGlobs                      = ReaderScalarKey[[]string]{Name: "write_globs", Type: "[]string"}
-	ReaderFactWriteScopeSet                   = ReaderScalarKey[bool]{Name: "write_scope_set", Type: "bool"}
 )
 
 // Typed family member accessors generated from platform/host/reader-facts.yaml.
