@@ -203,7 +203,7 @@ func reconcileRecoveredWholeSetLease(
 			return recoveredWholeSetNeedsRecheck, settleErr
 		}
 		if won {
-			loop.resumeResolvedLease(ctx, lease, winner)
+			loop.resumeResolvedLease(ctx, lease, winner, nil)
 		}
 		// Whether this call won or another winner already settled the lease,
 		// do not reinstall sleep over a settled lease.
