@@ -1,3 +1,21 @@
+diff --git a/admission_route_equality_close_angle_deferral_test.go b/admission_route_equality_close_angle_deferral_test.go
+index 74467cb7a191902394eccd1706da8fab6b5e7917..d3eb47b4d91f02c14dd453cd706bbb87ff89ebac 100644
+--- a/admission_route_equality_close_angle_deferral_test.go
++++ b/admission_route_equality_close_angle_deferral_test.go
+@@ -9,10 +9,9 @@ import (
+ 	"github.com/odvcencio/gotreesitter/grammars"
+ )
+ 
+-// This file is gts_parsercorephase0-tagged (positive opt-in), matching
+-// admission_route_equality_swift_residual_test.go's own reasoning: loading
+-// the swift grammar retains memory no always-on (untagged) test should pay
+-// for, so this pin stays out of the default suite.
++// This file is gts_parsercorephase0-tagged (positive opt-in): loading the
++// swift grammar retains memory no always-on (untagged) test should pay for, so
++// this pin stays out of the default suite.
+ 
+ // TestCompactSchedulerDeclinesContextualCloseAngleDeferralWithDistinctDetail
+ // pins finding F2: the shared token source splits Swift's ">>" into two
 diff --git a/admission_route_equality_leaf_tiling_test.go b/admission_route_equality_leaf_tiling_test.go
 index 1be3e68f02ccc62938e5ba406bfc796197684b96..374a0fbc4be3dc84f14910a807c71063c13d47f9 100644
 --- a/admission_route_equality_leaf_tiling_test.go
