@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -394,6 +395,59 @@ func TestProxyMediatesLoopbackWithinTheGrantedPorts(t *testing.T) {
 	if resp2.StatusCode != http.StatusForbidden {
 		t.Fatalf("port outside the grant status=%d, want 403", resp2.StatusCode)
 	}
+}
+
+type heldCloseConn struct {
+	net.Conn
+	closing chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (c *heldCloseConn) Close() error {
+	c.once.Do(func() {
+		close(c.closing)
+		<-c.release
+	})
+	return c.Conn.Close()
+}
+
+func TestCloseJoinsForwardedConnectionStillClosing(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "4096")
+		_, _ = io.WriteString(w, "partial")
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+	}))
+	defer upstream.Close()
+	closing, release := make(chan struct{}), make(chan struct{})
+	releaseClose := sync.OnceFunc(func() { close(release) })
+	defer releaseClose()
+
+	p := brokerWith(func(context.Context, string, egressproxy.Endpoint) bool { return true }, leasedPeer("cmd"))
+	addrs, err := p.Start(egressproxy.Options{DialEndpoint: func(ctx context.Context, ep egressproxy.Endpoint) (net.Conn, error) {
+		conn, err := dialLocalEndpoint(ctx, ep)
+		if err != nil {
+			return nil, err
+		}
+		return &heldCloseConn{Conn: conn, closing: closing, release: release}, nil
+	}})
+	testutil.FailErr(t, "start HTTP broker", err)
+	resp, err := clientVia(addrs.HTTP).Get(upstream.URL)
+	testutil.FailErr(t, "forward request", err)
+	// An unread body makes the transport close the connection on its own goroutine.
+	_ = resp.Body.Close()
+	<-closing
+
+	closed := make(chan error, 1)
+	go func() { closed <- p.Close() }()
+	select {
+	case err := <-closed:
+		t.Fatalf("Close returned %v while a forwarded connection was still closing", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	releaseClose()
+	testutil.FailErr(t, "close broker", <-closed)
 }
 
 func TestCommandTunnelOwnsSocketsUntilHalfClosedResponseFinishes(t *testing.T) {
