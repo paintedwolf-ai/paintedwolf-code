@@ -225,7 +225,7 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 
 func (e *raceQualificationEnv) write(t *testing.T, operation, callID string, args map[string]any) (recordcommits.RowResult, error) {
 	t.Helper()
-	aff, err := e.ops.Reader.SessionAffordances(t.Context(), e.coord, time.Time{})
+	aff, err := e.ops.Reader.SessionAffordances(t.Context(), e.coord)
 	testutil.FailErr(t, "observe worker roster", err)
 	return e.writeSeeing(t, operation, callID, args, tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds})
 }
@@ -490,7 +490,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	_, _, err = e.decide(t, recordrelations.Rejections, "reject-r3", map[string]any{"overlay_id": names3.Handle, "reason": "start clean"})
 	testutil.FailErr(t, "reject r3", err)
 
-	affBeforeDual, err := e.ops.Reader.SessionAffordances(t.Context(), e.coord, time.Time{})
+	affBeforeDual, err := e.ops.Reader.SessionAffordances(t.Context(), e.coord)
 	testutil.FailErr(t, "observe roster before dual instruct", err)
 	dualRoster := tools.TurnWorkerRoster{Known: true, Rounds: affBeforeDual.ObservedRounds}
 

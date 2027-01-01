@@ -509,7 +509,7 @@ func (h *overlayDispositionHarness) runTool(t *testing.T, toolName, callID strin
 	var roster tools.TurnWorkerRoster
 	if toolName == InstructWorkerTool && h.ops != nil {
 		actor := workerrecords.Actor{SessionID: h.parent, Role: workerrecords.RoleCoordinator, PrincipalID: h.parent}
-		aff, err := h.ops.Reader.SessionAffordances(t.Context(), actor, time.Time{})
+		aff, err := h.ops.Reader.SessionAffordances(t.Context(), actor)
 		testutil.FailErr(t, "observe worker roster", err)
 		roster = tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
 	}
