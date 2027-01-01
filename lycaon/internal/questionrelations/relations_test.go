@@ -58,8 +58,8 @@ func bindDoneScan(t *testing.T, store *db.Store, scanID, sessionID string) {
 
 func idleGuards(idle, pendingInput bool) questionrelations.GuardFacts {
 	return questionrelations.GuardFacts{
-		WorkerCycleIsIdle: func(context.Context, *sql.Tx, string) (bool, error) {
-			return idle, nil
+		WorkerCycle: func(context.Context, *sql.Tx, string) (questionrelations.WorkerCycle, error) {
+			return questionrelations.WorkerCycle{Idle: idle}, nil
 		},
 		HasPendingUserInput: func(context.Context, *sql.Tx, string) (bool, error) {
 			return pendingInput, nil
@@ -183,7 +183,7 @@ func TestAlwaysPresentRequirementsGuardUnavailabilityAndPerSessionScans(t *testi
 		Reach: recordrelations.Reach{Topology: recordrelations.Topology{SessionID: "sess-a"}},
 	}
 	if _, _, err := questionrelations.ReadRequirements(ctx, missingRC, recordrelations.Request{Equal: map[string]any{"kind": "workers_idle"}}); !errors.Is(err, questionrelations.ErrGuardUnavailable) {
-		t.Fatalf("missing WorkerCycleIsIdle err = %v, want ErrGuardUnavailable", err)
+		t.Fatalf("missing WorkerCycle err = %v, want ErrGuardUnavailable", err)
 	}
 	if _, _, err := questionrelations.ReadRequirements(ctx, missingRC, recordrelations.Request{Equal: map[string]any{"kind": "user_input"}}); !errors.Is(err, questionrelations.ErrGuardUnavailable) {
 		t.Fatalf("missing HasPendingUserInput err = %v, want ErrGuardUnavailable", err)
