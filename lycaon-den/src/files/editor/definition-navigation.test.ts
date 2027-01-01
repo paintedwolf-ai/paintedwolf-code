@@ -99,8 +99,10 @@ describe("definition navigation request lifetime", () => {
 
   it("cancels an in-flight lookup on disposal so late success cannot navigate or open picker", async () => {
     const pending = deferred();
-    const subject = navigation(vi.fn(() => pending.promise));
+    const lookup = vi.fn(() => pending.promise);
+    const subject = navigation(lookup);
     const request = subject.runGoToDefinition();
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
     subject.dispose();
     expect(clearPending).toHaveBeenCalledTimes(1);
 
@@ -116,8 +118,10 @@ describe("definition navigation request lifetime", () => {
 
   it("cancels an in-flight lookup on disposal so late failure does not schedule a notice timer", async () => {
     const pending = deferred();
-    const subject = navigation(vi.fn(() => pending.promise));
+    const lookup = vi.fn(() => pending.promise);
+    const subject = navigation(lookup);
     const request = subject.runGoToDefinition();
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
     subject.dispose();
     expect(clearPending).toHaveBeenCalledTimes(1);
 
