@@ -1,6 +1,7 @@
 package layeredfs
 
 import (
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -54,7 +55,8 @@ func refreshMutableGitNodeLocked(c *Core, qpath QualifiedPath, node *privateNode
 	}
 	info, err := os.Lstat(node.flags.gitHostPath)
 	if err != nil {
-		if os.IsNotExist(err) && !hasOpenHandlesForNodeLocked(c, node.id) {
+		// Private repositories lie beside the working storage, so one check answers for both.
+		if errors.Is(c.backing.fileError(err), os.ErrNotExist) && !hasOpenHandlesForNodeLocked(c, node.id) {
 			c.state.dropPrivatePath(qpath)
 			c.state.unmarkDeleted(qpath)
 			delete(c.state.transient, qpath)

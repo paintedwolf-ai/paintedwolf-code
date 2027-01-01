@@ -84,6 +84,38 @@ func TestRecordsThatAreGoneAreWrittenAgain(t *testing.T) {
 	}
 }
 
+// A private repository lies beside the working storage. While both are out of reach its files are not
+// gone: reading one says so, and nothing that would move or remove one is recorded as done.
+func TestAPrivateRepositoryOutOfReachKeepsItsFiles(t *testing.T) {
+	t.Parallel()
+	file := QualifiedPath{RootID: "primary", Rel: ".git/refs/heads/work"}
+	folder := QualifiedPath{RootID: "primary", Rel: ".git/refs"}
+	for name, use := range map[string]func(*Core) error{
+		"read":          func(c *Core) error { _, err := c.ReadFile(file); return err },
+		"remove":        func(c *Core) error { return c.Unlink(file, false) },
+		"rename folder": func(c *Core) error { return c.Rename(folder, QualifiedPath{RootID: "primary", Rel: ".git/moved"}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			core, trunk, backing := newSingleRootTestCore(t)
+			testutil.FailErr(t, "make the repository", os.MkdirAll(filepath.Join(trunk, ".git", "refs", "heads"), 0o755))
+			core = logFixture{trunk: trunk}.withGitInPlace(core)
+			_, err := core.WriteFile(file, []byte("commit"), 0o644)
+			testutil.FailErr(t, "write a ref", err)
+			volume := filepath.Dir(backing)
+			testutil.FailErr(t, "take the volume away", os.Rename(volume, volume+".away"))
+			err = use(core)
+			testutil.FailErr(t, "bring the volume back", os.Rename(volume+".away", volume))
+			if !errors.Is(err, ErrBackingUnavailable) {
+				t.Errorf("without the volume: %v", err)
+			}
+			if raw, err := core.ReadFile(file); err != nil || string(raw) != "commit" {
+				t.Errorf("with the volume back: %q, %v", raw, err)
+			}
+		})
+	}
+}
+
 // A file the view holds is never reported as absent because its storage is. Programs in the view and the
 // host's own readers take "no such file" as a fact about the file.
 func TestStorageThatIsGoneIsNoMissingFile(t *testing.T) {
