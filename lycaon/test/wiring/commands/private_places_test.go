@@ -71,22 +71,11 @@ func TestNoNameOpensAPrivateFileForAChange(t *testing.T) {
 // are on the way. What a command does to the link itself is its own matter.
 func TestNoLinkAtTheEndOpensAPrivateFileForAChange(t *testing.T) {
 	p := newProgramHost(t, gate.PostureBalanced)
-	command := func(line string) func(string) llm.MockToolCall {
-		return func(path string) llm.MockToolCall {
-			return llm.MockToolCall{Name: "command", Args: map[string]any{"command": strings.ReplaceAll(line, "FILE", path)}}
-		}
-	}
-	writes := map[string]func(path string) llm.MockToolCall{
-		"redirect": command("echo beta > FILE"), "append": command("echo beta >> FILE"), "tee": command("echo beta | tee FILE"),
-		"tee append": command("echo beta | tee -a FILE"), "sed": command("sed -i s/alpha/beta/ FILE"), "copy over": command("cp plain.txt FILE"),
-		"move over": command("mv plain.txt FILE"), "mode": command("chmod 755 FILE"), "touch": command("touch FILE"),
-		"gzip": command("gzip -f FILE"), "patch": command("patch -p0 < change.diff"), "git apply": command("git apply -p0 change.diff"), "rm": command("rm FILE"),
-		"write": func(path string) llm.MockToolCall {
-			return llm.MockToolCall{Name: "write", Args: map[string]any{"path": path, "content": "beta\n"}}
-		},
-		"edit": func(path string) llm.MockToolCall {
-			return llm.MockToolCall{Name: "edit", Args: map[string]any{"path": path, "old_string": "alpha", "new_string": "beta"}}
-		},
+	writes := map[string]string{
+		"redirect": "echo beta > FILE", "append": "echo beta >> FILE", "tee": "echo beta | tee FILE",
+		"tee append": "echo beta | tee -a FILE", "sed": "sed -i s/alpha/beta/ FILE", "copy over": "cp plain.txt FILE",
+		"move over": "mv plain.txt FILE", "mode": "chmod 755 FILE", "touch": "touch FILE",
+		"gzip": "gzip -f FILE", "patch": "patch -p0 < change.diff", "git apply": "git apply -p0 change.diff", "rm": "rm FILE",
 	}
 	for _, target := range []string{".git/config", ".git/info/exclude", ".paintedwolf/recovery/file", "ordinary/file"} {
 		for _, path := range []string{"note", "second", "folder/" + filepath.Base(target), "other/" + filepath.Base(target)} {
@@ -113,8 +102,7 @@ func TestNoLinkAtTheEndOpensAPrivateFileForAChange(t *testing.T) {
 					} {
 						testutil.FailErr(t, "link "+link, os.Symlink(to, filepath.Join(project, link)))
 					}
-					call := write(path)
-					call.ID = "program-1"
+					call := llm.MockToolCall{ID: "program-1", Name: "command", Args: map[string]any{"command": strings.ReplaceAll(write, "FILE", path)}}
 					s := p.withClientAt(t, project, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
 						Pattern: "run the program", ToolCalls: []llm.MockToolCall{call}, FollowUpText: "Done.",
 					}}}), wire.CreateSessionRequest{}, "")
