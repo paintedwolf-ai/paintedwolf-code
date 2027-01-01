@@ -394,6 +394,11 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 		if err != nil || made.output == "" {
 			return stopping(err)
 		}
+		if isLink && !keep {
+			if err := preparing.linkCanGo(next.operand); err != nil {
+				return stopping(err)
+			}
+		}
 		prepared[next.index] = preparedEntry{replacement: made, pin: pin, linkPin: linkPin, isLink: isLink, absPath: absPath, ready: true}
 		_, err = preparing.publishCreated(made.output, made.data, []string{absPath}, !inv.flag("-f"))
 		err = stopping(err)
@@ -457,6 +462,11 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 				continue
 			}
 		}
+		if isLink && !keep {
+			if err := inv.linkCanGo(operand); err != nil {
+				return err
+			}
+		}
 		published, err := inv.publishCreated(made.output, made.data, []string{absPath}, !inv.flag("-f"))
 		if err != nil {
 			if reason, ok := ordinary(err); ok {
@@ -486,6 +496,13 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 		}
 	}
 	return nil
+}
+
+// linkCanGo refuses a link that its removal would refuse, before the file that
+// takes its place exists.
+func (inv *invocation) linkCanGo(operand string) error {
+	_, err := inv.paths.Bind(inv.ctx, operand, true)
+	return err
 }
 
 func (inv *invocation) removeReplaced(operand string, expected *toolcontract.ExecutionRevision, expectedLink bool) (int, string, error) {
