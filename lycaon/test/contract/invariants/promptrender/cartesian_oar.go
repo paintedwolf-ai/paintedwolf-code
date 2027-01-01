@@ -82,8 +82,16 @@ func runOARNextStepsMatrix(
 	if err != nil {
 		return err
 	}
-	rejOutcomes, err := harness.RunToolRejectedProducers(ctx, cells)
-	if err != nil {
+	checkClaims := func(out oarproducers.FiredOutcome) {
+		if !out.CheckClaims || strings.TrimSpace(out.ActionCopy) == "" {
+			return
+		}
+		label := fmt.Sprintf("oar/%s:%s (%s)", out.RuleID, out.EventLabel, out.Cell.Label)
+		viols := checkClaimsOnce(s, label, out.ActionCopy, out.Cell.Auth, out.Cell.Mode, out.Cell.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
+		sum.Violations = append(sum.Violations, viols...)
+		sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, checkCoordinatingReadOnlyCellRender(label, out.ActionCopy, out.Cell, viols)...)
+	}
+	if err := harness.RunToolRejectedProducers(ctx, cells, checkClaims); err != nil {
 		return err
 	}
 	if err := runDatabaseOAR(ctx, s, harness, cells, sum); err != nil {
@@ -114,22 +122,10 @@ func runOARNextStepsMatrix(
 	if err := runWorkerMessageBodyLimitMatrix(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}
-	hookOutcomes, err := harness.RunLifecycleHookProducers(ctx, cells)
-	if err != nil {
+	if err := harness.RunLifecycleHookProducers(ctx, cells, checkClaims); err != nil {
 		return err
 	}
 	sum.OARRuleEvalCount += harness.EvalCount
-
-	allOutcomes := slices.Concat(rejOutcomes, hookOutcomes)
-	for _, out := range allOutcomes {
-		if !out.CheckClaims || strings.TrimSpace(out.ActionCopy) == "" {
-			continue
-		}
-		label := fmt.Sprintf("oar/%s:%s (%s)", out.RuleID, out.EventLabel, out.Cell.Label)
-		viols := checkClaimsOnce(s, label, out.ActionCopy, out.Cell.Auth, out.Cell.Mode, out.Cell.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
-		sum.Violations = append(sum.Violations, viols...)
-		sum.CoordinatingReadOnlyViolations = append(sum.CoordinatingReadOnlyViolations, checkCoordinatingReadOnlyCellRender(label, out.ActionCopy, out.Cell, viols)...)
-	}
 	return nil
 }
 

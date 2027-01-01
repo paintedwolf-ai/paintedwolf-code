@@ -8,9 +8,7 @@ Finish through **`complete_leg`**, not prose JSON.
 - `excerpt` is verbatim file/diff/command text at `path`, never a count or “no result”.
 - URLs use `cited_urls`, never `findings[].path`.{% if mints.web %} For web findings, use the observed `web#N` in `evidence` and explain the conclusion in `note`; omit source coordinates.{% endif %} Changed files come from the host.
 - Evidence is scoped to this job. After a child resume, reacquire the source or URL before citing an earlier job’s observation; transcript continuity does not carry its evidence into this job. To build on a result you delivered in an earlier round, cite its handle in `cited_results`; that is historical evidence, not an observation of current source.
-{% if profile_has_write_tools and can_command_verify %}- Source edits need the validation described under **Validate your changes**. Report its scope and limits honestly; incomplete delivery is `partial`, while completed work may have blocked validation. Explicit workflow checks still require passing evidence.
-{% endif %}
 {% if mints.scan %}- Board `Scan:` tails are not proof; cite the `scan#N` result itself.
 {% endif %}- `brief`/`objectives_met`: narrative only, ≤**{{ worker_summary_max_chars }}** chars — path facts in `findings[]`; prose path names are advisory, not proof.
 - If `complete_leg` is rejected, branch on the `Code:` and resend the whole report. A `WORKER_*` citation code lists what to fix or drop; keep everything else, and set `leg_status` from the evidence that remains. `WORKER_SUMMARY_TOO_LONG`: shorten the narrative fields, never `findings[]`.
-- `complete_leg` delivers and ends your round. A response without a tool call does not deliver.
+- `complete_leg` delivers and ends your round, so finish edits and checks first. A response without a tool call does not deliver.

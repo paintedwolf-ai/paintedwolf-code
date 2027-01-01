@@ -82,7 +82,7 @@ func syntaxFindingStates() []SyntaxFindingState {
 }
 
 // runSyntaxFindings raises what the syntax check found after a call returned.
-func (h *Harness) runSyntaxFindings(ctx context.Context, sess *api.Session, cell AuthCell, out *[]FiredOutcome) {
+func (h *Harness) runSyntaxFindings(ctx context.Context, sess *api.Session, cell AuthCell, emit func(FiredOutcome)) {
 	for _, tool := range SyntaxFindingTools {
 		offered := slices.Contains(cell.Auth.Offered, tool)
 		if !offered && !cell.IsBoundary {
@@ -92,7 +92,7 @@ func (h *Harness) runSyntaxFindings(ctx context.Context, sess *api.Session, cell
 			_ = h.takeAdvisories()
 			_, _ = h.Policy.AfterTool(ctx, sess, tool, nil, "ok", 1, guidance.ToolResultFacts{}.WithFeedback(policycode.SyntaxCheckFindings, state.Facts, nil))
 			h.EvalCount++
-			h.drainAdvisoriesTo(out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/%s:%s:%s", policycode.SyntaxCheckFindings, tool, state.Name), cell, offered)
+			h.drainAdvisoriesTo(emit, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/%s:%s:%s", policycode.SyntaxCheckFindings, tool, state.Name), cell, offered)
 		}
 	}
 }

@@ -10,7 +10,7 @@ hosts: [coordinator, worker]
 ---
 ### Visual evidence
 
-Run the real interface, exercise the changed flow and relevant repeat/reset behavior, and capture it. Routine build/test output needs no snapshot. {% if profile_has_update_progress %}Use `update_progress` to track behavior verification and the UI or terminal snapshot as separate rows (`state: "pending"` until captured, `"done"` after inspecting the real capture){% else %}Track behavior verification and the UI or terminal snapshot separately{% endif %}; captures establish appearance, not interaction correctness.{% if visual_show_needs_request %} For pages, load page capture through `request_tools`.{% endif %}
+{% if visual_show_available %}Run the real interface, exercise the changed flow and relevant repeat/reset behavior, and capture it. Routine build/test output needs no snapshot. {% if profile_has_update_progress %}Use `update_progress` to track behavior verification and the UI or terminal snapshot as separate rows (`state: "pending"` until captured, `"done"` after inspecting the real capture){% else %}Track behavior verification and the UI or terminal snapshot separately{% endif %}; captures establish appearance, not interaction correctness.{% if visual_show_needs_request %} For pages, load page capture through `request_tools`.{% endif %}{% endif %}
 
 {% if visual_show_page %}{% if agent_has_skill_craft_icons_and_chrome %}When creating or styling web UI, read `craft-icons-and-chrome` for vector SVG icons, badges, and chrome.{% endif %}
 {% endif %}{% if agent_has_skill_verify_visual_change and (visual_show_page or profile_command_external_exec) %}Read `verify-visual-change` before verifying a page or native GUI.{% endif %}
@@ -22,4 +22,4 @@ Run the real interface, exercise the changed flow and relevant repeat/reset beha
 {% endif %}{% if profile_has_view_image %}- Image assets: inspect authored SVGs, raster graphics, or handles with `view_image`.
 {% endif %}{% if profile_has_view_video %}- Recordings: see the moments a user's screen recording shows with `view_video`.
 {% endif %}
-Fix console/runtime errors and recapture. Use a still per claim or a filmstrip for async flows. Keep failed captures open and report the blocker.
+{% if visual_show_available %}Fix console/runtime errors and recapture. Use a still per claim or a filmstrip for async flows. Keep failed captures open and report the blocker.{% endif %}

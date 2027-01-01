@@ -16,19 +16,6 @@ func TestCoordinatorReadLineLimitInPolicyVars(t *testing.T) {
 	}
 }
 
-func TestLaneSyncToolsFiltersVisible(t *testing.T) {
-	got := prompts.LaneSyncTools([]string{"task", "read", "list_dir", "grep", "pack_board", "git_status"})
-	want := []string{"git_status", "grep", "list_dir", "pack_board", "read"}
-	if len(got) != len(want) {
-		t.Fatalf("LaneSyncTools = %v want %v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("LaneSyncTools = %v want %v", got, want)
-		}
-	}
-}
-
 func TestCoordinatorPolicyGuidanceTracksOfferedTools(t *testing.T) {
 	sticky := make([]string, 1, 4)
 	sticky[0] = "recall"
@@ -61,26 +48,12 @@ func TestCoordinatorPolicyGuidanceTracksOfferedTools(t *testing.T) {
 	}
 }
 
-func TestLaneSyncToolsIncludesListDir(t *testing.T) {
-	got := prompts.LaneSyncTools([]string{"list_dir", "find", "grep", "read"})
-	want := []string{"find", "grep", "list_dir", "read"}
-	if len(got) != len(want) {
-		t.Fatalf("LaneSyncTools = %v want %v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("LaneSyncTools = %v want %v", got, want)
-		}
-	}
-}
-
 func TestCoordinatorPolicyFactKeys(t *testing.T) {
 	reader, err := prompts.DeclaredReader(nil, "implement_investigate")
 	testutil.FailErr(t, "DeclaredReader", err)
 	vars := reader.Facts()
 	for _, key := range []string{
 		"is_coordinator",
-		"lane_s_sync_tools",
 		"recall_may_widen",
 		"visual_review_cadence",
 	} {

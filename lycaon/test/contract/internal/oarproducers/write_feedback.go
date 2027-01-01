@@ -101,7 +101,7 @@ func (s UnmatchedEditState) Facts() map[string]any {
 }
 
 // runUnmatchedEdits raises what a command's edits report after it returned.
-func (h *Harness) runUnmatchedEdits(ctx context.Context, sess *api.Session, cell AuthCell, out *[]FiredOutcome) {
+func (h *Harness) runUnmatchedEdits(ctx context.Context, sess *api.Session, cell AuthCell, emit func(FiredOutcome)) {
 	offered := slices.Contains(cell.Auth.Offered, "command")
 	if !offered && !cell.IsBoundary {
 		return
@@ -110,6 +110,6 @@ func (h *Harness) runUnmatchedEdits(ctx context.Context, sess *api.Session, cell
 		_ = h.takeAdvisories()
 		_, _ = h.Policy.AfterTool(ctx, sess, "command", nil, "ok", 1, guidance.ToolResultFacts{}.WithFeedback(policycode.EditDidNotMatch, state.Facts(), nil))
 		h.EvalCount++
-		h.drainAdvisoriesTo(out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/%s:%s", policycode.EditDidNotMatch, state.Name), cell, offered)
+		h.drainAdvisoriesTo(emit, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/%s:%s", policycode.EditDidNotMatch, state.Name), cell, offered)
 	}
 }
