@@ -239,9 +239,9 @@ func (g *globber) expand(pattern string) ([]string, error) {
 				if seenWildcard && g.skipRefused(err) {
 					continue
 				}
-				// An absolute grant can start below unreadable ancestors. Carry
+				// An opened place can lie below ancestors that are not. Carry
 				// only the spelling until the next explicit path checks its scope.
-				if !seenWildcard && !last && strings.HasPrefix(base, "/") && !GlobActive(components[k+1]) && IsGlobRefusal(err) {
+				if !seenWildcard && !last && !GlobActive(components[k+1]) && IsGlobRefusal(err) {
 					next = append(next, joinGlob(base, unescapeGlob(component)))
 					continue
 				}
