@@ -167,7 +167,7 @@ func TestCurrentReviewCannotReplaceExecutionPermit(t *testing.T) {
 			if result == nil || !result.Required() || result.Denied {
 				t.Fatalf("review receipt replaced the execution permit: %+v", result)
 			}
-			tc.StampExecutionApproval(args, action)
+			tc.StampExecutionApproval(args, req)
 			action.Execution.AuthorizedExecutionCapabilities = tc.AuthorizedExecutionCapabilities(args, req)
 			result, err = approvals.Evaluate(t.Context(), action)
 			testutil.FailErr(t, "evaluate bound reviewed capability", err)

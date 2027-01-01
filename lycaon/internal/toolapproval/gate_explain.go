@@ -83,6 +83,9 @@ func ExplainGate(base ApprovalExplanation, decision *gate.Decision) ApprovalExpl
 			}
 		}
 		base.What = withFileNote(base.What, decision, 1)
+	case api.GateUnreadCommand:
+		base.What = withDetail(base.What, "the app cannot tell which command "+CitedValue(decision, "command.started_by")+" starts here")
+		base.IfWrong = "A command that one of your approval rules is about could run without that rule."
 	case api.GateExplicitApprovalRequest:
 		base.What = withDetail(base.What, "this action explicitly requested your approval")
 	case api.GateCapabilityWidening:

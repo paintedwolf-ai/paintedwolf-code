@@ -364,7 +364,7 @@ func forChatAndWorker(t *testing.T, run func(t *testing.T, f *endingFixture)) {
 func TestACommandsEndArrivesAfterTheStoreRefusedIt(t *testing.T) {
 	forChatAndWorker(t, func(t *testing.T, f *endingFixture) {
 		parked := f.park()
-		f.refused(func() { parked.Settle(t.Context(), endingResult, nil) })
+		f.refused(func() { parked.Settle(t.Context(), endingResult, nil, nil) })
 		f.pass()
 		if winner := f.continues(parked.LeaseID()); winner.Outcome != awaitstore.OutcomeCompleted || winner.Report != endingResult {
 			t.Fatalf("the command ended with %+v", winner)
@@ -488,7 +488,7 @@ func TestAnInterruptedWaitIsClosedAfterTheStoreRefusedIt(t *testing.T) {
 				parked, result := f.park(), map[bool]string{true: endingResult, false: stoppedResult}[ended]
 				f.refused(func() {
 					if ended {
-						parked.Settle(t.Context(), endingResult, nil)
+						parked.Settle(t.Context(), endingResult, nil, nil)
 					}
 					f.loop.Waits.InterruptSleep(t.Context(), endingSession)
 				})

@@ -133,7 +133,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	if err != nil {
 		return out, err
 	}
-	var userRule *gate.UserRule
+	var userRules []gate.UserRule
 	var approvalMatches []hitl.ApprovalRuleMatch
 	if b.Rule != nil {
 		rule, matched := b.Rule(ctx, in.ProjectID, projectDir, proposed)
@@ -142,11 +142,11 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		}
 		if matched && rule.Effect == settings.ApprovalEffectAsk {
 			approvalMatches = []hitl.ApprovalRuleMatch{approvalRuleMatch(rule)}
-			userRule = &gate.UserRule{
+			userRules = []gate.UserRule{{
 				Category: string(settings.ApprovalCategoryPath),
 				Pattern:  rule.Pattern,
 				Subject:  proposed,
-			}
+			}}
 		}
 	}
 	if len(denied) > 0 {
@@ -204,7 +204,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		Stage: gate.StagePreSpawn,
 		Ran: gate.ProducerContainment | gate.ProducerDetection | gate.ProducerConsent |
 			gate.ProducerFilePath | gate.ProducerLease | gate.ProducerRule,
-		File: target, UserRule: userRule,
+		File: target, UserRules: userRules,
 	}
 	posture := b.posture(projectDir)
 	if in.AfterRefusal {

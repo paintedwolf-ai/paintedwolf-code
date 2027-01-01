@@ -228,7 +228,7 @@ func ParseReasonSegment(segment string) (Reason, bool) {
 		api.GateRemotePackageExecution, api.GateRemotePackageExecutionKnown,
 		api.GateAuthorityMisuse, api.GateSensitiveLocation, api.GateSecretExposedOutbound,
 		api.GateAgentChosenOutbound, api.GateFirstHost, api.GateMCPUnleased,
-		api.GateExplicitApprovalRequest, api.GateCapabilityWidening, api.GateIncompleteFacts:
+		api.GateUnreadCommand, api.GateExplicitApprovalRequest, api.GateCapabilityWidening, api.GateIncompleteFacts:
 	}
 	return r, true
 }

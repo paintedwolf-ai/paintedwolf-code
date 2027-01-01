@@ -236,11 +236,6 @@ type UserRule struct {
 	Subject string
 	// Files are the files a path rule matched.
 	Files []RuleFile
-	// Changes are the files the action changes, named for the person under a
-	// rule that is not about files.
-	Changes []RuleFile
-	// Others are the further rules that ask about this action.
-	Others []UserRule
 }
 
 // ApprovalRequest describes a validated, finite set of future actions.
@@ -308,13 +303,20 @@ type Facts struct {
 	FileLeased bool
 
 	// Detections are every rule that matched, most severe first.
-	Detections      []Match
-	Payload         *SecretHit
-	Destination     *Endpoint
-	File            *FileTarget
-	Consent         *Consent
-	MCP             *MCPCall
-	UserRule        *UserRule
+	Detections  []Match
+	Payload     *SecretHit
+	Destination *Endpoint
+	File        *FileTarget
+	Consent     *Consent
+	MCP         *MCPCall
+	// UserRules are the ask rules that match, each a reason of its own.
+	UserRules []UserRule
+	// RuledChanges are the files the action changes, named for the person under
+	// a rule that is not about files.
+	RuledChanges []RuleFile
+	// UnreadStart is the program that starts a command which its words do not name,
+	// set where the person or the project has a rule on a command.
+	UnreadStart     string
 	ApprovalRequest *ApprovalRequest
 	// CapabilityWidening is set when this invocation would install
 	// local-network authority the chat does not hold.

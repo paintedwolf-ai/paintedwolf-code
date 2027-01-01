@@ -3,6 +3,7 @@ package workerops_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -92,5 +93,29 @@ func TestDamagedWorkerInstructions(t *testing.T) {
 			_, err = f.svc.HistoryPaged(ctx, f.coord, "surveyor", workerops.HistoryQuery{})
 			testutil.FailErr(t, "history after closure", err)
 		})
+	}
+}
+
+// A result that nobody accounted for still waits when its job cannot be read,
+// whatever later rounds delivered.
+func TestADamagedEarlierResultIsNotIdle(t *testing.T) {
+	f := newFixture(t)
+	f.round(t, "earlier", "complete", "")
+	f.round(t, "later", "complete", "")
+	_, err := f.records.AccountResult(t.Context(), f.coord, op("account"), "result-later")
+	testutil.FailErr(t, "account for the later result", err)
+	f.jobs["earlier"] = &api.WorkerTask{ID: "earlier", WorkspaceKind: api.WorkerWorkspaceKindUnreadable}
+	if v := f.state(t); v.State != api.WorkerStateRecovering || v.Reason != workerstate.ReasonResultUnread || !v.Admits(workerstate.OpWithdraw) {
+		t.Fatalf("damaged result left %+v", v)
+	}
+	_, err = f.svc.Instruct(t.Context(), f.coord, op("more"), workerops.Instruction{Worker: "surveyor", Instructions: "go on", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 2}, nil)
+	var refused *workerops.Refusal
+	if !errors.As(err, &refused) || !slices.Equal(refused.ClearableResults, []string{"result-earlier"}) {
+		t.Fatalf("an instruction past the damaged result: %v", err)
+	}
+	_, err = f.records.AccountResult(t.Context(), f.coord, op("account-damaged"), "result-earlier")
+	testutil.FailErr(t, "account for the damaged result", err)
+	if v := f.state(t); v.State != api.WorkerStateIdle {
+		t.Fatalf("accounted result left %+v", v)
 	}
 }

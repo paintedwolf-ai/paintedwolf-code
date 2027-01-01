@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -25,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -397,6 +399,9 @@ func TestNextTurnShowsEveryEndedCommandInOneMessage(t *testing.T) {
 			wirePromptTestManager(t, mgr)
 			testutil.FailErr(t, "install anchor registry", mgr.Coordinator.Guidance.InstallAnchorRegistry())
 			mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+			commands := bgprocess.NewRegistry(bgprocess.Config{}, bgprocess.Hooks{})
+			commands.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
+			mgr.SetBackgroundRegistry(commands)
 			ctx := t.Context()
 			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create session", err)
@@ -423,8 +428,10 @@ func TestNextTurnShowsEveryEndedCommandInOneMessage(t *testing.T) {
 			}
 			var reports []string
 			compose := false
+			for _, request := range rec.AllRequests() {
+				compose = compose || slices.ContainsFunc(request.Messages, func(msg api.Message) bool { return strings.Contains(msg.Content, "Compose succeeded") })
+			}
 			for _, msg := range rec.LastRequest().Messages {
-				compose = compose || strings.Contains(msg.Content, "Compose succeeded")
 				if strings.Contains(msg.Content, "handle=bg-") {
 					reports = append(reports, msg.Content)
 				}
@@ -601,8 +608,13 @@ func TestEndedCommandsLeaveOutWhatDoesNotFit(t *testing.T) {
 				if len(owed) != commands-named {
 					t.Fatalf("turn %d: %d still owed after %d of %d were named", turn, len(owed), named, commands)
 				}
-				if omitted := fmt.Sprintf("%d more ended", len(owed)); (len(owed) > 0) != strings.Contains(report, omitted) {
-					t.Fatalf("turn %d leaves out %d commands without saying so:\n%s", turn, len(owed), report)
+				stored, err := st.Transcript.GetMessages(t.Context(), sess.ID)
+				testutil.FailErr(t, "read messages", err)
+				told := slices.IndexFunc(stored, func(msg api.Message) bool {
+					return strings.Contains(msg.Content, fmt.Sprintf("handle=bg-%d ", first))
+				})
+				if omitted := fmt.Sprintf("%d more command", len(owed)); told < 0 || (len(owed) > 0) != strings.Contains(stored[told].Content, omitted) {
+					t.Fatalf("turn %d leaves out %d commands without saying so, in message %d of %+v", turn, len(owed), told, stored)
 				}
 			}
 		})

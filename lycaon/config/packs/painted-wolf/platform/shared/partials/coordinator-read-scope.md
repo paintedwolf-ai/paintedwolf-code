@@ -1,1 +1,1 @@
-- **Read:** {% if read_scope_set %}`{{ read_globs|join:"`, `" }}`{% else %}Every project path; no limit is set.{% endif %}
+- **Read:** {% if read_scope_set %}`{{ read_globs|join:"`, `" }}`{% else %}Every project path.{% endif %}

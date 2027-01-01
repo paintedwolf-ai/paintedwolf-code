@@ -13,10 +13,10 @@ what: 'The shared document `{{ paintedwolf.path }}` changed in an area this edit
 cause: The edit no longer matches the lines in your retained read, or the prepared publication changed before acceptance.
 why: Recomputing against unseen text could overwrite another participant’s work.
 fix: Read the file again, inspect the changed lines, and recompute the edit.
-instead: Branch on Code; work on another file first, or wait before re-reading this one
+instead: Work on another file first, or wait before re-reading this one
 x-paintedwolf-scenarios:
   - id: default
     vars:
       path: src/main.go
       profile: implement
-      tool: edit
+      tool: write

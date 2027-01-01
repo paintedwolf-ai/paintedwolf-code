@@ -2,12 +2,12 @@ package bgprocess
 
 import (
 	"context"
+	"errors"
 	"io"
 	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -191,45 +191,43 @@ func TestQuietStagesScheduleNoRefusalNotice(t *testing.T) {
 	}
 }
 
-// lastEnd keeps the end a job was recorded with.
-type lastEnd struct {
-	processruns.Recorder
-	end processruns.End
-}
+func TestAProgramWorksInTheFoldersOfItsRunningStages(t *testing.T) {
+	r := NewRegistry(DefaultConfig(), Hooks{})
+	api, docs := Folder{RootID: "api", Dir: t.TempDir()}, Folder{RootID: "docs", Dir: t.TempDir()}
+	inAPI, inDocs := NewProgramStay(api), NewProgramStay(docs)
+	handle, _ := runningProgram(t, r, ProgramHistory{Stays: []*ProgramStay{inDocs}})
+	testutil.FailErr(t, "enter a folder", r.EnterFolder("session", handle, inAPI))
 
-func (l *lastEnd) End(ctx context.Context, run processruns.Run, end processruns.End) (bool, error) {
-	l.end = end
-	return l.Recorder.End(ctx, run, end)
-}
-
-func TestStoppedJobRecordCountsRefusalsNothingShowed(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		refuse  bool
-		unshown int
-	}{
-		{"refused", true, 1},
-		{"quiet", false, 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			completions, runs := make(chan Completion, 1), &lastEnd{Recorder: processruns.Discard}
-			r := NewRegistry(DefaultConfig(), Hooks{Runs: runs, Complete: func(_ context.Context, completion Completion) { completions <- completion }})
-			handle, _ := runningProgram(t, r, ProgramHistory{Boundary: confine.Boundary{Applied: true}})
-			lease := &recordingLease{}
-			settle := r.AttachProgramStage(t.Context(), "session", handle, appliedStage(lease))
-			if tc.refuse {
-				lease.refuse("network-bind", "/Users/person/.lima/colima/ha.sock", confine.RecoverHostExecution)
-			}
-			if got := r.Output.UnshownRefusals("session", handle); got != tc.unshown {
-				t.Fatalf("unshown before stop = %d, want %d", got, tc.unshown)
-			}
-			settle(lease.Refusals(), nil)
-			_, err := r.Lifecycle.Stop("session", handle, TerminationStoppedByAgent)
-			testutil.FailErr(t, "stop program job", err)
-			completion := <-completions
-			if completion.TerminationReason != TerminationStoppedByAgent || runs.end.UnshownRefusals != tc.unshown {
-				t.Fatalf("completion termination=%s unshown=%d, want stopped_by_agent/%d", completion.TerminationReason, runs.end.UnshownRefusals, tc.unshown)
-			}
-		})
+	works := func(folder Folder) int {
+		return len(r.ProjectProcessesUnderRoot(t.Context(), "", map[string]struct{}{"session": {}}, folder))
 	}
+	if works(api) != 1 || works(Folder{RootID: "api", Dir: t.TempDir()}) != 1 || works(docs) != 1 {
+		t.Fatal("a running stage's folder did not name its program")
+	}
+	inAPI.End()
+	inDocs.End()
+	if works(api) != 0 || works(docs) != 0 {
+		t.Fatal("a folder kept a program whose stages there had ended")
+	}
+}
+
+// A foreground program can be continued as a job while one of its processes
+// works in a folder that is being removed. The job must not take that over.
+func TestAProgramDoesNotContinueInAFolderBeingRemoved(t *testing.T) {
+	r := NewRegistry(DefaultConfig(), Hooks{})
+	folder := Folder{Dir: t.TempDir()}
+	t.Cleanup(r.Lifecycle.FenceRoot("project", folder))
+	stay := NewProgramStay(folder)
+	start := func() error {
+		_, err := r.StartProgram(t.Context(), ProgramJobSpec{
+			SessionID: "session", ProjectID: "project", CommandLine: "make", History: ProgramHistory{Stays: []*ProgramStay{stay}},
+			Run: func(context.Context, io.Writer, io.Writer) (ProgramJobResult, error) { return ProgramJobResult{}, nil },
+		})
+		return err
+	}
+	if err := start(); !errors.Is(err, ErrTeardownInProgress) {
+		t.Fatalf("continue in a folder being removed: %v", err)
+	}
+	stay.End()
+	testutil.FailErr(t, "continue after its process left the folder", start())
 }

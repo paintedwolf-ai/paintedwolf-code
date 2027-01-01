@@ -218,7 +218,9 @@ func workflowReviewMatchesTool(review *workflowdef.PhaseContentReview, tool, ent
 	if len(review.Tools) == 0 {
 		return true
 	}
-	return slices.Contains(review.Tools, tool) || (entryTool != "" && slices.Contains(review.Tools, entryTool))
+	return slices.ContainsFunc(review.Tools, func(name string) bool {
+		return toolcontract.ReviewNameCovers(name, tool) || entryTool != "" && toolcontract.ReviewNameCovers(name, entryTool)
+	})
 }
 
 func workflowReviewCoversResolved(review *workflowdef.PhaseContentReview, tool, entryTool string, folders []projectroot.RootRef, resolved projectpaths.Resolved, root, path string) bool {

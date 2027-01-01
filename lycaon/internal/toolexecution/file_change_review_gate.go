@@ -134,6 +134,8 @@ func (e *Boundary) fileChangeReviews(tool string, args map[string]any, tc tools.
 		if e.Approvals.approvalGate == nil {
 			return hitl.ProposedAction{}, nil, refuseUngatedChanges(ctx, changes, policyTarget)
 		}
+		tc := tc
+		e.readPathGrants(&tc)
 		confReq := e.actionConfineRequest(ctx, tc)
 		action := callAction(tool, args, tc, confReq)
 		action.Invocation.CallFiles = callFiles()

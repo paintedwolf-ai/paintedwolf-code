@@ -296,7 +296,18 @@ func (r *yqRun) printedResults(displayPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return text, r.writable(displayPath)
+	if err := r.writable(displayPath); err != nil {
+		return "", err
+	}
+	out, err := yqlib.FormatFromString(r.output)
+	if err != nil {
+		return "", err
+	}
+	switch out {
+	case yqlib.JSONFormat, yqlib.YamlFormat, yqlib.TomlFormat:
+		return r.inv.respelled(displayPath, out.FormalName, text)
+	}
+	return text, nil
 }
 
 // printed holds one evaluation's output with yq's own printer.

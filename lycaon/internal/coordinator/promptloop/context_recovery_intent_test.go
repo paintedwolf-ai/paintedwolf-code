@@ -28,7 +28,7 @@ func TestOverflowRecoveryRequiresReadableSettings(t *testing.T) {
 		return nil, nil
 	}
 	state := &promptLoopTurnState{history: []api.Message{{ID: "request"}}}
-	got, err := model.recoverFromContextOverflow(t.Context(), &api.Session{ID: "s"}, "s", state.history, state, "", "provider", "model", 9000, &failure.ProviderContextTooSmallError{MaxContext: 2048})
+	got, err := model.recoverFromContextOverflow(t.Context(), &api.Session{ID: "s"}, "s", state.history, state, "provider", "model", 9000, &failure.ProviderContextTooSmallError{MaxContext: 2048})
 	if !errors.Is(err, unread) || got != nil || len(state.history) != 1 || state.history[0].ID != "request" {
 		t.Fatalf("overflow recovery returned %v, %v with history %v", got, err, state.history)
 	}
@@ -43,7 +43,7 @@ func TestOverflowRecoveryPreservesCanonicalInstruction(t *testing.T) {
 		if reloadDropsIntent {
 			model.Deps.CompactAfterContextOverflow = func(context.Context, *api.Session, []api.Message, int) ([]api.Message, error) { return rows[1:], nil }
 		}
-		got, err := model.recoverFromContextOverflow(t.Context(), &api.Session{ID: "s"}, "s", rows, nil, "", "provider", "model", 9000, &failure.ProviderContextTooSmallError{MaxContext: 2048})
+		got, err := model.recoverFromContextOverflow(t.Context(), &api.Session{ID: "s"}, "s", rows, nil, "provider", "model", 9000, &failure.ProviderContextTooSmallError{MaxContext: 2048})
 		testutil.FailErr(t, "recover from context overflow", err)
 		found := 0
 		for _, row := range got {

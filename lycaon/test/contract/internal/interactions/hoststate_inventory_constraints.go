@@ -11,14 +11,12 @@ const (
 	srcWorkerOnlyFacts      = "internal/prompts/reader_facts.go:fillWorkerReaderFacts runs for workers only"
 	srcSpawnRoster          = "internal/session/readerfacts/resolver.go:Derive gives worker children no spawn roster"
 	srcBranchView           = "internal/session/workerworkspace:OnWorkerBranch holds for worker children only"
-	srcSessionParent        = "internal/session/readerfacts/resolver.go:Derive sets WorkerLeg from the session's parent, which a coordinator has not"
-	srcEditLimit            = "internal/tools/readcaps/caps.go:MaxMutationBytes"
+	srcSessionParent        = "internal/session/readerfacts/resolver.go:Derive sets WorkerLeg from the session's parent, which every worker has and a coordinator has not"
 	srcRunnerTimings        = "internal/toolcontract:ProgramInlineWait and ProgramParkThreshold"
 	srcPlanFields           = "internal/conditions:PlanStubHeadings and PlanBlueprintField over the bundled plan fields"
 	srcCadence              = "internal/prompts/reader_facts.go:fillCoordinatorReaderFacts sets visual_review_cadence on_request"
 	srcWorkerReadScope      = "config/packs/painted-wolf/*/tools/profiles: no worker profile sets read_scope"
 	srcAskUser              = "config/packs/painted-wolf/*/tools/profiles: no worker profile admits ask_user"
-	srcRejectCodes          = "internal/prompts/reader_facts.go:fillWorkerReaderFacts recoverableRejectCodes over the shipped hint catalog"
 )
 
 var readerFactConstraints = map[string]map[string]string{
@@ -29,12 +27,10 @@ var readerFactConstraints = map[string]map[string]string{
 		"can_request_git_commit":             srcCommandSticky,
 		"can_request_git_read":               srcCommandSticky,
 		"is_coordinator":                     srcCoordinatorRole,
-		"native_edit_limit_mib":              srcEditLimit,
 		"on_worker_branch":                   srcBranchView,
 		"plan_research_depths":               srcPlanFields,
 		"plan_stub_headings":                 srcPlanFields,
 		"recall_may_widen":                   srcCoordinatorRole,
-		"reject_codes":                       srcWorkerOnlyFacts,
 		"runner_inline_wait_seconds":         srcRunnerTimings,
 		"runner_park_seconds":                srcRunnerTimings,
 		"tool_profile":                       srcCoordinatorRole,
@@ -54,13 +50,11 @@ var readerFactConstraints = map[string]map[string]string{
 		"execution_mode":             srcCoordinatorOnlyFacts,
 		"is_coordinator":             srcWorkerRole,
 		"lane_s_sync_tools":          srcCoordinatorOnlyFacts,
-		"native_edit_limit_mib":      srcEditLimit,
 		"plan_research_depths":       srcPlanFields,
 		"plan_stub_headings":         srcPlanFields,
 		"read_globs":                 srcCoordinatorOnlyFacts,
 		"read_scope_set":             srcWorkerReadScope,
 		"recall_may_widen":           srcWorkerRole,
-		"reject_codes":               srcRejectCodes,
 		"runner_inline_wait_seconds": srcRunnerTimings,
 		"runner_park_seconds":        srcRunnerTimings,
 		"surface_card_label":         srcCoordinatorOnlyFacts,
@@ -68,5 +62,6 @@ var readerFactConstraints = map[string]map[string]string{
 		"surface_id":                 srcCoordinatorOnlyFacts,
 		"surface_publishes_text":     srcCoordinatorOnlyFacts,
 		"visual_review_cadence":      srcCoordinatorOnlyFacts,
+		"worker_leg":                 srcSessionParent,
 	},
 }

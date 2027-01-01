@@ -74,7 +74,7 @@ func (m *startingMember) members(list func(int) ([]osprocess.Incarnation, error)
 func (m *startingMember) signal(deliver func(osprocess.Incarnation, syscall.Signal) error) func(osprocess.Incarnation, syscall.Signal) error {
 	return func(inc osprocess.Incarnation, sig syscall.Signal) error {
 		if inc.PID == m.pid && sig != syscall.SIGTERM {
-			m.stopped = true
+			m.stopped = sig != syscall.SIGCONT
 		}
 		err := deliver(inc, sig)
 		if err == nil && sig == syscall.SIGKILL {

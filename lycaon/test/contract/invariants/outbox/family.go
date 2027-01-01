@@ -59,6 +59,8 @@ var silentMutators = []invariants.Exemption{
 
 	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:writeRowsTransition", Reason: "runs inside AppendMessagesWith; its returned transition rows enqueue message events in the same transaction, and post-commit observers invalidate the progress projection"},
 	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:Clear", Reason: "clears visible rows while preserving next_item_seq; rewind announces through commitRewindSQL and post-commit observers invalidate the progress projection"},
+	{Call: "check", Finding: "violation", Key: "internal/progress/plan_rows.go:MintItem", Reason: "gives out an item number for a row that may still be withdrawn; no event payload carries the counter"},
+	{Call: "check", Finding: "violation", Key: "internal/progress/plan_rows.go:MintCheck", Reason: "gives out a check number for a row that may still be withdrawn; no event payload carries the counter"},
 
 	// Security scan bookkeeping; the scans announce through emitScanTx.
 	{Call: "check", Finding: "violation", Key: "internal/scan/authority_store.go:EnsureAssessment", Reason: "records the assessment a scan joins; the scans that join it announce through emitScanTx, which refreshes the assessment rollup"},

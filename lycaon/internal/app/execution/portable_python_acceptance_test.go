@@ -18,7 +18,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/configdir"
-	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
@@ -38,7 +37,7 @@ func buildInstalledExecutionRuntime(t *testing.T) (execution.Runtime, string) {
 	t.Setenv(configdir.EnvConfigDir, cfgDir)
 
 	catalog := extpackstest.StockCatalog(t)
-	rt, err := execution.Build(nil, "", catalog, decide.Reranker{}, nil, t.TempDir(), pythonTestMatcher(t))
+	rt, err := execution.Build(nil, "", catalog, nil, t.TempDir(), pythonTestMatcher(t))
 	testutil.FailErr(t, "execution.Build with staged engine-root image", err)
 	if rt.Host.Commands.PortablePython() == nil {
 		t.Fatal("expected execution.Build to auto-wire portablepython.Service")
@@ -177,7 +176,7 @@ func (e *acceptanceEditorStub) VisitUnsavedDocuments(
 	}
 	e.mu.Unlock()
 	for _, doc := range snapshot {
-		if !doc.Dirty {
+		if doc.IsItsFile {
 			continue
 		}
 		if rootID != "" && doc.RootID != rootID {
@@ -224,6 +223,17 @@ func (e *acceptanceEditorStub) PreviewAgentEdits(_ context.Context, _ string, ed
 	return out, nil
 }
 
+func (e *acceptanceEditorStub) DraftFile(_ context.Context, _, documentID string, revision int64) (tools.EditorDraftFile, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, d := range e.docs {
+		if d.ID == documentID && (revision == 0 || d.Revision == revision) {
+			return tools.EditorDraftFile{Document: d, Content: d.Text, Bytes: []byte(d.Text)}, nil
+		}
+	}
+	return tools.EditorDraftFile{}, tools.ErrEditorDocumentMoved
+}
+
 func (e *acceptanceEditorStub) ApplyAgentEdit(_ context.Context, _ string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -234,7 +244,7 @@ func (e *acceptanceEditorStub) ApplyAgentEdit(_ context.Context, _ string, edit 
 			}
 			d.Revision++
 			d.Text = edit.Content
-			d.Dirty = false
+			d.IsItsFile = true
 			e.docs[k] = d
 			e.pubCount++
 			return tools.EditorDocumentApplied{Document: d, Saved: true}, nil
@@ -547,7 +557,7 @@ func checkInstalledScratchIsolation(t *testing.T, ctx context.Context, rt execut
 	testutil.FailErr(t, "plant orphan scratch file", os.WriteFile(filepath.Join(orphanDir, "leftover.tmp"), []byte("stale"), 0o600))
 
 	catalog := extpackstest.StockCatalog(t)
-	restarted, err := execution.Build(nil, "", catalog, decide.Reranker{}, nil, t.TempDir(), pythonTestMatcher(t))
+	restarted, err := execution.Build(nil, "", catalog, nil, t.TempDir(), pythonTestMatcher(t))
 	testutil.FailErr(t, "restart execution.Build for orphan scratch sweep", err)
 	t.Cleanup(func() {
 		if svc := restarted.Host.Commands.PortablePython(); svc != nil {
@@ -624,7 +634,6 @@ func checkInstalledCalculatedEditorWrite(t *testing.T, ctx context.Context, rt e
 				Path:     "draft.txt",
 				Revision: 3,
 				Text:     "EDITOR_UNSAVED_REV3\n",
-				Dirty:    true,
 			},
 		},
 	}

@@ -110,3 +110,21 @@ func TestYqParseRejectsQueryMetadataBeforeResolution(t *testing.T) {
 		})
 	}
 }
+
+func TestWritesReferenceOnlyForStoredForms(t *testing.T) {
+	token := secretmatch.ReferenceToken("01960000-0000-7000-8000-000000009913")
+	for _, tc := range []struct {
+		argv []string
+		want bool
+	}{
+		{[]string{"sed", "-i", "s/^TOKEN=old$/TOKEN=" + token + "/", "app.env"}, true},
+		{[]string{"sed", "s/^TOKEN=old$/TOKEN=" + token + "/", "app.env"}, false},
+		{[]string{"sed", "-i", "s/^TOKEN=old$/TOKEN=new/", "app.env"}, false},
+		{[]string{"yq", "-i", "--arg", "v", token, ".token = $v", "app.yaml"}, true},
+	} {
+		bound, raw := bindCommand(t, tc.argv[0], tc.argv...)
+		if got := managedwrite.WritesReference(bound, raw); got != tc.want {
+			t.Errorf("%v writes a reference = %t, want %t", tc.argv, got, tc.want)
+		}
+	}
+}

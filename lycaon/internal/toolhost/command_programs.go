@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sshproxy"
-	reposurvey "github.com/lycaon/lycaon/internal/survey"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -27,11 +26,11 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/gitcmd"
 	"github.com/lycaon/lycaon/internal/tools/native/hostenv"
 	"github.com/lycaon/lycaon/internal/tools/native/literal"
+	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/native/query"
 	"github.com/lycaon/lycaon/internal/tools/native/search"
-	"github.com/lycaon/lycaon/internal/tools/native/survey"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -40,8 +39,6 @@ import (
 type programOwnerTools struct {
 	http                  httpaction.Deps
 	boundary              *sandbox.Boundary
-	summarize             *survey.SummarizeTool
-	repo                  *reposurvey.RepoTool
 	operations            mutation.Operations
 	reviewRoot            mutation.RedirectRootReview
 	reviewRead            mutation.RedirectReadReview
@@ -83,7 +80,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 	if t.catalog != nil {
 		revisions.Literals = t.catalog.Literals
 	}
-	literalOwners, err := literal.NewOwners(revisions, recorder, literal.DomainOwners{Summarize: t.summarize, Repo: t.repo})
+	literalOwners, err := literal.NewOwners(revisions, recorder)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +92,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 	if err != nil {
 		return nil, err
 	}
-	queryOwners.Clock = t.clock
+	queryOwners.Clock, queryOwners.SecretMatcher = t.clock, t.http.SecretMatcher
 	searchOwners, err := search.NewOwners(revisions, recorder, search.DeleteRemover{Delete: t.operations.Delete})
 	if err != nil {
 		return nil, err
@@ -204,7 +201,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		// Every sqlite3 of one command shares it: what one read, none may save.
 		owners.Natives[database] = databaseOperation(t.boundary, t.catalog, memory, paths, shell.NewCopyState(), records)
 		for _, name := range pathsText {
-			owners.Natives[name] = command.NativeOperation{Tool: name, SelectMode: func(ctx context.Context, argv commandprogram.Fields) (string, bool) {
+			owners.Natives[name] = command.NativeOperation{Tool: name, WritesReference: managedwrite.WritesReference, SelectMode: func(ctx context.Context, argv commandprogram.Fields) (string, bool) {
 				return textOwners.SelectMode(ctx, memory, argv)
 			}, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 				request.Invocation.Scope.Directory = frame.Cwd().DisplayPath
@@ -239,7 +236,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				if err != nil {
 					return command.NativePrepared{}, err
 				}
-				return command.NativePrepared{Review: prepared.Review, CheckAdmission: prepared.CheckAdmission, Invoke: prepared.InvokeOwner}, nil
+				return command.NativePrepared{Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
 			}}
 		}
 		for _, name := range searches {
@@ -268,7 +265,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 		}
 		for _, name := range queries {
 			tool, _ := queryOwners.Operation(name)
-			owners.Natives[name] = command.NativeOperation{Tool: tool, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
+			owners.Natives[name] = command.NativeOperation{Tool: tool, WritesReference: managedwrite.WritesReference, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
 				return queryOwners.SelectMode(argv)
 			}, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 				prepared, err := queryOwners.Prepare(ctx, query.Program{Paths: frame}, request)

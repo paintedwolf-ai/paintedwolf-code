@@ -139,3 +139,19 @@ func TestReviewSettingsFollowDeviceChangesOutsideTheEditor(t *testing.T) {
 		t.Fatal("unreadable device rules appeared editable")
 	}
 }
+
+// A change runs as another tool once its editor is retired, so a rule saved for
+// that editor holds for every tool that changes content.
+func TestReviewRuleForARetiredEditorCoversEveryContentChange(t *testing.T) {
+	root := t.TempDir()
+	cfg := ReviewConfig{ReviewPaths: []ContentReviewRule{
+		{Tool: "code_rewrite", Path: "src/a.ts"},
+		{Tool: "restore_version", Path: "src/b.ts"},
+	}}
+	if !cfg.MatchesReviewPath("write", root, "src/a.ts") {
+		t.Fatal("a write passed the rule saved for a retired editor")
+	}
+	if cfg.MatchesReviewPath("write", root, "src/b.ts") {
+		t.Fatal("a rule for a current tool held another tool")
+	}
+}

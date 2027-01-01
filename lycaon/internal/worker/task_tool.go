@@ -19,11 +19,13 @@ import (
 	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // TaskToolDeps wires the native task spawn tool.
 type TaskToolDeps struct {
+	Lanes            *WorkerLanes
 	Queue            WorkerQueue
 	Tasks            *TaskReads
 	Agents           orchestration.AgentRegistry
@@ -61,6 +63,8 @@ type ReviewBinder interface {
 	Review(ctx context.Context, actor workerrecords.Actor, resultID string) (workerrecords.ReviewSubject, error)
 	NoteReviewAccounted(sessionID, jobID string)
 	stoppedWorkerReader
+	// WorkerView reads a worker by its name.
+	WorkerView(ctx context.Context, actor workerrecords.Actor, name string) (workerstate.View, error)
 }
 
 // IdentityResolver reads the same sources at admission and again at execution.

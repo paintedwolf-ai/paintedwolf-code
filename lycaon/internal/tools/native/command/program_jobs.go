@@ -30,11 +30,10 @@ import (
 // jobs, wait, kill and command_output share one set of handles.
 // A native job has a session numeric identifier; its stop cancels its context.
 type SessionJobs struct {
-	Registry       *bgprocess.Registry
-	Supervisor     *ProgramSupervisor
-	DerivedWatches DerivedWatchRegistrar
-	SessionID      string
-	ProjectID      string
+	Registry   *bgprocess.Registry
+	Supervisor *ProgramSupervisor
+	SessionID  string
+	ProjectID  string
 
 	mu            sync.Mutex
 	closed        atomic.Bool
@@ -167,11 +166,12 @@ func (j *SessionJobs) BeginProgram(ctx context.Context, origin ProgramJobOrigin)
 		}
 	}
 	ctx = context.WithValue(ctx, programJobsKey{}, &programJobs{})
+	ctx = tools.WithResult(ctx, origin.ToolContext.Effects.Out)
 	return context.WithValue(ctx, sessionJobsKey{}, programJobsBinding{owner: j, origin: origin}), nil
 }
 
 // start runs the job body detached from the launching statement's context.
-func (j *SessionJobs) start(ctx context.Context, commandLine string, rest *jobRest, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
+func (j *SessionJobs) start(ctx context.Context, dir, commandLine string, rest *jobRest, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.StartedJob, error) {
 	if j == nil || j.Registry == nil || run == nil {
 		return commandprogram.StartedJob{}, fmt.Errorf("program jobs require a session registry and body")
 	}
@@ -197,6 +197,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, rest *jobRe
 	var stages *programstages.Tracker
 	handle, err = j.Registry.StartProgram(ctx, bgprocess.ProgramJobSpec{
 		SessionID: j.SessionID, RootSessionID: binding.origin.RootSessionID, ProjectID: j.ProjectID,
+		Folder:      commandFolder(binding.origin.ToolContext, dir),
 		CommandLine: commandLine, OriginTool: binding.origin.Tool, ToolCallID: binding.origin.ToolCallID,
 		OnSettlement: func(ctx context.Context, handle string, observation confine.Observation) {
 			review := binding.origin.reviewPathRefusals
@@ -209,6 +210,8 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, rest *jobRe
 			ctx, cancel := context.WithCancelCause(jobCtx)
 			defer cancel(nil)
 			ctx = context.WithValue(ctx, jobProcessKey{}, tracker)
+			// A job whose end this one waits for stays owed until a result names it.
+			ctx = tools.WithResult(ctx, &tools.ToolInvocationOut{})
 			ctx = programstages.WithTracker(ctx, stages)
 			stopAfter := context.AfterFunc(stopCtx, func() { cancel(context.Cause(stopCtx)) })
 			defer stopAfter()
@@ -257,9 +260,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, rest *jobRe
 		job.process = process
 		j.mu.Unlock()
 	}
-	stages = programstages.Bound(func(stage bgprocess.ProgramStage) programstages.Settler {
-		return j.Registry.AttachProgramStage(context.WithoutCancel(jobCtx), j.SessionID, handle, stage)
-	})
+	stages = programstages.Bound(programstages.JobOf(context.WithoutCancel(jobCtx), j.Registry, j.SessionID, handle))
 	if beforeSetStop != nil {
 		beforeSetStop(handle)
 	}
@@ -510,27 +511,11 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 	if job != nil {
 		outcome = job.outcome
 	}
-	registrar := j.DerivedWatches
 	j.mu.Unlock()
 	if waitErr != nil && !(outcome != nil && errors.Is(waitErr, bgprocess.ErrProcessNotFound)) {
 		return toolcontract.ProducerResult{}, j.jobLookupError(waitErr, handle)
 	}
-	var tc tools.ToolContext
-	if binding, hasBinding := ctx.Value(sessionJobsKey{}).(programJobsBinding); hasBinding {
-		tc = binding.origin.ToolContext
-	}
-	if registrar != nil {
-		if tc.Identity.SessionID == "" {
-			tc.Identity.SessionID = j.SessionID
-		}
-		if tc.Identity.ProjectID == "" {
-			tc.Identity.ProjectID = j.ProjectID
-		}
-		if err := registrar.ReconcileShellJoin(context.WithoutCancel(ctx), tc, handle); err != nil {
-			return toolcontract.ProducerResult{}, err
-		}
-	}
-	tc.Effects.Out.AddShownEnd(owedresults.KindProcess.End(handle))
+	tools.ResultOf(ctx).AddShownEnd(owedresults.KindProcess.End(handle))
 	if outcome == nil {
 		return heldJobResult(exitCode, stopped), nil
 	}

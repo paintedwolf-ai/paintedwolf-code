@@ -304,7 +304,7 @@ func (r *CommandServices) SetProgramEffects(effects tools.ProgramEffectSink) {
 	}
 }
 
-// SetDerivedWatches connects command job handoffs and shell joins to the watch store.
+// SetDerivedWatches connects command job handoffs to the watch store.
 func (r *CommandServices) SetDerivedWatches(registrar command.DerivedWatchRegistrar) {
 	if programs := r.programs(); programs != nil {
 		programs.SetDerivedWatches(registrar)
@@ -360,9 +360,6 @@ func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
 			r.pythonRunner.mu.Unlock()
 		}
 		executor.SetProgramEntry("command", command.CaptureInvocation)
-		for _, tool := range formTools {
-			executor.SetProgramEntry(tool.name, nil)
-		}
 	}
 }
 

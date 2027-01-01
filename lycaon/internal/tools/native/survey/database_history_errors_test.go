@@ -152,7 +152,7 @@ func TestDatabaseHistoryClassifiesNoHistoryWithheldLimitReadFailureAndCancel(t *
 			RejectSymlinkEscape: true,
 		}, []sandbox.ToolProfile{{
 			ID:        toolprofiles.DefaultToolProfileID,
-			Tools:     map[string]bool{"read": true, "survey_repo": true},
+			Tools:     map[string]bool{"read": true},
 			ReadGlobs: []string{"*.py"},
 		}})
 		_, src := scopedSourceWithOptions(t, root, tc, boundary, defaultLimits)

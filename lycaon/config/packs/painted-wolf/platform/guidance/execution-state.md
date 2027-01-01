@@ -1,4 +1,4 @@
-{% if view == "instructions" %}{% if operations %}Revisit rejected operations still needed; later prerequisite calls did not execute them. Other work may supersede them. {% endif %}{% if executions %}Invocation completion is not a passing check. Verdicts cover their command and source; later changes need fresh verification. Report observed outcomes and limitations.{% endif %}
+{% if view == "instructions" %}{% if operations %}Revisit rejected operations still needed; later prerequisite calls did not execute them. Other work may supersede them. {% endif %}{% if executions %}Invocation completion is not a passing check. Verdicts cover their command and source; later changes need fresh verification. When you report, state observed outcomes and limitations.{% endif %}
 {% else %}## Execution observations
 
 Bounded observations from retained history for this user intent; omitted fields are unknown.

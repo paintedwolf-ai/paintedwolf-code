@@ -7,9 +7,11 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -91,7 +93,7 @@ func (p *Publication) Open(ctx context.Context, destination commandprogram.Outpu
 	if err != nil {
 		return nil, err
 	}
-	target, err := p.Owners.captureDestination(ctx, tc, destination.Invocation.Identity.ExecutionID, bound.Resolved.Abs)
+	target, err := p.Owners.captureDestination(ctx, tc, destination.Invocation.Identity.ExecutionID, bound.Resolved.Abs, destination.Target.Value)
 	if err != nil {
 		err = errors.Join(err, admission.Abandon(ctx, err))
 		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
@@ -243,9 +245,35 @@ type pinnedTarget struct {
 	mode os.FileMode
 }
 
-// captureDestination pins abs and appends the pin at the execution's next
-// position, whatever its other owners captured before it.
-func (o *Owners) captureDestination(ctx context.Context, tc tools.ToolContext, executionID string, abs string) (pinnedTarget, error) {
+// captureDestination pins abs, which the program wrote as operand. A new file
+// needs an existing folder, as in a shell.
+func (o *Owners) captureDestination(ctx context.Context, tc tools.ToolContext, executionID, abs, operand string) (pinnedTarget, error) {
+	if err := missingFolder(abs, operand); err != nil {
+		return pinnedTarget{}, err
+	}
+	return o.pinDestination(ctx, tc, executionID, abs)
+}
+
+// missingFolder names the first folder above abs that does not exist, spelled
+// as the operand spells it.
+func missingFolder(abs, operand string) error {
+	missing := abs
+	for dir := filepath.Dir(abs); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		missing = dir
+	}
+	if missing == abs {
+		return nil
+	}
+	return &projectpaths.UtilityError{Operand: ancestorDisplay(missing, abs, operand), Message: projectpaths.UtilityMessage(syscall.ENOENT)}
+}
+
+// pinDestination pins abs and appends the pin at the execution's next
+// position, whatever its other owners captured before it. A patch pins this way
+// because it makes the folders of the files it adds.
+func (o *Owners) pinDestination(ctx context.Context, tc tools.ToolContext, executionID, abs string) (pinnedTarget, error) {
 	pin, err := o.Revisions.CaptureDestination(ctx, tc, abs)
 	if err != nil {
 		return pinnedTarget{}, err

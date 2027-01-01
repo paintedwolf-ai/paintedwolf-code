@@ -59,7 +59,7 @@ var noChangesNothingReviewCallers = map[string]string{
 	"internal/tools/native/batch_review.go:ReviewCoupledBatch":                    "native_gzip",
 	"internal/tools/native/editor_document.go:ApplyReviewedDocumentEdit":          "document_edit_pinned",
 	"internal/tools/native/editor_document.go:landEditedText":                     "document_edit",
-	"internal/tools/native/git_restore_review.go:reviewGitFiles":                  "git_checkout_paths",
+	"internal/tools/native/git_restore_review.go:(*gitReview).review":             "git_checkout_paths",
 	"internal/tools/native/gitcmd/file_mutation.go:(*fileMutation).reviewContext": "git_rm",
 	"internal/tools/native/source_approval.go:reviewAgentMutation":                "native_mv",
 	"internal/tools/native/source_approval.go:reviewHeldAgentMutation":            "python_write",

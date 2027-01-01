@@ -152,6 +152,7 @@ func (f *layeredWorkerFixture) newRoundWorker(t *testing.T) roundWorker {
 	})
 	testutil.FailErr(t, "create worker", err)
 	w.id = created.WorkerID
+	f.queue.Branches.SetWorkerLanes(&WorkerLanes{Lanes: workerlane.New(f.manager, w.records), Records: w.records, Checkpoints: f.recovery, State: workerlane.NewM14State(f.queue.reads)})
 	return w
 }
 
@@ -401,8 +402,10 @@ func TestAHeldFolderTakesTheNextRoundOnceItsProgramsHaveEnded(t *testing.T) {
 			// A worker's next round also waits until the last one's outcome was passed on.
 			testutil.FailErr(t, "pass on the outcome", poller.Outcomes.DeliverPending(t.Context()))
 			branch := fixture.claimEnqueued(t, worker.enqueue(t))
-			if branch.WorkspaceRoot != first.WorkspaceRoot {
-				t.Errorf("the next round runs in %s, want %s", branch.WorkspaceRoot, first.WorkspaceRoot)
+			// A copied folder stays with its worker. A mounted view is gone once its
+			// round stopped, so the next round gets a new one.
+			if same := branch.WorkspaceRoot == first.WorkspaceRoot; same != (kind == "copied") {
+				t.Errorf("the next round runs in %s, the stopped one ran in %s", branch.WorkspaceRoot, first.WorkspaceRoot)
 			}
 		})
 	}
@@ -420,11 +423,11 @@ func TestEveryStopOfAWorkersJobsSaysWhatItLeft(t *testing.T) {
 			return jobs.StopTurnProcesses(t.Context(), session, bgprocess.TerminationStoppedByUser)
 		},
 		"a folder leaves the project": func(jobs *bgprocess.ProcessLifecycle, folder, _ string) error {
-			return jobs.StopUnderRoot(t.Context(), project, nil, folder, nil, bgprocess.TerminationRootDetached)
+			return jobs.StopUnderRoot(t.Context(), project, nil, bgprocess.Folder{Dir: folder}, nil, bgprocess.TerminationRootDetached)
 		},
 		"a job is named with the folder": func(jobs *bgprocess.ProcessLifecycle, folder, handle string) error {
-			return jobs.StopUnderRoot(t.Context(), "", nil, folder,
-				[]bgprocess.RootProcess{{Handle: handle, SessionID: session, Cwd: folder}}, bgprocess.TerminationRootDetached)
+			return jobs.StopUnderRoot(t.Context(), "", nil, bgprocess.Folder{Dir: folder},
+				[]bgprocess.RootProcess{{Handle: handle, SessionID: session}}, bgprocess.TerminationRootDetached)
 		},
 	} {
 		for _, complete := range []bool{true, false} {
@@ -438,7 +441,7 @@ func TestEveryStopOfAWorkersJobsSaysWhatItLeft(t *testing.T) {
 				registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 				defer func() { _ = registry.Lifecycle.Close(context.WithoutCancel(t.Context())) }()
 				handle, err := registry.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
-					SessionID: session, ProjectID: project, CommandLine: "writer", Cwd: task.WorkspaceRoot, Continued: true,
+					SessionID: session, ProjectID: project, CommandLine: "writer", Folder: bgprocess.Folder{Dir: task.WorkspaceRoot}, Continued: true,
 					Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
 						<-ctx.Done()
 						if !complete {

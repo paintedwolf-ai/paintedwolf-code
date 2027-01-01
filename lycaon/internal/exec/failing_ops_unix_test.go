@@ -38,8 +38,9 @@ func instrumentPlatform() bool {
 		awaitExit, members, signal := ops.awaitExit, ops.sessionMembers, ops.signalProcess
 		ops.awaitExit = func(pid int) bool {
 			observed := awaitExit(pid)
-			// The guard settles a sandboxed launch by this state right after.
-			if observed && !osprocess.Exited(pid) {
+			// The guard settles a sandboxed launch by this state right after. On
+			// cancellation cmd.Wait can collect the process before the look.
+			if observed && !osprocess.Exited(pid) && syscall.Kill(pid, 0) == nil {
 				panic(fmt.Sprintf("process %d was reported exited while it still ran", pid))
 			}
 			return observed

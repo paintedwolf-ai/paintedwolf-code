@@ -167,7 +167,7 @@ func CheckRules(c *Catalog, s Surfaces, rules *oar.RuleSet) (notes []string, err
 			}
 		}
 		for _, operation := range rule.Operations() {
-			if !c.KnownPattern(operation) && !c.knownOperationPattern(operation) {
+			if !c.KnownPattern(operation) && !namesOperation(c.operations, operation) {
 				problems = append(problems, fmt.Sprintf(
 					"rule %q: selector paintedwolf.operation names %q, which resolves to no tool or operation — the clause can never match",
 					rule.ID, operation))

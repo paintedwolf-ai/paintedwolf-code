@@ -8,8 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"mvdan.cc/sh/v3/expand"
-	"mvdan.cc/sh/v3/pattern"
 )
 
 // SubmittedSourceUnit names the source a program was submitted as. Commands of
@@ -168,7 +166,7 @@ func staticInputs(redirects []commandsurface.ProgramRedirect) (inputs []string, 
 		if redirect.Operator != "<" {
 			continue
 		}
-		path, static, fixed := writtenWord(redirect.Target)
+		path, static, fixed := commandsurface.WrittenWord(redirect.Target)
 		undecided = undecided || !fixed
 		if static {
 			inputs = append(inputs, path)
@@ -192,7 +190,7 @@ func launchedWords(argv []string) []string {
 func writtenFields(words []commandsurface.DeferredWord) (fields Fields, undecided bool) {
 	out := make(Fields, 0, len(words))
 	for i, w := range words {
-		text, static, fixed := writtenWord(w)
+		text, static, fixed := commandsurface.WrittenWord(w)
 		if !static && i == 0 {
 			return nil, true
 		}
@@ -202,40 +200,4 @@ func writtenFields(words []commandsurface.DeferredWord) (fields Fields, undecide
 		}
 	}
 	return out, undecided
-}
-
-// writtenWord is a word's text after quote removal, as expansion removes
-// quotes. static is false for a word that expands a value. fixed is false when
-// the word can still become other text: it names the home directory or is a
-// pathname pattern.
-func writtenWord(word commandsurface.DeferredWord) (text string, static, fixed bool) {
-	if _, ok := commandsurface.StaticWordText(word); !ok {
-		return "", false, false
-	}
-	var b strings.Builder
-	fixed = true
-	literal := func(value string, quote expand.QuoteContext) {
-		expand.RemoveQuotes(value, quote, func(piece string, escaped bool) {
-			b.WriteString(piece)
-			if quote == expand.UnquotedText && !escaped && pattern.HasMeta(piece, 0) {
-				fixed = false
-			}
-		})
-	}
-	for i, part := range word.Parts {
-		switch part := part.(type) {
-		case commandsurface.LiteralPart:
-			fixed = fixed && (i > 0 || !strings.HasPrefix(part.Value, "~"))
-			literal(part.Value, expand.UnquotedText)
-		case commandsurface.SingleQuotedPart:
-			b.WriteString(part.Value)
-		case commandsurface.DoubleQuotedPart:
-			for _, inner := range part.Parts {
-				if text, ok := inner.(commandsurface.LiteralPart); ok {
-					literal(text.Value, expand.DoubleQuotedText)
-				}
-			}
-		}
-	}
-	return b.String(), true, fixed
 }

@@ -434,8 +434,8 @@ fixtures:
       - tool: git_checkout
         args: {branch: feature}
         target_files: [~/repos/mirror.git/config]
-      - tool: edit
-        args: {path: ~/.gitconfig, old_string: before, new_string: after}
+      - tool: write
+        args: {path: ~/.gitconfig, content: fixture}
         target_files: [~/.gitconfig]
       - tool: write
         args: {path: ~/.config/git/config, content: '[core]'}

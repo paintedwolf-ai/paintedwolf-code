@@ -3,8 +3,6 @@ description: Coordinator that restores files and dispatches workers without a mu
 command_effects: [read_only]
 command_tokens: [session-owned-process-control]
 tools:
-  survey_repo: sticky
-  summarize: sticky
   inspect_source: sticky
   recall: sticky
   pack_board: sticky

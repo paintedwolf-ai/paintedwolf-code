@@ -115,12 +115,6 @@ type ArgvReview struct {
 	// StopTargets are the running programs a stop names; nil for any other
 	// form.
 	StopTargets []StopTarget `json:"stop_targets,omitempty"`
-	// ValueSinks maps an option to the named argument that carries its last value,
-	// where the host screens and resolves managed-secret references.
-	ValueSinks map[string]string `json:"-"`
-	// PairSinks maps a name-value option to the named object that carries its
-	// pairs; the first definition of a name wins.
-	PairSinks map[string]string `json:"-"`
 	// Record is an owner's own argument record for the Represented options,
 	// which leave Options; its keys join the review arguments.
 	Record      map[string]any  `json:"-"`
@@ -156,37 +150,17 @@ func (b BoundArgv) Review(operationID string) ArgvReview {
 // Arguments is the review record as the native review/approval input value.
 func (r ArgvReview) Arguments() map[string]any {
 	options := make([]any, 0, len(r.Options))
-	sunk := make(map[string]any, len(r.ValueSinks))
-	for i := len(r.Options) - 1; i >= 0; i-- {
-		option := r.Options[i]
+	for _, option := range r.Options {
 		if r.Represented[option.Option] {
 			continue
 		}
-		if slot, ok := r.PairSinks[option.Option]; ok && len(option.Values) == 2 {
-			pairs, _ := sunk[slot].(map[string]any)
-			if pairs == nil {
-				pairs = map[string]any{}
-				sunk[slot] = pairs
-			}
-			pairs[option.Values[0]] = option.Values[1]
-			continue
-		}
-		if slot, ok := r.ValueSinks[option.Option]; ok && len(option.Values) == 1 {
-			if _, taken := sunk[slot]; !taken {
-				sunk[slot] = option.Values[0]
-				continue
-			}
-		}
-		options = slices.Insert(options, 0, any(reviewedOptionArgument(option)))
+		options = append(options, reviewedOptionArgument(option))
 	}
 	operands := make([]any, len(r.Operands))
 	for i, operand := range r.Operands {
 		operands[i] = operand
 	}
 	result := map[string]any{"operation_id": r.OperationID, "command": r.Command, "options": options, "operands": operands}
-	for slot, value := range sunk {
-		result[slot] = value
-	}
 	for key, value := range r.Record {
 		if _, reserved := result[key]; !reserved {
 			result[key] = value

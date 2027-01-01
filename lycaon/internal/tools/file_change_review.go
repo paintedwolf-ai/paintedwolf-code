@@ -5,6 +5,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"io/fs"
+	"iter"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -12,16 +20,8 @@ import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/sourceblob"
-	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
-	"io/fs"
-	"iter"
-	"os"
-	"path/filepath"
-	"slices"
-	"sync"
 )
 
 // FileChangeTargetIndex is the file-change target naming a Git staging change.
@@ -45,7 +45,12 @@ type FileChange struct {
 // ChangesFiles reports a change to files a person may have to review: their
 // text, their place or their metadata. Staging and a new folder change none.
 func (c FileChange) ChangesFiles() bool {
-	return c.Preview.Target != FileChangeTargetIndex && (!c.Folder || c.Preview.Operation != string(api.SourceChangeOpCreate))
+	return c.Preview.Target != FileChangeTargetIndex && !c.makesFolder()
+}
+
+// makesFolder reports a change that only creates a folder.
+func (c FileChange) makesFolder() bool {
+	return c.Folder && c.Preview.Operation == string(api.SourceChangeOpCreate)
 }
 
 // Target states what the change does to one of its paths, exactly enough that
@@ -119,19 +124,27 @@ func filterApprovedFileChanges(ctx context.Context, changes []FileChange) []File
 }
 
 // ReviewFileChanges authorizes prepared changes before they reach their
-// destinations. It is the only place that decides review and progress, so every
-// write calls it, whoever owns the file. A review can wait for a person, so
-// progress is checked again after it. A refusal is a *toolrejection.ChangeRefused.
+// destinations. It is the only place that decides review and progress and that
+// reserves a worker's files, so every write calls it, whoever owns the file. A
+// review can wait for a person, so progress is checked again after it, and only
+// an approved change reserves. A refusal is a *toolrejection.ChangeRefused.
 func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChange) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	err := checkMutationProgress(ctx, tc, changes)
+	targets := tc.workerWriteTargets(changes)
+	err := tc.checkWorkerScope(ctx, targets)
+	if err == nil {
+		err = tc.checkMutationProgress(ctx, changes)
+	}
 	if err == nil {
 		err = reviewFileChanges(ctx, tc, changes)
 	}
 	if err == nil {
-		err = checkMutationProgress(ctx, tc, changes)
+		err = tc.checkMutationProgress(ctx, changes)
+	}
+	if err == nil {
+		err = tc.reserveWorkerFiles(ctx, targets)
 	}
 	if err == nil || ctx.Err() != nil {
 		return err
@@ -139,7 +152,50 @@ func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChan
 	return &toolrejection.ChangeRefused{Err: err}
 }
 
-func checkMutationProgress(ctx context.Context, tc ToolContext, changes []FileChange) error {
+// workerWriteTargets lists the files that a worker is about to change. Its
+// scratch belongs to it alone and needs no reservation.
+func (tc ToolContext) workerWriteTargets(changes []FileChange) []WorkerWriteTarget {
+	if strings.TrimSpace(tc.Identity.WorkerJobID) == "" || tc.Source.WorkerCoord == nil {
+		return nil
+	}
+	var targets []WorkerWriteTarget
+	for _, change := range changes {
+		if change.Preview.Target == FileChangeTargetIndex {
+			continue
+		}
+		for _, path := range []string{change.Path, change.FromPath} {
+			if path == "" {
+				continue
+			}
+			root, rel, ok := tc.SourceLocation(path)
+			if !ok && tc.InSessionScratch(path) {
+				continue
+			}
+			target := WorkerWriteTarget{Path: path}
+			if ok && rel != "" && rel != "." && !change.makesFolder() {
+				target = WorkerWriteTarget{RootID: root.ID, Path: projectroot.DisplayPath(tc.Source.Roots, tc.Source.ActiveRootID, root.ID, rel)}
+			}
+			targets = append(targets, target)
+		}
+	}
+	return targets
+}
+
+func (tc ToolContext) checkWorkerScope(ctx context.Context, targets []WorkerWriteTarget) error {
+	if len(targets) == 0 {
+		return nil
+	}
+	return tc.Source.WorkerCoord.CheckWorkerScope(ctx, tc, targets[0].Path)
+}
+
+func (tc ToolContext) reserveWorkerFiles(ctx context.Context, targets []WorkerWriteTarget) error {
+	if len(targets) == 0 {
+		return nil
+	}
+	return tc.Source.WorkerCoord.BeforeWorkerWrite(ctx, tc, targets...)
+}
+
+func (tc ToolContext) checkMutationProgress(ctx context.Context, changes []FileChange) error {
 	if tc.Effects.CheckMutationProgress == nil {
 		return nil
 	}

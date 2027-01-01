@@ -15,9 +15,8 @@ import (
 type coordinatorRecipient struct {
 	coordRep
 	closeoutReader func() (prompts.Reader, error)
-	// jobSettled and heldCallSettled are its authority after a command job or a
-	// held call finished.
-	jobSettled, heldCallSettled func() (hoststate.TurnAuthority, error)
+	// jobSettled is its authority after a command job finished.
+	jobSettled func() (hoststate.TurnAuthority, error)
 }
 
 func newCoordinatorRecipients(ctx context.Context, reps []coordRep) []*coordinatorRecipient {
@@ -29,10 +28,9 @@ func newCoordinatorRecipients(ctx context.Context, reps []coordRep) []*coordinat
 			})
 		}
 		out[i] = &coordinatorRecipient{
-			coordRep:        cr,
-			closeoutReader:  sync.OnceValues(func() (prompts.Reader, error) { return closeoutTurnReader(cr.state, false) }),
-			jobSettled:      settled(toolcontract.ResourcePresence{CommandJobs: true}),
-			heldCallSettled: settled(toolcontract.ResourcePresence{HeldCalls: true}),
+			coordRep:       cr,
+			closeoutReader: sync.OnceValues(func() (prompts.Reader, error) { return closeoutTurnReader(cr.state, false) }),
+			jobSettled:     settled(toolcontract.ResourcePresence{CommandJobs: true}),
 		}
 	}
 	return out

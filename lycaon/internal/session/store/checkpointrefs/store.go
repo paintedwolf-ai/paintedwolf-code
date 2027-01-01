@@ -31,7 +31,12 @@ func New(database db.Handle) *Store {
 }
 
 // PutCheckpoint publishes a manifest and its content references together.
-func (s *Store) PutCheckpoint(ctx context.Context, root, session, anchor, sealed, manifest string, objects []Object) error {
+// When updating an existing anchor, priorRoot also matches a checkpoint written
+// under the folder's key before the root moved behind a symlink.
+func (s *Store) PutCheckpoint(ctx context.Context, root, priorRoot, session, anchor, sealed, manifest string, objects []Object) error {
+	if priorRoot == "" {
+		priorRoot = root
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -45,11 +50,19 @@ func (s *Store) PutCheckpoint(ctx context.Context, root, session, anchor, sealed
 	if pruned != "" {
 		return fmt.Errorf("checkpoint was pruned")
 	}
-	count, err := q.PutCheckpointAnchor(ctx, db.PutCheckpointAnchorParams{
-		SessionID: session, AnchorID: anchor, RootKey: root, SealedAt: sealed, ManifestJson: manifest,
+	count, err := q.UpdateCheckpointAnchor(ctx, db.UpdateCheckpointAnchorParams{
+		SessionID: session, AnchorID: anchor, RootKey: root, PriorRootKey: priorRoot, ManifestJson: manifest,
 	})
 	if err != nil {
 		return err
+	}
+	if count == 0 {
+		count, err = q.PutCheckpointAnchor(ctx, db.PutCheckpointAnchorParams{
+			SessionID: session, AnchorID: anchor, RootKey: root, SealedAt: sealed, ManifestJson: manifest,
+		})
+		if err != nil {
+			return err
+		}
 	}
 	if count == 0 {
 		return fmt.Errorf("checkpoint session is missing or belongs to another root")

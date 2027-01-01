@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/patchapply"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 )
 
 // patchSection is one file section bound to its targets and computed result.
@@ -25,6 +26,9 @@ type patchSection struct {
 	skipped string
 	// keepReason is set when a deletion left content behind.
 	keepReason string
+	// unmatched is set when a hunk found no place in the file.
+	unmatched *sourceview.Unmatched
+	effect    PatchEffect
 }
 
 // runPatch is GNU patch over the mutation owners: every section is parsed,
@@ -95,12 +99,47 @@ func runPatch(inv *invocation) error {
 		inv.evidence = toolcontract.OperationEvidence{Kind: patchapply.EvidenceKind, EvidenceRef: patchapply.EvidenceRef(failures)}
 	}
 	inv.reviewPatch(sections)
+	inv.searchUnmatched(sections)
 	for _, section := range sections {
 		if err := inv.publishPatchSection(section); err != nil {
 			return err
 		}
 	}
+	inv.reportUnmatched(sections)
 	return nil
+}
+
+// searchUnmatched keeps what is known of each existing file in which a hunk
+// found no place, before this patch writes it.
+func (inv *invocation) searchUnmatched(sections []*patchSection) {
+	for _, section := range sections {
+		if section.skipped == "" && section.text.Failed > 0 && section.from == nil && section.target.Exists {
+			file := sourceview.SearchedText(inv.ctx, inv.tc, section.target.OldAbs, section.display, section.target.Before, sourceview.Extent{Part: section.text.PartSearched})
+			section.unmatched = &file
+		}
+	}
+}
+
+// reportUnmatched reports those files that are still at their paths.
+func (inv *invocation) reportUnmatched(sections []*patchSection) {
+	wrote, removed := map[string]bool{}, map[string]bool{}
+	for _, section := range sections {
+		if section.effect.Wrote {
+			wrote[section.target.NewAbs] = true
+		}
+		if section.effect.Removed {
+			removed[section.target.OldAbs] = true
+		}
+	}
+	var files []sourceview.Unmatched
+	for _, section := range sections {
+		if section.unmatched == nil || removed[section.target.OldAbs] {
+			continue
+		}
+		section.unmatched.Rewritten = wrote[section.target.OldAbs]
+		files = append(files, *section.unmatched)
+	}
+	sourceview.ReportUnmatched(inv.tc, files...)
 }
 
 // capturePatch pins every section's input and destination before anything
@@ -166,7 +205,7 @@ func (inv *invocation) captureDryRunPatchTarget(executionID, oldAbs, newAbs stri
 		target.Exists, target.Before, target.source = true, append([]byte(nil), captured.Bytes...), captured.Revision
 	}
 	if newAbs != "" {
-		pinned, err := inv.owners.captureDestination(inv.ctx, inv.tc, executionID, newAbs)
+		pinned, err := inv.owners.pinDestination(inv.ctx, inv.tc, executionID, newAbs)
 		if err != nil {
 			return target, err
 		}
@@ -320,6 +359,7 @@ func (inv *invocation) publishPatchSection(section *patchSection) error {
 		return nil
 	}
 	effect, err := inv.owners.PublishPatchTarget(inv.ctx, inv.tc, section.target, section.change)
+	section.effect = effect
 	if effect.Wrote || effect.Removed {
 		inv.effects++
 	}

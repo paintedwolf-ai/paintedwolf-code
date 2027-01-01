@@ -150,6 +150,8 @@ type executionWorkerBranch struct {
 	root string
 }
 
+func (executionWorkerBranch) EndWorkerCall(context.Context, tools.ToolContext) {}
+
 func (b executionWorkerBranch) EnsureBranch(_ context.Context, tc tools.ToolContext) (tools.ToolContext, error) {
 	tc.Source.WorkerBranchRoot = b.root
 	return tc, nil

@@ -510,7 +510,7 @@ func toolOutputField(content, key string) string {
 	return ""
 }
 
-func (l *toolInvocations) reloadHistoryAfterToolCompaction(ctx context.Context, sessionID string, sess *api.Session, surfaceID string, history []api.Message, st *promptLoopTurnState) ([]api.Message, error) {
+func (l *toolInvocations) reloadHistoryAfterToolCompaction(ctx context.Context, sessionID string, sess *api.Session, history []api.Message, st *promptLoopTurnState) ([]api.Message, error) {
 	if l.Deps.CompactOversizedToolResults != nil {
 		if err := l.Deps.CompactOversizedToolResults(ctx, sessionID, sess); err != nil {
 			return history, err
@@ -519,7 +519,7 @@ func (l *toolInvocations) reloadHistoryAfterToolCompaction(ctx context.Context, 
 	if l.Deps.ReloadHistory == nil {
 		return history, nil
 	}
-	reloaded, err := l.Deps.ReloadHistory(ctx, sessionID, sess, surfaceID)
+	reloaded, err := l.Deps.ReloadHistory(ctx, sessionID, sess)
 	if err != nil {
 		return history, err
 	}

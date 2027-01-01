@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
@@ -14,11 +15,17 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func questionReaders(store *db.Store, reach recordrelations.Reach) *recordrelations.Readers {
 	readers := &recordrelations.Readers{}
-	newQuestionReadersBinder(store)(&reach, readers)
+	unchanged := func(tools.ToolContext) progress.ContentNow {
+		return func(_ context.Context, declared progress.VerificationArtifact) (progress.VerificationArtifact, bool, error) {
+			return declared, true, nil
+		}
+	}
+	newQuestionReadersBinder(store, unchanged)(tools.ToolContext{}, &reach, readers)
 	(&scanrecords.Provider{Passes: scan.NewSQLStore(store).FullPasses}).BindSession(readers, func(ctx context.Context) (scanrecords.SessionSummaryScope, error) {
 		scope := scanrecords.SessionSummaryScope{ProjectID: testdbseed.DefaultProjectID, SessionID: reach.Topology.SessionID, Authorized: true}
 		rows, err := store.QueryContext(ctx, "SELECT DISTINCT canonical_path FROM code_scans")

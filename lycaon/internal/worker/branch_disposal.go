@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -170,9 +171,14 @@ func (d branchDisposal) releaseFolder(ctx context.Context, row db.WorkerJobs, re
 	}
 	var task *api.WorkerTask
 	if row.ID != "" {
-		task, err = d.store.jobs.FromRow(ctx, d.store.db, row)
+		read, readErr := d.store.jobs.FromRow(ctx, d.store.db, row)
+		task, _, err = jobstate.ReadableTask(read, readErr)
 		if err != nil {
 			return false, err
+		}
+		// Without its folder and records nothing can show what would be lost.
+		if readErr != nil && task.WorkspaceRoot == "" {
+			return false, readErr
 		}
 	}
 	empty := row.ID != "" && !disposedResult(api.WorkerMergeStatus(row.MergeStatus.String))
@@ -308,7 +314,7 @@ func (d branchDisposal) releaseVerifiedBranch(ctx context.Context, row db.Worker
 			}
 		}
 		if id != "" {
-			return d.store.emitJobTx(ctx, tx, id)
+			return d.store.emitReadableJobTx(ctx, tx, id)
 		}
 		return nil
 	}
@@ -344,7 +350,10 @@ func (d branchDisposal) amendRemovedWorkspaceChangesTx(ctx context.Context, tx *
 		}); err != nil {
 			return err
 		}
-		if err := d.store.emitJobTx(ctx, tx, id); err != nil {
+		if err := d.store.releaseReservationsTx(ctx, tx, id); err != nil {
+			return err
+		}
+		if err := d.store.emitReadableJobTx(ctx, tx, id); err != nil {
 			return err
 		}
 	}

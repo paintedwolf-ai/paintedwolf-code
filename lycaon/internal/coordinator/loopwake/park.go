@@ -226,10 +226,11 @@ type parkedEvent struct {
 }
 
 // Settle resolves the lease on the program's end and starts the resume.
-func (p *parkedProgram) Settle(ctx context.Context, result string, err error) {
+func (p *parkedProgram) Settle(ctx context.Context, result string, shown []api.ShownEnd, err error) {
 	winner := programWinner(p.programID, awaitstore.OutcomeCompleted, result)
+	winner.Shown = shown
 	if err != nil {
-		winner.Outcome, winner.Report = "failed", err.Error()
+		winner.Outcome, winner.Report, winner.Shown = "failed", err.Error(), nil
 	}
 	p.acceptEvent(context.WithoutCancel(ctx), parkedEvent{winner: winner})
 }
@@ -422,6 +423,7 @@ func receiptWinner(ctx context.Context, programID string, receipt tools.ProgramR
 		winner.Outcome = awaitstore.OutcomeUnavailable
 	}
 	if winner.Outcome == awaitstore.OutcomeInterrupted || winner.Outcome == awaitstore.OutcomeCompleted && winner.Report != "" {
+		winner.Shown = receipt.Shown
 		return winner
 	}
 	report, err := guidance.RenderGuidance(ctx, "utility/command-result-missing", map[string]any{"completed": winner.Outcome == awaitstore.OutcomeCompleted})

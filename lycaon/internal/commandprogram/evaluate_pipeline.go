@@ -11,7 +11,9 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-var errStageIncomplete = errors.New("pipeline producer did not complete its stream")
+// ErrStageIncomplete ends the input of a stage whose producer was stopped or refused.
+// The producer reports that itself.
+var ErrStageIncomplete = errors.New("pipeline producer did not complete its stream")
 
 // pipelineStages flattens a | tree into its ordered stage statements. A stage
 // carrying its own modifiers or redirects is a stage, not a further pipe.
@@ -405,7 +407,7 @@ func isPrivateNegotiableLink(left, right commandsurface.Statement) bool {
 func (r stageResult) incomplete() error {
 	t := r.result.Terminal
 	if r.err != nil || !r.result.StopCode.IsZero() || (t != toolcontract.ProducerCompleted && t != toolcontract.ProducerFailed) {
-		return errStageIncomplete
+		return ErrStageIncomplete
 	}
 	return nil
 }

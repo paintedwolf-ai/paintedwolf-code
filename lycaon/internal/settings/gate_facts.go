@@ -2,6 +2,7 @@ package settings
 
 import (
 	"cmp"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -103,16 +104,18 @@ func (g *RuleApprovalGate) factsForAction(
 	facts.AgentPolicyLeased = agentPolicyGrantCovers(g, action, cfg.Posture)
 	var matchedRules []ApprovalRule
 	for _, rules := range [][]ApprovalRule{layers.Device, layers.Project} {
-		matches, primary := effectiveAskRulesForLayer(savedAnswers{g, cfg, action}.unanswered(rules, actionLeased), action, hostCovered)
-		matchedRules = append(matchedRules, matches...)
-		switch {
-		case primary == nil:
-		case facts.UserRule == nil:
-			facts.UserRule = primary
-		default:
-			facts.UserRule.Others = append(append(facts.UserRule.Others, *primary), primary.Others...)
+		unanswered := savedAnswers{g, cfg, action}.unanswered(rules, actionLeased)
+		for _, ask := range askRulesForLayer(unanswered, action, hostCovered) {
+			matchedRules = append(matchedRules, ask.rule)
+			if ask.rule.Category != ApprovalCategoryPath {
+				facts.RuledChanges = changedFiles(action)
+			}
+			facts.UserRules = addUserRule(facts.UserRules, gate.UserRule{
+				Category: string(ask.rule.Category), Pattern: ask.rule.Pattern, Subject: ask.subject, Files: pathRuleFiles(ask.rule, action),
+			})
 		}
 	}
+	facts.UnreadStart = unreadStart(slices.Concat(layers.Device, layers.Project), action.Invocation)
 	facts.File = g.declaredFileTarget(cfg, action)
 	if tool := strings.TrimSpace(action.Invocation.Tool); ingestion.IsMCPToolName(tool) {
 		facts.MCP = &gate.MCPCall{Tool: tool}
@@ -145,44 +148,34 @@ func packageExecutionFact(action hitl.ProposedAction) *gate.PackageExecution {
 	return out
 }
 
-func effectiveAskRulesForLayer(
-	rules []ApprovalRule,
-	action hitl.ProposedAction,
-	hostCovered bool,
-) ([]ApprovalRule, *gate.UserRule) {
-	var matches []ApprovalRule
-	var primary *gate.UserRule
-	if rule, subject, ok := askPolicyRuleFor(rules, action, hostCovered); ok {
-		matches = append(matches, rule)
-		fact := gate.UserRule{Category: string(rule.Category), Pattern: rule.Pattern, Subject: subject, Files: pathRuleFiles(rule, action)}
-		if rule.Category != ApprovalCategoryPath {
-			fact.Changes = changedFiles(action)
-		}
-		primary = &fact
-		// A rule about a file stands beside the winning one, so answering the
-		// winner alone never answers for the file.
-		for _, other := range rules {
-			if other.Category == ApprovalCategoryPath && other.Effect == ApprovalEffectAsk &&
-				!containsApprovalRule(matches, other) && ruleMatches(other, action) {
-				matches = append(matches, other)
-				primary.Others = append(primary.Others, gate.UserRule{Category: string(other.Category), Pattern: other.Pattern, Files: pathRuleFiles(other, action)})
-			}
+// addUserRule adds a rule once. Both layers may hold it, each for files of its
+// own folders.
+func addUserRule(rules []gate.UserRule, rule gate.UserRule) []gate.UserRule {
+	at := slices.IndexFunc(rules, func(other gate.UserRule) bool {
+		return other.Category == rule.Category && other.Pattern == rule.Pattern && other.Subject == rule.Subject
+	})
+	if at < 0 {
+		return append(rules, rule)
+	}
+	for _, file := range rule.Files {
+		if !slices.Contains(rules[at].Files, file) {
+			rules[at].Files = append(rules[at].Files, file)
 		}
 	}
+	return rules
+}
+
+// askRulesForLayer are the unanswered rules an action needs an answer to: every
+// ask rule that matches it. Within a category the most specific comes first.
+func askRulesForLayer(rules []ApprovalRule, action hitl.ProposedAction, hostCovered bool) []matchedRule {
+	asks := append(matchingCommandRules(rules, commandUnitsForAction(action)), matchingGeneralRules(rules, action)...)
 	if !hostCovered {
-		if rule, ok := matchHostResourceRules(rules, action.Resources.HostResources, action.Resources.HostResourceFamilies); ok &&
-			rule.Effect == ApprovalEffectAsk && !containsApprovalRule(matches, rule) {
-			matches = append(matches, rule)
-			if primary == nil {
-				fact := gate.UserRule{
-					Category: string(rule.Category), Pattern: rule.Pattern,
-					Subject: strings.Join(action.Resources.HostResources, ", "),
-				}
-				primary = &fact
-			}
+		for _, match := range matchingHostResourceRules(rules, append(slices.Clone(action.Resources.HostResources), action.Resources.HostResourceFamilies...)) {
+			match.subject = strings.Join(action.Resources.HostResources, ", ")
+			asks = append(asks, match)
 		}
 	}
-	return matches, primary
+	return slices.DeleteFunc(asks, func(match matchedRule) bool { return match.rule.Effect != ApprovalEffectAsk })
 }
 
 // pathRuleFiles returns the files a path rule matched.
@@ -240,16 +233,6 @@ func ruleFiles(action hitl.ProposedAction, indexes []int) []gate.RuleFile {
 	return files
 }
 
-func containsApprovalRule(rules []ApprovalRule, candidate ApprovalRule) bool {
-	for _, rule := range rules {
-		if rule.Category == candidate.Category && rule.Pattern == candidate.Pattern &&
-			rule.Effect == candidate.Effect && rule.Source == candidate.Source {
-			return true
-		}
-	}
-	return false
-}
-
 // containmentFor subtracts authorized network capabilities from boundary facts.
 func containmentFor(action hitl.ProposedAction) gate.Containment {
 	c := gate.Containment{
@@ -292,28 +275,6 @@ func detectionFact(m hitl.DetectionMatch) gate.Match {
 		Local:         m.Local,
 		Unrecoverable: m.Unrecoverable || !m.Tagged,
 	}
-}
-
-// askPolicyRuleFor returns the primary ask rule for an action.
-func askPolicyRuleFor(rules []ApprovalRule, action hitl.ProposedAction, hostCovered bool) (ApprovalRule, string, bool) {
-	units := commandUnitsForAction(action)
-	if len(units) > 0 {
-		if rule, matched, ok := matchCommandRules(rules, units); ok && rule.Effect == ApprovalEffectAsk {
-			return rule, matched, true
-		}
-	}
-	if _, rule, ok := matchGeneralRules(rules, action); ok && rule.Effect == ApprovalEffectAsk {
-		return rule, generalRuleSubject(rule, action), true
-	}
-	if hostCovered {
-		return ApprovalRule{}, "", false
-	}
-	// Tool and command rules remain the card's primary rule.
-	if rule, ok := matchHostResourceRules(rules, action.Resources.HostResources, action.Resources.HostResourceFamilies); ok &&
-		rule.Effect == ApprovalEffectAsk {
-		return rule, strings.Join(action.Resources.HostResources, ", "), true
-	}
-	return ApprovalRule{}, "", false
 }
 
 // generalRuleSubject is what a rule asks about. A rule that covers the tool

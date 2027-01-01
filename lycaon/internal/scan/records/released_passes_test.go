@@ -21,9 +21,30 @@ import (
 
 const releasedFolder = "/repo/released"
 
+// earlierPass seeds pass-0, which finished before pass-1.
+const earlierPass = `
+		INSERT INTO security_full_passes (id, canonical_path, scanners_json, trigger, requested_at, started_at)
+		VALUES ('pass-0', '` + releasedFolder + `', '["opengrep"]', 'manual', '2026-10-20T13:00:00Z', '2026-10-20T13:00:01Z');
+		INSERT INTO security_assessments (id, canonical_path, source_snapshot_id, required_scanners_json, is_complete, target_kind, trigger, created_at)
+		VALUES ('pass-0', '` + releasedFolder + `', 'snap-0', '["opengrep"]', 1, 'full', 'manual', '2026-10-20T13:00:01Z');
+		INSERT INTO code_scans (id, canonical_path, categories_json, scanner_id, status, created_at, completed_at, source_snapshot_id, reuse_key)
+		VALUES ('scan-0', '` + releasedFolder + `', '[]', 'opengrep', 'complete', '2026-10-20T13:00:01Z', '2026-10-20T13:00:09Z', 'snap-0', 'reuse-0');
+		INSERT INTO assessment_scan_bindings VALUES ('pass-0', 'scan-0', '2026-10-20T13:00:01Z');
+		INSERT INTO scan_run_facts (scan_id, assessment_id, target_kind, execution_manifest_json, execution_fingerprint, fingerprint_scheme, coverage_status, finding_set_id)
+		VALUES ('scan-0', 'pass-0', 'full', '{}', 'exec-1', 'scheme-1', 'complete', 'set-0');
+		INSERT INTO scan_finding_sets (id, scan_id, canonical_path, scanner_id, source_snapshot_id, execution_fingerprint, fingerprint_scheme, coverage_status, created_at)
+		VALUES ('set-0', 'scan-0', '` + releasedFolder + `', 'opengrep', 'snap-0', 'exec-1', 'scheme-1', 'complete', '2026-10-20T13:00:09Z');
+		INSERT INTO scan_finding_entries VALUES ('set-0', 0, '{"rule_id":"rule.old","level":"high","message":"unsafe","fingerprints":{"primary":"fp-0"},"tool":{"driver_id":"opengrep","name":"opengrep"},"locations":[{"uri":"pkg/old.go","start_line":2}]}');`
+
 // upgradedPassStore upgrades a released store that holds one full pass with one
 // finding over releasedFolder, after seed changed what the store says of it.
 func upgradedPassStore(t *testing.T, seed string) (*scanbase.SQLStore, scanrecords.RootScope) {
+	t.Helper()
+	upgraded, scope := upgradedPassDB(t, seed)
+	return scanbase.NewSQLStore(upgraded), scope
+}
+
+func upgradedPassDB(t *testing.T, seed string) (*db.Store, scanrecords.RootScope) {
 	t.Helper()
 	raw, err := os.ReadFile("../../../testdata/upgrade-corpus/1.0.2/store.db")
 	testutil.FailErr(t, "read released store", err)
@@ -55,7 +76,7 @@ func upgradedPassStore(t *testing.T, seed string) (*scanbase.SQLStore, scanrecor
 	testutil.FailErr(t, "read project folder", upgraded.QueryRowContext(t.Context(),
 		`SELECT id, project_id FROM project_roots WHERE label = 'seed-project'`).Scan(&scope.RootID, &scope.ProjectID))
 	scope.RootIncarnation = project.Root{ID: scope.RootID, Path: releasedFolder}.Incarnation()
-	return scanbase.NewSQLStore(upgraded), scope
+	return upgraded, scope
 }
 
 func readReleasedPass(t *testing.T, seed string) (map[string]string, []recordrelations.CoverageEntry) {
@@ -140,25 +161,12 @@ func TestReleasedPassStaysVisible(t *testing.T) {
 // passes when their folder is not certain. The released store's folder was
 // attached at 12:46 on 20 October, before both.
 func TestReleasedScansCompare(t *testing.T) {
-	const earlier = `
-		INSERT INTO security_full_passes (id, canonical_path, scanners_json, trigger, requested_at, started_at)
-		VALUES ('pass-0', '` + releasedFolder + `', '["opengrep"]', 'manual', '2026-10-20T13:00:00Z', '2026-10-20T13:00:01Z');
-		INSERT INTO security_assessments (id, canonical_path, source_snapshot_id, required_scanners_json, is_complete, target_kind, trigger, created_at)
-		VALUES ('pass-0', '` + releasedFolder + `', 'snap-0', '["opengrep"]', 1, 'full', 'manual', '2026-10-20T13:00:01Z');
-		INSERT INTO code_scans (id, canonical_path, categories_json, scanner_id, status, created_at, completed_at, source_snapshot_id, reuse_key)
-		VALUES ('scan-0', '` + releasedFolder + `', '[]', 'opengrep', 'complete', '2026-10-20T13:00:01Z', '2026-10-20T13:00:09Z', 'snap-0', 'reuse-0');
-		INSERT INTO assessment_scan_bindings VALUES ('pass-0', 'scan-0', '2026-10-20T13:00:01Z');
-		INSERT INTO scan_run_facts (scan_id, assessment_id, target_kind, execution_manifest_json, execution_fingerprint, fingerprint_scheme, coverage_status, finding_set_id)
-		VALUES ('scan-0', 'pass-0', 'full', '{}', 'exec-1', 'scheme-1', 'complete', 'set-0');
-		INSERT INTO scan_finding_sets (id, scan_id, canonical_path, scanner_id, source_snapshot_id, execution_fingerprint, fingerprint_scheme, coverage_status, created_at)
-		VALUES ('set-0', 'scan-0', '` + releasedFolder + `', 'opengrep', 'snap-0', 'exec-1', 'scheme-1', 'complete', '2026-10-20T13:00:09Z');
-		INSERT INTO scan_finding_entries VALUES ('set-0', 0, '{"rule_id":"rule.old","level":"high","message":"unsafe","fingerprints":{"primary":"fp-0"},"tool":{"driver_id":"opengrep","name":"opengrep"},"locations":[{"uri":"pkg/old.go","start_line":2}]}');`
 	for _, tc := range []struct {
 		name, seed string
 		uncertain  int64
 	}{
-		{"folder known", earlier, 0},
-		{"folder attached after both passes", earlier + `UPDATE project_roots SET added_at = '2026-10-22T00:00:00Z';`, 2},
+		{"folder known", earlierPass, 0},
+		{"folder attached after both passes", earlierPass + `UPDATE project_roots SET added_at = '2026-10-22T00:00:00Z';`, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store, scope := upgradedPassStore(t, tc.seed)
@@ -197,5 +205,84 @@ func TestReleasedPassStaysInItsFolder(t *testing.T) {
 		if strings.TrimSpace(out) != "" || slices.ContainsFunc(res.Coverage, func(gap recordrelations.CoverageEntry) bool { return gap.Reason != recordrelations.ReasonNotStarted }) {
 			t.Fatalf("%s = %q with %+v in another folder", query, out, res.Coverage)
 		}
+	}
+}
+
+// One damaged pass is named as unreadable, and every other pass keeps its answer.
+func TestADamagedPassLeavesTheOthersReadable(t *testing.T) {
+	const (
+		passes  = "SELECT group_concat(pass_id) FROM (SELECT pass_id FROM scan_passes ORDER BY pass_id)"
+		current = "SELECT pass_id FROM scan_current_assessment"
+		latest  = "SELECT pass_id FROM scan_latest_attempt"
+		totals  = "SELECT SUM(finding_count) FROM scan_totals_for_pass('pass-1')"
+		found   = "SELECT group_concat(fingerprint) FROM (SELECT fingerprint FROM scan_findings ORDER BY 1)"
+		counts  = "SELECT group_concat(pass_id || '=' || n) FROM (SELECT pass_id, COALESCE(SUM(open_count), 'unknown') AS n FROM scan_status GROUP BY pass_id ORDER BY pass_id)"
+	)
+	queries := []string{passes, current, latest, totals, found, counts}
+	type answer struct {
+		rows string
+		gap  bool
+	}
+	for _, tc := range []struct {
+		name, damage, pass string
+		want               map[string]answer
+	}{
+		{"date of an older scan", `UPDATE code_scans SET completed_at = 'yesterday' WHERE id = 'scan-0'`, "pass-0", map[string]answer{
+			passes: {"pass-0,pass-1", true}, current: {"pass-1", false}, latest: {"pass-1", false},
+			totals: {"1", false}, found: {"fp-0,fp-1", false}, counts: {"pass-0=unknown,pass-1=1", true},
+		}},
+		{"date of the newest scan", `UPDATE code_scans SET created_at = 'yesterday' WHERE id = 'scan-1'`, "pass-1", map[string]answer{
+			passes: {"pass-0,pass-1", true}, current: {"pass-1", true}, latest: {"pass-1", true},
+			totals: {"1", true}, found: {"fp-0,fp-1", false}, counts: {"pass-0=1,pass-1=unknown", true},
+		}},
+		{"scanners of an older pass", `UPDATE security_full_passes SET scanners_json = '{}' WHERE id = 'pass-0'`, "pass-0", map[string]answer{
+			passes: {"pass-1", true}, current: {"pass-1", false}, latest: {"pass-1", false},
+			totals: {"1", false}, found: {"fp-0,fp-1", false}, counts: {"pass-1=1", true},
+		}},
+		{"scanners of the newest pass", `UPDATE security_full_passes SET scanners_json = '{}' WHERE id = 'pass-1'`, "pass-1", map[string]answer{
+			passes: {"pass-0", true}, current: {"pass-0", true}, latest: {"", true},
+			totals: {"", true}, found: {"fp-0,fp-1", true}, counts: {"pass-0=1", true},
+		}},
+		{"start of the newest pass", `UPDATE security_full_passes SET started_at = 'yesterday' WHERE id = 'pass-1'`, "pass-1", map[string]answer{
+			passes: {"pass-0", true}, current: {"pass-0", true}, latest: {"", true},
+			totals: {"", true}, found: {"fp-0,fp-1", true}, counts: {"pass-0=1", true},
+		}},
+		{"roots of an older pass", `UPDATE security_full_passes SET required_roots_json = json_remove(required_roots_json, '$[0].scanners') WHERE id = 'pass-0'`, "pass-0", map[string]answer{
+			passes: {"pass-1", true}, current: {"pass-1", false}, latest: {"pass-1", false},
+			totals: {"1", false}, found: {"fp-0,fp-1", false}, counts: {"pass-1=1", true},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn, scope := upgradedPassDB(t, earlierPass)
+			store := scanbase.NewSQLStore(conn)
+			for _, id := range []string{"pass-0", "pass-1"} {
+				testutil.FailErr(t, "complete pass", store.FullPasses.RecordPassRootProof(t.Context(), scanbase.PassRootProof{
+					PassID: id, RootID: scope.RootID, Incarnation: scope.RootIncarnation, Audience: scanbase.PassCompletionAudience, Complete: true,
+				}))
+			}
+			_, err := conn.ExecContext(t.Context(), tc.damage)
+			testutil.FailErr(t, "damage pass", err)
+			prov := &scanrecords.Provider{Coordinator: scanbase.NewCoordinator(store, nil, nil), Passes: store.FullPasses}
+			readers := &recordrelations.Readers{}
+			prov.BindRoot(readers, scope, "session")
+			prov.BindSession(readers, sessionScope(scanrecords.SessionSummaryScope{ProjectID: scope.ProjectID, SessionID: "session", Authorized: true, Folders: []scanfindings.InventoryScope{{RootPath: releasedFolder}}}))
+			for _, query := range queries {
+				out, res, err := recordtest.Query(t.Context(), readers, query == counts, query)
+				testutil.FailErr(t, query, err)
+				want := tc.want[query]
+				if got := strings.TrimSpace(out); got != want.rows {
+					t.Errorf("%s = %q, want %q", query, got, want.rows)
+				}
+				gap := recordrelations.CoverageEntry{Reason: recordrelations.ReasonUnreadable, Subject: tc.pass, Count: 1}
+				var got []recordrelations.CoverageEntry
+				for _, entry := range res.Coverage {
+					entry.Relation = ""
+					got = append(got, entry)
+				}
+				if want.gap && !slices.Equal(got, []recordrelations.CoverageEntry{gap}) || !want.gap && len(got) != 0 {
+					t.Errorf("%s lacks %+v, want a gap for %s: %v", query, got, tc.pass, want.gap)
+				}
+			}
+		})
 	}
 }

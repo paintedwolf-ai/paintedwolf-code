@@ -50,34 +50,26 @@ func (e ExecutionRevisions) captureDocument(ctx context.Context, tctx tools.Tool
 	if err != nil || !unsaved {
 		return nil, revision, nil, false, err
 	}
-	doc, open, err := sourceview.OpenPinnedDocument(ctx, tctx, resolved)
-	if err != nil || !open || !doc.Dirty {
+	file, open, err := sourceview.OpenPinnedDraft(ctx, tctx, resolved)
+	if err != nil || !open {
 		return nil, revision, nil, false, err
 	}
 	// Unsaved text is read without opening the file it belongs to.
 	if err := tctx.ReviewFileReads(ctx, resolved.Abs); err != nil {
 		return nil, revision, nil, false, err
 	}
-	limits := textfile.LimitsForRaw(maxBytes)
-	if maxBytes <= 0 {
-		limits = textfile.LimitsForRaw(math.MaxInt64)
-	}
-	encoded, err := textfile.EncodeDocument(doc.Text, doc.EOL, doc.Encoding, limits)
-	if errors.Is(err, textfile.ErrRawTooLarge) || errors.Is(err, textfile.ErrTextTooLarge) {
-		return nil, revision, nil, false, sourceview.AccessRead.SizeReject("read", resolved.DisplayPath, int64(len(doc.Text)), maxBytes)
-	}
-	if err != nil {
-		return nil, revision, nil, false, err
+	doc, encoded := file.Document, file.Bytes
+	root, rel := revisionLocation(resolved)
+	revision = toolcontract.ExecutionRevision{Role: toolcontract.SourceRevision, Mode: toolcontract.AcceptedDocumentRevision, Basis: toolcontract.CapturedRevision,
+		RootID: root, Path: rel, DocumentID: doc.ID, DocumentRevision: doc.Revision, DiskSHA256: doc.BaseSHA256, Representation: toolcontract.OriginalEncodedBytes}
+	if int64(len(encoded)) > maxBytes {
+		return nil, revision, nil, false, sourceview.AccessRead.SizeReject("read", resolved.DisplayPath, int64(len(encoded)), maxBytes)
 	}
 	release, err = e.reserveCapture(ctx, int64(len(encoded)))
 	if err != nil {
 		return nil, revision, nil, false, err
 	}
-	root, rel := revisionLocation(resolved)
-	digest := textfile.SHA256(encoded)
-	revision = toolcontract.ExecutionRevision{Role: toolcontract.SourceRevision, Mode: toolcontract.AcceptedDocumentRevision, Basis: toolcontract.CapturedRevision,
-		RootID: root, Path: rel, DocumentID: doc.ID, DocumentRevision: doc.Revision, DiskSHA256: doc.BaseSHA256,
-		Representation: toolcontract.OriginalEncodedBytes, ContentSHA256: digest, ContentBytes: int64(len(encoded))}
+	revision.ContentSHA256, revision.ContentBytes = textfile.SHA256(encoded), int64(len(encoded))
 	if err := revision.Validate(); err != nil {
 		release()
 		return nil, revision, nil, false, err

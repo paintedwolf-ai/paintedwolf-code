@@ -19,9 +19,6 @@ import (
 
 // WriteInput is shared by retained structured write and native command adapters.
 type WriteInput struct {
-	// Operation names the form the write serves, as review rules and rejections
-	// know it; empty is a plain write.
-	Operation string
 	Path      string
 	Content   string
 	Append    bool
@@ -95,9 +92,6 @@ func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.Tool
 	if err := assertProfileWriteScope(ctx, t.Boundary, tctx, path, "write"); err != nil {
 		return WriteResult{}, writeScopeReject(ctx, t.Boundary, tctx, path, tctx.ProfileID(), "write", err)
 	}
-	if err := beforeWorkerMutation(ctx, tctx, path); err != nil {
-		return WriteResult{}, err
-	}
 	resolved, err := projectpaths.ResolveWrite(ctx, t.Boundary, tctx, path)
 	if err != nil {
 		return WriteResult{}, err
@@ -108,7 +102,7 @@ func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.Tool
 			tctx.Files.ProgramReads.Rewritten(resolved.Abs)
 		}
 	}()
-	review, err := prepareContentReview(ctx, t.ContentApply, input.operation(), resolved, tctx)
+	review, err := prepareContentReview(ctx, t.ContentApply, toolcontract.ToolWrite, resolved, tctx)
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -141,9 +135,8 @@ func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.Tool
 	}
 	return retryEditorOperation(ctx, resolved.DisplayPath, func() (WriteResult, error) {
 		// A missing file is a create; otherwise the base is the served source text.
-		op := input.operation()
 		var before *string
-		st, _, err := loadAgentSourceText(ctx, op, tctx, resolved)
+		st, err := loadAgentSourceText(ctx, toolcontract.ToolWrite, tctx, resolved)
 		if err == nil {
 			beforeText := st.Content
 			before = &beforeText
@@ -164,78 +157,7 @@ func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.Tool
 			if input.Append && before != nil {
 				authored = *before + input.Content
 			}
-			return landEditedText(ctx, tctx, op, resolved, st, editorTextProposal{Authored: authored, Reviewed: final})
-		})
-	})
-}
-
-// StructuredEditInput configures a document-aware conversational edit whose
-// transform computes against the chat's delivered read basis and rebases via
-// editordoc.Service.ApplyAgentEdit.
-type StructuredEditInput struct {
-	Operation string
-	Path      string
-	Memory    *toolcontract.ProgramMemory
-	// RecordSource records the loaded source revision before landing a changed edit.
-	RecordSource func(toolcontract.ExecutionRevision) error
-}
-
-// ApplyStructuredEdit enforces the chat's conversational read basis before
-// running transform, avoids premature person-draft autosave on refusal, rebases
-// non-overlapping concurrent edits, and updates/withdraws the read basis via
-// AdvanceAgentRead.
-func (t *WriteTool) ApplyStructuredEdit(
-	ctx context.Context,
-	input StructuredEditInput,
-	tctx tools.ToolContext,
-	transform func(resolved projectpaths.Resolved, source string, editor *tools.EditorDocumentText) (string, bool, error),
-) (WriteResult, error) {
-	op := input.Operation
-	if op == "" {
-		op = "edit"
-	}
-	path := input.Path
-	if path == "" {
-		return WriteResult{}, toolkit.MissingArg("path")
-	}
-	if err := assertProfileWriteScope(ctx, t.Boundary, tctx, path, op); err != nil {
-		return WriteResult{}, writeScopeReject(ctx, t.Boundary, tctx, path, tctx.ProfileID(), op, err)
-	}
-	if err := beforeWorkerMutation(ctx, tctx, path); err != nil {
-		return WriteResult{}, err
-	}
-	resolved, err := projectpaths.ResolveWrite(ctx, t.Boundary, tctx, path)
-	if err != nil {
-		return WriteResult{}, err
-	}
-	review, err := prepareContentReview(ctx, t.ContentApply, op, resolved, tctx)
-	if err != nil {
-		return WriteResult{}, err
-	}
-	return retryEditorOperation(ctx, resolved.DisplayPath, func() (WriteResult, error) {
-		st, revision, err := loadAgentSourceText(ctx, op, tctx, resolved)
-		if err != nil {
-			return WriteResult{}, err
-		}
-		edited, changed, err := transform(resolved, st.Content, st.Editor)
-		if err != nil || !changed {
-			return WriteResult{Path: resolved.DisplayPath}, err
-		}
-		if input.RecordSource != nil {
-			if err := input.RecordSource(revision); err != nil {
-				return WriteResult{}, err
-			}
-		}
-		beforeText := st.Content
-		writeIn := WriteInput{
-			Operation: op,
-			Path:      resolved.Abs,
-			Content:   edited,
-			Memory:    input.Memory,
-			Admission: WriteConversational,
-		}
-		return t.writeText(ctx, tctx, resolved, st, &beforeText, writeIn, review, func(final string) (landing, error) {
-			return landEditedText(ctx, tctx, op, resolved, st, editorTextProposal{Authored: edited, Reviewed: final})
+			return landEditedText(ctx, tctx, toolcontract.ToolWrite, resolved, st, editorTextProposal{Authored: authored, Reviewed: final})
 		})
 	})
 }
@@ -250,7 +172,7 @@ func (t *WriteTool) writeText(ctx context.Context, tctx tools.ToolContext, resol
 		}
 		proposed = *before + input.Content
 	}
-	if err := guardMutationContent(input.operation(), path, proposed); err != nil {
+	if err := guardMutationContent(toolcontract.ToolWrite, path, proposed); err != nil {
 		return WriteResult{}, err
 	}
 	finalContent := proposed
@@ -265,7 +187,7 @@ func (t *WriteTool) writeText(ctx context.Context, tctx tools.ToolContext, resol
 			reportTextIntent(tctx, resolved, st, before != nil, finalContent)
 		}
 	}
-	if err := rejectIfSyntaxUnhealthy(ctx, input.operation(), path, before, finalContent); err != nil {
+	if err := rejectIfSyntaxUnhealthy(ctx, toolcontract.ToolWrite, path, before, finalContent); err != nil {
 		return WriteResult{}, err
 	}
 	landed, err := land(finalContent)
@@ -278,13 +200,6 @@ func (t *WriteTool) writeText(ctx context.Context, tctx tools.ToolContext, resol
 		Accepted: true, Saved: !landed.editor || landed.saved, HeldVersionID: landed.heldVersionID,
 		PublicationError: landed.publicationError, Note: landed.note(),
 		DocumentID: landed.documentID, AcceptedRevision: landed.acceptedRevision, PublishedSHA256: landed.publishedSHA256}, nil
-}
-
-func (input WriteInput) operation() string {
-	if input.Operation != "" {
-		return input.Operation
-	}
-	return "write"
 }
 
 func unsupportedWriteAdmission() error {

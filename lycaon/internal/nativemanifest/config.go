@@ -14,9 +14,7 @@ import (
 const (
 	BatchSerial       = "serial"
 	BatchShared       = "shared"
-	BatchSameTool     = "same_tool"
 	TurnOrderNormal   = "normal"
-	TurnOrderLate     = "late"
 	TurnOrderTerminal = "terminal"
 )
 
@@ -38,7 +36,6 @@ const (
 	ResourceFactCommandJobs = "command_jobs"
 	ResourceFactTerminals   = "terminals"
 	ResourceFactPages       = "pages"
-	ResourceFactHeldCalls   = "held_calls"
 	ResourceFactWatches     = "watches"
 )
 
@@ -58,10 +55,7 @@ type Config struct {
 	ApprovalReversibility map[string]string   `yaml:"approval_reversibility"`
 	Owner                 map[string]string   `yaml:"owner"`
 	BatchPolicy           map[string]string   `yaml:"batch_policy"`
-	// BatchOptInArg names the argument that enables sibling concurrency.
-	BatchOptInArg         map[string]string   `yaml:"batch_opt_in_arg"`
 	BatchConcurrencyLimit map[string]int      `yaml:"batch_concurrency_limit"`
-	BatchSerialWhenArg    map[string]string   `yaml:"batch_serial_when_arg"`
 	TurnOrder             map[string]string   `yaml:"turn_order"`
 	Lifecycle             map[string]string   `yaml:"lifecycle"`
 	AskAllowed            []string            `yaml:"ask_allowed"`
@@ -71,6 +65,11 @@ type Config struct {
 	ExecutionCapabilities map[string][]string `yaml:"execution_capabilities"`
 	Families              map[string][]string `yaml:"families"`
 	ResourceImplied       map[string][]string `yaml:"resource_implied"`
+	// LaunchersByResource names the tools that start each resource, except held
+	// calls, whose launchers are DetachAfterBudget. Read ResourceLaunchers.
+	LaunchersByResource map[string][]string `yaml:"resource_launchers"`
+	// WorkerControls names the tools a worker starter brings with it.
+	WorkerControls []string `yaml:"worker_controls"`
 	// SurveyNeutral names bookkeeping tools that neither observe nor act.
 	SurveyNeutral []string `yaml:"survey_neutral"`
 	// ToolClasses lists each tool class's members; ToolClassNames is the closed set.
@@ -78,8 +77,6 @@ type Config struct {
 	// RetiredToolClasses declares the classes a retired tool held when a
 	// published build shipped it, so replayed rows keep their meaning.
 	RetiredToolClasses map[string][]string `yaml:"retired_tool_classes"`
-	// DetachAfterBudget names read-only tools whose call may outlive its foreground wait.
-	DetachAfterBudget []string `yaml:"detach_after_budget"`
 	// MutatesPath names tools that write a path their own arguments declare.
 	MutatesPath []string `yaml:"mutates_path"`
 	// FileChanges declares which calls change files, beside the file_change capability.
@@ -114,9 +111,6 @@ type Config struct {
 type ToolProperties struct {
 	// GrantIdentityNeutralArgs names arguments a grant identity ignores.
 	GrantIdentityNeutralArgs map[string][]string `yaml:"grant_identity_neutral_args"`
-	// RootlessCallArgs names, for a tool callable with no folder attached, the
-	// arguments a call may carry and still read no project root.
-	RootlessCallArgs map[string][]string `yaml:"rootless_call_args"`
 	// ChunkablePayload names tools whose arguments can be split across calls.
 	ChunkablePayload []string `yaml:"chunkable_payload"`
 	// PaginatedArguments names pagination arguments checked on unpaginated survey overflow.
@@ -329,7 +323,7 @@ func (c Config) ValidateApprovalReversibility() error {
 
 func validResourceFact(value string) bool {
 	switch value {
-	case ResourceFactCommandJobs, ResourceFactTerminals, ResourceFactPages, ResourceFactHeldCalls, ResourceFactWatches:
+	case ResourceFactCommandJobs, ResourceFactTerminals, ResourceFactPages, ResourceFactWatches:
 		return true
 	default:
 		return false
@@ -386,6 +380,10 @@ func (c Config) ValidateFamilies() error {
 			faults = append(faults, err.Error())
 		}
 	}
+	faults = append(faults, c.resourceLauncherFaults(known)...)
+	if err := validateToolList("worker_controls", c.WorkerControls, known); err != nil {
+		faults = append(faults, err.Error())
+	}
 	if len(faults) == 0 {
 		faults = resourceControlFaults(c.ResourceImplied, memberFamily, c.Families)
 	}
@@ -394,6 +392,32 @@ func (c Config) ValidateFamilies() error {
 		return fmt.Errorf("invalid families: %s", strings.Join(faults, "; "))
 	}
 	return nil
+}
+
+// resourceLauncherFaults requires every resource with controls to name a tool
+// that starts it, and no tool to control the resource it starts.
+func (c Config) resourceLauncherFaults(known func(string) bool) []string {
+	var faults []string
+	for fact := range c.LaunchersByResource {
+		if _, ok := c.ResourceImplied[fact]; !ok {
+			faults = append(faults, "resource_launchers "+fact+" has no resource_implied controls")
+		}
+	}
+	for fact, controls := range c.ResourceImplied {
+		launchers := c.ResourceLaunchers(fact)
+		if len(launchers) == 0 {
+			faults = append(faults, "resource_implied "+fact+" has no launcher")
+		}
+		if err := validateToolList("resource_launchers."+fact, launchers, known); err != nil {
+			faults = append(faults, err.Error())
+		}
+		for _, launcher := range launchers {
+			if slices.Contains(controls, launcher) {
+				faults = append(faults, "resource_launchers "+fact+" names its own control "+launcher)
+			}
+		}
+	}
+	return faults
 }
 
 // resourceControlFaults requires each resource's own controls to be exactly
@@ -471,7 +495,7 @@ func validExecutionCapability(value string) bool {
 
 func validTurnOrder(value string) bool {
 	switch value {
-	case TurnOrderNormal, TurnOrderLate, TurnOrderTerminal:
+	case TurnOrderNormal, TurnOrderTerminal:
 		return true
 	default:
 		return false
@@ -480,7 +504,7 @@ func validTurnOrder(value string) bool {
 
 func validBatchPolicy(value string) bool {
 	switch value {
-	case BatchSerial, BatchShared, BatchSameTool:
+	case BatchSerial, BatchShared:
 		return true
 	default:
 		return false
@@ -630,26 +654,6 @@ func (c Config) ValidateSurveyNeutral(known func(string) bool) error {
 // ValidateBoundedInProcess checks known tool names and uniqueness.
 func (c Config) ValidateBoundedInProcess(known func(string) bool) error {
 	return validateToolList("bounded_in_process", c.BoundedInProcess, known)
-}
-
-// ValidateDetachAfterBudget checks known tool names and that each is read-only:
-// an attempted or journaled effect cannot outlive the turn that records it.
-func (c Config) ValidateDetachAfterBudget(known func(string) bool) error {
-	if err := validateToolList("detach_after_budget", c.DetachAfterBudget, known); err != nil {
-		return err
-	}
-	var bad []string
-	for _, tool := range c.DetachAfterBudget {
-		tool = strings.TrimSpace(tool)
-		if c.Lifecycle[tool] != LifecycleReadOnly {
-			bad = append(bad, tool)
-		}
-	}
-	if len(bad) > 0 {
-		sort.Strings(bad)
-		return fmt.Errorf("detach_after_budget entries must be read_only: %s", strings.Join(bad, ", "))
-	}
-	return nil
 }
 
 func validateToolArg(field string, entries map[string]string, known func(string) bool) error {
@@ -804,11 +808,6 @@ func (c Config) ValidateGrantIdentityNeutralArgs(known func(string) bool) error 
 	return validateToolArgMap("grant_identity_neutral_args", c.Properties.GrantIdentityNeutralArgs, known)
 }
 
-// ValidateRootlessCallArgs validates the arguments a rootless call may carry.
-func (c Config) ValidateRootlessCallArgs(known func(string) bool) error {
-	return validateToolArgMap("rootless_call_args", c.Properties.RootlessCallArgs, known)
-}
-
 func validateToolArgMap(field string, table map[string][]string, known func(string) bool) error {
 	var bad []string
 	for tool, args := range table {
@@ -848,9 +847,6 @@ func validateToolArgMap(field string, table map[string][]string, known func(stri
 func (c Config) GrantIdentityNeutralArgRows() []ToolArgRow {
 	return toolArgRows(c.Properties.GrantIdentityNeutralArgs)
 }
-
-// RootlessCallArgRows returns the sorted tool → sorted-argument table.
-func (c Config) RootlessCallArgRows() []ToolArgRow { return toolArgRows(c.Properties.RootlessCallArgs) }
 
 func toolArgRows(table map[string][]string) []ToolArgRow {
 	rows := make([]ToolArgRow, 0, len(table))
@@ -953,6 +949,11 @@ func (c Config) ResourceImpliedFacts() []string {
 // ResourceImpliedTools returns a copy of the control tools for one live-resource fact.
 func (c Config) ResourceImpliedTools(fact string) []string {
 	return append([]string(nil), c.ResourceImplied[fact]...)
+}
+
+// ResourceLaunchers returns a copy of the tools that start one live resource.
+func (c Config) ResourceLaunchers(fact string) []string {
+	return append([]string(nil), c.LaunchersByResource[fact]...)
 }
 
 // multiRootCapabilities is the closed set of multi-root capability ids, ordered

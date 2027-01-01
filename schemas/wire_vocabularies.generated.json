@@ -678,6 +678,7 @@
         "agent_chosen_outbound",
         "secret_exposed_outbound",
         "user_rule",
+        "unread_command",
         "outside_roots_write",
         "outside_roots_read",
         "unobserved_channel",
@@ -3591,6 +3592,13 @@
         "candidate_budget"
       ]
     },
+    "VerificationArtifactKind": {
+      "values": [
+        "file",
+        "source_tree",
+        "deployment"
+      ]
+    },
     "VerificationCoverage": {
       "values": [
         "declared_objective",
@@ -3621,6 +3629,14 @@
         "failed",
         "unverifiable",
         "skipped"
+      ]
+    },
+    "VerificationPredicateKind": {
+      "values": [
+        "page_count",
+        "transition",
+        "suite",
+        "exit_status"
       ]
     },
     "VerificationRunDisposition": {

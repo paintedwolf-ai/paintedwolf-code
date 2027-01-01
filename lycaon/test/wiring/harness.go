@@ -2,12 +2,9 @@ package wiring
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/app"
 	"github.com/lycaon/lycaon/internal/app/configuration"
 	"github.com/lycaon/lycaon/internal/configlayout"
@@ -273,28 +271,10 @@ func (h *Harness) AttachProjectRoot(t *testing.T, projectID, dir string) string 
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		url := "/v1/projects/" + projectID + "/roots/" + rootID + "?force=true"
-		for range 3 {
-			req := httptest.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
-			req.Header.Set("Authorization", "Bearer "+h.APIToken)
-			w := httptest.NewRecorder()
-			h.Server.ServeHTTP(w, req)
-			if w.Code == http.StatusNoContent {
-				return
-			}
-			if w.Code == http.StatusConflict {
-				var busy wire.ErrorResponse
-				if json.Unmarshal(w.Body.Bytes(), &busy) == nil {
-					if digest, _ := busy.Details["dependents_digest"].(string); digest != "" {
-						url = "/v1/projects/" + projectID + "/roots/" + rootID + "?force=true&dependents_digest=" + digest
-						continue
-					}
-				}
-			}
-			t.Errorf("detach project root: status %d: %s", w.Code, w.Body.String())
-			return
+		got, err := contractfixture.ForceRemoval(ctx, h.Server, projectID, wire.ProjectRemovalRequest{RootID: rootID})
+		if err != nil || got.RootState != "removed" {
+			t.Errorf("detach project root = %+v, %v", got, err)
 		}
-		t.Errorf("detach project root: dependents kept changing during cleanup")
 	})
 	return rootID
 }

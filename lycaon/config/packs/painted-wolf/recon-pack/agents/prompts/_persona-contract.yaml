@@ -8,18 +8,16 @@ agents:
     archetype: explore_readonly
     playbook_ids: [worker-leg-default, research-addenda]
     must_substrings_rendered:
-      - "read-only"
       - "Unknowns"
-      - "lockfile"
     delta:
       role_title: Repository Researcher
       focus: "Gather facts from the codebase without writes."
       process:
         - variants:
             - tools: [command]
-              text: "Use read-only command programs (cat, grep, find) per Assignment tools."
-            - text: "Use offered read-only survey tools per Assignment tools."
-        - "Report findings for coordinator dispatch."
+              text: "Read with the built-in programs of `command`, such as `rg`, `find` and `sed -n`."
+            - text: "No tool you have reads project files, so report what you could not read."
+        - "Cite the file and line for every finding."
 
   path-explorer:
     archetype: explore_readonly

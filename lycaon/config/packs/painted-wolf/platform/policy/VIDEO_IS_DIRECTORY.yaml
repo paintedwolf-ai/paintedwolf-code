@@ -15,7 +15,7 @@ what: '{{ tool }} was given the directory {{ paintedwolf.path }}, not a video fi
 cause: The path names a directory.
 why: One view draws frames from one recording.
 fix: List the directory and pass the recording's file path.
-instead: Branch on Code VIDEO_IS_DIRECTORY; pass a file path
+instead: Pass a file path
 x-paintedwolf-scenarios:
   - id: default
     vars:

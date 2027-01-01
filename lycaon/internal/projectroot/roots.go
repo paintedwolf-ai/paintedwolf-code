@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -171,6 +172,19 @@ func PrimaryRoot(roots []RootRef) (RootRef, error) {
 	return primary, nil
 }
 
+// WithPrimary returns roots with rootID as the primary one, or as they are when
+// they do not hold it.
+func WithPrimary(roots []RootRef, rootID string) []RootRef {
+	if _, ok := RootRefByID(roots, rootID); !ok {
+		return roots
+	}
+	out := slices.Clone(roots)
+	for i := range out {
+		out[i].IsPrimary = out[i].ID == rootID
+	}
+	return out
+}
+
 // ActiveRoot resolves workspace_root_id against roots, defaulting to primary.
 func ActiveRoot(roots []RootRef, activeRootID string) (RootRef, error) {
 	if len(roots) == 0 {
@@ -186,12 +200,6 @@ func ActiveRoot(roots []RootRef, activeRootID string) (RootRef, error) {
 		return RootRef{}, fmt.Errorf("%w: %s", ErrUnknownRootLabel, want)
 	}
 	return PrimaryRoot(roots)
-}
-
-// IsUnionDiscoveryPath reports whether find/grep/list_dir should walk every root.
-func IsUnionDiscoveryPath(path string) bool {
-	p := path
-	return p == "" || p == "." || p == "./"
 }
 
 // ResolveAbs maps a model path to an absolute filesystem path under a project

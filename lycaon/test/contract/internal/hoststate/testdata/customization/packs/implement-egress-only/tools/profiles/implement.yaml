@@ -3,8 +3,6 @@ description: Implementer whose commands may only read and reach the network, wit
 command_effects: [read_only, network_egress]
 command_tokens: [session-owned-process-control]
 tools:
-  survey_repo: sticky
-  summarize: sticky
   scan_list: true
   scan_summary: true
   scan_query: true
@@ -21,8 +19,6 @@ tools:
   skills_read: sticky
   terminal_snapshot: sticky
   command_output: sticky
-  held_result: true
-  held_stop: true
   wait: sticky
 deny_tools:
   - plan_from_blueprint

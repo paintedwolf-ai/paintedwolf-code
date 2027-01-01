@@ -60,7 +60,6 @@ var readerScalarBehavioralFamily = map[string]string{
 	"execution_mode":                      "derived_capability",
 	"command_on_floor":                    "derived_capability",
 	"has_file_tools":                      "derived_capability",
-	"more_tools_loadable":                 "derived_capability",
 	"recall_may_widen":                    "derived_capability",
 	"can_orient":                          "derived_capability",
 	"can_ask_user_secret":                 "derived_capability",
@@ -86,7 +85,6 @@ var readerScalarBehavioralFamily = map[string]string{
 	// Catalog, profile, runner, and tool-check scalars.
 	"tool_profile":                     "catalog_and_runner",
 	"surface_id":                       "catalog_and_runner",
-	"native_edit_limit_mib":            "catalog_and_runner",
 	"runner_inline_wait_seconds":       "catalog_and_runner",
 	"runner_park_seconds":              "catalog_and_runner",
 	"plan_research_depths":             "catalog_and_runner",
@@ -95,13 +93,10 @@ var readerScalarBehavioralFamily = map[string]string{
 	"profile_command_external_exec":    "catalog_and_runner",
 	"profile_command_mutation":         "catalog_and_runner",
 	"profile_command_network_egress":   "catalog_and_runner",
-	"profile_has_code_rewrite":         "catalog_and_runner",
 	"profile_has_managed_secrets":      "catalog_and_runner",
 	"profile_has_page_controls":        "catalog_and_runner",
 	"profile_has_retrieval":            "catalog_and_runner",
 	"profile_has_scan_drilldown":       "catalog_and_runner",
-	"profile_has_summarize":            "catalog_and_runner",
-	"profile_has_survey_repo":          "catalog_and_runner",
 	"profile_has_terminal_capture":     "catalog_and_runner",
 	"profile_has_write_tools":          "catalog_and_runner",
 	"profile_mutation_capable":         "catalog_and_runner",
@@ -122,9 +117,6 @@ var readerScalarBehavioralFamily = map[string]string{
 	"runner_socks_proxy_tools":         "catalog_and_runner",
 	"runner_write_root_tools":          "catalog_and_runner",
 	"secret_process_env_admitted":      "catalog_and_runner",
-	"tool_check_scan_drilldown_tools":  "catalog_and_runner",
-	"tool_check_survey_tools":          "catalog_and_runner",
-	"tool_check_write_tools":           "catalog_and_runner",
 
 	// Role-disjoint coordinator/worker scalars.
 	"read_globs":               "role_specific",
@@ -143,7 +135,6 @@ var readerScalarBehavioralFamily = map[string]string{
 	"card_only_tools":          "role_specific",
 	"agent_tools":              "role_specific",
 	"worker_check_ins":         "role_specific",
-	"reject_codes":             "role_specific",
 
 	// Visual-show scalars.
 	"visual_show_page":                   "visual_show",
@@ -330,9 +321,6 @@ func TestReaderBehavioralCoverageReconcilesAllDeclaredScalarsAndFamilies(t *test
 		{ProfileID: "explore_readonly", Declared: true},
 	} {
 		assertRecordFactsFollowTheirKind(t, hostFacts, role)
-	}
-	if v, ok := prompts.ReaderFactNativeEditLimitMiB.Read(coordVars); !ok || v <= 0 {
-		t.Errorf("native_edit_limit_mib = %d (ok=%v), want > 0", v, ok)
 	}
 	if v, ok := prompts.ReaderFactRunnerInlineWaitSeconds.Read(coordVars); !ok || v <= 0 {
 		t.Errorf("runner_inline_wait_seconds = %d (ok=%v), want > 0", v, ok)

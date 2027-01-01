@@ -203,9 +203,9 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 		if op == "<(" {
 			var incomplete error
 			if runErr != nil {
-				incomplete = errStageIncomplete
+				incomplete = ErrStageIncomplete
 			} else if _, stopped := g.state.latch.Stop(); stopped {
-				incomplete = errStageIncomplete
+				incomplete = ErrStageIncomplete
 			}
 			_ = pipe.CloseProducer(incomplete)
 		} else {
@@ -231,7 +231,7 @@ func (s *procSubstScope) finish(ctx context.Context, f *frame, stmtErr error) er
 	stop, stopped := f.state.latch.Stop()
 	var incomplete error
 	if stmtErr != nil || stopped {
-		incomplete = errStageIncomplete
+		incomplete = ErrStageIncomplete
 	}
 	cancelCause := procSubstCancelCause(ctx, stop, stopped)
 	for _, entry := range entries {

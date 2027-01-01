@@ -54,7 +54,7 @@ func (s *ReadSession) Resolve(ctx context.Context, modelPath string) (Resolved, 
 }
 
 // ResolveChecked retains the complete per-path checks of ResolveRead for
-// captures that need the current root history and control-plane decision.
+// captures that need the control-plane decision.
 // Only attached-root admission is shared by the enclosing read session.
 func (s *ReadSession) ResolveChecked(ctx context.Context, modelPath string) (Resolved, error) {
 	if s.admitted {
@@ -69,22 +69,20 @@ func (s *ReadSession) resolveBeneathRoot(ctx context.Context, modelPath string) 
 	if !s.admitted || s.hostAddressed(modelPath) {
 		return Resolved{}, false, nil
 	}
-	abs, root, placed := s.placeBeneathRoot(modelPath)
-	if !placed {
+	abs, root, beneath := s.placeBeneathRoot(modelPath)
+	if !beneath {
 		return Resolved{}, false, nil
 	}
-	scopeRel := projectroot.ScopeRel(root, abs)
+	placed, err := placeInFolder(s.tctx, root, abs, modelPath, sandbox.PathOpRead)
+	if err != nil {
+		return Resolved{}, true, err
+	}
 	if s.boundary != nil {
-		if err := s.boundary.AssertReadGlobs(ctx, scopeRel, s.tctx.ProfileID()); err != nil {
+		if err := s.boundary.AssertReadGlobs(ctx, placed.ScopeRel, s.tctx.ProfileID()); err != nil {
 			return Resolved{}, true, err
 		}
 	}
-	return Resolved{
-		Abs:         abs,
-		DisplayPath: projectroot.Qualify(s.tctx.Source.Roots, s.tctx.Source.ActiveRootID, root, abs),
-		ScopeRel:    scopeRel,
-		Root:        root,
-	}, true, nil
+	return placed, true, nil
 }
 
 // placeBeneathRoot resolves modelPath against the attached roots. A path the

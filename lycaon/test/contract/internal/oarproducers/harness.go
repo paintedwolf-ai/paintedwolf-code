@@ -231,6 +231,8 @@ type Harness struct {
 	// ignoreCredentials answers the ignored-credential lookup for a
 	// generated case.
 	ignoreCredentials bool
+	deliveredMu       sync.Mutex
+	delivered         map[refusalDelivery]func() DeliveredRefusalObservation
 }
 
 // NewHarness constructs a production OAR hook harness for eff and schemas.
@@ -678,9 +680,9 @@ func (h *Harness) deriveRejectOccurrenceVariants(rule *oar.Rule) []rejectVariant
 	if refs["paintedwolf.admitted_command_forms"] || refs["paintedwolf.command_operation_reachable"] {
 		dRead := maps.Clone(base)
 		dRead["need"] = "read"
-		dEdit := maps.Clone(base)
-		dEdit["need"] = "edit"
-		return []rejectVariant{{data: dRead, need: "read"}, {data: dEdit, need: "edit"}}
+		dDelete := maps.Clone(base)
+		dDelete["need"] = "delete"
+		return []rejectVariant{{data: dRead, need: "read"}, {data: dDelete, need: "delete"}}
 	}
 	if refs["paintedwolf.shell_metacharacters"] || refs["paintedwolf.directory_change"] || refs["paintedwolf.env_assignment"] {
 		d1 := maps.Clone(base)
@@ -832,8 +834,6 @@ func resolveRejectedInvocation(
 		switch op {
 		case "http_request":
 			admissible = hasCmd && cell.Auth.Reader.Held()[toolcontract.ReachCommandNetworkEgress]
-		case "edit", "jq_edit":
-			admissible = hasCmd && cell.Auth.Reader.Held()[toolcontract.ReachCommandMutation]
 		}
 		if !admissible && !cell.IsBoundary {
 			return "", nil, nil, false
@@ -850,7 +850,7 @@ func resolveRejectedInvocation(
 		switch op {
 		case "http_request":
 			admissible = hasCmd && cell.Auth.Reader.Held()[toolcontract.ReachCommandNetworkEgress]
-		case "write", "edit", "replace_lines", "code_rewrite", "jq_edit", "restore_version":
+		case "write", "restore_version":
 			admissible = hasCmd && cell.Auth.Reader.Held()[toolcontract.ReachCommandMutation]
 		}
 		if !admissible && !cell.IsBoundary {
@@ -949,12 +949,7 @@ func defaultOccurrenceSample(rule *oar.Rule) map[string]any {
 		"format":                  "toml",
 		"kind":                    "comment",
 		"line":                    "3",
-		"missing_paths":           []string{"missing.go"},
-		"old_string_chars":        int64(42),
 		"total_lines":             int64(120),
-		"change_count":            int64(2),
-		"replacement_matches":     int64(0),
-		"replacement_line":        int64(0),
 		"http_method":             "GET",
 		"http_requests_started":   int64(1),
 		"http_responses_received": int64(1),

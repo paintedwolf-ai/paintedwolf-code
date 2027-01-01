@@ -191,6 +191,17 @@ const (
 )
 
 const (
+	LaunchChanged             = "This call was allowed before. Since then its limits have changed: %s."
+	LaunchChangeReads         = "it can now read `%s`"
+	LaunchChangeWrites        = "it can now change `%s`"
+	LaunchChangeReaches       = "it can now use `%s`"
+	LaunchChangeWritesProject = "it can now change the project"
+	LaunchChangeNetwork       = "its network access is different"
+	LaunchChangeOther         = "its sandbox is different"
+	LaunchChangesMore         = "%d more"
+)
+
+const (
 	HostExecutionTitle   = "Run outside the command sandbox"
 	DirectNetworkTitle   = "Direct network access"
 	ProcessControlTitle  = "Run with process control"

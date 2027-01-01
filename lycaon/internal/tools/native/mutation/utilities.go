@@ -112,7 +112,7 @@ func runRmdir(inv *invocation) error {
 	return inv.eachReviewed(inv.operands(), func(inv *invocation, operand string) (int, error) {
 		bound, err := bindWritePath(inv, operand)
 		if err != nil {
-			return 0, selectionError(operand, err)
+			return 0, err
 		}
 		info, found, err := bound.Lookup(false)
 		if err != nil {
@@ -304,7 +304,7 @@ func runTouch(inv *invocation) error {
 		if noCreate {
 			return 0, nil
 		}
-		target, err := inv.capture(bound.Resolved.Abs)
+		target, err := inv.capture(bound.Resolved.Abs, operand)
 		if err != nil {
 			return 0, err
 		}
@@ -408,8 +408,8 @@ func runChown(inv *invocation) error {
 	})
 }
 
-func (inv *invocation) capture(abs string) (pinnedTarget, error) {
-	return inv.owners.captureDestination(inv.ctx, inv.tc, inv.request.Invocation.Identity.ExecutionID, abs)
+func (inv *invocation) capture(abs, operand string) (pinnedTarget, error) {
+	return inv.owners.captureDestination(inv.ctx, inv.tc, inv.request.Invocation.Identity.ExecutionID, abs, operand)
 }
 
 // runTee captures every destination before reading stdin, copies stdin to
@@ -419,7 +419,7 @@ func (inv *invocation) capture(abs string) (pinnedTarget, error) {
 // person-draft autosave.
 func runTee(inv *invocation) error {
 	appendMode := inv.flag("-a")
-	var boundFiles []string
+	var boundFiles, operands []string
 	var streamWriters []io.WriteCloser
 	defer func() {
 		for _, w := range streamWriters {
@@ -438,7 +438,10 @@ func runTee(inv *invocation) error {
 		if bound.Null {
 			continue
 		}
-		boundFiles = append(boundFiles, bound.Resolved.Abs)
+		if err := missingFolder(bound.Resolved.Abs, operand.Value); err != nil {
+			return err
+		}
+		boundFiles, operands = append(boundFiles, bound.Resolved.Abs), append(operands, operand.Value)
 	}
 	hasStreamWriters := len(streamWriters) > 0
 	_, hasDocs := tools.ProjectDocuments(inv.tc)
@@ -446,8 +449,8 @@ func runTee(inv *invocation) error {
 
 	var targets []pinnedTarget
 	if !standaloneStructuredCandidate {
-		for _, abs := range boundFiles {
-			target, err := inv.capture(abs)
+		for i, abs := range boundFiles {
+			target, err := inv.capture(abs, operands[i])
 			if err != nil {
 				return err
 			}
@@ -502,7 +505,6 @@ func runTee(inv *invocation) error {
 		isTextPayload := utf8.Valid(data) && !bytes.ContainsRune(data, 0)
 		if isTextPayload {
 			res, err := inv.owners.applyWrite(inv.ctx, inv.tc, native.WriteInput{
-				Operation:  inv.owners.ops[inv.name()],
 				Path:       boundFiles[0],
 				Content:    string(data),
 				Append:     appendMode,
@@ -519,7 +521,7 @@ func runTee(inv *invocation) error {
 			return nil
 		}
 		// Binary / non-UTF-8 payload falls back to pinned byte publication.
-		target, err := inv.capture(boundFiles[0])
+		target, err := inv.capture(boundFiles[0], operands[0])
 		if err != nil {
 			return err
 		}
@@ -579,7 +581,7 @@ func runMktemp(inv *invocation) error {
 			return err
 		}
 	} else {
-		target, err := inv.capture(abs)
+		target, err := inv.capture(abs, name)
 		if err != nil {
 			return err
 		}

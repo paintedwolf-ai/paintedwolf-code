@@ -202,7 +202,7 @@ func TestProgramJobsKeepOriginAcrossLaterAdmission(t *testing.T) {
 	t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
 	supervisor := &ProgramSupervisor{Background: registry}
 	jobs := supervisor.Jobs("child", "project")
-	first, err := jobs.BeginProgram(ctx, ProgramJobOrigin{Tool: "verify", ToolCallID: "first-call", RootSessionID: "root"})
+	first, err := jobs.BeginProgram(ctx, ProgramJobOrigin{Tool: "command", ToolCallID: "first-call", RootSessionID: "root"})
 	testutil.FailErr(t, "bind first program", err)
 	_, err = jobs.BeginProgram(ctx, ProgramJobOrigin{Tool: "command", ToolCallID: "second-call", RootSessionID: "other-root"})
 	testutil.FailErr(t, "bind later program", err)
@@ -216,7 +216,7 @@ func TestProgramJobsKeepOriginAcrossLaterAdmission(t *testing.T) {
 	testutil.FailErr(t, "start first program job", err)
 	select {
 	case result := <-completed:
-		if result.OriginTool != "verify" || result.ToolCallID != "first-call" {
+		if result.OriginTool != "command" || result.ToolCallID != "first-call" {
 			t.Fatalf("origin replaced by later admission: %+v", result)
 		}
 	case <-ctx.Done():
@@ -230,16 +230,7 @@ func startJob(ctx context.Context, s *ProgramSupervisor, root toolcontract.Opera
 	return started.ID, err
 }
 
-type joinRegistrar struct {
-	DerivedWatchRegistrar
-	err error
-}
-
-func (r *joinRegistrar) ReconcileShellJoin(context.Context, tools.ToolContext, string) error {
-	return r.err
-}
-
-func TestShellJoinPreservesDeliveryUntilWaitAndWatchSucceed(t *testing.T) {
+func TestShellJoinPreservesDeliveryUntilWaitSucceeds(t *testing.T) {
 	publishing, release := make(chan struct{}), make(chan struct{})
 	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
 		Complete: func(context.Context, bgprocess.Completion) {
@@ -250,8 +241,7 @@ func TestShellJoinPreservesDeliveryUntilWaitAndWatchSucceed(t *testing.T) {
 	t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
 	resume := sync.OnceFunc(func() { close(release) })
 	defer resume()
-	registrar := &joinRegistrar{err: errors.New("watch transaction rolled back")}
-	supervisor := &ProgramSupervisor{Background: registry, DerivedWatches: registrar}
+	supervisor := &ProgramSupervisor{Background: registry}
 	jobs := supervisor.Jobs("session", "project")
 	origin := ProgramJobOrigin{Tool: "command", ToolCallID: "call", RootSessionID: jobs.SessionID}
 	out := &tools.ToolInvocationOut{}
@@ -277,8 +267,8 @@ func TestShellJoinPreservesDeliveryUntilWaitAndWatchSucceed(t *testing.T) {
 	checkPending := func() {
 		t.Helper()
 		pending := jobs.UnjoinedFromCall(ctx)
-		if len(pending) != 1 || pending[0] != handle || !numbered() || len(out.RecordDeliveries.Ends) != 0 {
-			t.Fatalf("premature join: pending=%v numbered=%t shown=%v", pending, numbered(), out.RecordDeliveries.Ends)
+		if len(pending) != 1 || pending[0] != handle || !numbered() || len(out.ShownEnds) != 0 {
+			t.Fatalf("premature join: pending=%v numbered=%t shown=%v", pending, numbered(), out.ShownEnds)
 		}
 	}
 	cancelled, cancel := context.WithCancel(ctx)
@@ -288,15 +278,10 @@ func TestShellJoinPreservesDeliveryUntilWaitAndWatchSucceed(t *testing.T) {
 	}
 	checkPending()
 	resume()
-	if _, err := jobs.Wait(ctx, "%1", nil, "wait"); !errors.Is(err, registrar.err) {
-		t.Fatalf("watch settlement: %v", err)
-	}
-	checkPending()
-	registrar.err = nil
 	for _, ref := range []string{"%1", handle} {
 		result, err := jobs.Wait(ctx, ref, nil, "wait")
 		testutil.FailErr(t, "join retained job", err)
-		shown := out.RecordDeliveries.Ends
+		shown := out.ShownEnds
 		if result.Status != 23 || numbered() || len(jobs.UnjoinedFromCall(ctx)) != 0 ||
 			len(shown) != 1 || shown[0] != owedresults.KindProcess.End(handle) {
 			t.Fatalf("join %s: status=%d numbered=%t pending=%v shown=%v", ref, result.Status, numbered(), jobs.UnjoinedFromCall(ctx), shown)
@@ -304,11 +289,10 @@ func TestShellJoinPreservesDeliveryUntilWaitAndWatchSucceed(t *testing.T) {
 	}
 }
 
-func TestContinuedJobJoinsOnlyAfterReconciliationAndKeepsItsStatus(t *testing.T) {
+func TestContinuedJobKeepsItsStatusWhenJoined(t *testing.T) {
 	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 	t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
-	registrar := &joinRegistrar{err: errors.New("failed to commit")}
-	supervisor := &ProgramSupervisor{Background: registry, DerivedWatches: registrar}
+	supervisor := &ProgramSupervisor{Background: registry}
 	jobs := supervisor.Jobs("session", "project")
 	handle, err := registry.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
 		SessionID: jobs.SessionID, ProjectID: jobs.ProjectID, CommandLine: "work", Continued: true,
@@ -317,21 +301,14 @@ func TestContinuedJobJoinsOnlyAfterReconciliationAndKeepsItsStatus(t *testing.T)
 		},
 	})
 	testutil.FailErr(t, "continue program", err)
-	for _, call := range []string{"rollback", "join", "repeat"} {
+	for _, call := range []string{"join", "repeat"} {
 		out := &tools.ToolInvocationOut{}
 		origin := ProgramJobOrigin{Tool: "command", ToolCallID: call, RootSessionID: jobs.SessionID}
 		origin.ToolContext.Effects.Out = out
 		ctx, err := jobs.BeginProgram(t.Context(), origin)
 		testutil.FailErr(t, "begin wait", err)
 		result, err := jobs.Wait(ctx, handle, nil, "wait")
-		shown := out.RecordDeliveries.Ends
-		if registrar.err != nil {
-			if !errors.Is(err, registrar.err) || len(shown) != 0 {
-				t.Fatalf("rolled-back join: err=%v shown=%v", err, shown)
-			}
-			registrar.err = nil
-			continue
-		}
+		shown := out.ShownEnds
 		testutil.FailErr(t, call, err)
 		if result.Status != 23 || len(shown) != 1 || shown[0] != owedresults.KindProcess.End(handle) {
 			t.Fatalf("%s: result=%+v shown=%v", call, result, shown)

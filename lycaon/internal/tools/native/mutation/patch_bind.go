@@ -84,7 +84,7 @@ func (inv *invocation) bindPatchSection(file patchapply.File, dir string, operan
 		operand := inDir(inv.paths, dir, *name)
 		bound, err := inv.bindStructured(operand)
 		if err != nil {
-			return nil, selectionError(operand, err)
+			return nil, err
 		}
 		*name = bound.Resolved.Abs
 	}

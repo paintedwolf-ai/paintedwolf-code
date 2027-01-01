@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -180,6 +181,9 @@ func (s *SQLStore) CompleteJob(ctx context.Context, delivery resultDelivery, id 
 			return JobCompletion{}, fmt.Errorf("worker %s missing after completion", id)
 		}
 	}
+	if err := s.releaseReservationsTx(ctx, tx, id); err != nil {
+		return JobCompletion{}, err
+	}
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, id); err != nil {
 		return JobCompletion{}, err
 	}
@@ -301,6 +305,9 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 		}
 	}
 	if err := owedresults.OpenResultTx(ctx, tx, claimed.ID); err != nil {
+		return false, settlementOutcome{}, err
+	}
+	if err := s.releaseReservationsTx(ctx, tx, claimed.ID); err != nil {
 		return false, settlementOutcome{}, err
 	}
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, claimed.ID); err != nil {
@@ -451,9 +458,28 @@ func amendResultTx(ctx context.Context, q *db.Queries, id string, amend func(*ap
 	return true, nil
 }
 
+// releaseReservationsTx ends the reservations of a job whose changes can no
+// longer land. A job that cannot be read keeps them.
+func (s *SQLStore) releaseReservationsTx(ctx context.Context, tx *sql.Tx, jobID string) error {
+	q := s.queries.WithTx(tx)
+	row, err := q.GetWorkerJob(ctx, jobID)
+	if err != nil {
+		return err
+	}
+	task, damaged, err := jobstate.ReadableTask(s.jobs.FromRow(ctx, tx, row))
+	if err != nil {
+		return err
+	}
+	if damaged || task.ChangesCanLand() {
+		return nil
+	}
+	return q.DeleteAgentCallReservations(ctx, db.DeleteAgentCallReservationsParams{SessionID: row.ParentSessionID, Agent: jobID})
+}
+
 // saveWorkspaceChangesTx ends what earlier results say about changes that only a workspace holds, now that
-// a round of it is recorded with a checkpoint, which holds everything in there.
-func (s *SQLStore) saveWorkspaceChangesTx(ctx context.Context, tx *sql.Tx, workspaceRoot string) error {
+// round savedBy is recorded with a checkpoint, which holds everything in there. That round takes over what the
+// earlier ones had reserved.
+func (s *SQLStore) saveWorkspaceChangesTx(ctx context.Context, tx *sql.Tx, savedBy, workspaceRoot string) error {
 	name := filepath.Base(filepath.Clean(workspaceRoot))
 	q := s.queries.WithTx(tx)
 	jobs, err := q.ListWorkerJobsWithChangesInWorkspace(ctx, name)
@@ -465,6 +491,12 @@ func (s *SQLStore) saveWorkspaceChangesTx(ctx context.Context, tx *sql.Tx, works
 			result.ChangeReport.ChangesInWorkspace = ""
 			return true
 		}); err != nil {
+			return err
+		}
+		if err := q.MoveCallReservations(ctx, db.MoveCallReservationsParams{ToAgent: savedBy, FromAgent: id}); err != nil {
+			return err
+		}
+		if err := s.releaseReservationsTx(ctx, tx, id); err != nil {
 			return err
 		}
 		if err := s.emitJobTx(ctx, tx, id); err != nil {

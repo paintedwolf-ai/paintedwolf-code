@@ -3,9 +3,9 @@ package webresearch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,18 +28,7 @@ const (
 
 var errHostCoolingDown = errors.New("host cooling down after rate-limit or block")
 var errRobotsBlocked = errors.New("blocked by robots.txt")
-
-type hostGate struct {
-	users      int
-	sem        chan struct{}
-	pace       chan struct{}
-	mu         sync.Mutex
-	nextAt     time.Time
-	interval   time.Duration
-	coolUntil  time.Time
-	strikes403 int
-	touched    time.Time
-}
+var errHostBusy = errors.New("host's pacing leaves no request before the deadline")
 
 func (crawler *Crawler) gateFor(host string) *hostGate {
 	crawler.gatesMu.Lock()
@@ -64,9 +53,9 @@ func (crawler *Crawler) gateForLocked(host string) *hostGate {
 			delete(crawler.gates, oldestKey)
 		}
 		g = &hostGate{
-			sem:      make(chan struct{}, politeHostMaxInFlight),
-			pace:     make(chan struct{}, 1),
-			interval: crawler.interval,
+			turnLine:      turnLine{interval: crawler.interval},
+			running:       make(map[*searchStats]int),
+			readingRobots: make(chan struct{}, 1),
 		}
 		crawler.gates[host] = g
 	}
@@ -90,65 +79,13 @@ func (crawler *Crawler) retainGate(host string) (*hostGate, func()) {
 	})
 }
 
-// politeAcquire reserves one paced request slot for a host.
-func (crawler *Crawler) politeAcquire(ctx context.Context, host string) (func(), error) {
-	waitStart := time.Now()
-	defer func() { statsFrom(ctx).addPoliteWait(time.Since(waitStart)) }()
-	g, drop := crawler.retainGate(host)
-	g.mu.Lock()
-	cooling := time.Now().Before(g.coolUntil)
-	g.mu.Unlock()
-	if cooling {
-		drop()
-		return nil, errHostCoolingDown
-	}
-	select {
-	case g.sem <- struct{}{}:
-	case <-ctx.Done():
-		drop()
-		return nil, ctx.Err()
-	}
-	release := sync.OnceFunc(func() { <-g.sem; drop() })
-	select {
-	case g.pace <- struct{}{}:
-	case <-ctx.Done():
-		release()
-		return nil, ctx.Err()
-	}
-	defer func() { <-g.pace }()
-	g.mu.Lock()
-	start := g.nextAt
-	g.mu.Unlock()
-	if wait := time.Until(start); wait > 0 {
-		timer := time.NewTimer(wait)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			release()
-			return nil, ctx.Err()
-		}
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if err := ctx.Err(); err != nil {
-		release()
-		return nil, err
-	}
-	if time.Now().Before(g.coolUntil) {
-		release()
-		return nil, errHostCoolingDown
-	}
-	g.nextAt = time.Now().Add(g.interval)
-	return release, nil
-}
-
 // politeRecord folds a response status into the host's gate: rate-limit and
 // block responses start a cooldown, success clears forbidden strikes.
 func (crawler *Crawler) politeRecord(host string, status int, retryAfter string) {
 	g := crawler.gateFor(host)
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	defer g.recheckLocked()
 	switch {
 	case status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable:
 		cool := parseRetryAfter(retryAfter)
@@ -196,24 +133,9 @@ func (crawler *Crawler) politeSetCrawlDelay(host string, d time.Duration) {
 	g.mu.Lock()
 	if d > g.interval {
 		g.interval = d
+		g.recheckLocked()
 	}
 	g.mu.Unlock()
-}
-
-var crawlDelayRe = regexp.MustCompile(`(?im)^\s*crawl-delay\s*:\s*([0-9]+(?:\.[0-9]+)?)`)
-
-// robotsCrawlDelay returns the largest Crawl-delay declared anywhere in the
-// robots body — conservative: any group's ask is honored.
-func robotsCrawlDelay(body string) time.Duration {
-	var maxDelay time.Duration
-	for _, m := range crawlDelayRe.FindAllStringSubmatch(body, -1) {
-		if secs, err := strconv.ParseFloat(m[1], 64); err == nil {
-			if d := time.Duration(secs * float64(time.Second)); d > maxDelay {
-				maxDelay = d
-			}
-		}
-	}
-	return maxDelay
 }
 
 func (crawler *Crawler) storeRobotsBody(host, body string) {
@@ -228,34 +150,69 @@ func (crawler *Crawler) cachedRobotsBody(host string) (string, bool) {
 	return crawler.robots.get(strings.ToLower(strings.TrimSpace(host)))
 }
 
-// probeAllowedByRobots gates crawl-initiated page probes on the target host's
-// robots.txt, fetching and caching it on first contact with a host. An empty
-// or unreachable robots file allows everything.
-func (crawler *Crawler) probeAllowedByRobots(ctx context.Context, pageURL string) bool {
+// robotsFor returns the robots.txt of the page's host. One caller fetches it
+// and the others wait for that answer, so a host is asked once. A host without
+// one allows everything. A fetch without an answer, and an answer that only
+// reports trouble, say nothing about the rules: they are an error for their
+// caller and are not remembered.
+func (crawler *Crawler) robotsFor(ctx context.Context, pageURL string) (string, error) {
 	host := strings.ToLower(urlHost(pageURL))
-	if host == "" {
-		return false
+	if body, ok := crawler.cachedRobotsBody(host); ok {
+		return body, nil
 	}
-	body, ok := crawler.cachedRobotsBody(host)
-	if !ok {
-		// First contact with this host: the robots fetch is charged against
-		// the caller's probe window, so account for it separately.
-		fetchStart := time.Now()
-		base := normalizeSiteBase(pageURL)
-		body = crawler.fetchRobotsTxt(ctx, base)
-		statsFrom(ctx).addRobotsFetch(time.Since(fetchStart))
-		crawler.storeRobotsBody(host, body)
-		crawler.politeSetCrawlDelay(host, robotsCrawlDelay(body))
+	start := time.Now()
+	defer func() { statsFrom(ctx).addRobotsFetch(time.Since(start)) }()
+	gate, drop := crawler.retainGate(host)
+	defer drop()
+	select {
+	case gate.readingRobots <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
 	}
-	return urlAllowedByRobots(body, pageURL)
+	defer func() { <-gate.readingRobots }()
+	if body, ok := crawler.cachedRobotsBody(host); ok {
+		return body, nil
+	}
+	body, status, err := crawler.fetchIndexBody(ctx, normalizeSiteBase(pageURL)+"/robots.txt", turnForPage)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case status >= 200 && status < 300:
+	case robotsAbsent(status):
+		body = ""
+	default:
+		return "", fmt.Errorf("robots.txt of %s: status %d", host, status)
+	}
+	crawler.storeRobotsBody(host, body)
+	crawler.politeSetCrawlDelay(host, robotsCrawlDelay(body))
+	return body, nil
 }
 
-func (crawler *Crawler) politeGuardedGet(ctx context.Context, u *url.URL, accept string, limit int64, checkRobots bool) (*http.Response, string, error) {
+// robotsAbsent reports a status that says a host offers no robots.txt (RFC
+// 9309, section 2.3.1.3). A timeout or a request to slow down is no such answer.
+func robotsAbsent(status int) bool {
+	switch status {
+	case http.StatusRequestTimeout, http.StatusTooEarly, http.StatusTooManyRequests:
+		return false
+	}
+	return status >= 400 && status < 500
+}
+
+// politeGuardedGet reads a page under its host's robots.txt, or an index file,
+// which robots.txt does not cover.
+func (crawler *Crawler) politeGuardedGet(ctx context.Context, u *url.URL, accept string, limit int64, turn turnKind, checkRobots bool) (*http.Response, string, error) {
 	beforeHop := func(ctx context.Context, hopURL *url.URL) (func(), error) {
-		if checkRobots && !crawler.probeAllowedByRobots(ctx, hopURL.String()) {
-			return nil, errRobotsBlocked
+		if checkRobots {
+			robots, err := crawler.robotsFor(ctx, hopURL.String())
+			if err != nil {
+				return nil, err
+			}
+			if !urlAllowedByRobots(robots, hopURL.String()) {
+				return nil, errRobotsBlocked
+			}
 		}
-		return crawler.politeAcquire(ctx, hopURL.Host)
+		return crawler.politeAcquire(ctx, hopURL.Host, turn)
 	}
 	recordHop := func(hopURL *url.URL, resp *http.Response) {
 		crawler.politeRecord(hopURL.Host, resp.StatusCode, resp.Header.Get("Retry-After"))

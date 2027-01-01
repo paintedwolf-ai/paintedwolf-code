@@ -142,11 +142,13 @@ func scopeRank(s Scope) int {
 
 // definition binds a gate to its stages, required producers, and predicate.
 type definition struct {
-	gate             api.ApprovalGate
-	stages           []Stage
-	when             func(Facts) bool
-	requires         Producer
-	predicate        func(Facts) (bool, []Fact, string)
+	gate      api.ApprovalGate
+	stages    []Stage
+	when      func(Facts) bool
+	requires  Producer
+	predicate func(Facts) (bool, []Fact, string)
+	// reasons names each subject of a gate that several can fire at once.
+	reasons          func(Facts) []string
 	posturePredicate func(Facts, Posture) (bool, []Fact, string)
 	// subjects lists the reasons of a gate that can fire for several at once, so
 	// each is answered and quieted on its own.
@@ -267,7 +269,14 @@ func definitions() []definition {
 			when:      ordinaryAction,
 			requires:  ProducerRule | ProducerLease,
 			predicate: userRule,
-			subjects:  userRuleSubjects,
+			reasons:   userRuleReasons,
+		},
+		{
+			gate:      api.GateUnreadCommand,
+			stages:    []Stage{StagePreSpawn},
+			when:      ordinaryAction,
+			requires:  ProducerRule | ProducerLease,
+			predicate: unreadCommand,
 		},
 		{
 			gate:      api.GateExplicitApprovalRequest,
@@ -392,9 +401,10 @@ func Evaluate(f Facts, p Posture) (Verdict, *Decision) {
 		}
 		fired = append(fired, d.gate)
 		citedByGate[d.gate] = append(citedByGate[d.gate], facts...)
-		reasonsByGate[d.gate] = []string{reason}
-		if d.subjects != nil {
-			reasonsByGate[d.gate] = d.subjects(f)
+		if d.reasons != nil {
+			reasonsByGate[d.gate] = d.reasons(f)
+		} else if reason != "" {
+			reasonsByGate[d.gate] = []string{reason}
 		}
 	}
 
@@ -423,9 +433,6 @@ func Evaluate(f Facts, p Posture) (Verdict, *Decision) {
 	for _, firedGate := range fired {
 		cited = append(cited, stampFacts(firedGate, citedByGate[firedGate])...)
 		for _, reason := range reasonsByGate[firedGate] {
-			if reason == "" {
-				continue
-			}
 			segment := string(firedGate) + ":" + reason
 			reasons = append(reasons, segment)
 			if parsed, ok := ParseReasonSegment(segment); ok {
@@ -919,13 +926,13 @@ func mcpUnleased(f Facts) (bool, []Fact, string) {
 }
 
 // userRule fires on an ask the person authored. The host made no risk judgement
-// here, so the card says whose rule it was and what it matched.
+// here, so the card says whose rules they were and what each matched.
 func userRule(f Facts) (bool, []Fact, string) {
-	if f.UserRule == nil {
+	if len(f.UserRules) == 0 {
 		return false, nil, ""
 	}
 	var cited []Fact
-	for _, rule := range f.UserRule.all() {
+	for _, rule := range f.UserRules {
 		cited = append(cited,
 			fact("rule.pattern", rule.Pattern, SourceApprovalRules),
 			fact("rule.category", rule.Category, SourceApprovalRules),
@@ -934,21 +941,27 @@ func userRule(f Facts) (bool, []Fact, string) {
 			cited = append(cited, fact("rule.matched", rule.Subject, SourceApprovalRules))
 		}
 		cited = append(cited, ruleFileFacts(rule.Files, SourceApprovalRules)...)
-		cited = append(cited, ruleFileFacts(rule.Changes, SourceActionFiles)...)
 	}
-	return true, cited, ""
+	return true, append(cited, ruleFileFacts(f.RuledChanges, SourceActionFiles)...), ""
 }
 
-func (r *UserRule) all() []UserRule { return append([]UserRule{*r}, r.Others...) }
+// unreadCommand fires where a rule could hold for a command that nobody can name
+// before it runs. A deny rule asks here too, since it may be about another command.
+func unreadCommand(f Facts) (bool, []Fact, string) {
+	if f.UnreadStart == "" || f.Leased {
+		return false, nil, ""
+	}
+	return true, []Fact{fact("command.started_by", f.UnreadStart, "argv")}, f.UnreadStart
+}
 
-func userRuleSubjects(f Facts) []string {
-	var subjects []string
-	for _, rule := range f.UserRule.all() {
-		if subject := rule.Category + ":" + rule.Pattern; !slices.Contains(subjects, subject) {
-			subjects = append(subjects, subject)
+func userRuleReasons(f Facts) []string {
+	var out []string
+	for _, rule := range f.UserRules {
+		if reason := rule.Category + ":" + rule.Pattern; !slices.Contains(out, reason) {
+			out = append(out, reason)
 		}
 	}
-	return subjects
+	return out
 }
 
 func endpointLabel(e Endpoint) string {

@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
+	"github.com/lycaon/lycaon/internal/session/projectcontrol"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -467,7 +468,7 @@ func TestRootDetachStopsOnlyStrandedCommandsAndQueuesCompletionAfterAbort(t *tes
 
 	dependents, err := mgr.ProjectControl.RootDependents(ctx, p.ID, rootA.ID)
 	testutil.FailErr(t, "RootDependents(rootA)", err)
-	if len(dependents.BackgroundProcesses) != 1 || dependents.BackgroundProcesses[0].Handle != handleA {
+	if len(dependents.BackgroundProcesses) != 1 || dependents.BackgroundProcesses[0].ProjectBackgroundProcess.ProcessID != handleA {
 		t.Fatalf("BackgroundProcesses = %+v, want only [%s]", dependents.BackgroundProcesses, handleA)
 	}
 	if len(dependents.Sessions) != 1 || dependents.Sessions[0].SessionID != sess.ID {
@@ -487,8 +488,8 @@ func TestRootDetachStopsOnlyStrandedCommandsAndQueuesCompletionAfterAbort(t *tes
 	testutil.FailErr(t, "start promotedA", err)
 	testutil.FailErr(t, "promote promotedA", bgReg.Output.Promote(ctx, sess.ID, promotedA))
 
-	testutil.FailErr(t, "ForceCancelForRootDetach",
-		mgr.ProjectControl.ForceCancelForRootDetach(ctx, p.ID, rootA.ID, dependents, rootA.Path))
+	_, err = mgr.ProjectControl.ForceCancelForRootDetach(ctx, p.ID, rootA.ID, dependents, projectcontrol.ForceCancelHooks{})
+	testutil.FailErr(t, "ForceCancelForRootDetach", err)
 	change, err := reg.DetachRoot(project.WithForcedLifecycle(ctx), p.ID, rootA.ID)
 	testutil.FailErr(t, "DetachRoot", err)
 	afterRoots := change.After.SourceRoots()
@@ -573,7 +574,7 @@ func TestReassignAfterRemovingLastRootLeavesOutsideFolderCommandRunning(t *testi
 
 	deps, err := mgr.ProjectControl.RootDependents(ctx, p.ID, rootA.ID)
 	testutil.FailErr(t, "RootDependents", err)
-	if len(deps.BackgroundProcesses) != 1 || deps.BackgroundProcesses[0].Handle != handleUnderRoot {
+	if len(deps.BackgroundProcesses) != 1 || deps.BackgroundProcesses[0].ProjectBackgroundProcess.ProcessID != handleUnderRoot {
 		t.Fatalf("RootDependents = %+v, want only %s", deps.BackgroundProcesses, handleUnderRoot)
 	}
 
@@ -677,8 +678,8 @@ func TestRootDetachIdleAndArchivedChatsInventoryAndStopBackgroundCommands(t *tes
 		t.Fatalf("expected 2 background processes in RootDependents, got %+v", dependents.BackgroundProcesses)
 	}
 
-	testutil.FailErr(t, "ForceCancelForRootDetach",
-		mgr.ProjectControl.ForceCancelForRootDetach(ctx, p.ID, rootA.ID, dependents, rootA.Path))
+	_, err = mgr.ProjectControl.ForceCancelForRootDetach(ctx, p.ID, rootA.ID, dependents, projectcontrol.ForceCancelHooks{})
+	testutil.FailErr(t, "ForceCancelForRootDetach", err)
 
 	for _, item := range []struct {
 		sess   string

@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 eb5356010d02dcd0ad745bd213ca22d4d6c537acfa48a4ecfe6931c0d043f8c1
+DDL SHA-256 866062cec4c0ae61beb82fdb0a3d94a06db9f67c4698340825f8e628e34980b9
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -644,7 +644,25 @@ CREATE TABLE events(seq INTEGER NOT NULL, epoch TEXT NOT NULL, kind TEXT NOT NUL
 ## records.requirements
 
 ```sql
-CREATE TABLE requirements(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, subject TEXT, state TEXT NOT NULL, reason TEXT);
+CREATE TABLE requirements(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, parent_id TEXT, subject TEXT, state TEXT NOT NULL, reason TEXT, same_content INTEGER);
+```
+
+## records.plan
+
+```sql
+CREATE TABLE plan(id INTEGER NOT NULL PRIMARY KEY, label TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending', 'done', 'na', 'optional')), position INTEGER);
+```
+
+## records.plan_checks
+
+```sql
+CREATE TABLE plan_checks(id INTEGER NOT NULL PRIMARY KEY, plan_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('page_count', 'transition', 'suite', 'exit_status')), artifact_kind TEXT NOT NULL CHECK(artifact_kind IN ('file', 'source_tree', 'deployment')), artifact_identity TEXT NOT NULL, artifact_version TEXT NOT NULL, selector TEXT, checker TEXT, action_selector TEXT, expected TEXT, minimum INTEGER, maximum INTEGER, superseded_by INTEGER, decision TEXT NOT NULL DEFAULT 'unverified' CHECK(decision IN ('verified', 'failed', 'unverified', 'skipped')), reason TEXT, receipt_id TEXT, same_content INTEGER);
+```
+
+## records.result_acknowledgements
+
+```sql
+CREATE TABLE result_acknowledgements(task_id TEXT NOT NULL PRIMARY KEY);
 ```
 
 ## records.worker_details
@@ -657,6 +675,12 @@ CREATE TABLE worker_details(id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NUL
 
 ```sql
 CREATE TABLE scan_details(id TEXT NOT NULL PRIMARY KEY, categories TEXT, finding_count INTEGER);
+```
+
+## records.verification_details
+
+```sql
+CREATE TABLE verification_details(id TEXT NOT NULL PRIMARY KEY, check_id INTEGER NOT NULL, tool_call_id TEXT, disposition TEXT, exit_status INTEGER, receipt_id TEXT, method TEXT, executed INTEGER, observed TEXT, count INTEGER, decision TEXT, reason TEXT, refusal_code TEXT, note TEXT, same_content INTEGER);
 ```
 
 ## records.decision_details

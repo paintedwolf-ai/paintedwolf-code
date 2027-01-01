@@ -14,7 +14,7 @@ what: "The ask purpose {{ paintedwolf.ask_purpose }} does not fit an ask with {{
 cause: "Purpose must be one of {{ paintedwolf.ask_purposes }}: clarify carries no artifacts, review carries one to four, and compare carries two to four."
 why: The purpose selects the card the user answers, so it has to match what the ask attaches.
 fix: "Omit purpose to let artifacts select review, or pass the purpose that matches the attached artifacts."
-instead: Branch on Code ASK_USER_PURPOSE_INVALID; correct purpose or artifacts
+instead: Correct purpose or artifacts
 x-paintedwolf-scenarios:
   - id: default
     vars: {"ask_purpose": "clarify", "ask_purposes": ["clarify", "review", "compare"], "ask_artifact_count": 2, "session_role": "coordinator", "tool": "ask_user"}

@@ -193,7 +193,7 @@ func TestCoordinatorScopeRequiresIndependentTurnPin(t *testing.T) {
 		{"narrow pin", ScopeTokens{Self: "alice"}, "work/**", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := new(reconcileWrites)
+			r := &reconcileWrites{}
 			b.SetMergeReconcileAllowlister(r)
 			ctx := WithScopeTokens(WithSessionID(t.Context(), "session"), tc.tokens)
 			patterns, restricted := b.WriteScopeForProfile(ctx, profile.ID)

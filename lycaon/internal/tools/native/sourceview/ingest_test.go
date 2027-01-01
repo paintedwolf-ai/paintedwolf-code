@@ -71,7 +71,6 @@ func readUnder(t *testing.T, root, rel string, maxBytes int64) ([]byte, error) {
 	return body, err
 }
 
-// Each access has exactly one budget and one size code.
 func TestReadOpenedRefusesDirectory(t *testing.T) {
 	root := t.TempDir()
 	testutil.FailErr(t, "mkdir", os.Mkdir(filepath.Join(root, "dir"), 0o755))

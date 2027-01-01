@@ -494,7 +494,6 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 			Source:   tools.InvocationSource{ActiveRootID: "r1", Roots: []projectroot.RootRef{{ID: "r1", Path: projectDir, IsPrimary: true}}},
 		},
 		"implementer",
-		wire.WorkerTaskCharter{Goal: "Fix auth"},
 		&wire.WorkerTask{ID: jobID, ChildSessionID: workerChild.ID, Prompt: "check middleware", Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite}},
 		nil,
 	)
@@ -1155,7 +1154,7 @@ func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 	}
 
 	clk.Advance(3 * time.Minute)
-	parked.Settle(t.Context(), "done", nil)
+	parked.Settle(t.Context(), "done", nil, nil)
 
 	req2 := req1
 	req2.Messages = []wire.Message{
@@ -1616,7 +1615,7 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 	})
 
 	clk.Advance(3 * time.Minute)
-	parked.Settle(t.Context(), "build passed: 42 tests green", nil)
+	parked.Settle(t.Context(), "build passed: 42 tests green", nil, nil)
 	select {
 	case <-simState.turn3Done:
 	case <-time.After(10 * time.Second):

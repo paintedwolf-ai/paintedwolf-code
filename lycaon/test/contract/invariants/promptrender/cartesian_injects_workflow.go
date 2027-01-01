@@ -267,6 +267,26 @@ func activeWorkflowFrames() []inject.CoordinatorTurnFrame {
 			},
 		},
 		{
+			RunContext: api.CoordinatorRunContext{WorkflowID: "implement", CurrentPhase: "work"},
+			Runtime: inject.WorkflowRuntimeSnapshot{
+				Phases: []inject.WorkflowPhaseRow{
+					{ID: "work", Next: "work", CompleteWhen: "gates_satisfied", Gates: []inject.WorkflowGateState{{ID: "worker_cycle_ready", Dormant: true}}},
+					{ID: "done", Terminal: true},
+				},
+				PhaseExit: &inject.PhaseExitView{Kind: "proof", AdvancesOnGates: true, Repeats: true, DormantGates: []string{"worker_cycle_ready"}},
+			},
+		},
+		{
+			RunContext: api.CoordinatorRunContext{WorkflowID: "implement", CurrentPhase: "work"},
+			Runtime: inject.WorkflowRuntimeSnapshot{
+				Phases: []inject.WorkflowPhaseRow{
+					{ID: "work", Next: "done", CompleteWhen: "gates_satisfied", Gates: []inject.WorkflowGateState{{ID: "worker_cycle_ready", Dormant: true}}},
+					{ID: "done", Terminal: true},
+				},
+				PhaseExit: &inject.PhaseExitView{Kind: "proof", AdvancesOnGates: true, Repeats: false, DormantGates: []string{"worker_cycle_ready"}},
+			},
+		},
+		{
 			RunContext: api.CoordinatorRunContext{WorkflowID: "simple", CurrentPhase: "work"},
 			Runtime: inject.WorkflowRuntimeSnapshot{
 				Phases:    []inject.WorkflowPhaseRow{{ID: "work", CompleteWhen: "draft ready"}},
@@ -305,8 +325,8 @@ func renderStructuralInjectVariants(
 		{"blueprint", map[string]any{"body": "Plain blueprint."}},
 		{"execution-state", executionStateRich("instructions")},
 		{"execution-state", executionStateRich("observations")},
-		{"execution-state", map[string]any{"view": "instructions", "executions": []map[string]any{{"tool": "verify", "call_id": "c-3", "status": "failed"}}}},
-		{"execution-state", map[string]any{"view": "observations", "executions": []map[string]any{{"tool": "verify", "call_id": "c-3", "status": "failed"}}}},
+		{"execution-state", map[string]any{"view": "instructions", "executions": []map[string]any{{"tool": "command", "call_id": "c-3", "status": "failed"}}}},
+		{"execution-state", map[string]any{"view": "observations", "executions": []map[string]any{{"tool": "command", "call_id": "c-3", "status": "failed"}}}},
 		{"scan-guidance-ephemeral", map[string]any{"summaries": []map[string]any{{"rule": "R1", "fix": "Validate input.", "count": 2}, {"rule": "R2", "count": 1}}}},
 		{"synthesis-evidence", map[string]any{"execution_observations": "1 test run passed."}},
 		{"synthesis-evidence", map[string]any{}},
@@ -382,13 +402,13 @@ func executionStateRich(view string) map[string]any {
 	return map[string]any{
 		"view": view, "declared_command": "./task test:digest",
 		"operations": []map[string]any{
-			{"tool": "edit", "call_id": "c-1", "path": "a.go", "command": "edit", "invoked": true, "code": "PATH_DENIED", "checklist_after": true, "tool_request_after": true},
+			{"tool": "command", "call_id": "c-1", "path": "a.go", "command": "sed -i s/a/b/ a.go", "invoked": true, "code": "PATH_DENIED", "checklist_after": true, "tool_request_after": true},
 			{"tool": "write", "call_id": "c-2", "code": "PATH_DENIED"},
 		},
 		"operations_omitted": 1,
 		"executions": []map[string]any{
 			{"tool": "command", "call_id": "c-4", "status": "completed", "invoked": true, "code": "PASS", "command": "./task test:short", "cwd": "@primary", "resolvable": "task", "source_verdict": "clean", "source_revision": "abc", "source_root_digest": "def"},
-			{"tool": "verify", "call_id": "c-5", "status": "failed"},
+			{"tool": "command", "call_id": "c-5", "status": "failed"},
 		},
 		"executions_omitted": 1,
 	}
@@ -413,7 +433,7 @@ func runWorkerInjectRenders(
 	}
 	for idx, wr := range wReps {
 		waitSchema := wr.auth.Schemas["wait"]
-		wCmd := inject.RenderCommandJobsBlock(ctx, injRenderer, wr.auth.Reader, waitSchema, "wsess", jobs, nil, now, "worker")
+		wCmd := inject.RenderCommandJobsBlock(ctx, injRenderer, wr.auth.Reader, waitSchema, "wsess", jobs, now, "worker")
 		if wCmd != "" {
 			sum.WorkerArtifactCount++
 			viols := checkClaimsOnce(s, "worker/command-jobs ("+wr.ws.ID+")", wCmd, wr.auth, wr.ws.ParentSessionMode, wr.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
@@ -437,7 +457,7 @@ func runWorkerInjectRenders(
 		}
 
 		// RenderWorkerLegInject, RenderWorkerTaskAssignment, taskbrief.RenderPreamble
-		legVariants := workerLegContexts(wr.auth.Offered)
+		legVariants := workerLegContexts()
 		for lIdx, lc := range legVariants {
 			if lIdx > 0 && !firstOfReader[idx] {
 				continue
@@ -455,6 +475,9 @@ func runWorkerInjectRenders(
 			}
 		}
 
+		if firstOfReader[idx] {
+			runReservationNoticeRenders(s, wr, sum)
+		}
 		if err := renderWorkerAssignmentAndPreamble(ctx, s, injRenderer, wr, firstOfReader[idx], sum); err != nil {
 			return err
 		}
@@ -462,7 +485,7 @@ func runWorkerInjectRenders(
 	return nil
 }
 
-func workerLegContexts(offered []string) []inject.WorkerLegContext {
+func workerLegContexts() []inject.WorkerLegContext {
 	manyLeaves := make([]string, 260)
 	for i := range manyLeaves {
 		manyLeaves[i] = fmt.Sprintf("leaf-%d", i)
@@ -473,7 +496,6 @@ func workerLegContexts(offered []string) []inject.WorkerLegContext {
 			TopologyPattern: "fanout", WorkspaceKind: api.WorkerWorkspaceKindOwnFolder, RequiresIsolation: true,
 			FailedLeaves:       manyLeaves,
 			CompletionCriteria: append([]string{"Tests pass"}, manyLeaves...),
-			LegTools:           offered,
 			Checklist:          []string{"Inspect target", "Verify"},
 			ScanDigest:         []string{"0 critical findings"},
 			HasPeerFindings:    true,
@@ -486,6 +508,7 @@ func workerLegContexts(offered []string) []inject.WorkerLegContext {
 			ReservedPaths: []inject.ReservedPath{
 				{Path: "pkg/a.go", Worker: "peer-a", LegLabel: "slice-a"},
 				{Path: "pkg/b.go"},
+				{Path: "pkg/parser", Worker: "peer-b"},
 			},
 			LayoutTopLevel: []string{"cmd/", "internal/"},
 			ReviewHandle:   "rev-1",

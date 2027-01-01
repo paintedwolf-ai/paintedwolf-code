@@ -3,13 +3,13 @@ package editordoc
 import (
 	"context"
 
-	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 type AgentPreview struct {
 	Before                  *Document
 	After                   string
+	BeforeSHA256            string
 	AfterSHA256             string
 	BeforeBytes, AfterBytes int64
 	// Accepted reports that the document already holds this operation's edit;
@@ -50,33 +50,23 @@ func (a *AgentService) PreviewAgentEdits(ctx context.Context, inputs []AgentEdit
 		if err != nil {
 			return nil, err
 		}
-		limits := textfile.LimitsForRaw(projectsource.SourceWriteMaxBytes)
-		beforeContent, err := s.serializeDocumentContent(ctx, d, d.Draft, nil)
+		beforeText, err := s.documentFileText(ctx, d, d.Draft, nil)
 		if err != nil {
 			return nil, err
 		}
-		before, err := textfile.EncodeBounded(beforeContent, d.Encoding, limits)
+		before, err := beforeText.bytes()
 		if err != nil {
 			return nil, err
 		}
-		afterEncoding := d.Encoding
-		if in.Encoding != "" {
-			afterEncoding = in.Encoding
-		}
-		var afterContent string
-		if in.EOL != "" {
-			afterContent = textfile.SerializeEOL(plan.content, in.EOL)
-		} else {
-			afterContent, err = s.serializeDocumentContent(ctx, d, plan.content, nil)
-			if err != nil {
-				return nil, err
-			}
-		}
-		after, err := textfile.EncodeBounded(afterContent, afterEncoding, limits)
+		afterText, err := s.agentFileText(ctx, d, plan.content, in, nil)
 		if err != nil {
 			return nil, err
 		}
-		out[i] = AgentPreview{Before: d, After: plan.content, AfterSHA256: textfile.SHA256(after), BeforeBytes: int64(len(before)), AfterBytes: int64(len(after))}
+		after, err := afterText.bytes()
+		if err != nil {
+			return nil, err
+		}
+		out[i] = AgentPreview{Before: d, BeforeSHA256: textfile.SHA256(before), After: plan.content, AfterSHA256: textfile.SHA256(after), BeforeBytes: int64(len(before)), AfterBytes: int64(len(after))}
 	}
 	return out, nil
 }

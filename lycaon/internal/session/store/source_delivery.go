@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // CommitDeliveredSource persists a confirmed source delivery and its evidence.
@@ -34,7 +35,7 @@ func (r *sqlEvidence) CommitDeliveredSource(ctx context.Context, sessionID strin
 	}
 	// The stored identity is the screened one.
 	fact := screenedEvidenceText(ctx, projectID, sessionID, rec).Index.SourceDelivery
-	roots, err := evidenceCitationRoots(ctx, q, sessionID)
+	roots, err := custodyRoots(ctx, s, q, sessionID)
 	if err != nil {
 		return "", err
 	}
@@ -82,4 +83,21 @@ func (r *sqlEvidence) CommitDeliveredSource(ctx context.Context, sessionID strin
 	bumpUntrusted(s, sessionID, rec)
 	bumpSecretExposure(s, sessionID, rec)
 	return rec.Handle, nil
+}
+
+// LastDeliveredSource returns the source of the newest window that the session
+// read of one file. It reports false when the session read none.
+func (r *sqlEvidence) LastDeliveredSource(ctx context.Context, sessionID, rootID, path string) (toolcontract.SourcePin, bool, error) {
+	raw, err := r.core.queries.LatestSourceDelivery(ctx, db.LatestSourceDeliveryParams{SessionID: sessionID, Path: path, RootID: rootID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return toolcontract.SourcePin{}, false, nil
+	}
+	if err != nil {
+		return toolcontract.SourcePin{}, false, err
+	}
+	stored, err := decodeEvidenceLineRanges(raw)
+	if err != nil {
+		return toolcontract.SourcePin{}, false, err
+	}
+	return stored.SourceDelivery.Source, true, nil
 }

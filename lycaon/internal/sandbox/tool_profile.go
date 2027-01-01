@@ -173,7 +173,7 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 	var sticky, deferred map[string]bool
 	for name, mode := range raw.Tools {
 		tools[name] = true
-		if mode.Sticky {
+		if mode.Sticky || startedBySticky(raw.Tools, name) {
 			if sticky == nil {
 				sticky = make(map[string]bool)
 			}
@@ -307,6 +307,17 @@ func validateWatchConditions(profileID string, tools map[string]bool, conditions
 		normalized = append(normalized, condition)
 	}
 	return normalized, nil
+}
+
+// startedBySticky reports whether a sticky tool starts the resource name acts
+// on, so a profile offers a launcher's controls from the first request.
+func startedBySticky(tools map[string]ToolMode, name string) bool {
+	for launcher, mode := range tools {
+		if mode.Sticky && toolcontract.StartsResourceOf(launcher, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func resolveProfileScopes(raw toolProfileFile, scopes PathScopeRegistry) (read, write []string, err error) {

@@ -107,11 +107,11 @@ func (e *Network) evaluateEgress(ctx context.Context, cmd confine.EgressCommand,
 		RequestConsented: egressgate.RequestConsented(ctx, ep.Host, ep.Port),
 	}
 	if cmd.UserRule != nil {
-		facts.UserRule = &gate.UserRule{
+		facts.UserRules = []gate.UserRule{{
 			Category: cmd.UserRule.Category,
 			Pattern:  cmd.UserRule.Pattern,
 			Subject:  cmd.UserRule.Subject,
-		}
+		}}
 	}
 	var approvalMatches []hitl.ApprovalRuleMatch
 	if cmd.UserRule != nil {

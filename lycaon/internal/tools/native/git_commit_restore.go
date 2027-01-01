@@ -48,10 +48,11 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 		restored = append(restored, gitPath)
 	}
 	opts.Paths = gitPaths
+	review := gitReview{tc: tctx, boundary: m.Boundary, tool: "git_restore"}
 	reviewed := false
 	opts.Review = func(ctx context.Context, files []git.RestoreFile) error {
 		reviewed = true
-		if err := reviewGitFiles(ctx, tctx, m.Boundary, "git_restore", files); err != nil {
+		if err := review.review(ctx, files); err != nil {
 			return err
 		}
 		if m.BeforeWorktree != nil {
@@ -60,6 +61,7 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 		return nil
 	}
 	result, err := m.Git.Restore(ctx, gitRoot, opts)
+	review.keepReservations(result)
 	if err != nil {
 		var limitErr *git.RestorePathLimitError
 		if errors.As(err, &limitErr) {

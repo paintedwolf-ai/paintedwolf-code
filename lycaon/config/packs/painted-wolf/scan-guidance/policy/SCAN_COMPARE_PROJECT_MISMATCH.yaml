@@ -16,7 +16,7 @@ what: '{% if paintedwolf.database_query %}old_scan_id or new_scan_id does not be
 cause: '{% if paintedwolf.database_query %}Scan relations are root-scoped — ids from another root or project cannot be compared in this database.{% else %}Scan tools are host-bound — ids from another checkout or project cannot be compared here.{% endif %}'
 why: '{% if paintedwolf.database_query %}scan_comparison() enforces the same root canonical path for both scans.{% else %}Compare enforces same canonical_path as this session.{% endif %}'
 fix: '{% if paintedwolf.database_query %}Query scan_runs in the matching root database and use scans belonging to that root. Preserve assigned IDs and report the mismatch for bound work; choosing another root or arbitrary new scans would change the task.{% else %}Use scans belonging to this session and the intended comparison. Preserve assigned IDs and report the mismatch for bound work; choosing another project or arbitrary new scans would change the task.{% endif %}'
-instead: 'Branch on Code; {% if paintedwolf.database_query %}use scan ids from this root database only{% else %}use scan ids from this session only{% endif %}'
+instead: '{% if paintedwolf.database_query %}use scan ids from this root database only{% else %}use scan ids from this session only{% endif %}'
 x-paintedwolf-scenarios:
   - id: default
     vars:

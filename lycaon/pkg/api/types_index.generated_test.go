@@ -806,7 +806,6 @@ var generatedDTOs = map[string]any{
 	"StorageUsageLane":                      api.StorageUsageLane{},
 	"StorageUsageReport":                    api.StorageUsageReport{},
 	"SubmitEditorDocumentUpdateRequest":     api.SubmitEditorDocumentUpdateRequest{},
-	"SummarizeCoverage":                     api.SummarizeCoverage{},
 	"SyncEditorDocumentRequest":             api.SyncEditorDocumentRequest{},
 	"TaskScope":                             api.TaskScope{},
 	"TextComparisonSource":                  api.TextComparisonSource{},

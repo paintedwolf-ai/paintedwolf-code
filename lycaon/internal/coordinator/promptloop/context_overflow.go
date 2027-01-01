@@ -29,7 +29,6 @@ func (l *modelTurn) recoverFromContextOverflow(
 	sessionID string,
 	history []api.Message,
 	st *promptLoopTurnState,
-	surfaceID string,
 	callProvider, callModel string,
 	transcriptEstimate int,
 	tooSmall *failure.ProviderContextTooSmallError,
@@ -79,7 +78,7 @@ func (l *modelTurn) recoverFromContextOverflow(
 	} else if l.Tools != nil && l.Tools.Deps.CompactOversizedToolResults != nil {
 		_ = l.Tools.Deps.CompactOversizedToolResults(ctx, sessionID, sess)
 		if l.Tools.Deps.ReloadHistory != nil {
-			if reloaded, err := l.Tools.Deps.ReloadHistory(ctx, sessionID, sess, surfaceID); err == nil && len(reloaded) > 0 {
+			if reloaded, err := l.Tools.Deps.ReloadHistory(ctx, sessionID, sess); err == nil && len(reloaded) > 0 {
 				compacted = reloaded
 			}
 		}

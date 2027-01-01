@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/osrefusal"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/registered"
@@ -118,8 +119,8 @@ var producerFacts = map[string]bool{
 	"paintedwolf.principal": true, "paintedwolf.principal_roles": true, "paintedwolf.credential_decisions": true,
 	"paintedwolf.command_form": true, "paintedwolf.native_operation": true,
 	"paintedwolf.tool_is_task": true, "paintedwolf.tool_is_state": true, "paintedwolf.tool_is_delegation": true,
-	"paintedwolf.tool_is_handoff": true, "paintedwolf.tool_payload_chunkable": true, "paintedwolf.receiving_tool_summarize": true,
-	"paintedwolf.repeat_count": true, "paintedwolf.repeated_rejection_code": true, "paintedwolf.deferred_unactivated": true,
+	"paintedwolf.tool_payload_chunkable": true,
+	"paintedwolf.repeat_count":           true, "paintedwolf.repeated_rejection_code": true, "paintedwolf.deferred_unactivated": true,
 }
 
 // DoomFacts are published only by policyfacts: the repeat counts by
@@ -134,7 +135,7 @@ const fruitlessSearchFact = "paintedwolf.fruitless_search_run"
 // confined invocation's observation.
 var confineFacts = []string{
 	"paintedwolf.network_mode", "paintedwolf.denial_subject", "paintedwolf.confine_signals",
-	"paintedwolf.failed_stages", "paintedwolf.process_running", "paintedwolf.settled_processes",
+	"paintedwolf.failed_stages", "paintedwolf.process_running",
 	"paintedwolf.refused_credential_store_paths", "paintedwolf.refused_socket_paths",
 	"paintedwolf.own_socket_reference_available", "paintedwolf.refused_own_socket_paths",
 	"paintedwolf.refused_connect_ports", "paintedwolf.refused_listen_ports", "paintedwolf.refused_listen_any_port",
@@ -153,6 +154,40 @@ var confineFacts = []string{
 
 // runningJob is the session job of an invocation observed while it runs.
 const runningJob = "cmd-1"
+
+// settledFacts are published with and without a sandbox.
+var settledFacts = []string{
+	"paintedwolf.settled_processes", "paintedwolf.settled_programs", "paintedwolf.settled_sandboxed", "paintedwolf.settled_unsandboxed",
+	"paintedwolf.settled_at_end", "paintedwolf.settled_at_stop", "paintedwolf.settled_at_time_limit",
+}
+
+// SettledStates crosses what the host ended: nothing, or named or unnamed programs
+// of a sandboxed or an unsandboxed command, by each way the command could end. An
+// unsandboxed command that ended by itself keeps what it started. The last state is
+// a program whose commands differ in both.
+func SettledStates() []confine.Settled {
+	states := []confine.Settled{{}}
+	for _, ended := range []osprocess.Ended{{Count: 1}, {Count: 1, Names: []string{"colima"}}, {Count: 3, Names: []string{"node", "esbuild"}}} {
+		for _, by := range []confine.Settled{
+			{Sandboxed: true, AtEnd: true}, {Sandboxed: true, AtStop: true}, {Sandboxed: true, AtTimeLimit: true},
+			{Unsandboxed: true, AtStop: true}, {Unsandboxed: true, AtTimeLimit: true},
+		} {
+			by.Ended = ended
+			states = append(states, by)
+		}
+	}
+	return append(states, confine.Settled{
+		Ended: osprocess.Ended{Count: 2, Names: []string{"node", "colima"}}, Sandboxed: true, Unsandboxed: true, AtEnd: true, AtStop: true,
+	})
+}
+
+func settledValues() []any {
+	var values []any
+	for _, state := range SettledStates() {
+		values = append(values, state)
+	}
+	return values
+}
 
 // ConfineFacts lists the facts ObserveConfine publishes only for a confined
 // invocation.
@@ -571,11 +606,18 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 				Values: []any{int32(0), int32(1)},
 			},
 			casegen.Knob{
+				Name: "python_outside_looks",
+				Facts: []string{
+					"paintedwolf.python_outside_looks",
+					"paintedwolf.python_outside_looks_display",
+				},
+				Values: []any{"", outsideLookShown, outsideLookWithheld}, Labels: []string{"none"},
+			},
+			casegen.Knob{
 				Name: "python_outside_read_route",
 				Facts: []string{
 					"paintedwolf.python_outside_read_route",
 					"paintedwolf.python_outside_route_command",
-					"paintedwolf.python_outside_route_read",
 				},
 				Values: p.outsideRoutes,
 			})
@@ -781,7 +823,8 @@ func confineKnobs(sources []string, sshCauses []confine.SSHFailureCause) []caseg
 	knobs := []casegen.Knob{
 		{Name: "confine.applied", Facts: append([]string{"paintedwolf.confine_applied"}, confineFacts...), Values: []any{true, false}},
 		{Name: "confine.running", Facts: []string{"paintedwolf.process_running"}, Values: []any{false, true}},
-		{Name: "confine.settled_processes", Facts: []string{"paintedwolf.settled_processes"}, Values: []any{0, 1}},
+		{Name: "confine.settled", Facts: settledFacts, Values: settledValues()},
+		{Name: "confine.output_open", Facts: []string{"paintedwolf.output_left_open"}, Values: []any{false, true}},
 		{Name: "confine.failed", Facts: []string{"paintedwolf.failed_stages"}, Values: []any{[]string{}, []string{"run"}}},
 		{Name: "confine.signals", Facts: []string{"paintedwolf.confine_signals"}, Values: signals},
 		{Name: "confine.denial", Facts: []string{"paintedwolf.denial_subject"}, Values: denial},
@@ -922,6 +965,7 @@ type occurrence struct {
 	args                  map[string]any
 	worktree              string
 	pythonOutsideAttempts int32
+	pythonOutsideLook     string
 	pythonOutsideRoute    oar.PythonOutsideReadRoute
 	referenceStream       string
 	snapshot              string
@@ -982,8 +1026,10 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			if o.confine.Running = v.(bool); o.confine.Running {
 				o.confine.RunningHandle = runningJob
 			}
-		case name == "confine.settled_processes":
-			o.confine.SettledProcesses = v.(int)
+		case name == "confine.settled":
+			o.confine.Settled = v.(confine.Settled)
+		case name == "confine.output_open":
+			o.confine.OutputLeftOpen = v.(bool)
 		case name == "confine.failed":
 			o.confine.FailedStages = v.([]string)
 		case name == "confine.signals":
@@ -1031,6 +1077,8 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			o.worktree = v.(string)
 		case name == "python_outside_attempts":
 			o.pythonOutsideAttempts = v.(int32)
+		case name == "python_outside_looks":
+			o.pythonOutsideLook = v.(string)
 		case name == "python_outside_read_route":
 			o.pythonOutsideRoute = v.(oar.PythonOutsideReadRoute)
 		case name == "reference_stream":
@@ -1201,6 +1249,16 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 						PathID: sha256.Sum256([]byte("/etc/hosts")),
 					}},
 				},
+				FolderVars: []string{"repo"},
+			})
+		}
+		if o.pythonOutsideLook != "" {
+			look := pythonruntime.OutsidePathSample{Path: "/opt/data.csv", PathID: sha256.Sum256([]byte("/opt/data.csv"))}
+			if o.pythonOutsideLook == outsideLookWithheld {
+				look.Path, look.Withheld = "", true
+			}
+			facts = facts.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
+				Summary:    &pythonruntime.OutsidePathSummary{Looked: []pythonruntime.OutsidePathSample{look}},
 				FolderVars: []string{"repo"},
 			})
 		}

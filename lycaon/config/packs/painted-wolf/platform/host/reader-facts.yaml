@@ -95,15 +95,9 @@ facts:
   - name: lane_s_sync_tools
     type: "[]string"
     states: Offered tools that synchronize on the serial lane.
-  - name: more_tools_loadable
-    type: bool
-    states: Deferred tools remain loadable via request_tools on this turn.
   - name: multi_root
     type: bool
     states: More than one workspace root is attached to the session.
-  - name: native_edit_limit_mib
-    type: int
-    states: Maximum file size in MiB accepted by native file edit tools.
   - name: on_worker_branch
     type: bool
     states: The workspace is on an isolated worker branch.
@@ -128,9 +122,6 @@ facts:
   - name: token_session_owned_process_control
     type: bool
     states: The executor admits command programs that stop the session's own jobs and processes.
-  - name: profile_has_code_rewrite
-    type: bool
-    states: Structural code rewrite is offered directly or through command.
   - name: python_resolves_secrets
     type: bool
     states: Python is offered in a project with a running portable Python service and a managed secret resolver. The effective runner must allow mutation and network egress outside ask mode. A worker needs write scope and its own branch.
@@ -146,12 +137,6 @@ facts:
   - name: profile_has_scan_drilldown
     type: bool
     states: At least one scan drill-down tool is offered on this turn.
-  - name: profile_has_summarize
-    type: bool
-    states: Summarize is offered directly or through command.
-  - name: profile_has_survey_repo
-    type: bool
-    states: Repository survey is offered directly or through command.
   - name: profile_has_terminal_capture
     type: bool
     states: Command admits external execution for one-shot terminal capture.
@@ -175,13 +160,10 @@ facts:
     states: Readable path globs for this coordinator surface.
   - name: read_scope_set
     type: bool
-    states: The profile limits the project paths it can read. Without a limit it can read every project path.
+    states: The profile names the project paths it can read. Without names, every project path is in its read scope.
   - name: recall_may_widen
     type: bool
     states: Recall supports widening beyond the current leg.
-  - name: reject_codes
-    type: "[]map[string]any"
-    states: Recoverable rejection codes reachable by this reader's tools.
   - name: requestable_capabilities
     type: "[]string"
     states: Capability group labels for tools loadable via request_tools.
@@ -263,15 +245,6 @@ facts:
   - name: surface_publishes_text
     type: bool
     states: The active coordinator surface publishes direct assistant text.
-  - name: tool_check_scan_drilldown_tools
-    type: "[]string"
-    states: Offered scan drill-down tools.
-  - name: tool_check_survey_tools
-    type: "[]string"
-    states: Offered repository survey tools.
-  - name: tool_check_write_tools
-    type: "[]string"
-    states: Offered workspace write tools.
   - name: tool_profile
     type: string
     states: Active tool profile identifier.
@@ -307,7 +280,7 @@ facts:
     states: Writable path globs for this reader scope.
   - name: write_scope_set
     type: bool
-    states: The profile or surface limits the project paths that can be written. Without a limit no project path is outside the write scope.
+    states: The profile or surface names the project paths that can be written. Without names, every project path is in the write scope.
 
 families:
   - pattern: profile_has_{tool}
@@ -343,7 +316,6 @@ reserved_prefixes:
   - profile_
   - mints
   - receipt_kind
-  - tool_check_
   - runner_
   - agent_has_skill_
   - visual_show_

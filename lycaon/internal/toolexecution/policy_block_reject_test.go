@@ -248,12 +248,20 @@ func TestAskExecutorAdmitsOnlyRegisteredReadTools(t *testing.T) {
 }
 
 type askWorkerCoordSpy struct {
-	ensured int
+	ensured, ended int
 }
 
-func (s *askWorkerCoordSpy) BeforeWorkerWrite(context.Context, tools.ToolContext, tools.WorkerWriteTarget) error {
+func (s *askWorkerCoordSpy) BeforeWorkerWrite(context.Context, tools.ToolContext, ...tools.WorkerWriteTarget) error {
 	return nil
 }
+
+func (s *askWorkerCoordSpy) CheckWorkerScope(context.Context, tools.ToolContext, string) error {
+	return nil
+}
+
+func (s *askWorkerCoordSpy) UnconfirmedWorkerWrite(string, string, string) {}
+
+func (s *askWorkerCoordSpy) EndWorkerCall(context.Context, tools.ToolContext) { s.ended++ }
 
 func (s *askWorkerCoordSpy) AfterWorkerWrite(context.Context, tools.ToolContext, tools.WorkerFileObservationFacts) {
 }
@@ -704,5 +712,28 @@ func TestExecutorValidBlockedPolicyDecisionThroughBoundary(t *testing.T) {
 	testutil.FailErr(t, "list events", listErr)
 	if len(rows) != 1 || rows[0].Action != authzcontext.EventActionToolDenied {
 		t.Fatalf("authz rows = %+v, want 1 tool_denied event", rows)
+	}
+}
+
+func TestEveryToolCallEndsItsWorkersWritesOnce(t *testing.T) {
+	for name, failure := range map[string]error{"succeeds": nil, "fails": errors.New("write failed")} {
+		t.Run(name, func(t *testing.T) {
+			spy := &askWorkerCoordSpy{}
+			reg := tools.NewDefaultRegistry()
+			testutil.FailErr(t, "register command", reg.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				if spy.ended != 0 {
+					t.Error("the call's writes ended before its tool did")
+				}
+				return "", failure
+			}))
+			executor := NewExecutor(nil, reg, "implement")
+			tctx := fixtureToolContext(t.TempDir())
+			tctx.Source.AskMode, tctx.Source.ReadOnly = true, true
+			tctx.Identity.WorkerJobID, tctx.Source.WorkerCoord = "job", spy
+			_, err := executor.Invoke(t.Context(), "command", map[string]any{"command": "pwd"}, tctx)
+			if (err != nil) != (failure != nil) || spy.ended != 1 {
+				t.Fatalf("ended %d times: %v", spy.ended, err)
+			}
+		})
 	}
 }

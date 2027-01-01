@@ -89,36 +89,40 @@ def select_snib_binaries_for_targets(packages, targets, *, plan=None, module=Non
 
 
 def parse_coverprofile(path):
-    """Parse a Go coverprofile into (mode, blocks) keyed by (file, start, end) -> (statements, count)."""
+    """Parse a Go coverprofile into (mode, blocks) keyed by (file, start, end) -> (statements, count).
+
+    Every linked test binary repeats the blocks, so a profile can be larger than memory: read it by line."""
     profile = Path(path)
     if not profile.is_file():
         raise ValueError(f"missing coverage profile: {profile}")
-    lines = profile.read_text(encoding="utf-8").splitlines()
-    if not lines:
-        raise ValueError(f"empty coverage profile: {profile}")
-    header = PROFILE_HEADER.match(lines[0])
-    if not header:
-        raise ValueError(f"invalid coverage profile header in {profile}: {lines[0]!r}")
-    mode = header.group(1)
-    if len(lines) == 1:
-        raise ValueError(f"empty coverage profile (no blocks): {profile}")
     blocks = {}
-    for line_no, line in enumerate(lines[1:], start=2):
-        match = PROFILE_LINE.match(line)
-        if not match:
-            raise ValueError(f"malformed coverage profile line {line_no} in {profile}: {line!r}")
-        file_path, start, end, stmts_s, count_s = match.groups()
-        stmts = int(stmts_s)
-        count = int(count_s)
-        key = (file_path, start, end)
-        previous = blocks.get(key)
-        if previous is not None:
-            if previous[0] != stmts:
-                raise ValueError(f"conflicting statement count for {file_path}:{start},{end}: {previous[0]} vs {stmts}")
-            blocks[key] = (stmts, previous[1] + count)
-        else:
-            blocks[key] = (stmts, count)
-    return mode, blocks
+    with profile.open(encoding="utf-8") as stream:
+        first = next(stream, None)
+        if first is None:
+            raise ValueError(f"empty coverage profile: {profile}")
+        first = first.removesuffix("\n")
+        header = PROFILE_HEADER.match(first)
+        if not header:
+            raise ValueError(f"invalid coverage profile header in {profile}: {first!r}")
+        for line_no, raw in enumerate(stream, start=2):
+            line = raw.removesuffix("\n")
+            match = PROFILE_LINE.match(line)
+            if not match:
+                raise ValueError(f"malformed coverage profile line {line_no} in {profile}: {line!r}")
+            file_path, start, end, stmts_s, count_s = match.groups()
+            stmts = int(stmts_s)
+            count = int(count_s)
+            key = (file_path, start, end)
+            previous = blocks.get(key)
+            if previous is not None:
+                if previous[0] != stmts:
+                    raise ValueError(f"conflicting statement count for {file_path}:{start},{end}: {previous[0]} vs {stmts}")
+                blocks[key] = (stmts, previous[1] + count)
+            else:
+                blocks[key] = (stmts, count)
+    if not blocks:
+        raise ValueError(f"empty coverage profile (no blocks): {profile}")
+    return header.group(1), blocks
 
 
 def _package_of(file_path):

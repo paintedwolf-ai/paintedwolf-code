@@ -37,9 +37,11 @@ type Observation struct {
 	RunningHandle string
 	// TerminationReason is the executor-observed terminal state, if known.
 	TerminationReason string
-	// SettledProcesses counts live processes the host ended when the launch
-	// settled after the command's own process exited.
-	SettledProcesses int
+	// Settled is known of a command without a sandbox too.
+	Settled Settled
+	// OutputLeftOpen says that a program left running without a sandbox still has its
+	// command's output open, where nothing it writes is kept any more.
+	OutputLeftOpen bool
 	// Refusals is what the kernel reported refusing the invocation.
 	Refusals SandboxRefusals
 	// Reviews are the answers people gave about Refusals before the result was published.
@@ -62,6 +64,9 @@ func (o Observation) WithoutStageReports() Observation {
 
 // Merge combines boundary observations across stages of one invocation.
 func (o Observation) Merge(other Observation) Observation {
+	settled, open := o.Settled.Merge(other.Settled), o.OutputLeftOpen || other.OutputLeftOpen
+	o.Settled, other.Settled = settled, settled
+	o.OutputLeftOpen, other.OutputLeftOpen = open, open
 	if !other.Applied {
 		return o
 	}
@@ -104,7 +109,6 @@ func (o Observation) Merge(other Observation) Observation {
 	}
 	merged.Running = o.Running || other.Running
 	merged.RunningHandle = cmp.Or(o.RunningHandle, other.RunningHandle)
-	merged.SettledProcesses = o.SettledProcesses + other.SettledProcesses
 	if merged.TerminationReason == "" || (other.TerminationReason != "" && other.TerminationReason != TerminationExited) {
 		merged.TerminationReason = other.TerminationReason
 	}

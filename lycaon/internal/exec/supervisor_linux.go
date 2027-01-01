@@ -38,11 +38,21 @@ type supervisorLaunchResult struct {
 	PID   int `json:"pid,omitempty"`
 }
 
+// supervisorLastReport is one report made after launch. The supervisor and its
+// relay write to one pipe, so each report names its kind.
+type supervisorLastReport struct {
+	End      *supervisorEndResult `json:"end,omitempty"`
+	Delivery *brokerExitReceipt   `json:"delivery,omitempty"`
+}
+
 // supervisorEndResult is a supervisor's last report. Left says what it could not
 // end of its command, Programs who that is.
 type supervisorEndResult struct {
 	Left     string                  `json:"left,omitempty"`
 	Programs []osprocess.Incarnation `json:"programs,omitempty"`
+	// Ended are the programs that an unsandboxed command had left running when its
+	// stop began.
+	Ended osprocess.Ended `json:"ended,omitzero"`
 }
 
 // supervisorStart is the parent's view of one supervisor's reports.
@@ -61,7 +71,7 @@ type supervisorStart struct {
 // run, end reads what the supervisor left of it, and blocks until the supervisor
 // has said so or is gone. The pipes are closed once the last report is in, whether
 // or not anybody asks for it. An unsupervised command reports nothing.
-func supervisorLaunch(cmd *exec.Cmd) (served int, end func(*os.ProcessState) error, err error) {
+func supervisorLaunch(cmd *exec.Cmd) (served int, end func(*os.ProcessState) (osprocess.Ended, error), err error) {
 	value, ok := supervisorStarts.LoadAndDelete(cmd)
 	if !ok {
 		return 0, nil, nil
@@ -78,11 +88,15 @@ func supervisorLaunch(cmd *exec.Cmd) (served int, end func(*os.ProcessState) err
 	}
 	left := make(chan supervisorEndOutcome, 1)
 	go func() { left <- start.takeEnd(cmd, reports) }()
-	return max(result.PID, 0), func(state *os.ProcessState) error { return (<-left).err(state) }, err
+	return max(result.PID, 0), func(state *os.ProcessState) (osprocess.Ended, error) {
+		outcome := <-left
+		return outcome.ended, outcome.err(state)
+	}, err
 }
 
 type supervisorEndOutcome struct {
 	left    error
+	ended   osprocess.Ended
 	relayed bool
 	receipt brokerExitReceipt
 }
@@ -101,7 +115,7 @@ func (o supervisorEndOutcome) err(state *os.ProcessState) error {
 // that it names before the supervisor may go, so that somebody always knows them.
 func (s supervisorStart) takeEnd(cmd *exec.Cmd, reports *json.Decoder) supervisorEndOutcome {
 	defer s.close()
-	left := supervisorLeft(reports)
+	last, left := supervisorLeft(reports)
 	if left != nil {
 		if cmd.Process != nil {
 			trackReaperMembers(cmd.Process.Pid, leftPrograms(left))
@@ -109,8 +123,17 @@ func (s supervisorStart) takeEnd(cmd *exec.Cmd, reports *json.Decoder) superviso
 		_, _ = s.lifetime.Write([]byte{1}) // one that is gone needs no answer
 	}
 	outcome := supervisorEndOutcome{left: left, relayed: relayedCommand(cmd)}
+	if last.End != nil {
+		outcome.ended = last.End.Ended
+	}
 	if outcome.relayed {
-		_ = reports.Decode(&outcome.receipt)
+		if last.Delivery == nil {
+			last = supervisorLastReport{}
+			_ = reports.Decode(&last)
+		}
+		if last.Delivery != nil {
+			outcome.receipt = *last.Delivery
+		}
 	}
 	return outcome
 }
@@ -121,15 +144,21 @@ func (s supervisorStart) close() {
 	}
 }
 
-func supervisorLeft(reports *json.Decoder) error {
-	var result supervisorEndResult
-	if err := reports.Decode(&result); err != nil {
-		return fmt.Errorf("the command supervisor ended without a report: %w", err)
+// supervisorLeft reads the next report and what it says that the supervisor left.
+// A report by the relay in its place says that the supervisor made none.
+func supervisorLeft(reports *json.Decoder) (supervisorLastReport, error) {
+	var last supervisorLastReport
+	if err := reports.Decode(&last); err != nil {
+		return supervisorLastReport{}, fmt.Errorf("the command supervisor ended without a report: %w", err)
 	}
-	if result.Left != "" {
-		return &unended{cause: errors.New(result.Left), programs: result.Programs}
+	switch {
+	case last.End == nil:
+		return last, errors.New("the command supervisor ended without a report")
+	case last.End.Left != "":
+		return last, &unended{cause: errors.New(last.End.Left), programs: last.End.Programs}
+	default:
+		return last, nil
 	}
-	return nil
 }
 
 func init() {
@@ -172,6 +201,9 @@ func superviseCommand(cmd *exec.Cmd, cleanup func(), priority ProcessPriority) (
 	supervisorStarts.Store(cmd, start)
 	if confine.ReportsSettlement(cmd) {
 		layout = "settlement:" + layout
+	}
+	if leavesPrograms(cmd) {
+		layout = "leaves:" + layout
 	}
 	cmd.Args = append([]string{self, supervisorCommand, layout, string(priority), cmd.Path}, cmd.Args...)
 	cmd.Path = self
@@ -226,20 +258,23 @@ func signalSupervisor(pid int, start int64, hard bool) bool {
 type supervisorTarget struct {
 	descriptors string
 	settlement  bool
-	priority    ProcessPriority
-	path        string
-	args        []string
+	// leaves is LaunchPlan.leavesPrograms.
+	leaves   bool
+	priority ProcessPriority
+	path     string
+	args     []string
 }
 
 func parseSupervisorTarget(args []string) (supervisorTarget, bool) {
 	if len(args) < 4 {
 		return supervisorTarget{}, false
 	}
-	layout, settlement := strings.CutPrefix(args[0], "settlement:")
+	layout, leaves := strings.CutPrefix(args[0], "leaves:")
+	layout, settlement := strings.CutPrefix(layout, "settlement:")
 	if !validFileLayout(layout) {
 		return supervisorTarget{}, false
 	}
-	return supervisorTarget{descriptors: layout, settlement: settlement, priority: ProcessPriority(args[1]), path: args[2], args: args[3:]}, true
+	return supervisorTarget{descriptors: layout, settlement: settlement, leaves: leaves, priority: ProcessPriority(args[1]), path: args[2], args: args[3:]}, true
 }
 
 // command hands the target the descriptors its parent installed for it: the
@@ -293,12 +328,12 @@ func reportLaunch(reports *json.Encoder, started error) error {
 }
 
 // reportEnd tells the engine what is left of the command.
-func reportEnd(reports *json.Encoder, left error) {
-	var result supervisorEndResult
+func reportEnd(reports *json.Encoder, ended osprocess.Ended, left error) {
+	result := supervisorEndResult{Ended: ended}
 	if left != nil {
 		result.Left, result.Programs = left.Error(), leftPrograms(left)
 	}
-	_ = reports.Encode(result) //nolint:errchkjson // An engine still there takes a missing report as an incomplete stop.
+	_ = reports.Encode(supervisorLastReport{End: &result}) //nolint:errchkjson // An engine still there takes a missing report as an incomplete stop.
 }
 
 // watchEngine closes taken once the engine says that it has the last report, and
@@ -383,11 +418,11 @@ func runCommandSupervisor(args []string) int {
 	}
 	finished := make(chan error, 1)
 	go func() { finished <- cmd.Wait() }()
-	result, left := supervision{
-		root: os.Getpid(), primary: cmd.Process.Pid, finished: finished, events: events, gone: gone,
+	result, ended, left := supervision{
+		root: os.Getpid(), primary: cmd.Process.Pid, leaves: target.leaves, finished: finished, events: events, gone: gone,
 		grace: TerminateGrace, ops: treeOps(),
 	}.settle()
-	reportEnd(reports, left)
+	reportEnd(reports, ended, left)
 	if left != nil {
 		select {
 		case <-taken:

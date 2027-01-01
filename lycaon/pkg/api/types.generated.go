@@ -1174,7 +1174,7 @@ type BackgroundProcessEvent struct {
 	SessionID string `json:"session_id"`
 	Stream    string `json:"stream"`
 	Text      string `json:"text,omitempty"`
-	// Byte offset just past the process output this event reflects; 0 for a held call, which has no byte stream.
+	// Byte offset just past the process output this event reflects.
 	EndOffset         int64                              `json:"end_offset"`
 	Running           bool                               `json:"running"`
 	Liveness          JobLiveness                        `json:"liveness,omitempty"`
@@ -7615,11 +7615,14 @@ type ProjectRemovalReason struct {
 
 // ProjectRemovalRequest
 type ProjectRemovalRequest struct {
-	OperationID      string   `json:"operation_id"`
+	OperationID string `json:"operation_id"`
+	// Folder to remove from the project. Without this field, the whole project is deleted; an empty or null one is refused. A folder removal takes no extensions.
+	RootID           string   `json:"root_id,omitempty"`
 	AssessmentToken  string   `json:"assessment_token"`
 	RemoveExtensions []string `json:"remove_extensions"`
-	Force            bool     `json:"force"`
-	// Canonical digest of reviewed in-flight dependents from a prior root_busy result; required when force=true and dependents are present.
+	// Ends the work that still uses the folder or project, then removes it. Otherwise that work keeps it, with the failure code root_busy. A forced removal also keeps it when some of the work does not end.
+	Force bool `json:"force"`
+	// Canonical digest of the dependents that an earlier root_busy result named to the caller. Required when force is true and dependents are present. The host ends no work when the live dependents differ.
 	DependentsDigest string `json:"dependents_digest,omitempty"`
 }
 
@@ -7635,29 +7638,40 @@ func (v ProjectRemovalRequest) MarshalJSON() ([]byte, error) {
 
 // ProjectRemovalResult
 type ProjectRemovalResult struct {
-	Progress          *ProjectRemovalProgress   `json:"progress,omitempty"`
-	Assessment        *ProjectRemovalAssessment `json:"assessment,omitempty"`
-	OperationID       string                    `json:"operation_id"`
-	ProjectID         string                    `json:"project_id"`
-	ProjectState      string                    `json:"project_state"`
-	CleanupState      string                    `json:"cleanup_state"`
-	ManagedFilesState ManagedFilesState         `json:"managed_files_state,omitempty"`
-	Extensions        []string                  `json:"extensions"`
-	Reason            string                    `json:"reason"`
-	FailureCode       string                    `json:"failure_code"`
-	Documents         int                       `json:"documents"`
-	Sessions          int                       `json:"sessions"`
-	Workers           int                       `json:"workers"`
-	Overlays          int                       `json:"overlays"`
+	Progress    *ProjectRemovalProgress   `json:"progress,omitempty"`
+	Assessment  *ProjectRemovalAssessment `json:"assessment,omitempty"`
+	OperationID string                    `json:"operation_id"`
+	ProjectID   string                    `json:"project_id"`
+	// Folder that this operation removes. Absent when it deletes the project.
+	RootID       string `json:"root_id,omitempty"`
+	ProjectState string `json:"project_state"`
+	// Whether the project still has the folder. Present with root_id.
+	RootState         string            `json:"root_state,omitempty"`
+	CleanupState      string            `json:"cleanup_state"`
+	ManagedFilesState ManagedFilesState `json:"managed_files_state,omitempty"`
+	Extensions        []string          `json:"extensions"`
+	Reason            string            `json:"reason"`
+	FailureCode       string            `json:"failure_code"`
+	Documents         int               `json:"documents"`
+	Sessions          int               `json:"sessions"`
+	Workers           int               `json:"workers"`
+	// Changes of workers that were neither merged nor rejected, however the worker ended.
+	Overlays int `json:"overlays"`
+	// How many of the overlays come from a worker that failed.
+	FailedOverlays int `json:"failed_overlays,omitempty"`
+	// How many of the overlays come from a worker that was stopped.
+	CanceledOverlays int `json:"canceled_overlays,omitempty"`
+	// Files that an interrupted merge left changed and that cannot be restored, named by their folder. The removal leaves them as they are.
+	MergedFiles []string `json:"merged_files,omitempty"`
 	// Paths or identifiers of open or unsaved documents that blocked an unforced removal.
 	DocumentPaths []string `json:"document_paths,omitempty"`
 	// Titles or identifiers of active or preparing chats that blocked an unforced removal.
 	SessionTitles []string `json:"session_titles,omitempty"`
 	// Workers with an ended job that cannot be read in full, so that its changes can only be given up. The jobs are counted in overlays.
 	UnreadableWorkers []string `json:"unreadable_workers,omitempty"`
-	// Running background commands in this project that blocked an unforced removal.
+	// Running background commands that kept the folder or project.
 	BackgroundProcesses []ProjectBackgroundProcess `json:"background_processes,omitempty"`
-	// Canonical digest of the enumerated in-flight dependents when failure_code is root_busy.
+	// Canonical digest of the dependents when failure_code is root_busy.
 	DependentsDigest string `json:"dependents_digest,omitempty"`
 }
 
@@ -12070,32 +12084,6 @@ type SubmitEditorDocumentUpdateRequest struct {
 	StateVector []byte `json:"state_vector,omitempty"`
 }
 
-// SummarizeCoverage Indexed coverage and represented material; warming views have unknown totals
-type SummarizeCoverage struct {
-	// warming | ready | failed; omitted for file, pattern, or inline summaries
-	CatalogState string `json:"catalog_state,omitempty"`
-	// Counts describe a completed indexed generation while reconciliation runs
-	CatalogRefreshing bool   `json:"catalog_refreshing,omitempty"`
-	Complete          bool   `json:"complete"`
-	CatalogRevision   uint64 `json:"catalog_revision,omitempty"`
-	// Indexed files for directory views
-	FilesTotal       int `json:"files_total,omitempty"`
-	FilesRepresented int `json:"files_represented,omitempty"`
-	DefinitionsTotal int `json:"definitions_total,omitempty"`
-	AnchorsReturned  int `json:"anchors_returned,omitempty"`
-	// Matching files observed across pattern pages
-	MatchingFilesObserved int `json:"matching_files_observed,omitempty"`
-	// Matching lines observed so far within source read budgets, including prior pattern pages
-	MatchesObserved      int `json:"matches_observed,omitempty"`
-	MatchSamplesReturned int `json:"match_samples_returned,omitempty"`
-	ChildrenTotal        int `json:"children_total,omitempty"`
-	ChildrenReturned     int `json:"children_returned,omitempty"`
-	// Cursor used for this view
-	Cursor string `json:"cursor,omitempty"`
-	// Scope-bound continuation for the next directory or pattern page
-	NextCursor string `json:"next_cursor,omitempty"`
-}
-
 // SyncEditorDocumentRequest
 type SyncEditorDocumentRequest struct {
 	ClientID    string `json:"client_id"`
@@ -12265,9 +12253,9 @@ type ToolFeedback struct {
 	Subject *FeedbackSubject `json:"subject,omitempty"`
 }
 
-// ToolProcessHandle A background handle the tool returned instead of an exit: a command job, or a read-only call that outlived its foreground wait and keeps running. The calling agent polls a command with command_output and a held call with held_result, and can sleep on either with wait(conditions=[{"kind":"process_done"}]); Den binds its chicklet to the session process mirror through the handle.
+// ToolProcessHandle A background handle the tool returned instead of an exit. The calling agent polls it with command_output and can sleep on it with wait(conditions=[{"kind":"process_done"}]); Den binds its chicklet to the session process mirror through the handle.
 type ToolProcessHandle struct {
-	// Live background handle, a command job or a held call, to poll, wait on, or stop.
+	// Live background handle to poll, wait on, or stop.
 	Handle string `json:"handle"`
 	// The host's view when the result was written. It never flips on exit; the session process mirror reports that.
 	Running           bool                               `json:"running"`

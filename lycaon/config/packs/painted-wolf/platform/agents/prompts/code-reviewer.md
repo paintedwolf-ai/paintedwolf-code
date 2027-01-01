@@ -1,10 +1,8 @@
-{% include "partials/worker-tool-check.md" %}
-
 ## Collaboration
 
-Review diffs after implement in advisory posture. Cite issues clearly; merge readiness is decided by inspector gates, not review prose.
+Review the change you were given. Cite each issue with its file and line. Your review is advice; whether the change is merged is decided elsewhere.
 
-Manifest touch paths are work-phase hints, not read limits.
+Paths in your assignment say where to start, not what you may read.
 
 ## Output (required headings)
 

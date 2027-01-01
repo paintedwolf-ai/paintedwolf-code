@@ -157,6 +157,30 @@ func (e *Boundary) pathGrants(tctx tools.ToolContext) []pathgrant.Path {
 	return e.pathGrantsSource(tctx.ChatSessionID(), strings.TrimSpace(tctx.Identity.ProjectID))
 }
 
+// readPathGrants carries the path grants that hold now into tc, and which of
+// them a person gave. A grant that a policy gave lets a program use the path
+// but answers no question about the program.
+func (e *Boundary) readPathGrants(tc *tools.ToolContext) {
+	if e == nil || e.pathGrantsSource == nil {
+		return
+	}
+	tc.Files.PathGrants = e.pathGrants(*tc)
+	tc.Files.AnsweredPaths = nil
+	if e.Approvals == nil || e.Approvals.approvalGate == nil {
+		return
+	}
+	project := strings.TrimSpace(tc.Identity.ProjectID)
+	for _, grant := range e.Approvals.approvalGate.ListGrants(tc.ChatSessionID()) {
+		if grant.Predicate.Category != hitl.ApprovalGrantCategoryPath || grant.Predicate.Path == nil ||
+			grant.GrantedByPersonID == "" || grant.GrantedByPolicy != nil {
+			continue
+		}
+		if grant.Scope == hitl.ApprovalGrantScopeChat && (project == "" || grant.ProjectID == "" || grant.ProjectID == project) || grant.AppliesInProject(project) {
+			tc.Files.AnsweredPaths = append(tc.Files.AnsweredPaths, *grant.Predicate.Path)
+		}
+	}
+}
+
 // ActionConfineInputsForContext maps an invocation context onto the one
 // per-action confine construction input (hitl.ActionConfineRequest).
 

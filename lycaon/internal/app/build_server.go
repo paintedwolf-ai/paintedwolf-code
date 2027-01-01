@@ -52,7 +52,7 @@ import (
 func (b *serveBuilder) wireRuntimeServices() error {
 	b.events.Publisher.Board = b.boards.Snapshot
 	b.interactions = *interactions.New(b.events.Publisher, b.startup.resources)
-	if err := b.interactions.Build(b.sessions.Manager.Processes.HandleCommandCompletion, b.sessions.Manager.Processes.HandleCommandRefusal, b.sessions.Manager.Processes.HandleHeldCallSettled, b.sessions.Manager.Processes.Runs, b.sessions.Manager.Resources.RegisterCleanup); err != nil {
+	if err := b.interactions.Build(b.sessions.Manager.Processes.HandleCommandCompletion, b.sessions.Manager.Processes.HandleCommandRefusal, b.sessions.Manager.Processes.Runs, b.sessions.Manager.Resources.RegisterCleanup); err != nil {
 		return err
 	}
 	b.execution.Host.Commands.SetBackgroundRegistry(b.interactions.Processes)
@@ -61,7 +61,6 @@ func (b *serveBuilder) wireRuntimeServices() error {
 	}
 	b.sessions.Manager.SetBackgroundRegistry(b.interactions.Processes)
 	wireProcessOutputWatchProducer(b, b.watchStore())
-	b.sessions.Manager.SetHeldCalls(b.interactions.Calls)
 	b.sessions.Manager.SetPageRegistry(b.interactions.Pages)
 	if err := b.interactions.RegisterTools(b.execution.Host.Registry, b.boards.BrowserPool, b.boards.Progress); err != nil {
 		return err
@@ -287,6 +286,14 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 	}); err != nil {
 		return err
 	}
+	// Chats are told of a removal before the serve phase starts turns in them, and
+	// after the calls that a stopped turn left open have ended.
+	if err := b.registerRecovery(bootrecovery.Entry{
+		Name: "project-removals", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
+		After: []string{"tool-invocations", "session-turns"}, Run: b.server.Server.Admin.Project.Removal.ResumeRemovals,
+	}); err != nil {
+		return err
+	}
 	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "source-file-requests", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
 		After: []string{"source-mutations", "editor-documents"}, Run: b.server.Server.Sources.Mutations.RecoverFileOperations,
@@ -357,8 +364,8 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 		return err
 	}
 	editorDocuments := editordoc.New(editorStore, b.storage.SourceLedger, b.storage.SourceLedger.History, b.storage.Projects, documentcore.New)
-	if b.worker.merge != nil {
-		b.worker.merge.Documents = editorDocuments
+	if b.workerRuntime.Merge != nil {
+		b.workerRuntime.Merge.Documents = editorDocuments
 	}
 	b.startup.resources.Track("editor-documents", 86, editorDocuments.Close)
 	if err := b.registerRecovery(bootrecovery.Entry{

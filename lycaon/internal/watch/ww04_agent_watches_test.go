@@ -293,24 +293,20 @@ func checkWW04CoordinatorWatchSurface(t *testing.T) {
 	if len(cat.SurfaceIDs()) == 0 {
 		t.Fatal("expected non-empty coordinator surface catalog")
 	}
-	managedCount := 0
 	floorWatchCount := 0
 	for _, surfaceID := range cat.SurfaceIDs() {
-		planWithRoot, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: surfaceID}, 1)
+		plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: surfaceID}, 1)
 		testutil.FailErr(t, "CompileToolPlan "+surfaceID, err)
-		if planWithRoot.Immediate("watch") {
-			floorWatchCount++
+		if !plan.Immediate("watch") {
+			continue
 		}
-		if surface.AllowsWatchManagement(surfaceID) {
-			managedCount++
-			promoted := planWithRoot.Promote("watch_control")
-			if !promoted.Immediate("watch_control") {
-				t.Fatalf("surface %s allows watch management but Promote(watch_control) did not make it immediate", surfaceID)
-			}
+		floorWatchCount++
+		if !plan.Immediate("watch_control") {
+			t.Fatalf("surface %s starts watches and does not offer watch_control", surfaceID)
 		}
 	}
-	if managedCount == 0 || floorWatchCount == 0 {
-		t.Fatalf("expected non-zero managed (%d) and floor watch (%d) coordinator surfaces", managedCount, floorWatchCount)
+	if floorWatchCount == 0 {
+		t.Fatal("no coordinator surface offers watch")
 	}
 }
 
@@ -1068,16 +1064,6 @@ func checkWW04BashCommandWatchHandoff(t *testing.T, base time.Time) {
 		t.Fatalf("explicit watch %s told the finish again: %+v err=%v", explicit.Handle, again, err)
 	}
 
-	// Shell join reconciliation: ReconcileShellJoin settles derived watch without model delivery.
-	joinedHandoff, err := store.HandoffDerivedCommand(t.Context(), owner, auth, "cmd-joined-2", 0)
-	testutil.FailErr(t, "handoff joined command", err)
-	testutil.FailErr(t, "reconcile shell join", store.ReconcileShellJoin(t.Context(), owner, "cmd-joined-2"))
-	joinedView, err := store.Inspect(t.Context(), owner, joinedHandoff.WatchHandle)
-	testutil.FailErr(t, "inspect joined derived watch", err)
-	if joinedView.State != StateTerminal || joinedView.Outcome != OutcomeCompleted || joinedView.PendingMatches != 0 {
-		t.Fatalf("joined derived watch not settled cleanly: %+v", joinedView)
-	}
-
 	// Historical replay orderings H1 (parked before exit), H2 (exit before select), H3 (quiet collection).
 	var h1Wakes atomic.Int32
 	store.SetLeaseWakeHandler(func(_ context.Context, _ awaitstore.Lease, _ awaitstore.Condition) {
@@ -1238,32 +1224,5 @@ func checkWW04WorkerDecisionAndFailureRetry(t *testing.T, base time.Time) {
 	})
 	if info, err := os.Stat(outPath); err != nil || info.Size() == 0 {
 		t.Fatalf("expected non-empty WW04 evidence bundle at %s: err=%v", outPath, err)
-	}
-}
-
-func TestShellJoinKeepsDeliveryOnFailure(t *testing.T) {
-	store, _, owner := openWW04ManualStore(t, time.Now().UTC())
-	ctx := t.Context()
-	const handle = "joined"
-	handoff, err := store.HandoffDerivedCommand(ctx, owner, Authority{RootSessionID: owner.SessionID}, handle, 0)
-	testutil.FailErr(t, "register job", err)
-	_, err = store.db.ExecContext(ctx, `CREATE TRIGGER fail_join BEFORE INSERT ON watch_deliveries
-		BEGIN SELECT RAISE(ABORT, 'fixture'); END`)
-	testutil.FailErr(t, "block delivery write", err)
-	if err := store.ReconcileShellJoin(ctx, owner, handle); err == nil {
-		t.Fatal("failed delivery was acknowledged")
-	}
-	view, err := store.Inspect(ctx, owner, handoff.WatchHandle)
-	testutil.FailErr(t, "inspect retained job", err)
-	if view.State != StateLive {
-		t.Fatalf("a failed join settled the watch: %+v", view)
-	}
-	_, err = store.db.ExecContext(ctx, "DROP TRIGGER fail_join")
-	testutil.FailErr(t, "allow delivery", err)
-	testutil.FailErr(t, "join retained job", store.ReconcileShellJoin(ctx, owner, handle))
-	view, err = store.Inspect(ctx, owner, handoff.WatchHandle)
-	testutil.FailErr(t, "inspect joined job", err)
-	if view.State != StateTerminal {
-		t.Fatalf("a join left its watch live: %+v", view)
 	}
 }

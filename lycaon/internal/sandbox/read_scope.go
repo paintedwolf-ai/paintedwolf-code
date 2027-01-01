@@ -84,7 +84,7 @@ func (b *Boundary) CompileReadScope(ctx context.Context, projectDir, profileID s
 		if scope.allows(relSlash) {
 			return true
 		}
-		return isDir && directoryMayContainReadMatch(scope.patterns, relSlash)
+		return isDir && directoryMayContainReadMatch(scope.patterns, scope.folders.within(relSlash))
 	}
 	return CompiledReadScope{
 		Filter:     filter,

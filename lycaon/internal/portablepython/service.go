@@ -945,10 +945,10 @@ func stateUnsavedChanges(resp *ToolResponse, workspace *workspaceDevice, roots [
 }
 
 // missingChanges names every change that is not on disk now: dropped with the
-// whole settlement, not reached, failed, or still owed. A change that a stop
+// whole settlement, failed, or still owed. A change that a stop
 // left open is not among them.
 func missingChanges(report *pythonruntime.SettlementReport) []pythonruntime.CanonicalTarget {
-	missing := slices.Concat(report.Discarded, report.Unsaved)
+	missing := slices.Clone(report.Discarded)
 	for _, failed := range report.Failed {
 		if failed.Reason == pythonruntime.FileChangeUnresolved {
 			continue

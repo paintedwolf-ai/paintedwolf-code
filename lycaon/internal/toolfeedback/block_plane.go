@@ -188,6 +188,9 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 	}
 	if !code.IsZero() {
 		gc.PutRejectData(code.String(), tr.Data)
+		if base := stringFromMap(tr.Data, "base_overlay_id"); base != "" {
+			gc.Workers.BaseOverlayID = base
+		}
 		if gc.Invocation.Tool == "command" && stringFromMap(gc.ObservationData, "command") == "" {
 			if stage := stringFromMap(tr.Data, "stopped_operation"); stage != "" {
 				gc.ObservationData["command"] = stage
@@ -253,8 +256,6 @@ func applyObservationToken(gc *oar.GuardContext, obs string) {
 		gc.Rejection.ModeDenied = true
 	case "path_escape":
 		gc.Rejection.PathEscape = true
-	case "beyond_eof":
-		gc.Rejection.BeyondEOF = true
 	case "not_running":
 		gc.Rejection.NotRunning = true
 	case "unsupported":

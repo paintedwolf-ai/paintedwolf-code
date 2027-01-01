@@ -1,15 +1,15 @@
 package prompts_test
 
 import (
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -49,9 +49,9 @@ func TestCoordinatorSurfaceFactsTeachesLoadedHTTPRequest(t *testing.T) {
 		t.Fatalf("DeclaredReader: %v", err)
 	}
 	vars := reader.Facts()
-	if vars["profile_has_fetch_url"] != false || vars["more_tools_loadable"] != true {
+	if vars["profile_has_fetch_url"] != false || !slices.Contains(reader.Requestable(), "fetch_url") {
 		t.Fatalf("investigate floor must not teach the unloaded fetch_url: has=%v loadable=%v",
-			vars["profile_has_fetch_url"], vars["more_tools_loadable"])
+			vars["profile_has_fetch_url"], reader.Requestable())
 	}
 	host, turn := coordinatorSurfaceInput(t, toolcontract.SurfaceImplementInvestigate)
 	turn.Plan = turn.Plan.Promote("fetch_url")

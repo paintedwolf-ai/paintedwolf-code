@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -181,39 +182,45 @@ func observeBackgroundOutput(
 	out commandOutput,
 	confinement bgprocess.JobConfinement,
 	terminationReason bgprocess.TerminationReason,
-	settledProcesses int,
+	settledProcesses osprocess.Ended,
 ) commandOutputResult {
 	report := confinement.Report
 	network := confinement.Network()
 	refusals := confinement.Refusals()
+	observed := confinement.RefusalContext(out.Running, terminationReason, settledProcesses)
 	if out.Running {
-		settledProcesses = 0
+		observed.RunningHandle = out.Handle
 	}
+	stamped := confine.StampRefusal("command_output", tctx.Identity.SessionID, confinement.Boundary, observed)
+	merged := confinement.MergedObservation(stamped.Observation)
+	stamped.Observation = confine.Observation{Settled: merged.Settled, OutputLeftOpen: merged.OutputLeftOpen}
 	if confinement.Boundary.Applied {
-		observed := confinement.RefusalContext(out.Running, terminationReason, settledProcesses)
-		if out.Running {
-			observed.RunningHandle = out.Handle
-		}
-		stamped := confine.StampRefusal("command_output", tctx.Identity.SessionID, confinement.Boundary, observed)
-		stamped.Observation = confinement.MergedObservation(stamped.Observation)
-		if !out.Running {
-			settledProcesses = stamped.Observation.SettledProcesses
-		}
+		stamped.Observation = merged
 		report.BoundaryRefusal = string(stamped.Attribution)
-		if tctx.Effects.Out != nil {
-			tctx.Effects.Out.Facts = tools.ApplyRefusalFacts(tctx.Effects.Out.Facts, stamped)
-		}
 	}
-	return commandOutputResult{commandOutput: out, SettledProcesses: settledProcesses, Network: network, Report: report.WithSandboxRefusals(refusals)}
+	if out.Running {
+		stamped.Observation.Settled, stamped.Observation.OutputLeftOpen = confine.Settled{}, false
+	}
+	settledProcesses = stamped.Observation.Settled.Ended
+	if tctx.Effects.Out != nil {
+		tctx.Effects.Out.Facts = tools.ApplyRefusalFacts(tctx.Effects.Out.Facts, stamped)
+	}
+	return commandOutputResult{commandOutput: out, SettledProcesses: settledProcesses.Count, Network: network, Report: report.WithSandboxRefusals(refusals)}
 }
 
-// missingCommandHandleReject picks COMMAND_OUTPUT_NO_LIVE_JOB when nothing is running.
+// missingCommandHandleReject names the command jobs running in the session, or
+// says that there are none.
 func missingCommandHandleReject(reg *bgprocess.Registry, sessionID, handle string) error {
-	data := map[string]any{"handle": handle}
-	if reg == nil || !reg.HasRunning(sessionID) {
-		return &toolrejection.ToolReject{Code: policycode.CommandOutputNoLiveJob, Data: data}
+	var running []string
+	for _, job := range reg.ActiveJobs(sessionID) {
+		running = append(running, job.Handle)
 	}
-	return &toolrejection.ToolReject{Code: policycode.BackgroundHandleNotFound, Data: data}
+	reject := &toolrejection.ToolReject{Code: policycode.BackgroundHandleNotFound, Data: map[string]any{"handle": handle}}
+	if len(running) == 0 {
+		reject.Code = policycode.CommandOutputNoLiveJob
+	}
+	reject.SetOpenHandles(running)
+	return reject
 }
 
 func commandStartError(err error) error {

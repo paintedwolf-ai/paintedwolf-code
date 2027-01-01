@@ -206,11 +206,6 @@ func TestWorkerChildPromptUsesToolPolicy(t *testing.T) {
 	if !has("command") {
 		t.Fatalf("implementer child must list command on wire, got %v", names)
 	}
-	for _, retired := range []string{"edit", "replace_lines"} {
-		if has(retired) {
-			t.Fatalf("implementer child must not list retired tool %q, got %v", retired, names)
-		}
-	}
 }
 
 func TestMockLLMRecoversPersistedToolSchemas(t *testing.T) {

@@ -16,7 +16,6 @@ type BatchPolicy uint8
 const (
 	BatchSerial BatchPolicy = iota
 	BatchShared
-	BatchSameTool
 )
 
 // String returns the catalog batch value.
@@ -24,8 +23,6 @@ func (p BatchPolicy) String() string {
 	switch p {
 	case BatchShared:
 		return nativemanifest.BatchShared
-	case BatchSameTool:
-		return nativemanifest.BatchSameTool
 	default:
 		return nativemanifest.BatchSerial
 	}
@@ -36,15 +33,12 @@ type TurnOrder uint8
 
 const (
 	TurnOrderNormal TurnOrder = iota
-	TurnOrderLate
 	TurnOrderTerminal
 )
 
 // String returns the catalog order value.
 func (o TurnOrder) String() string {
 	switch o {
-	case TurnOrderLate:
-		return nativemanifest.TurnOrderLate
 	case TurnOrderTerminal:
 		return nativemanifest.TurnOrderTerminal
 	default:
@@ -228,9 +222,7 @@ type Contract struct {
 	Owner                 string
 	Reversibility         Reversibility
 	Batch                 BatchPolicy
-	BatchOptInArg         string
 	BatchConcurrencyLimit int
-	BatchSerialWhenArg    string
 	Order                 TurnOrder
 	Lifecycle             Lifecycle
 	AskAllowed            bool
@@ -245,8 +237,6 @@ type Contract struct {
 	ChunkablePayload bool
 	// SurveyNeutral preserves the read-only streak for bookkeeping calls.
 	SurveyNeutral bool
-	// DetachAfterBudget lets a call outlive its foreground wait as a held call.
-	DetachAfterBudget bool
 	// SessionScope is the session shape this tool belongs to. Empty admits both.
 	SessionScope SessionScope
 	// SocketArg names the argument whose AF_UNIX socket the tool dials itself;
@@ -370,26 +360,6 @@ func (c Contract) Concurrent() bool {
 	return c.Batch != BatchSerial
 }
 
-// ConcurrentFor reports whether one call enables sibling execution.
-func (c Contract) ConcurrentFor(args map[string]any) bool {
-	if !c.Concurrent() {
-		return false
-	}
-	if c.BatchOptInArg == "" {
-		return c.batchArgsAdmitConcurrency(args)
-	}
-	enabled, _ := args[c.BatchOptInArg].(bool)
-	return enabled && c.batchArgsAdmitConcurrency(args)
-}
-
-func (c Contract) batchArgsAdmitConcurrency(args map[string]any) bool {
-	if c.BatchSerialWhenArg == "" {
-		return true
-	}
-	_, present := args[c.BatchSerialWhenArg]
-	return !present
-}
-
 // Evidence returns the proof obligation implied by the subsystem-owner boundary.
 func (c Contract) Evidence() EvidencePolicy {
 	switch c.Lifecycle {
@@ -432,15 +402,14 @@ func (c Contract) Recovery() RecoveryPolicy {
 
 // Digest binds invocation receipts to execution and recovery policy.
 func (c Contract) Digest() string {
+	// The empty fields keep the digests that saved receipts already carry.
 	fields := []string{
 		"invocation-contract-v3", strings.TrimSpace(c.Owner),
 		strconv.Itoa(int(c.Reversibility)), strconv.Itoa(int(c.Batch)),
-		strings.TrimSpace(c.BatchOptInArg), strconv.Itoa(c.BatchConcurrencyLimit),
-		strings.TrimSpace(c.BatchSerialWhenArg),
+		"", strconv.Itoa(c.BatchConcurrencyLimit), "",
 		strconv.Itoa(int(c.Order)), strconv.Itoa(int(c.Lifecycle)),
 		string(c.Evidence()), string(c.Recovery()),
 		strconv.FormatUint(uint64(c.Capabilities), 10),
-		strconv.FormatBool(c.DetachAfterBudget),
 	}
 	if c.LandsWorkerFiles {
 		fields = append(fields, "lands_worker_files:true")
@@ -474,15 +443,6 @@ func External(owner string) Contract {
 }
 
 // BatchGroupableCalls reports whether two calls may execute together.
-func BatchGroupableCalls(aName string, aArgs map[string]any, a Contract, bName string, bArgs map[string]any, b Contract) bool {
-	if aName == "" || bName == "" {
-		return false
-	}
-	if !a.ConcurrentFor(aArgs) || !b.ConcurrentFor(bArgs) {
-		return false
-	}
-	if a.Batch == BatchSameTool || b.Batch == BatchSameTool {
-		return aName == bName && a.Batch == BatchSameTool && b.Batch == BatchSameTool
-	}
+func BatchGroupableCalls(a, b Contract) bool {
 	return a.Batch == BatchShared && b.Batch == BatchShared
 }

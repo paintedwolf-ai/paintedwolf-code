@@ -35,6 +35,8 @@ type Refusal struct {
 	ResultOps    []workerstate.Operation
 	ResultFacts  workerstate.ResultFacts
 	Recovery     workerstate.RecoveryCause
+	// ClearableResults are unreadable results to acknowledge before another round.
+	ClearableResults []string
 }
 
 func resultRefusal(snap Snapshot, resultID string, rf workerstate.ResultFacts, ops []workerstate.Operation, op workerstate.Operation) *Refusal {
@@ -49,7 +51,7 @@ func resultRefusal(snap Snapshot, resultID string, rf workerstate.ResultFacts, o
 }
 
 func refusal(snap Snapshot, op workerstate.Operation) *Refusal {
-	r := &Refusal{Worker: snap.Worker.Name, Op: op, View: snap.View, WorkflowWorkID: snap.Worker.WorkflowWorkID, Recovery: snap.Facts.Recovery}
+	r := &Refusal{Worker: snap.Worker.Name, Op: op, View: snap.View, WorkflowWorkID: snap.Worker.WorkflowWorkID, Recovery: snap.Facts.Recovery, ClearableResults: snap.ClearableResults()}
 	// Work on a closed worker goes on in a new one, which can build only on open changes.
 	closed := snap.View.State == api.WorkerStateClosed
 	for i := len(snap.Rounds) - 1; i >= 0; i-- {
@@ -828,6 +830,12 @@ func (s *Service) AccountVerdictJobs(ctx context.Context, sessionID, toolCallID 
 // is stopped with work left.
 func (s *Service) WorkerStoppedWithWorkLeft(ctx context.Context, actor workerrecords.Actor, resultID string) (string, bool, error) {
 	return s.Reader.WorkerStoppedWithWorkLeft(ctx, actor, resultID)
+}
+
+// WorkerView reads the state of the worker with this name and the operations
+// it admits.
+func (s *Service) WorkerView(ctx context.Context, actor workerrecords.Actor, name string) (workerstate.View, error) {
+	return s.Reader.WorkerView(ctx, actor, name)
 }
 
 // reviewSubject is the sealed subject a reviewer's every round reads.

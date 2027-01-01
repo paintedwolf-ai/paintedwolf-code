@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // ContentReviewRule matches edits by path and optional tool.
@@ -137,6 +138,13 @@ func (s *ReviewStore) readProject(projectDir string) (ReviewConfig, bool, *Proje
 
 // reviewEverythingRule stands in for a project review.yaml the host could not
 // read: the paths it protected are unknown, so every edit asks for review.
+// reviewRuleAppliesToTool reports whether the rule is about tool. One without a
+// tool is about every tool.
+func reviewRuleAppliesToTool(rule ContentReviewRule, tool string) bool {
+	ruleTool := strings.TrimSpace(rule.Tool)
+	return ruleTool == "" || toolcontract.ReviewNameCovers(ruleTool, tool)
+}
+
 func reviewEverythingRule(rejected ProjectRejection) ContentReviewRule {
 	return ContentReviewRule{Path: "**", Reason: "Every edit asks for review until this project's review settings can be read (" + rejected.Detail + ")."}
 }
@@ -163,7 +171,7 @@ func (s *ReviewStore) PutProject(projectDir string, cfg ReviewConfig) error {
 func (cfg ReviewConfig) MatchesReviewPath(tool, root, path string) bool {
 	now := time.Now()
 	for _, r := range cfg.ReviewPaths {
-		if r.Tool != "" && r.Tool != tool {
+		if !reviewRuleAppliesToTool(r, tool) {
 			continue
 		}
 		if r.DisabledUntil != nil && r.DisabledUntil.After(now) {

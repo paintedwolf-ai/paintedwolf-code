@@ -3,9 +3,6 @@ description: Coordinator that restores files, reaches the network read-only and 
 command_effects: [read_only, network_egress]
 command_tokens: [session-owned-process-control]
 tools:
-  code_rewrite: true
-  survey_repo: sticky
-  summarize: sticky
   inspect_source: sticky
   recall: sticky
   pack_board: sticky
@@ -23,7 +20,6 @@ tools:
   workflow_compose_from_template: sticky
   workflow_catalog_summaries: sticky
   workflow_persist: sticky
-  workflow_user_feedback: sticky
   ask_user: sticky
   workflow_advance: sticky
   workflow_transition: sticky
@@ -42,8 +38,6 @@ tools:
   fetch_url: sticky
   command: sticky
   command_output: true
-  held_result: true
-  held_stop: true
   skills_read: sticky
   secret_generate: sticky
   secret_list: sticky

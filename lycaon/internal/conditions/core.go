@@ -194,9 +194,6 @@ func registerCoreTools(reg *ConditionRegistry) error {
 		{"tool_is_delegation", func(ec EvalContext) (bool, error) {
 			return toolcontract.InvocationClassesOf(ec.ToolName).Delegation, nil
 		}},
-		{"tool_is_handoff", func(ec EvalContext) (bool, error) {
-			return toolcontract.InvocationClassesOf(ec.ToolName).Handoff, nil
-		}},
 		{"tool_is_task", func(ec EvalContext) (bool, error) {
 			return toolcontract.InvocationClassesOf(ec.ToolName).Task, nil
 		}},
@@ -462,11 +459,11 @@ func namedAgent(name string, args map[string]any) (string, bool) {
 	return agent, classes.Has(toolcontract.ClassTaskDispatch) || agent != ""
 }
 
-// isHighRiskTool classifies workflow state, handoffs, delegation, and worker
+// isHighRiskTool classifies workflow state, delegation, and worker
 // rounds on an agent whose profile can change files.
 func isHighRiskTool(name string, args map[string]any) bool {
 	classes := toolcontract.InvocationClassesOf(name)
-	if classes.State || classes.Handoff || classes.Delegation {
+	if classes.State || classes.Delegation {
 		return true
 	}
 	return NamedAgentChangesFiles(name, args)

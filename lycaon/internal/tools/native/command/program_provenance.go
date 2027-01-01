@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -20,7 +21,7 @@ import (
 )
 
 type programCustodyReader interface {
-	ExternalCustody(ctx context.Context, sessionID, projectDir, excludeWrite string) (evidence.RecordedOrigins, error)
+	ExternalCustody(ctx context.Context, sessionID, excludeWrite string) (evidence.RecordedOrigins, error)
 	EvidenceVersion(ctx context.Context, sessionID, excludeWrite string) (evidence.CustodyVersion, error)
 }
 
@@ -59,7 +60,7 @@ type programProvenanceState struct {
 }
 
 type announcedOriginKey struct {
-	path   string
+	file   evidence.OriginFile
 	folder bool
 }
 
@@ -69,6 +70,11 @@ type opProvenanceTracker struct {
 	// origins is external content the op has read from files, pipes, records, or
 	// the network; what it received from them may be in anything it writes.
 	origins evidence.ExternalContent
+	// unchecked are files whose origin is known from the record already loaded.
+	// recheck looks them up in the current one before anybody uses origins.
+	unchecked map[evidence.OriginFile]struct{}
+	recheck   func(files []evidence.OriginFile) evidence.ExternalContent
+	recheckMu sync.Mutex
 	// inPipe is the upstream pipe this op reads from, if any.
 	inPipe originPipeReader
 	// beforeOnce captures the pre-write custody snapshot once when the op
@@ -133,6 +139,28 @@ func (t *opProvenanceTracker) addOrigins(content evidence.ExternalContent) {
 	t.origins.Add(content)
 }
 
+func (t *opProvenanceTracker) addUnchecked(file evidence.OriginFile, recheck func(files []evidence.OriginFile) evidence.ExternalContent) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.unchecked == nil {
+		t.unchecked = map[evidence.OriginFile]struct{}{}
+	}
+	t.unchecked[file], t.recheck = struct{}{}, recheck
+}
+
+// recheckReads returns once every read so far is checked, also by another caller.
+func (t *opProvenanceTracker) recheckReads() {
+	t.recheckMu.Lock()
+	defer t.recheckMu.Unlock()
+	t.mu.Lock()
+	unchecked, recheck := t.unchecked, t.recheck
+	t.unchecked = nil
+	t.mu.Unlock()
+	if len(unchecked) > 0 {
+		t.addOrigins(recheck(slices.Collect(maps.Keys(unchecked))))
+	}
+}
+
 func (t *opProvenanceTracker) setInputPipe(p originPipeReader) {
 	if t == nil || p == nil {
 		return
@@ -149,6 +177,7 @@ func (t *opProvenanceTracker) contentOrigins() evidence.ExternalContent {
 	if t == nil {
 		return evidence.ExternalContent{}
 	}
+	t.recheckReads()
 	t.mu.Lock()
 	content := t.origins.Clone()
 	inPipe := t.inPipe
@@ -161,38 +190,37 @@ func (t *opProvenanceTracker) contentOrigins() evidence.ExternalContent {
 	return content
 }
 
-func (r *programRun) projectDir() string {
-	if r == nil {
-		return ""
-	}
-	for _, attached := range r.tc.Source.Roots {
-		if attached.ID == r.tc.Source.ActiveRootID && attached.Path != "" {
-			return attached.Path
-		}
-	}
-	if len(r.tc.Source.Roots) > 0 {
-		return r.tc.Source.Roots[0].Path
-	}
-	return ""
-}
-
-// normalizeProvenancePath is the one name that a file's origin is recorded and
-// looked up under, in a worker's copy of the project as in the project.
-func (r *programRun) normalizeProvenancePath(path string) string {
+// originFile names the file whose origin is recorded and looked up, in a worker's
+// copy of the project as in the project.
+func (r *programRun) originFile(path string) evidence.OriginFile {
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return ""
+		return evidence.OriginFile{}
 	}
-	// Readers name the session's own folders by area, wherever these are.
-	for _, areas := range r.sessionAreas() {
-		if address, ok := areas.DisplayAbs(path, "@"); ok {
-			return address
+	if _, _, ok := projectroot.SessionAddress(path); ok {
+		return r.sessionFile(path)
+	}
+	for _, area := range r.sessionAreas() {
+		if address, ok := area.DisplayAbs(path, "@"); ok {
+			return r.sessionFile(address)
 		}
 	}
-	if root, rel, ok := r.tc.SourceLocation(path); ok && !root.External {
-		return projectroot.DisplayPath(r.tc.Source.Roots, r.tc.Source.ActiveRootID, root.ID, rel)
+	if root, rel, ok := r.tc.SourceLocation(path); ok && !root.External && !root.Outside {
+		return evidence.FileInRoot(root.ID, rel)
 	}
-	return filepath.ToSlash(filepath.Clean(path))
+	if !filepath.IsAbs(path) {
+		return evidence.FileInRoot("", filepath.Clean(path))
+	}
+	return evidence.FileOutside(path)
+}
+
+func (r *programRun) sessionFile(address string) evidence.OriginFile {
+	areas := r.sessionAreas()
+	abs := evidence.AreaPath(areas[1], address)
+	if abs == "" {
+		abs = evidence.AreaPath(areas[0], address)
+	}
+	return evidence.FileInSession(r.tc.Identity.SessionID, address, abs)
 }
 
 // sessionAreas is the session's folders as given and with links resolved. A
@@ -205,28 +233,38 @@ func (r *programRun) sessionAreas() [2]projectroot.SessionAreas {
 	return r.provenance.areas
 }
 
-func (r *programRun) recordReadPath(ctx context.Context, tracker *opProvenanceTracker, normPath string) {
-	if r == nil || tracker == nil || normPath == "" {
+// recordReadPath gives the operation the origin of a file it reads. A walk reads
+// many files, so the store is asked for newer records once for all of them, when
+// the origins are used.
+func (r *programRun) recordReadPath(ctx context.Context, tracker *opProvenanceTracker, file evidence.OriginFile) {
+	if r == nil || tracker == nil || !file.Named() {
 		return
 	}
-	content, err := r.lookupCustody(context.WithoutCancel(ctx), []string{normPath})
+	ctx = context.WithoutCancel(ctx)
+	stored, err := r.loadedCustody(ctx)
 	if err != nil {
-		// A read can still deliver its bytes. A write needs the prior
-		// record and refuses separately before it changes a file.
-		content = evidence.ExternalContent{Held: true}
+		tracker.addOrigins(unreadOrigin)
+		return
 	}
-	tracker.addOrigins(content)
+	tracker.addOrigins(r.provenance.origins.of(file, stored))
+	tracker.addUnchecked(file, func(files []evidence.OriginFile) evidence.ExternalContent {
+		content, err := r.lookupCustody(ctx, files)
+		if err != nil {
+			return unreadOrigin
+		}
+		return content
+	})
 }
+
+// unreadOrigin stands for a record that cannot be read. A read can still deliver
+// its bytes. A write needs the record and refuses by itself before it changes a file.
+var unreadOrigin = evidence.ExternalContent{Held: true}
 
 func (r *programRun) observeProvenanceFileRead(ctx context.Context, path string) {
 	if r == nil {
 		return
 	}
-	norm := r.normalizeProvenancePath(path)
-	if norm == "" {
-		return
-	}
-	r.recordReadPath(ctx, opTrackerFromContext(ctx), norm)
+	r.recordReadPath(ctx, opTrackerFromContext(ctx), r.originFile(path))
 }
 
 func (r *programRun) beginOpTracker() *opProvenanceTracker {
@@ -255,7 +293,7 @@ func (r *programRun) observeSources(ctx context.Context, tracker *opProvenanceTr
 	changes := r.fileChangeObserver(ctx, tracker)
 	ctx = withOpTracker(ctx, tracker)
 	ctx = evidence.WithExchangeProvenanceObserver(ctx, tracker.addExchange)
-	ctx = evidence.WithContentReadObserver(ctx, func(path string) { r.recordReadPath(ctx, tracker, r.normalizeProvenancePath(path)) })
+	ctx = evidence.WithContentReadObserver(ctx, func(path string) { r.recordReadPath(ctx, tracker, r.originFile(path)) })
 	ctx = evidence.WithContentOriginsReader(ctx, tracker.contentOrigins)
 	ctx = evidence.WithUnpackFilesObserver(ctx, r.unpackFilesObserver(ctx))
 	return evidence.WithFileChangeObserver(ctx, changes)
@@ -269,7 +307,7 @@ func (r *programRun) wrapProducerStreams(ctx context.Context, tracker *opProvena
 			ReadCloser: tr.ReadCloser,
 			run:        tr.run,
 			tracker:    tracker,
-			path:       tr.path,
+			file:       tr.file,
 		}
 	}
 	tracker.setInputPipe(originPipeFromReader(streams.Input))
@@ -336,10 +374,10 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 		}
 		content := evidence.ExternalContent{Held: true, URLs: ex.ObservedURLs}
 		for _, f := range ex.JoinedFiles {
-			r.provenance.origins.add(r.normalizeProvenancePath(f), content, false)
+			r.provenance.origins.add(r.originFile(f), content, false)
 		}
 		for _, dir := range ex.WrittenTrees {
-			r.provenance.origins.add(r.normalizeProvenancePath(dir), content, true)
+			r.provenance.origins.add(r.originFile(dir), content, true)
 		}
 		if ex.WroteStdout {
 			r.routeExternalStream(outClass, content)
@@ -442,7 +480,7 @@ func (r *ProgramRuntime) TrackSources(ctx context.Context, tool string, tc tools
 		prov.DirectWriteID = run.provenance.directWriteID
 		prov.Tool = tool
 		_, err = r.Provenance.CommitProgramHTTPProvenance(endCtx, evidence.ProgramProvenanceTarget{
-			SessionID: tc.Identity.SessionID, ChatSessionID: tc.ChatSessionID(), ProjectDir: run.projectDir(),
+			SessionID: tc.Identity.SessionID, ChatSessionID: tc.ChatSessionID(),
 		}, prov)
 		if err != nil {
 			return fmt.Errorf("record the origins of what %s wrote: %w", tool, err)

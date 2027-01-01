@@ -61,14 +61,14 @@ func TestSecretUsageForTurnRespectsOfferedTools_Card05(t *testing.T) {
 		t.Fatalf("command-only usage must not name unoffered tools: %q", usage)
 	}
 
-	var tcEditOnly tools.ToolContext
-	tcEditOnly.Turn.TurnOfferedToolNames = []string{"edit", "write", "secret_generate"}
-	usageEdit := native.SecretUsageForTurn(tcEditOnly, "GRAFANA_PASS")
-	if strings.Contains(usageEdit, "command") || strings.Contains(usageEdit, "terminal") {
-		t.Fatalf("edit-only usage must not name unoffered command/terminal: %q", usageEdit)
+	var tcWriteOnly tools.ToolContext
+	tcWriteOnly.Turn.TurnOfferedToolNames = []string{"write", "secret_generate"}
+	usageWrite := native.SecretUsageForTurn(tcWriteOnly, "GRAFANA_PASS")
+	if strings.Contains(usageWrite, "command") || strings.Contains(usageWrite, "terminal") {
+		t.Fatalf("write-only usage must not name unoffered command/terminal: %q", usageWrite)
 	}
-	if !strings.Contains(usageEdit, "reference token") {
-		t.Fatalf("edit-only usage should mention reference token: %q", usageEdit)
+	if !strings.Contains(usageWrite, "reference token") {
+		t.Fatalf("write-only usage should mention reference token: %q", usageWrite)
 	}
 }
 
