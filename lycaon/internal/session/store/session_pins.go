@@ -103,8 +103,6 @@ func writePins(
 		return err
 	}
 	id = strings.TrimSpace(id)
-	unlock := s.lockMutation(id)
-	defer unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

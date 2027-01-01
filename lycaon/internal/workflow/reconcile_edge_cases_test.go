@@ -91,7 +91,7 @@ func TestRepeatCancelCatchesUpCleanupAndReconcilesParent(t *testing.T) {
 
 	// Cancel the child directly without reconciling its parent to simulate a
 	// crash between commit and parent reconciliation.
-	_, err = f.mgr.Controls.CancelRun(ctx, child.ID, 0, "first cancel", true)
+	_, err = f.mgr.Controls.CancelRun(ctx, child.ID, 0, "first cancel", false)
 	testutil.FailErr(t, "CancelRun child", err)
 	stuckParent, err := f.wfStore.Runs.Get(ctx, parent.ID)
 	testutil.FailErr(t, "reload stuck parent", err)

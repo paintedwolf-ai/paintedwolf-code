@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -113,7 +114,7 @@ func TestWatchConditionSchemaMatchesRootAuthorityAcrossPreparationAndTurn(t *tes
 	testutil.FailErr(t, "create rootless session", err)
 	_, err = projects.DetachRoot(ctx, rootlessProj.ID, rootlessProj.Roots[0].ID)
 	testutil.FailErr(t, "detach last root from rootless project", err)
-	testutil.FailErr(t, "set rootless agent type", manager.Chats.SetAgentType(ctx, rootlessSess.ID, orchestration.ProfileCoordinator))
+	storetest.SetAgentType(t, fixture.Store, rootlessSess.ID, orchestration.ProfileCoordinator)
 
 	cases := []struct {
 		name            string

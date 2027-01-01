@@ -102,3 +102,23 @@ func (h *interposedHandle) BeginTx(ctx context.Context, opts *sql.TxOptions) (*s
 	}
 	return h.ReadHandle.BeginTx(ctx, opts)
 }
+
+// RejectScaffoldChange makes each later change of a chat's workflow start record
+// fail, either as the record is read or once the change is to be stored. The
+// result makes the record work again.
+func RejectScaffoldChange(t testing.TB, database db.Handle, reading bool) (restore func()) {
+	t.Helper()
+	reject := `CREATE TRIGGER reject_scaffold_change BEFORE UPDATE ON session_workflow_scaffold BEGIN SELECT RAISE(ABORT, 'fixture scaffold failure'); END`
+	accept := `DROP TRIGGER reject_scaffold_change`
+	if reading {
+		reject = `ALTER TABLE session_workflow_scaffold RENAME TO unreadable_scaffold`
+		accept = `ALTER TABLE unreadable_scaffold RENAME TO session_workflow_scaffold`
+	}
+	_, err := database.ExecContext(t.Context(), reject)
+	testutil.FailErr(t, "reject scaffold changes", err)
+	return func() {
+		t.Helper()
+		_, err := database.ExecContext(t.Context(), accept)
+		testutil.FailErr(t, "accept scaffold changes", err)
+	}
+}

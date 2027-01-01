@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -130,7 +131,7 @@ func (p *programHost) withClientAt(t *testing.T, dir string, model modelcall.LLM
 		ChatSessionID: sess.ID,
 		Key:           string(wire.GateUnobservedChannel) + ":unconfined",
 	}, 0)
-	testutil.FailErr(t, "set agent type", h.Sessions.Manager.Chats.SetAgentType(t.Context(), sess.ID, "implementer"))
+	storetest.SetAgentType(t, h.Store, sess.ID, "implementer")
 	return &commandProgramSession{h: h, dir: dir, project: projectID, session: sess.ID}
 }
 
@@ -324,7 +325,7 @@ func TestCommandProgramRefusesUnknownCapabilityRequestKeys(t *testing.T) {
 	h := wiring.BuildForTest(t, wiring.WithLLMClient(mock))
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, t.TempDir())
 	testutil.FailErr(t, "create session", err)
-	testutil.FailErr(t, "set agent type", h.Sessions.Manager.Chats.SetAgentType(t.Context(), sess.ID, "implementer"))
+	storetest.SetAgentType(t, h.Store, sess.ID, "implementer")
 	_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "run the program")
 	testutil.FailErr(t, "prompt", err)
 	msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
