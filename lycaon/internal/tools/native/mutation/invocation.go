@@ -145,6 +145,11 @@ func (inv *invocation) bindInput(operand string) (projectpaths.BoundPath, error)
 	if err != nil {
 		return projectpaths.BoundPath{}, err
 	}
+	// Binding for reading accepts an address below an ordinary file, and the
+	// copy would report it as a protected path.
+	if _, err := os.Lstat(bound.Resolved.Abs); errors.Is(err, syscall.ENOTDIR) {
+		return projectpaths.BoundPath{}, selectionError(operand, err)
+	}
 	if err := native.SaveResolvedDrafts(inv.ctx, inv.tc, bound.Resolved, true); err != nil {
 		return projectpaths.BoundPath{}, err
 	}
