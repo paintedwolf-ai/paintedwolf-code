@@ -14,41 +14,84 @@ import (
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
-// checkEditGrant reports a prompt whose word on project edits differs from what
-// the host admits. It reads the facts behind the sentences, so their wording may
-// change.
-func checkEditGrant(label, surfaceID string, effects toolcontract.CommandEffects, offered []string, vars map[string]any) []string {
-	edit, _ := vars["card_may_edit"].(bool)
-	limited, _ := vars["write_scope_set"].(bool)
+// admittedWrites is where the host lets the offered tools change files.
+func admittedWrites(surfaceID string, effects toolcontract.CommandEffects, offered []string, limited bool) (prompts.StepWrites, error) {
 	mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
 	if err != nil {
-		return []string{fmt.Sprintf("%s: %v", label, err)}
+		return "", err
 	}
 	changes := slices.Contains(offered, toolcontract.ToolRestoreVersion) ||
 		effects.Allows(mutation) && (slices.Contains(offered, toolcontract.ToolCommand) || slices.Contains(offered, toolcontract.ToolPython))
-	if admitted := changes && (toolcontract.SurfaceAdmitsProductWrites(surfaceID) || !limited); edit != admitted {
-		return []string{fmt.Sprintf("%s: the prompt says edits=%t where the host admits project edits=%t", label, edit, admitted)}
+	switch {
+	case !changes:
+		return prompts.StepWritesNone, nil
+	case toolcontract.SurfaceAdmitsProductWrites(surfaceID) || !limited:
+		return prompts.StepWritesProject, nil
+	}
+	return prompts.StepWritesNamed, nil
+}
+
+// checkEditGrant reports a turn whose step_writes differs from what the host
+// admits.
+func checkEditGrant(label, surfaceID string, effects toolcontract.CommandEffects, offered []string, vars map[string]any) []string {
+	globs, _ := vars["write_globs"].([]string)
+	writes, err := admittedWrites(surfaceID, effects, offered, sandbox.ScopeSet(globs))
+	if err != nil {
+		return []string{fmt.Sprintf("%s: %v", label, err)}
+	}
+	if got := vars["step_writes"]; got != string(writes) {
+		return []string{fmt.Sprintf("%s: step_writes is %v where the host admits %q", label, got, writes)}
 	}
 	return nil
 }
 
-// renderCoordinatorEditGrants crosses the command effects of a coordinator
-// profile with its write scope, the tools that may change files and the surfaces
-// that restrict them, and renders every text that says what the turn may change
-// or run.
-func renderCoordinatorEditGrants(ctx context.Context, s *Stock, sum *CartesianSummary) error {
-	effectSets := [][]toolcontract.CommandEffectClass{
-		{toolcontract.CommandReadOnly},
-		{toolcontract.CommandReadOnly, toolcontract.CommandMutation},
-		{toolcontract.CommandReadOnly, toolcontract.CommandExternalExec},
-		{toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec},
+// reachTexts holds one text for each reach of each template.
+type reachTexts map[string]map[string]string
+
+// add reports a template that words one reach in two ways.
+func (r reachTexts) add(label, template, reach, text string) []string {
+	if r[template] == nil {
+		r[template] = map[string]string{}
 	}
+	prior, seen := r[template][reach]
+	r[template][reach] = text
+	if seen && prior != text {
+		return []string{fmt.Sprintf("%s: %s has two texts for the reach %q", label, template, reach)}
+	}
+	return nil
+}
+
+// collisions reports templates that say the same of two different reaches.
+func (r reachTexts) collisions() []string {
+	var out []string
+	for template, texts := range r {
+		reachOf := map[string]string{}
+		for reach, text := range texts {
+			if other, ok := reachOf[text]; ok {
+				out = append(out, fmt.Sprintf("%s says the same for %q and %q", template, reach, other))
+			}
+			reachOf[text] = reach
+		}
+	}
+	return out
+}
+
+// renderCoordinatorEditGrants crosses the command effects and tokens of a
+// coordinator profile with its write scope, the tools that may change files and
+// the surfaces that restrict them. Every text that says what the turn may change
+// or run must tell apart each reach the host admits. It compares the rendered
+// texts with each other, so their wording may change.
+func renderCoordinatorEditGrants(ctx context.Context, s *Stock, sum *CartesianSummary) error {
 	tools := []string{toolcontract.ToolCommand, toolcontract.ToolPython, toolcontract.ToolRestoreVersion}
-	commandTexts := map[string]string{}
+	texts := reachTexts{}
+	sets, err := commandEffectSets()
+	if err != nil {
+		return err
+	}
 	for _, surfaceID := range []string{"implement_investigate", "implement_overlay_promote", "plan_execute", "implement_park"} {
-		for _, classes := range effectSets {
+		for _, granted := range sets {
 			for _, scoped := range []bool{true, false} {
-				profiles, err := coordinatorProfileWith(s.Profiles, classes, scoped)
+				profiles, err := coordinatorProfileWith(s.Profiles, granted, scoped)
 				if err != nil {
 					return err
 				}
@@ -63,49 +106,108 @@ func renderCoordinatorEditGrants(ctx context.Context, s *Stock, sum *CartesianSu
 							offered = append(offered, name)
 						}
 					}
-					reader, err := prompts.NewReader(
-						prompts.HostFacts{Profiles: profiles, Schemas: s.Schemas, Catalog: s.Catalog, RootCount: 1},
-						prompts.TurnProjection{
-							ProfileID: prompts.CoordinatorProfileID, SurfaceID: surfaceID,
-							Plan: toolsurface.Compile(offered, nil), Offered: offered,
-						},
-					)
-					if err != nil {
-						return err
-					}
-					label := fmt.Sprintf("edit grants %s effects=%v scoped=%t offered=%v", surfaceID, classes, scoped, offered)
+					label := fmt.Sprintf("edit grants %s effects=%v scoped=%t offered=%v", surfaceID, granted.Names(), scoped, offered)
 					sum.markCase(label)
-					vars, err := prompts.Vars(reader, map[string]any{"direct_work_returns": true})
-					if err != nil {
-						return err
-					}
-					sum.Violations = append(sum.Violations, checkEditGrant(label, surfaceID, effects, offered, vars)...)
-					texts, err := renderEditGrantTexts(ctx, s, vars)
+					found, err := renderEditGrantCell(ctx, s, texts, editGrantCell{label, surfaceID, profiles, effects, offered, scoped})
 					if err != nil {
 						return fmt.Errorf("%s: %w", label, err)
 					}
-					edit, _ := vars["card_may_edit"].(bool)
-					if refuses := strings.Contains(texts["coordinator-mode-orchestrate-invariants-edits"], policycode.CoordinatorOrchestrateWriteDenied.String()); refuses == edit {
-						sum.Violations = append(sum.Violations, fmt.Sprintf("%s: edits=%t and the refusal is announced=%t", label, edit, refuses))
-					}
-					reach := commandReach(offered, effects)
-					text := texts["coordinator-commands-here"]
-					if prior, ok := commandTexts[reach]; ok && prior != text {
-						sum.Violations = append(sum.Violations, fmt.Sprintf("%s: two texts for the command reach %q", label, reach))
-					}
-					commandTexts[reach] = text
+					sum.Violations = append(sum.Violations, found...)
 				}
 			}
 		}
 	}
-	reachOf := map[string]string{}
-	for reach, text := range commandTexts {
-		if other, ok := reachOf[text]; ok {
-			sum.Violations = append(sum.Violations, fmt.Sprintf("the command reaches %q and %q have one text", reach, other))
-		}
-		reachOf[text] = reach
-	}
+	sum.Violations = append(sum.Violations, texts.collisions()...)
 	return nil
+}
+
+type editGrantCell struct {
+	label, surfaceID string
+	profiles         []sandbox.ToolProfile
+	effects          toolcontract.CommandEffects
+	offered          []string
+	scoped           bool
+}
+
+func renderEditGrantCell(ctx context.Context, s *Stock, texts reachTexts, cell editGrantCell) ([]string, error) {
+	reader, err := prompts.NewReader(
+		prompts.HostFacts{Profiles: cell.profiles, Schemas: s.Schemas, Catalog: s.Catalog, RootCount: 1},
+		prompts.TurnProjection{
+			ProfileID: prompts.CoordinatorProfileID, SurfaceID: cell.surfaceID,
+			Plan: toolsurface.Compile(cell.offered, nil), Offered: cell.offered,
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	vars, err := prompts.Vars(reader, map[string]any{"direct_work_returns": true})
+	if err != nil {
+		return nil, err
+	}
+	writes, err := admittedWrites(cell.surfaceID, cell.effects, cell.offered, cell.scoped)
+	if err != nil {
+		return nil, err
+	}
+	out := checkEditGrant(cell.label, cell.surfaceID, cell.effects, cell.offered, vars)
+	rendered, err := renderEditGrantTexts(ctx, s, vars)
+	if err != nil {
+		return nil, err
+	}
+	command := "none"
+	if slices.Contains(cell.offered, toolcontract.ToolCommand) {
+		command = fmt.Sprint(cell.effects.Names())
+	}
+	reach := fmt.Sprintf("writes=%s command=%s", writes, command)
+	card := vars["surface_card_label"] != ""
+	for template, text := range rendered {
+		of := reach
+		switch template {
+		case "coordinator-surface-card":
+			if !card {
+				continue
+			}
+			of = cell.surfaceID + " " + reach
+		case "coordinator-write-scope":
+			of = string(writes)
+		case "coordinator-commands-here":
+			if command == "none" || !slices.Contains(cell.effects.Classes(), toolcontract.CommandMutation) {
+				of = command
+			}
+		case "coordinator-mode-orchestrate-invariants-edits":
+			if refuses := strings.Contains(text, policycode.CoordinatorOrchestrateWriteDenied.String()); refuses == (writes == prompts.StepWritesProject) {
+				out = append(out, fmt.Sprintf("%s: writes=%q and the refusal is announced=%t", cell.label, writes, refuses))
+			}
+			if card || writes == prompts.StepWritesProject {
+				of = fmt.Sprintf("writes=%s", writes)
+			}
+		}
+		out = append(out, texts.add(cell.label, template, of, text)...)
+	}
+	return out, nil
+}
+
+// commandEffectSets are reading with every choice of the further effects and the
+// authority over the session's own jobs.
+func commandEffectSets() ([]toolcontract.CommandEffects, error) {
+	read, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	if err != nil {
+		return nil, err
+	}
+	sets := []toolcontract.CommandEffects{read}
+	further := []toolcontract.CommandEffects{toolcontract.AllCommandTokens()}
+	for _, class := range []toolcontract.CommandEffectClass{toolcontract.CommandMutation, toolcontract.CommandExternalExec, toolcontract.CommandNetworkEgress} {
+		effect, err := toolcontract.NewCommandEffects(class)
+		if err != nil {
+			return nil, err
+		}
+		further = append(further, effect)
+	}
+	for _, effect := range further {
+		for _, set := range slices.Clone(sets) {
+			sets = append(sets, set|effect)
+		}
+	}
+	return sets, nil
 }
 
 func renderEditGrantTexts(ctx context.Context, s *Stock, vars map[string]any) (map[string]string, error) {
@@ -123,25 +225,7 @@ func renderEditGrantTexts(ctx context.Context, s *Stock, vars map[string]any) (m
 	return out, nil
 }
 
-// commandReach names what the offered commands may do as far as the prompt
-// tells commands apart.
-func commandReach(offered []string, effects toolcontract.CommandEffects) string {
-	if !slices.Contains(offered, toolcontract.ToolCommand) {
-		return "none"
-	}
-	for _, class := range []toolcontract.CommandEffectClass{toolcontract.CommandExternalExec, toolcontract.CommandMutation} {
-		if want, err := toolcontract.NewCommandEffects(class); err == nil && effects.Allows(want) {
-			return string(class)
-		}
-	}
-	return string(toolcontract.CommandReadOnly)
-}
-
-func coordinatorProfileWith(profiles []sandbox.ToolProfile, classes []toolcontract.CommandEffectClass, scoped bool) ([]sandbox.ToolProfile, error) {
-	effects, err := toolcontract.NewCommandEffects(classes...)
-	if err != nil {
-		return nil, err
-	}
+func coordinatorProfileWith(profiles []sandbox.ToolProfile, effects toolcontract.CommandEffects, scoped bool) ([]sandbox.ToolProfile, error) {
 	out := slices.Clone(profiles)
 	i := slices.IndexFunc(out, func(p sandbox.ToolProfile) bool { return p.ID == prompts.CoordinatorProfileID })
 	if i < 0 {

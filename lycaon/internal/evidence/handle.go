@@ -41,29 +41,40 @@ func ResolveHandleTokens(ev Ledger, tokens []string) []string {
 	return out
 }
 
-// HandleForPath returns the newest handle for path limited to the given kinds.
+// HandlesForPath lists the records of a path in the order in which a citation rests on
+// them: this session's own before a worker's, and among each the last before an
+// earlier one. Every choice between records of one path starts from this order and
+// adds only what makes a record fit the citation.
+func HandlesForPath(ev Ledger, path string) []string {
+	indexed := ev.byPathOrder[path]
+	if len(indexed) == 0 {
+		indexed = ev.ByPath[path]
+	}
+	own, workers := make([]string, 0, len(indexed)), []string(nil)
+	for _, handle := range slices.Backward(indexed) {
+		if _, known := ev.Handles[handle]; !known {
+			continue
+		}
+		if IsLegNamespacedHandle(handle) {
+			workers = append(workers, handle)
+		} else {
+			own = append(own, handle)
+		}
+	}
+	return append(own, workers...)
+}
+
+// HandleForPath returns the first of HandlesForPath limited to the given kinds.
 // When kinds is empty, any kind matches.
 func HandleForPath(ev Ledger, path string, kinds ...string) (string, bool) {
 	path = NormalizeLedgerPath(path)
 	if path == "" {
 		return "", false
 	}
-	handles := ev.byPathOrder[path]
-	if len(handles) == 0 {
-		handles = ev.ByPath[path]
-	}
-	if len(handles) == 0 {
-		return "", false
-	}
 	kindSet := kindFilterSet(kinds)
-	for i := len(handles) - 1; i >= 0; i-- {
-		handle := handles[i]
-		rec, ok := ev.Handles[handle]
-		if !ok {
-			continue
-		}
+	for _, handle := range HandlesForPath(ev, path) {
 		if len(kindSet) > 0 {
-			if _, ok := kindSet[rec.Kind]; !ok {
+			if _, ok := kindSet[ev.Handles[handle].Kind]; !ok {
 				continue
 			}
 		}

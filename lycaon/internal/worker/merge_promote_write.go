@@ -55,7 +55,7 @@ func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, err
 			return nil, fmt.Errorf("promote assessment has no primary snapshot for %q", path)
 		}
 		plan := promoteMutation{
-			path: path, live: assessment.live[path], original: append([]byte(nil), snapshot.content...),
+			path: path, live: assessment.live[path], original: snapshot.content,
 			originalExists: snapshot.exists, originalMode: snapshot.mode,
 		}
 		if _, drop := deleted[path]; drop {
@@ -70,7 +70,7 @@ func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, err
 			}
 			continue
 		}
-		plan.target = []byte(result.Content)
+		plan.target = result.Content
 		plan.targetExists = true
 		plans = append(plans, plan)
 	}
@@ -421,10 +421,17 @@ func assessBoundCheckpointTask(ctx context.Context, svc *MergeService, sessionID
 	for _, rel := range mergePaths {
 		out.primary[rel] = readPromotePrimary(promote, task, rel)
 	}
-	plannedBytes := make(map[layeredfs.QualifiedPath][]byte, len(cpPreview.PlannedChanges))
+	planned := make(map[layeredfs.QualifiedPath]checkpoint.Content, len(cpPreview.PlannedChanges))
 	for _, ch := range cpPreview.PlannedChanges {
 		if ch.Action == checkpoint.ActionWriteRegular || ch.Action == checkpoint.ActionReplaceDirWithRegular {
-			plannedBytes[ch.Path] = ch.MergedBytes
+			content := checkpoint.Content{Body: ch.MergedBytes, SHA256: ch.MergedSHA256}
+			if ch.MergedBytes == nil {
+				var err error
+				if content, err = store.Content(ch.MergedSHA256, promoteConflictMaxFileBytes); err != nil {
+					return PromoteAssessment{}, err
+				}
+			}
+			planned[ch.Path] = content
 		}
 	}
 	seen := make(map[string]bool, len(mergePaths))
@@ -444,11 +451,11 @@ func assessBoundCheckpointTask(ctx context.Context, svc *MergeService, sessionID
 		case checkpoint.ActionDelete:
 			out.DeletedPaths = append(out.DeletedPaths, rel)
 		case checkpoint.ActionWriteRegular, checkpoint.ActionReplaceDirWithRegular:
-			out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Content: string(ch.MergedBytes)})
+			out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Content: planned[ch.Path]})
 		case checkpoint.ActionHardLink:
 			if ch.HardLinkSource != nil {
-				if body, has := plannedBytes[*ch.HardLinkSource]; has {
-					out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Content: string(body)})
+				if content, has := planned[*ch.HardLinkSource]; has {
+					out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Content: content})
 				}
 			}
 		case checkpoint.ActionNoop, checkpoint.ActionMkdir, checkpoint.ActionReplaceWithDirectory, checkpoint.ActionSymlink:
@@ -472,8 +479,11 @@ func assessBoundCheckpointTask(ctx context.Context, svc *MergeService, sessionID
 			primary = readPromotePrimary(promote, task, rel)
 			out.primary[rel] = primary
 		}
-		pc := convertCheckpointConflict(store, primary, conf, rel)
-		out.Conflicts = append(out.Conflicts, pc)
+		other := session.QualifyCheckpointPath(conf.Other, roots)
+		if other == "" {
+			other = conf.Other.Rel
+		}
+		out.Conflicts = append(out.Conflicts, convertCheckpointConflict(store, primary, conf, rel, other))
 	}
 	for _, rel := range mergePaths {
 		if rel != "" && !seen[rel] {
@@ -487,74 +497,44 @@ func assessBoundCheckpointTask(ctx context.Context, svc *MergeService, sessionID
 	return out, nil
 }
 
-func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnapshot, conf checkpoint.PromotionConflict, rel string) PromoteConflict {
+func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnapshot, conf checkpoint.PromotionConflict, rel, other string) PromoteConflict {
 	out := PromoteConflict{
 		Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved,
-		Summary: []string{fmt.Sprintf("%s: %s", conf.Kind, conf.Message)},
+		why: []conflictWhy{{Cause: conf.Cause, Other: other}},
 	}
-	shared := conf.Kind == checkpoint.ConflictSharedTarget
-	if shared {
+	if conf.AttributesOverlap {
+		out.why = append(out.why, conflictWhy{Cause: checkpoint.CauseAttributesOverlap})
+	}
+	if conf.Kind == checkpoint.ConflictSharedTarget {
 		out.Reason = api.WorkerPromoteReasonSharedTarget
 	}
-	var unread, tooLarge []string
-	var opaque bool
-	var encoding string
-	text := func(side string, body []byte, read bool) string {
-		switch {
-		case !read:
-			unread = append(unread, side)
-		case len(body) > promoteConflictMaxFileBytes:
-			tooLarge = append(tooLarge, side)
-		default:
-			value, ok := openPromoteText(body)
-			if !ok {
-				opaque = true
-				return ""
-			}
-			if encoding != "" && encoding != value.encoding && !shared {
-				out.Reason = api.WorkerPromoteReasonEncodingChanged
-			}
-			encoding = value.encoding
-			return value.content
-		}
-		return ""
-	}
-	stored := func(side, sha string) string {
-		body, err := store.ReadBlob(sha)
-		return text(side, body, err == nil)
-	}
-	project := conf.TargetObservation.Kind == layeredfs.EntryRegular
-	if project {
-		out.Primary = text("project", prim.content, !prim.unread)
-	}
 	// A deleted path, a folder and a link have no content digest.
-	worker := conf.WorkerFinal.SHA256 != ""
-	if worker {
-		out.Branch = stored("worker", conf.WorkerFinal.SHA256)
+	stored := func(sha string) sideVersion {
+		if sha == "" {
+			return sideVersion{}
+		}
+		content, err := store.Content(sha, promoteConflictMaxFileBytes)
+		if err != nil {
+			return sideVersion{exists: true}
+		}
+		return versionOf(content)
+	}
+	var base, project sideVersion
+	if conf.TargetObservation.Kind == layeredfs.EntryRegular {
+		project = sideVersion{exists: true}
+		if !prim.unread {
+			project = versionOf(prim.content)
+		}
 	}
 	switch {
 	case conf.Base.Kind == layeredfs.EntryRegular && conf.Base.SHA256 != "":
-		out.Base = stored("base", conf.Base.SHA256)
+		base = stored(conf.Base.SHA256)
 	case conf.Base.Kind != layeredfs.EntryAbsent:
 		out.baseUnknown = true
 	}
-	if len(unread) > 0 {
-		if !shared {
-			out.Reason = promoteReasonUnreadable
-		}
-		out.Summary = append(out.Summary, "could not read: "+strings.Join(unread, ", "))
-	}
-	if len(tooLarge) > 0 {
-		out.Summary = append(out.Summary, "too large to show: "+strings.Join(tooLarge, ", "))
-	}
-	if opaque && !shared && len(unread) == 0 {
-		out.Reason = api.WorkerPromoteReasonArtifact
-	}
-	if opaque || len(unread)+len(tooLarge) > 0 {
-		out.Base, out.Primary, out.Branch = "", "", ""
-		return out
-	}
-	if out.Reason == api.WorkerPromoteReasonThreeWayUnresolved && len(conf.Sections) > 0 {
+	out.show(base, project, stored(conf.WorkerFinal.SHA256))
+	// The section of two added files is their whole text, so it is shown only where the text is.
+	if out.Reason == api.WorkerPromoteReasonThreeWayUnresolved && (conf.Cause != checkpoint.CauseBothAdded || out.Primary != "") {
 		out.Hunks = conflictSectionsToHunks(conf.Sections)
 	}
 	return out

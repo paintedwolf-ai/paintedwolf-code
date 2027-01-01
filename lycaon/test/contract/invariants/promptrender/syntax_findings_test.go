@@ -32,12 +32,10 @@ func TestSyntaxFindingsNameEveryPlace(t *testing.T) {
 		states[state.Name] = state
 	}
 	seen := map[string]map[string]bool{}
-	outcomes, err := h.RunLifecycleHookProducers(ctx, writerCells(all, "command"))
-	contractcheck.FailErr(t, "raise findings", err)
-	for _, out := range outcomes {
+	err = h.RunLifecycleHookProducers(ctx, writerCells(all, "command"), func(out oarproducers.FiredOutcome) {
 		_, label, ok := strings.Cut(out.EventLabel, policycode.SyntaxCheckFindings.String()+":")
 		if !ok {
-			continue
+			return
 		}
 		tool, name, _ := strings.Cut(label, ":")
 		if seen[tool] == nil {
@@ -52,7 +50,8 @@ func TestSyntaxFindingsNameEveryPlace(t *testing.T) {
 		if viols := checkClaimsOnce(stock, out.EventLabel, out.ActionCopy, out.Cell.Auth, out.Cell.Mode, out.Cell.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, false); len(viols) > 0 {
 			t.Errorf("%s (%s): %v", out.EventLabel, out.Cell.Label, viols)
 		}
-	}
+	})
+	contractcheck.FailErr(t, "raise findings", err)
 	for _, tool := range oarproducers.SyntaxFindingTools {
 		if len(seen[tool]) != len(states) {
 			t.Errorf("%s: %d of %d states raised", tool, len(seen[tool]), len(states))

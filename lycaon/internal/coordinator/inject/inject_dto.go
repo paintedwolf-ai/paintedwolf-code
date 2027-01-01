@@ -112,6 +112,8 @@ type WorkflowPhaseRow struct {
 	ID                string
 	CompleteWhen      string
 	BindTopologyStage string
+	// HostStartsWorkers reports that the host starts the phase's workers itself.
+	HostStartsWorkers bool
 	Gates             []WorkflowGateState
 	Next              string
 	Terminal          bool
@@ -163,6 +165,7 @@ type ActiveWorkflowInjectData struct {
 	CompleteWhen            string
 	Topology                string
 	TopologyPhaseID         string
+	HostStartsWorkers       bool
 	WaitsForUnread          string
 	RequiresIsolation       bool
 	CoordinatorBrief        string
@@ -261,6 +264,7 @@ func BuildActiveWorkflowInjectData(frame CoordinatorTurnFrame) ActiveWorkflowInj
 		if isCurrent {
 			out.PhaseIndex = i + 1
 			out.CompleteWhen = strings.TrimSpace(row.CompleteWhen)
+			out.HostStartsWorkers = row.HostStartsWorkers
 			out.CurrentGates = actionableGateStates(row.Gates)
 			// Gated phases keep only live failed leaves.
 			if len(row.Gates) > 0 {
@@ -390,6 +394,7 @@ func ActiveWorkflowInjectToMap(data ActiveWorkflowInjectData, hints *guidance.Hi
 		"complete_when":           data.CompleteWhen,
 		"topology":                data.Topology,
 		"topology_phase_id":       data.TopologyPhaseID,
+		"host_starts_workers":     data.HostStartsWorkers,
 		"waits_for_unread":        data.WaitsForUnread,
 		"requires_isolation":      data.RequiresIsolation,
 		"coordinator_brief":       data.CoordinatorBrief,

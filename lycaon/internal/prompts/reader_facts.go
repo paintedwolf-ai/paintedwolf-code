@@ -536,7 +536,7 @@ func publishRoleReaderScalars(
 		if err != nil {
 			return err
 		}
-		return publishCoordinatorReaderFacts(coordPub, profiles, surfaceID, offered, requestable, offeredSet, effects, command, schemas, deps)
+		return publishCoordinatorReaderFacts(coordPub, profiles, surfaceID, offered, requestable, offeredSet, effects, schemas, deps)
 	}
 	workerPub, err := pub.ForSource(readerSourceWorkerFacts)
 	if err != nil {
@@ -597,7 +597,6 @@ func publishCoordinatorReaderFacts(
 	offered, requestable []string,
 	offeredSet map[string]bool,
 	effects toolcontract.CommandEffects,
-	command commandFlags,
 	schemas *toolschema.Config,
 	deps *factToolRecorder,
 ) error {
@@ -621,7 +620,6 @@ func publishCoordinatorReaderFacts(
 		}
 		cv = CoordinatorSurfaceCardVars(card, offered, SurfaceReach{
 			ChangesFiles: toolcontract.CanChangeFiles(func(name string) bool { return offeredSet[name] }, effects),
-			CommandRuns:  command.mutation || command.externalExec,
 			EveryPath:    toolcontract.SurfaceAdmitsProductWrites(surfaceID) || !sandbox.ScopeSet(scopeData.WriteGlobs),
 		})
 	}
@@ -629,17 +627,13 @@ func publishCoordinatorReaderFacts(
 		PublishReaderScalar(coordPub, ReaderFactReadGlobs, scopeData.ReadGlobs),
 		PublishReaderScalar(coordPub, ReaderFactWriteGlobs, scopeData.WriteGlobs),
 		PublishReaderScalar(coordPub, ReaderFactReadScopeSet, sandbox.ScopeSet(scopeData.ReadGlobs)),
-		PublishReaderScalar(coordPub, ReaderFactWriteScopeSet, sandbox.ScopeSet(scopeData.WriteGlobs)),
-		PublishReaderScalar(coordPub, ReaderFactLaneSSyncTools, deps.tools("lane_s_sync_tools", LaneSyncTools(offered))),
 		PublishReaderScalar(coordPub, ReaderFactVisualReviewCadence, "on_request"),
 		PublishReaderScalar(coordPub, ReaderFactRequestableCapabilities, reqCaps),
 		PublishReaderScalar(coordPub, ReaderFactSurfaceCardLabel, cv.Label),
 		PublishReaderScalar(coordPub, ReaderFactSurfaceCardRule, cv.Rule),
 		PublishReaderScalar(coordPub, ReaderFactSurfacePublishesText, cv.PublishesText),
-		PublishReaderScalar(coordPub, ReaderFactCardMayEdit, cv.MayEdit),
-		PublishReaderScalar(coordPub, ReaderFactCardMayRun, cv.MayRun),
+		PublishReaderScalar(coordPub, ReaderFactStepWrites, string(cv.Writes)),
 		PublishReaderScalar(coordPub, ReaderFactCardMayDispatch, cv.MayDispatch),
-		PublishReaderScalar(coordPub, ReaderFactCardOnlyTools, cv.OnlyTools),
 		PublishReaderScalar(coordPub, ReaderFactAgentTools, []map[string]any(nil)),
 		PublishReaderScalar(coordPub, ReaderFactWorkerCheckIns, []map[string]any(nil)),
 	)
@@ -671,17 +665,13 @@ func publishWorkerReaderFacts(
 		PublishReaderScalar(workerPub, ReaderFactReadGlobs, []string(nil)),
 		PublishReaderScalar(workerPub, ReaderFactWriteGlobs, slices.Clone(profile.WriteGlobs)),
 		PublishReaderScalar(workerPub, ReaderFactReadScopeSet, sandbox.ScopeSet(profile.ReadGlobs)),
-		PublishReaderScalar(workerPub, ReaderFactWriteScopeSet, sandbox.ScopeSet(profile.WriteGlobs)),
-		PublishReaderScalar(workerPub, ReaderFactLaneSSyncTools, []string(nil)),
 		PublishReaderScalar(workerPub, ReaderFactVisualReviewCadence, ""),
 		PublishReaderScalar(workerPub, ReaderFactRequestableCapabilities, reqCaps),
 		PublishReaderScalar(workerPub, ReaderFactSurfaceCardLabel, ""),
 		PublishReaderScalar(workerPub, ReaderFactSurfaceCardRule, ""),
 		PublishReaderScalar(workerPub, ReaderFactSurfacePublishesText, false),
-		PublishReaderScalar(workerPub, ReaderFactCardMayEdit, false),
-		PublishReaderScalar(workerPub, ReaderFactCardMayRun, false),
+		PublishReaderScalar(workerPub, ReaderFactStepWrites, ""),
 		PublishReaderScalar(workerPub, ReaderFactCardMayDispatch, false),
-		PublishReaderScalar(workerPub, ReaderFactCardOnlyTools, []string(nil)),
 		PublishReaderScalar(workerPub, ReaderFactAgentTools, toolsCtx),
 		PublishReaderScalar(workerPub, ReaderFactWorkerCheckIns, CheckInVars(CheckIns(slices.Concat(offered, requestable)))),
 	)

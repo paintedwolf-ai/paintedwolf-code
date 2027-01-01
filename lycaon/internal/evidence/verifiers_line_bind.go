@@ -177,12 +177,8 @@ func reanchorExcerpt(ev Ledger, path string, excerpt string) (int, string, bool)
 	if len(exLines) == 0 {
 		return 0, "", false
 	}
-	handles := ev.ByPath[path]
-	if len(handles) == 0 {
-		return 0, "", false
-	}
 	matched := map[int]string{}
-	for _, h := range handles {
+	for _, h := range HandlesForPath(ev, path) {
 		rec, ok := ResolveHandle(ev, h)
 		if !ok || rec.SupersededBy != "" {
 			continue
@@ -197,7 +193,7 @@ func reanchorExcerpt(ev Ledger, path string, excerpt string) (int, string, bool)
 				matches, _ = verifyDeliveredSource(rec, Claim{Path: path, Line: line, Excerpt: excerpt})
 			}
 			if line > 0 && matches {
-				if existing, exists := matched[line]; !exists || h < existing {
+				if _, exists := matched[line]; !exists {
 					matched[line] = h
 				}
 			}

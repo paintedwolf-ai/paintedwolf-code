@@ -469,6 +469,15 @@ func ObserveLeftOut(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
 	gc.Refusals.LeftOutMore = raised.LeftOutMore
 }
 
+// ObservePageNavigationPending publishes the document a page was still loading
+// to post-tool policy.
+func ObservePageNavigationPending(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil || !raised.HasCode(policycode.PageNavigationPending) {
+		return
+	}
+	gc.PutRejectData(policycode.PageNavigationPending.String(), raised.FeedbackFor(policycode.PageNavigationPending).Details)
+}
+
 // ObserveGrepStoppedFiles publishes a program's stopped grep inputs to
 // post-tool policy.
 func ObserveGrepStoppedFiles(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
