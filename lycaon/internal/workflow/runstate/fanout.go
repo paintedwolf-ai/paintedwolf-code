@@ -3,11 +3,12 @@ package runstate
 import (
 	"encoding/json"
 	"fmt"
-	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
-	"github.com/lycaon/lycaon/pkg/api"
 	"maps"
 	"slices"
 	"strings"
+
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type FanoutPlanLeg struct {

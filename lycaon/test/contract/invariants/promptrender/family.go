@@ -6,6 +6,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/paintedwolf-ai/snib"
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -15,8 +18,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/catalogload"
-	"github.com/paintedwolf-ai/snib"
-	"gopkg.in/yaml.v3"
 )
 
 const surfaceFile = "lycaon/config/packs/painted-wolf/platform/host/coordinator-surfaces.yaml"

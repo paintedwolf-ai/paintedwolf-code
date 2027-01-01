@@ -9,9 +9,10 @@ import (
 	"strconv"
 	"strings"
 
+	"modernc.org/sqlite/vtab"
+
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"modernc.org/sqlite/vtab"
 )
 
 // stagedRow is one request with the row identity SQLite knows it by.

@@ -3,6 +3,8 @@ package review_test
 import (
 	context "context"
 	json "encoding/json"
+	testing "testing"
+
 	db "github.com/lycaon/lycaon/internal/db"
 	reviewcoverage "github.com/lycaon/lycaon/internal/reviewcoverage"
 	testutil "github.com/lycaon/lycaon/internal/testutil"
@@ -13,7 +15,6 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
 	api "github.com/lycaon/lycaon/pkg/api"
-	testing "testing"
 )
 
 func reviewAssignmentFixture(t *testing.T) (*workflow.RunManager, *api.WorkflowRun, workflowdef.Manifest) {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 )
 

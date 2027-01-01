@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"slices"
+
 	"github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -24,7 +26,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
-	"slices"
 )
 
 func TestAdvanceRowAndHTTPParity(t *testing.T) {

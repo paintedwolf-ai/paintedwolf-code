@@ -7,8 +7,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/config"
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/config"
 )
 
 // AnchorVarSpec describes one variable declared under an anchor's envelope.vars.

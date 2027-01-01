@@ -4,10 +4,11 @@ import (
 	"fmt"
 	"slices"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"gopkg.in/yaml.v3"
 )
 
 // ToolProfile is a loaded tool permission profile.
