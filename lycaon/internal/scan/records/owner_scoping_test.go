@@ -298,9 +298,7 @@ func TestOwnerBoundedWorkWithUnrelatedHistory(t *testing.T) {
 	bindScanToPass(t, ctx, store, "pass-auth-bounded", "/repo/shared", authScanID, t0)
 
 	// Insert an unrelated project's pass with contradictory incarnations directly
-	// in SQLite. If any authorized query ever scanned/decoded unrelated projects
-	// (like ListAllPasses), ValidateRequiredRoots would fail closed with
-	// ErrCorruptPassRoots.
+	// in SQLite. A query that read it would report it as unreadable.
 	_, err := store.ExecContext(ctx, `
 		INSERT INTO security_full_passes (id, canonical_path, scanners_json, trigger, requested_at, started_at, required_roots_json, start_order)
 		VALUES ('pass-unrelated-corrupt', '/repo/other', '["opengrep"]', 'manual', '2026-12-22T00:00:00Z', '2026-12-22T00:00:00Z',
