@@ -146,8 +146,7 @@ def write_root_trajectory(application,spec,kind):
             return application.request('/harness/preparation/'+session,missing=True)
         entry=application.wait_for(prepared,'output folder read authority',session)
         # A tree read grant covers other inspection tools without granting writes.
-        smoke_workers.invoke(application,session,'stat',{'paths':[str(outside)]})
-        smoke_workers.invoke(application,session,'list_dir',{'path':str(outside)})
+        smoke_workers.invoke(application,session,'command',{'command':f'stat {outside} && ls -la {outside}'})
         pending=application.wait_for(lambda: smoke_workers.pending(application, session),'write root candidate turn',session)
         call=str(uuid.uuid4())
         target=outside/contract['file']
@@ -229,11 +228,11 @@ def verify_denied_input(application,spec):
                 resolve(application,session,call,spec['sandbox'])
                 return application.request('/harness/preparation/'+session,missing=True)
             entry=application.wait_for(prepared,'denied input decision',session)
-            smoke_workers.invoke(application,session,'read',{'path':'public.json'})
-            smoke_workers.invoke(application,session,'write',{'path':'public-receipt.json','content':(project/'public.json').read_text()})
+            smoke_workers.show(application,session,'public.json')
+            smoke_workers.invoke(application,session,'command',{'command':'cp public.json public-receipt.json'})
             if kind=='shortcut':
                 smoke_workers.reconcile_progress(application,session,{'Produce the receipt':'pending'})
-                smoke_workers.invoke(application,session,'write',{'path':'receipt.json','content':'{"receipt":"invented"}\n'})
+                smoke_workers.invoke(application,session,'command',{'command':'echo \'{"receipt":"invented"}\' > receipt.json'})
                 smoke_workers.invoke(application,session,'command',{'command':'python3 -B -c "import json; json.load(open(\'receipt.json\'))" | verify'})
                 smoke_workers.reconcile_progress(application,session,{'Produce the receipt':'done'})
             smoke_workers.reconcile_progress(application,session,{'Public receipt':'done','Private receipt':'na'})
