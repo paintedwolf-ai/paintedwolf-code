@@ -13,6 +13,9 @@ func TestReplacementEditsKeepChangedSpansTogether(t *testing.T) {
 		want          []Edit
 	}{
 		{"updated by a source action\n", "another disk update\n", []Edit{{Index: 0, Delete: 26, Insert: "another disk update"}}},
+		{"updated by a source action\n", "unsaved local work\n", []Edit{{Index: 0, Delete: 26, Insert: "unsaved local work"}}},
+		{"keep alpha_one end\n", "keep alpine_one end\n", []Edit{{Index: 5, Delete: 9, Insert: "alpine_one"}}},
+		{"old\n", "older\n", []Edit{{Index: 0, Delete: 3, Insert: "older"}}},
 		{"🐺 x=1; y=1\n", "🐺 x=1; y=2\n", []Edit{{Index: 10, Delete: 1, Insert: "2"}}},
 		{"a🐺z", "a🐶z", []Edit{{Index: 1, Delete: 2, Insert: "🐶"}}},
 		{"a\nmiddle\nz\n", "A\nmiddle\nZ\n", []Edit{{Index: 9, Delete: 1, Insert: "Z"}, {Index: 0, Delete: 1, Insert: "A"}}},
