@@ -627,10 +627,10 @@
       "summary": "The coverage assessment is missing, incomplete, or stale."
     },
     "COMPLETE_LEG_RESULT_NOT_EARLIER": {
-      "branch_instruction": "Cite only results your round lists",
+      "branch_instruction": "Send the same row without them and everything else as it was.",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "cited_results lists handles that are not results of your earlier rounds: {{ paintedwolf.unknown_cited_results }}"
+      "summary": "`cited_results` lists handles that are none of your results: {{ paintedwolf.unknown_cited_results }}"
     },
     "COMPLETE_LEG_REVIEW_ASSIGNMENT_MISSING": {
       "branch_instruction": "Preserve the evidence already gathered and report this dependency; do not invent a revision.",
@@ -1392,55 +1392,55 @@
     "INSTRUCT_WORKER_AGENT_BETWEEN_ROUNDS": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:instruct_worker",
+      "emit": "guard:tool",
       "summary": "A worker changes agent only between rounds."
     },
     "INSTRUCT_WORKER_AGENT_CHANGES_OPEN": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:instruct_worker",
+      "emit": "guard:tool",
       "summary": "The worker still has changes that are not landed or rejected."
     },
     "INSTRUCT_WORKER_AGENT_SEALED": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:instruct_worker",
+      "emit": "guard:tool",
       "summary": "This worker's agent cannot change."
     },
     "INSTRUCT_WORKER_ASKING": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:instruct_worker",
+      "emit": "guard:tool",
       "summary": "The worker is waiting on its question."
     },
     "INSTRUCT_WORKER_CLOSED": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:instruct_worker",
+      "emit": "guard:tool",
       "summary": "The worker is closed."
     },
     "INSTRUCT_WORKER_PLANNED": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:instruct_worker",
+      "emit": "guard:tool",
       "summary": "The worker is a planned leg that has not started."
     },
     "INSTRUCT_WORKER_RECOVERING": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:instruct_worker",
+      "emit": "guard:tool",
       "summary": "{% if paintedwolf.worker_result_unreadable %}{% if paintedwolf.unaccounted_handles %}Worker `{{ paintedwolf.worker }}` has results that cannot be read: {{ paintedwolf.unaccounted_handles }}.{% else %}A saved result of worker `{{ paintedwolf.worker }}` cannot be read and cannot be named.{% endif %}{% else %}{% if paintedwolf.worker_round_unreadable %}The saved record of the unfinished round of worker `{{ paintedwolf.worker }}` cannot be read.{% else %}{% if paintedwolf.worker_instructions_unreadable %}The saved instructions of worker `{{ paintedwolf.worker }}` cannot be read.{% else %}The workspace of worker `{{ paintedwolf.worker }}` needs recovery first.{% endif %}{% endif %}{% endif %}"
     },
     "INSTRUCT_WORKER_STALE_ROUND": {
       "branch_instruction": "Wait for a fresh roster before retrying.",
       "category": "recoverable",
-      "emit": "guard:instruct_worker",
+      "emit": "guard:tool",
       "summary": "The instruction was not sent."
     },
     "INSTRUCT_WORKER_WAITING": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:instruct_worker",
+      "emit": "guard:tool",
       "summary": "{% if paintedwolf.worker_run_paused %}The worker is held; its workflow run is paused.{% else %}The worker has not started; it is waiting on a prerequisite.{% endif %}"
     },
     "INVEST_CITATIONS_REQUIRED": {
@@ -1593,24 +1593,6 @@
       "emit": "guard:visual_capture",
       "summary": "querySelectorAll rejected selector {{ paintedwolf.measure_selector }}."
     },
-    "MESSAGE_COORDINATOR_ADDRESSED_SESSION": {
-      "branch_instruction": "Tell the user directly, do not retry here",
-      "category": "recoverable",
-      "emit": "guard:message_coordinator",
-      "summary": "There is no coordinator above this session to message."
-    },
-    "MESSAGE_COORDINATOR_NO_WORKER": {
-      "branch_instruction": "Put what you wanted to say in your leg report, or ask for a decision if you cannot proceed",
-      "category": "recoverable",
-      "emit": "guard:message_coordinator",
-      "summary": "This leg is not a worker, so it has no message history with the coordinator."
-    },
-    "MESSAGE_COORDINATOR_REPLY_UNKNOWN": {
-      "branch_instruction": "Use the number shown beside the coordinator message, or omit reply_to",
-      "category": "recoverable",
-      "emit": "guard:message_coordinator",
-      "summary": "reply_to names no message in your history with the coordinator."
-    },
     "METADATA_TARGET_HARD_LINKED": {
       "branch_instruction": "Replace the link with a copy before changing metadata",
       "category": "recoverable",
@@ -1724,6 +1706,12 @@
       "emit": "guard:move",
       "summary": "The link at {{ paintedwolf.path }} does not resolve within the allowed move scope."
     },
+    "NOTE_REPLY_UNKNOWN": {
+      "branch_instruction": "Use the number shown beside the message, or leave reply_to out",
+      "category": "recoverable",
+      "emit": "guard:tool",
+      "summary": "reply_to names no message of this worker that you can answer. Nothing was sent."
+    },
     "OPERATION_ADDRESSED_SESSION_ONLY": {
       "branch_instruction": "Report the needed operation, do not retry here",
       "category": "recoverable",
@@ -1791,7 +1779,7 @@
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has an unusable checkpoint"
     },
     "OVERLAY_PROMOTE_CONFLICT": {
-      "branch_instruction": "Reconcile current conflict paths explicitly and preserve already accepted work",
+      "branch_instruction": "Choose for every conflicting path and keep what has landed already",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has {{ paintedwolf.conflict_count }} unresolved path conflict(s){% if paintedwolf.paths %}: {{ paintedwolf.paths }}{% if paintedwolf.paths_omitted %} and {{ paintedwolf.paths_omitted }} more{% endif %}{% else %}{% if paintedwolf.paths_omitted %} ({{ paintedwolf.paths_omitted }} omitted from inline list){% endif %}{% endif %}.{% if paintedwolf.spill_path %} Complete assessment is retained at {{ paintedwolf.spill_path }}.{% endif %}"
@@ -1803,7 +1791,7 @@
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} references an unauthorized Git directory"
     },
     "OVERLAY_PROMOTE_GIT_REF_CONFLICT": {
-      "branch_instruction": "Check the destination Git refs, preview the result again, then land it.",
+      "branch_instruction": "Check the destination Git refs, look at the result again, then land it.",
       "category": "recoverable",
       "emit": "rule:overlay_promote",
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} hit a destination Git ref conflict"
@@ -1821,7 +1809,7 @@
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has no pending changes{% if paintedwolf.merge_status %} (merge_status={{ paintedwolf.merge_status }}){% endif %}{% if paintedwolf.rejection_reason %}: {{ paintedwolf.rejection_reason }}{% endif %}"
     },
     "OVERLAY_PROMOTE_NO_PATHS": {
-      "branch_instruction": "Do not repeat the unchanged promotion or discard remaining work merely to clear the error.",
+      "branch_instruction": "Do not repeat the same landing or discard remaining work merely to clear the error.",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has no applicable paths for this operation."
@@ -1845,13 +1833,13 @@
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} builds on earlier changes that no result records."
     },
     "OVERLAY_PROMOTE_PREVIEW_STALE": {
-      "branch_instruction": "Preview the result again against the current project state, then land it.",
+      "branch_instruction": "Look at the changes again, then land the result.",
       "category": "recoverable",
       "emit": "rule:overlay_promote",
-      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has a stale preview"
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} changed, or the project did, after you looked at it"
     },
     "OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED": {
-      "branch_instruction": "Preview first, then give tier-appropriate resolutions for every conflict path, then promote.",
+      "branch_instruction": "Land it again with a choice for every conflicting path.",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} needs resolutions{% if paintedwolf.path %} for `{{ paintedwolf.path }}`{% endif %}"
@@ -1861,13 +1849,6 @@
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} belongs to another coordinator session and cannot be acted on from here."
-    },
-    "OVERLAY_PROMOTE_SPILL": {
-      "branch_instruction": "Inspect retained evidence or current state without repeating promotion",
-      "category": "informational",
-      "emit": "banner",
-      "severity": "info",
-      "summary": "{% if paintedwolf.overlay_id %}The assessment of result `{{ paintedwolf.overlay_id }}`{% else %}This assessment{% endif %} is summarised here; the complete assessment is retained.{% if paintedwolf.spill_path %} Retained output is at {{ paintedwolf.spill_path }} ({{ paintedwolf.spill_bytes }} bytes).{% else %} No spill file is available.{% endif %}"
     },
     "OVERLAY_PROMOTE_TARGET_MISMATCH": {
       "branch_instruction": "Do not make the changes again or land them another way unless the user asks for it.",
@@ -1945,7 +1926,7 @@
       "branch_instruction": "Wait for the pending ask to clear",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "`{{ tool }}` cannot start workers while a question, workflow feedback request, or decision is still open."
+      "summary": "No worker can start while a question, workflow feedback request, or decision is still open."
     },
     "PLAN_FINAL_ITEM_COVERAGE": {
       "category": "informational",
@@ -2375,33 +2356,33 @@
       "summary": "Artifact {{ paintedwolf.artifact_id }} has MIME {{ paintedwolf.mime }}, which the decision card cannot preview."
     },
     "RESULT_CHANGES_NOT_ADMITTED": {
-      "branch_instruction": "Follow the route for this operation and result change state.",
+      "branch_instruction": "Do not repeat the same statement.",
       "category": "recoverable",
-      "emit": "guard:promote_overlay",
-      "summary": "The named result ({{ paintedwolf.result_change }}) of worker {{ paintedwolf.worker }} ({{ paintedwolf.state }}) does not admit {{ paintedwolf.operation }} now."
+      "emit": "guard:tool",
+      "summary": "Result `{{ paintedwolf.overlay_id }}` of worker {{ paintedwolf.worker }} (changes {{ paintedwolf.result_change }}, worker {{ paintedwolf.state }}) does not take this now."
     },
     "RESULT_HANDLE_UNKNOWN": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:shelve_overlay",
+      "emit": "guard:tool",
       "summary": "That result handle names no result of this session's workers."
     },
     "REVIEW_OF_NOT_ADMITTED": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:task",
+      "emit": "guard:tool",
       "summary": "{% if paintedwolf.merge_status %}The changes in that result from worker `{{ paintedwolf.worker }}` were already {{ paintedwolf.merge_status }}; there is nothing left to review.{% else %}Worker `{{ paintedwolf.worker }}` is {{ paintedwolf.state }}, so its result admits no review now.{% endif %}"
     },
     "REVIEW_OF_NO_CHANGES": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:task",
+      "emit": "guard:tool",
       "summary": "That result changed nothing, so there is nothing to review."
     },
     "REVIEW_SOURCE_UNAVAILABLE": {
       "branch_instruction": "For a fresh review, give the worker another round if available or assign the work to a new worker.",
       "category": "recoverable",
-      "emit": "guard:task",
+      "emit": "guard:tool",
       "summary": "Result `{{ paintedwolf.overlay_id }}` has no sealed copy for a reviewer."
     },
     "REVIEW_VERDICT_MISSING_BEFORE_CLOSEOUT": {
@@ -2947,7 +2928,7 @@
     "SHELVE_OVERLAY_NO_CHANGES": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:shelve_overlay",
+      "emit": "guard:tool",
       "summary": "That result changed nothing, so there is nothing to shelve."
     },
     "SKILL_RESOURCE_UNKNOWN": {
@@ -3280,7 +3261,7 @@
     "TASK_WORKER_NAME_TAKEN": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:task",
+      "emit": "guard:tool",
       "summary": "Worker {{ paintedwolf.worker }} already exists in this session{% if paintedwolf.state %} and is {{ paintedwolf.state }}{% endif %}. No worker was started."
     },
     "TERMINAL_CAP_REACHED": {
@@ -3683,7 +3664,7 @@
     "WORKER_CANCEL_NOT_RUNNING": {
       "branch_instruction": "Do not retry",
       "category": "recoverable",
-      "emit": "guard:worker_cancel",
+      "emit": "guard:tool",
       "summary": "The worker is {{ paintedwolf.state }}, so there is nothing to stop."
     },
     "WORKER_CANCEL_SESSION_MISMATCH": {
@@ -3738,7 +3719,7 @@
     "WORKER_NAME_UNKNOWN": {
       "branch_instruction": "Do not retry the same call",
       "category": "recoverable",
-      "emit": "guard:instruct_worker",
+      "emit": "guard:tool",
       "summary": "No worker in this session has that name."
     },
     "WORKER_PROGRAMS_LEFT_RUNNING": {
@@ -3755,12 +3736,6 @@
       "branch_instruction": "State that the round settled without a status. Do not present it as complete or rerun completed work merely to obtain a report.",
       "category": "recoverable",
       "summary": "The worker round ended with a result that declared no status the host recognizes."
-    },
-    "WORKER_ROUND_CANCELED": {
-      "branch_instruction": "Do not repeat the same call.",
-      "category": "recoverable",
-      "emit": "guard:instruct_worker",
-      "summary": "The round this call opened was canceled."
     },
     "WORKER_SCOUT_NO_SURVEY_EVIDENCE": {
       "branch_instruction": "Do not mark the leg complete without its required survey evidence; preserve any existing work and report the unresolved scope.",
