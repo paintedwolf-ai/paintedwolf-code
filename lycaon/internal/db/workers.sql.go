@@ -443,7 +443,7 @@ const getLatestCompleteWorkerRoundBefore = `-- name: GetLatestCompleteWorkerRoun
 SELECT r.ordinal, r.brief FROM worker_rounds r JOIN worker_results res ON res.worker_job_id = r.job_id
 WHERE r.worker_id = ?1 AND r.ordinal < ?2
   AND r.settled_at IS NOT NULL AND res.status = 'complete'
-  AND json_extract(NULLIF(res.result_json, ''), '$.completion_report.leg_status') = 'complete'
+  AND CASE WHEN json_valid(res.result_json) THEN json_extract(res.result_json, '$.completion_report.leg_status') END = 'complete'
 ORDER BY r.ordinal DESC LIMIT 1
 `
 
