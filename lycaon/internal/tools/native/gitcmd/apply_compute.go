@@ -21,7 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-// compute binds, captures and applies every section before anything lands.
+// compute captures and applies every section before anything lands.
 // Any section that cannot apply sets status 1 and nothing changes; a --3way
 // conflict still applies and is reported after publication.
 func (r *applyRun) compute(sections []*applySection) error {
@@ -29,9 +29,6 @@ func (r *applyRun) compute(sections []*applySection) error {
 	for _, s := range sections {
 		if has(r.p.Argv, "-v") {
 			writeLine(r.stderr, "Checking patch "+s.name+"...")
-		}
-		if err := r.bind(s); err != nil {
-			return err
 		}
 		problem, err := r.capture(s)
 		if err != nil {
@@ -59,6 +56,35 @@ func (r *applyRun) compute(sections []*applySection) error {
 		r.status = 1
 	}
 	return nil
+}
+
+// computeReviewed computes sections that will change the work tree, and settles
+// the path rules for their files before it says anything about them.
+func (r *applyRun) computeReviewed(sections []*applySection) error {
+	targets := make([]mutation.PatchTarget, 0, len(sections))
+	for _, s := range sections {
+		targets = append(targets, s.target)
+	}
+	var err error
+	if r.tc, err = r.p.filesystem.OpenPatch(r.ctx, r.tc, targets); err != nil {
+		return err
+	}
+	stderr, said := r.stderr, &bytes.Buffer{}
+	r.stderr = said
+	err = r.compute(sections)
+	r.stderr = stderr
+	if err != nil {
+		return err
+	}
+	steps := make([]mutation.PatchStep, 0, len(sections))
+	for _, s := range sections {
+		steps = append(steps, mutation.PatchStep{Target: s.target, Change: s.change})
+	}
+	if r.tc, err = r.p.filesystem.ReviewPatch(r.ctx, r.tc, steps); err != nil {
+		return err
+	}
+	_, err = said.WriteTo(stderr)
+	return err
 }
 
 // bind resolves a section's paths against the command directory; index

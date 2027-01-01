@@ -465,7 +465,8 @@ func (m *Manager) reconcileStore(
 		state.unread = stale
 		return state, scan, nil
 	}
-	return state, scan, scan(ctx, &state, stale)
+	err = scan(ctx, &state, stale)
+	return state, scan, err
 }
 
 // partitionStaleFiles splits the admitted files into those to scan again and a

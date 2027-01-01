@@ -34,6 +34,20 @@ func (s RepositoryState) Digest() string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// SavedState is the repository that a checkpoint restores from HEAD's branch and the refs it holds. The
+// ref "HEAD" is the commit of a HEAD on no branch.
+func SavedState(head string, refs map[string]string) RepositoryState {
+	state := RepositoryState{Head: head, Refs: refs}
+	if oid, detached := refs["HEAD"]; detached {
+		state.Refs = maps.Clone(refs)
+		delete(state.Refs, "HEAD")
+		if head == "" {
+			state.Detached = oid
+		}
+	}
+	return state
+}
+
 var ErrUnstableRepository = errors.New("repository metadata is incomplete, locked or changing")
 
 // ReadRepositoryState runs Git only on a private scratch copy. In particular
@@ -172,12 +186,15 @@ func indexState(ctx context.Context, dir string) (string, error) {
 }
 
 // RebuildsFrom requires the exact state the current checkpoint restorer
-// creates: symbolic HEAD, branch refs and the index read from HEAD's tree.
-func (s RepositoryState) RebuildsFrom(ctx context.Context, head string, refs map[string]string, stores []string) (bool, error) {
-	if head == "" || head != s.Head || s.Detached != "" || s.Stash != "" || !maps.Equal(s.Refs, refs) {
+// creates: HEAD, branch refs and the index read from HEAD's tree.
+func (s RepositoryState) RebuildsFrom(ctx context.Context, saved RepositoryState, stores []string) (bool, error) {
+	if saved.Head != s.Head || saved.Detached != s.Detached || s.Stash != "" || !maps.Equal(s.Refs, saved.Refs) {
 		return false, nil
 	}
-	oid := refs[head]
+	refs, oid := saved.Refs, saved.Detached
+	if saved.Head != "" {
+		oid = refs[saved.Head]
+	}
 	if len(oid) != 40 || !isHexString(oid) {
 		return false, nil
 	}
@@ -205,8 +222,8 @@ func (s RepositoryState) RebuildsFrom(ctx context.Context, head string, refs map
 	}
 	// The checkpoint restores the index from HEAD. Verify every saved
 	// history against the retained objects before comparing that index.
-	tips := make([]string, 0, len(refs))
-	for _, tip := range refs {
+	tips := make([]string, 0, len(refs)+1)
+	for _, tip := range append(slices.Collect(maps.Values(refs)), oid) {
 		if len(tip) != 40 || !isHexString(tip) {
 			return false, ErrCorruptObjectStore
 		}

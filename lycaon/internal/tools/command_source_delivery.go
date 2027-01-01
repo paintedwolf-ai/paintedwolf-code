@@ -12,8 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// RememberCommandSourceDelivery credits exact delivered lines and whole documents
-// from saved files or pinned editor revisions.
+// RememberCommandSourceDelivery credits the exact bytes delivered from saved files
+// or pinned editor revisions.
 func RememberCommandSourceDelivery(ctx context.Context, tc ToolContext, memory *toolcontract.ProgramMemory, mapping toolcontract.StreamSourceMapping, delivered []byte) {
 	documents, ok := ProjectDocuments(tc)
 	if !ok {
@@ -61,36 +61,10 @@ func RememberCommandSourceDelivery(ctx context.Context, tc ToolContext, memory *
 		documents.RememberAgentRead(tc.Identity.ProjectID, tc.Identity.SessionID, doc)
 		return
 	}
-	if mapping.Source.StartByte == 0 && mapping.Source.EndByte == int64(len(raw)) {
-		documents.RememberAgentReadBytes(tc.Identity.ProjectID, tc.Identity.SessionID, doc, documentcore.ReadSource{
-			ID: mapping.Source.SourceID, SHA256: mapping.Source.SHA256,
-			Representation: string(mapping.Source.Representation), Bytes: int64(len(raw)),
-		}, start, end)
-	}
-	// Discard partial boundary lines; seeing a fragment never authorizes replacing
-	// the rest of that line.
-	first := start
-	if first > 0 && raw[first-1] != '\n' {
-		n := bytes.IndexByte(raw[first:end], '\n')
-		if n < 0 {
-			return
-		}
-		first += int64(n + 1)
-	}
-	last := end
-	if last < int64(len(raw)) && raw[last-1] != '\n' && raw[last] != '\n' && !(raw[last] == '\r' && last+1 < int64(len(raw)) && raw[last+1] == '\n') {
-		n := bytes.LastIndexByte(raw[first:last], '\n')
-		if n < 0 {
-			return
-		}
-		last = first + int64(n+1)
-	}
-	if last <= first {
-		return
-	}
-	line := 1 + bytes.Count(raw[:first], []byte{'\n'})
-	endLine := line + bytes.Count(bytes.TrimSuffix(raw[first:last], []byte{'\n'}), []byte{'\n'})
-	documents.RememberAgentReadSpans(tc.Identity.ProjectID, tc.Identity.SessionID, doc, []documentcore.LineSpan{{StartLine: line, EndLine: endLine}})
+	documents.RememberAgentReadBytes(tc.Identity.ProjectID, tc.Identity.SessionID, doc, documentcore.ReadSource{
+		ID: mapping.Source.SourceID, SHA256: mapping.Source.SHA256,
+		Representation: string(mapping.Source.Representation), Bytes: int64(len(raw)),
+	}, start, end)
 }
 
 func commandSourceDocument(ctx context.Context, tc ToolContext, documents EditorDocuments, source toolcontract.SourcePin) (EditorDraftFile, bool) {

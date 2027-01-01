@@ -338,7 +338,7 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 		if errors.Is(endErr, ErrBrokerExitUnknown) {
 			waitErr = ErrBrokerExitUnknown
 		}
-		if endErr != ErrBrokerExitUnknown {
+		if endErr != ErrBrokerExitUnknown { //nolint:errorlint // A joined error also names the programs that are left.
 			stopErr = errors.Join(stopErr, endErr)
 		}
 	}
@@ -742,7 +742,7 @@ func (g *unixGuard) signalLeaderAloneLocked(cmd *exec.Cmd, sig syscall.Signal) (
 	if g.reaped || leader.PID <= 0 {
 		return signalDelivery{}, true
 	}
-	ok := false
+	var ok bool
 	if g.supervised {
 		ok = g.ops.signalSupervisor(leader, sig == syscall.SIGKILL)
 	} else {
@@ -865,7 +865,7 @@ func (g *unixGuard) relay(cmd *exec.Cmd, sig syscall.Signal) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	request := &catchableSignal{sig: sig}
-	delivered := false
+	var delivered bool
 	if !g.supervised || g.leader.PID <= 0 || g.timers.released {
 		delivered = g.askLocked(cmd, request).any
 	} else {

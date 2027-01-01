@@ -140,11 +140,11 @@ func assertBrokerRuleDenialAttribution(t *testing.T) {
 		ReadRuntime: approvalstate.NewSandboxPathGrantRuntime(),
 		Authority:   authority,
 		Posture:     func(string) gate.Posture { return gate.PostureBalanced },
-		Rule: func(_ context.Context, _ hitl.ActionScope, proposed string) (settings.ApprovalRule, bool) {
+		Rules: func(_ context.Context, _ hitl.ActionScope, proposed string) []settings.ApprovalRule {
 			if proposed == pathgrant.Canonical(denyRoot) {
-				return denyWriteRule, true
+				return []settings.ApprovalRule{denyWriteRule}
 			}
-			return settings.ApprovalRule{}, false
+			return nil
 		},
 	}
 

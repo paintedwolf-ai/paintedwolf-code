@@ -44,8 +44,7 @@ func StartPTY(ctx context.Context, name string, args []string, opts PTYOpts) (PT
 	cmd, cleanup, err := prepareNativeCommand(ctx, name, args, execOpts, nil, terminal.Name())
 	if err != nil {
 		_ = main.Close()
-		guard.release()
-		return nil, err
+		return nil, errors.Join(err, guard.release())
 	}
 	cmd, cleanup, err = superviseCommand(cmd, cleanup, execOpts.ProcessPriority)
 	if err != nil {

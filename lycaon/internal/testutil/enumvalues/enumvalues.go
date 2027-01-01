@@ -54,6 +54,8 @@ func Of[T ~string | ~int]() ([]T, error) {
 				return nil, fmt.Errorf("constant %s is not an int64", c.Name())
 			}
 			dst.SetInt(v)
+		default:
+			return nil, fmt.Errorf("constants of %s are neither text nor int", typ)
 		}
 	}
 	return values, nil

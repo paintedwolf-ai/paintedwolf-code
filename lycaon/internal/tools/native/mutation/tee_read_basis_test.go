@@ -42,20 +42,16 @@ func (a testEditorAdapter) OpenDocument(ctx context.Context, projectID string, b
 	return tools.EditorDocumentText{
 		ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path,
 		Revision: d.Revision, Text: d.Draft, BaseSHA256: d.BaseSHA256,
-		Encoding: d.Encoding, EOL: d.EOL, Diverged: d.Diverged, Absent: d.Absent, IsItsFile: d.IsItsFile(), ReadWhole: true,
+		Encoding: d.Encoding, EOL: d.EOL, Diverged: d.Diverged, Absent: d.Absent, IsItsFile: d.IsItsFile(),
 	}, true, nil
 }
 
-func (a testEditorAdapter) FreezeAgentReads(projectID, sessionID string) map[string]documentcore.ReadBasis {
+func (a testEditorAdapter) FreezeAgentReads(projectID, sessionID string) map[string]int64 {
 	return a.service.FreezeAgentReads(projectID, sessionID)
 }
 
 func (a testEditorAdapter) RememberAgentRead(projectID, sessionID string, doc tools.EditorDocumentText) {
 	a.service.RememberAgentRead(projectID, sessionID, doc.ID, doc.Revision)
-}
-
-func (a testEditorAdapter) RememberAgentReadSpans(projectID, sessionID string, doc tools.EditorDocumentText, spans []documentcore.LineSpan) {
-	a.service.RememberAgentReadSpans(projectID, sessionID, doc.ID, doc.Revision, spans)
 }
 
 func (a testEditorAdapter) RememberAgentReadBytes(projectID, sessionID string, doc tools.EditorDocumentText, source documentcore.ReadSource, start, end int64) {
@@ -64,13 +60,8 @@ func (a testEditorAdapter) RememberAgentReadBytes(projectID, sessionID string, d
 
 func (a testEditorAdapter) AdvanceAgentRead(projectID, sessionID string, frozen *tools.AgentReadBases, edit tools.EditorDocumentEdit, doc tools.EditorDocumentText) {
 	if doc.Text == strings.ReplaceAll(edit.Content, "\r\n", "\n") {
-		if !doc.ReadWhole {
-			a.service.DropAgentRead(projectID, sessionID, doc.ID)
-			a.RememberAgentReadSpans(projectID, sessionID, doc, doc.ReadSpans)
-		} else {
-			a.service.RememberAgentRead(projectID, sessionID, doc.ID, doc.Revision)
-		}
-		frozen.AdvanceBasis(doc.ID, documentcore.ReadBasis{Revision: doc.Revision, Whole: doc.ReadWhole, Spans: doc.ReadSpans})
+		a.service.RememberAgentRead(projectID, sessionID, doc.ID, doc.Revision)
+		frozen.AdvanceBasis(doc.ID, doc.Revision)
 		return
 	}
 	a.service.DropAgentRead(projectID, sessionID, doc.ID)
@@ -93,7 +84,6 @@ func (a testEditorAdapter) AgentReadBase(ctx context.Context, projectID, session
 		ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path,
 		Revision: d.Revision, Text: d.Draft, BaseSHA256: d.BaseSHA256,
 		Encoding: d.Encoding, EOL: d.EOL, Diverged: d.Diverged, Absent: d.Absent, IsItsFile: d.IsItsFile(),
-		ReadWhole: d.ReadWhole, ReadSpans: append([]documentcore.LineSpan(nil), d.ReadSpans...),
 	}, nil
 }
 
@@ -215,7 +205,7 @@ func TestTeeEnforcesReadBasisAndRebasesWithoutAutosaveOnOverlap(t *testing.T) {
 	if !ok {
 		t.Fatal("expected doc.txt")
 	}
-	svc.RememberAgentReadSpans(h.project.ID, h.tc.Identity.SessionID, doc.ID, doc.Revision, []documentcore.LineSpan{{StartLine: 1, EndLine: 1}})
+	svc.RememberAgentReadBytes(h.project.ID, h.tc.Identity.SessionID, doc.ID, doc.Revision, documentcore.ReadSource{ID: "doc.txt", SHA256: "original", Representation: "utf8", Bytes: int64(len(initial))}, 0, 9)
 	requireRejectCode(t, h.run("rewritten\n", "tee", "doc.txt"), "EDITOR_DOCUMENT_READ_REQUIRED")
 	if got := h.read("doc.txt"); got != initial {
 		t.Fatalf("refused partial-read write mutated disk: got=%q want=%q", got, initial)

@@ -181,7 +181,7 @@ func (r DeclarationResult) ScanCouldHelp() bool {
 		case ReasonUncovered, ReasonUncoveredFile, ReasonConcurrentModification:
 			return true
 		case ReasonWarming, ReasonUnproven,
-			ReasonParseOrReadError, ReasonFileOversized, ReasonDraftParseError,
+			ReasonParseOrReadError, ReasonPartlyRead, ReasonFileOversized, ReasonDraftParseError,
 			ReasonDiscoveryError, ReasonPermissionDenied, ReasonAuthorityRevoked, ReasonNotRegular:
 		}
 	}
@@ -359,12 +359,10 @@ type fileUpdate struct {
 	writeGen      uint64
 	rows          []DeclarationRow
 	facts         *filefacts.File
-	// openedInfo, readBytes, and contentHash are held for pre-publish
+	// openedInfo and readBytes are held for pre-publish
 	// identity, revision, and bounded content validation.
-	openedInfo     os.FileInfo
-	readBytes      int64
-	contentHash    [32]byte
-	hasContentHash bool
+	openedInfo os.FileInfo
+	readBytes  int64
 	// transient marks a read/inspect failure that is not a property of the
 	// file's content. Transient failures are reported to the caller without
 	// being persisted under the file's revision or marking the file covered.

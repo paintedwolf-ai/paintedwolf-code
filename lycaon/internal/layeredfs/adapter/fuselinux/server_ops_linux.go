@@ -20,9 +20,6 @@ const (
 	fuseCapDoReaddirplus   = 1 << 13
 	fuseCapReaddirplusAuto = 1 << 14
 
-	// The kernel sends no FLUSH when a descriptor of this open is closed.
-	fopenNoFlush = 1 << 5
-
 	fattrMode     = 1 << 0
 	fattrUID      = 1 << 1
 	fattrGID      = 1 << 2

@@ -497,7 +497,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 						// Mandatory retention ran without surveying this round.
 						kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
 					}
-				} else if saved, ok := q.Branches.recoveredWork(task); ok {
+				} else if saved := q.Branches.workerFiles(task); saved.Place == workspace.FilesRecovered {
 					kept.recoveryFolder = saved.Folder
 					kept.changes.Paths = saved.Paths
 					kept.changes.observed = true
@@ -543,7 +543,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 	if stopped.Summary == "" && stopped.ChangeReport != nil {
 		stopped.Summary = cancellationSummary(*task, reason, *stopped.ChangeReport)
 	}
-	kept.describe(q.failureCatalog, task.WorkspaceRoot, false)
+	kept.describe(q.store.failureCatalog, q.Branches.workerFiles(task))
 	kept.addRecoveryNotice(&stopped)
 	addWriteLossNotice(&stopped, task, "was canceled", q.recordCancelWriteLoss(jobID, nil))
 	var won bool

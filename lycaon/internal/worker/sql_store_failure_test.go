@@ -182,7 +182,7 @@ func TestEndedJobHoldsPathsOnlyForChangesThatCanLand(t *testing.T) {
 		seedWorkerReservation(t, q.store, id, "chat")
 		claimed := claimCancellationWorker(t, q)
 		if _, err := q.store.CompleteJob(t.Context(), deliveryPending, id, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}, claimed.ClaimToken, api.WorkerMergeStatusAborted, "", "", ""); err != nil {
-			t.Fatal(err)
+			testutil.FailErr(t, "q.store.CompleteJob failed", err)
 		}
 		assertReservationCount(t, q.store, "chat", 0)
 	})

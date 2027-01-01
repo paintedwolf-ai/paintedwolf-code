@@ -47,7 +47,6 @@ func (s *SQLStore) cancelJob(ctx context.Context, id string, result *api.WorkerR
 	completedAt := timelayout.Format(time.Now().UTC())
 	n, err := q.CancelWorkerJob(ctx, db.CancelWorkerJobParams{
 		ResultJson:     resultJSON,
-		RecoveryNotice: db.NullString(kept.recoveryNotice()),
 		CompletedAt:    sql.NullString{String: completedAt, Valid: true},
 		KeptCheckpoint: kept.checkpointID,
 		ID:             id,

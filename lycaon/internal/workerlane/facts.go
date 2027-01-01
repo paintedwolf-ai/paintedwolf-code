@@ -223,7 +223,7 @@ func (s *Service) loadBaseState(ctx context.Context, actor workerrecords.Actor, 
 	if err != nil {
 		f.BaseState = BaseStateUnknown
 		f.BaseUnknownReason = err.Error()
-		return nil
+		return nil //nolint:nilerr // An unread base is a state of the worker.
 	}
 	baseChanges, _, err := s.changeStates(ctx, actor, ref.WorkerID)
 	if err != nil {

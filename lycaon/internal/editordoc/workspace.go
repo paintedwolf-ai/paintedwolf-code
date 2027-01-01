@@ -3,6 +3,7 @@ package editordoc
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"strings"
@@ -217,9 +218,10 @@ func (o documentOpener) openObservedDocument(ctx context.Context, p *project.Pro
 	defer unlockIdentity()
 	for {
 		// The record of a move can bring a document here after the lookup, so
-		// a refused insert means that there is one to open.
+		// a refused insert means that there is one to open. The document opened
+		// here gives way to the one that the move brings.
 		d, err := o.openDocumentAtPlace(ctx, p, observation, read, decodeAs, clientID, options)
-		if !errors.Is(err, errPlaceTaken) {
+		if !errors.Is(err, errPlaceTaken) && !errors.Is(err, errDocumentRemoved) {
 			return d, err
 		}
 	}
@@ -334,7 +336,13 @@ func (o documentOpener) admitDocument(ctx context.Context, d *Document, clientID
 		return nil, err
 	}
 	if viewer.clientID != "" {
-		if _, err := s.store.db.ExecContext(ctx, `INSERT OR IGNORE INTO editor_document_retention(document_id,client_id,person_id) VALUES(?,?,?)`, d.ID, viewer.clientID, viewer.personID); err != nil {
+		if err := s.store.Tx(ctx, func(tx *sql.Tx) error {
+			if err := requireDocument(ctx, tx, d.ID, ErrNotFound); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO editor_document_retention(document_id,client_id,person_id) VALUES(?,?,?)`, d.ID, viewer.clientID, viewer.personID)
+			return err
+		}); err != nil {
 			return nil, err
 		}
 	}

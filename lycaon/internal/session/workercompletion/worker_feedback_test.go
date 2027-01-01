@@ -7,7 +7,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -50,7 +49,6 @@ func TestWorkerSummaryFeedbackSelectsFactsByHint(t *testing.T) {
 
 // [OAR-COPY-1] Completion feedback retains the evaluated branch and literal values.
 func TestWorkerSummaryFeedbackPreservesFrozenCopy(t *testing.T) {
-	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	for _, effect := range []oarcore.Effect{oarcore.EffectBlock, oarcore.EffectNudge} {
 		result := workercompletion.WorkerSummaryEvalResult{HintCode: policycode.WorkerSummaryNoArtifact, HintEffect: effect, HintData: map[string]any{"count": 99}, HintCopy: map[string]string{"what": "Measured 3 changes", "fix": "Retain {{ count }} literally"}}
 		text, err := result.FormatFeedback(t.Context(), nil)

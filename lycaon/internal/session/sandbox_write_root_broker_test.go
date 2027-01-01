@@ -1590,8 +1590,8 @@ func TestAPersonsProtectionHoldsInTheCallsOwnFolders(t *testing.T) {
 	own := pathgrant.Canonical(t.TempDir())
 	for effect, asked := range map[settings.ApprovalEffect]bool{settings.ApprovalEffectDeny: false, settings.ApprovalEffectAsk: true} {
 		ruled := &WriteRootCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: &cannedWriteRootCheckpoints{}, Runtime: rt, ReadRuntime: rt,
-			Rule: func(context.Context, hitl.ActionScope, string) (settings.ApprovalRule, bool) {
-				return settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: own, Effect: effect}, true
+			Rules: func(context.Context, hitl.ActionScope, string) []settings.ApprovalRule {
+				return []settings.ApprovalRule{{Category: settings.ApprovalCategoryPath, Pattern: own, Effect: effect}}
 			}}
 		got, err := ruled.Authorize(t.Context(), command.SandboxWriteRootAsk{
 			SessionID: "chat", ProjectDir: project, ProposedWriteRoot: filepath.Join(own, "out"),
@@ -1606,7 +1606,8 @@ func TestAPersonsProtectionHoldsInTheCallsOwnFolders(t *testing.T) {
 
 // A rule and a protected location hold in every folder a call may write
 // without asking, and only an approval whose card named them answers them. The
-// card of a folder names a protected location inside it, but no rule.
+// card of a folder names a protected location inside it, but no rule, and no card
+// names a rule that the person adds later.
 func TestProtectionHoldsBeforeEveryFolderThatNeedsNoApproval(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", pathgrant.Canonical(t.TempDir()))
 	project, scratch, granted, own := pathgrant.Canonical(t.TempDir()), pathgrant.Canonical(t.TempDir()), pathgrant.Canonical(t.TempDir()), pathgrant.Canonical(t.TempDir())
@@ -1620,10 +1621,15 @@ func TestProtectionHoldsBeforeEveryFolderThatNeedsNoApproval(t *testing.T) {
 	testutil.FailErr(t, "write the protected location", os.WriteFile(filepath.Join(overlay, "protected.yaml"), []byte(protected.String()), 0o600))
 	locations, err := sensitivepath.Load(sensitivepath.Dir(overlay))
 	testutil.FailErr(t, "load the protected location", err)
-	rule := func(effect settings.ApprovalEffect) func(context.Context, hitl.ActionScope, string) (settings.ApprovalRule, bool) {
-		return func(_ context.Context, _ hitl.ActionScope, path string) (settings.ApprovalRule, bool) {
-			held := filepath.Base(path) == "kept" || filepath.Base(filepath.Dir(path)) == "kept"
-			return settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: "kept", Effect: effect}, held
+	rule := func(effect settings.ApprovalEffect, patterns ...string) func(context.Context, hitl.ActionScope, string) []settings.ApprovalRule {
+		return func(_ context.Context, _ hitl.ActionScope, path string) []settings.ApprovalRule {
+			var held []settings.ApprovalRule
+			for _, pattern := range patterns {
+				if filepath.Base(path) == pattern || filepath.Base(filepath.Dir(path)) == pattern {
+					held = append(held, settings.ApprovalRule{Category: settings.ApprovalCategoryPath, Pattern: pattern, Effect: effect})
+				}
+			}
+			return held
 		}
 	}
 	guards := map[string]struct {
@@ -1631,10 +1637,12 @@ func TestProtectionHoldsBeforeEveryFolderThatNeedsNoApproval(t *testing.T) {
 		holds bool
 		asks  bool
 		named bool
+		newer bool
 	}{
 		"nothing":            {set: func(*WriteRootCheckpointBroker) {}},
-		"a deny rule":        {set: func(b *WriteRootCheckpointBroker) { b.Rule = rule(settings.ApprovalEffectDeny) }, holds: true},
-		"an ask rule":        {set: func(b *WriteRootCheckpointBroker) { b.Rule = rule(settings.ApprovalEffectAsk) }, holds: true, asks: true},
+		"a deny rule":        {set: func(b *WriteRootCheckpointBroker) { b.Rules = rule(settings.ApprovalEffectDeny, "kept") }, holds: true},
+		"an ask rule":        {set: func(b *WriteRootCheckpointBroker) { b.Rules = rule(settings.ApprovalEffectAsk, "kept") }, holds: true, asks: true},
+		"a newer rule":       {set: func(b *WriteRootCheckpointBroker) { b.Rules = rule(settings.ApprovalEffectAsk, "kept", "out") }, holds: true, asks: true, newer: true},
 		"a protected folder": {set: func(b *WriteRootCheckpointBroker) { b.Locations = locations }, holds: true, asks: true, named: true},
 	}
 	for place, folder := range places {
@@ -1643,7 +1651,7 @@ func TestProtectionHoldsBeforeEveryFolderThatNeedsNoApproval(t *testing.T) {
 			for _, approved := range []bool{false, true} {
 				grants := []pathgrant.Path{{Path: granted, Access: pathgrant.AccessWrite, Tree: true}}
 				if approved {
-					grants = append(grants, pathgrant.Path{Path: filepath.Join(folder, "kept"), Access: pathgrant.AccessWrite, Tree: true})
+					grants = append(grants, pathgrant.Path{Path: filepath.Join(folder, "kept"), Access: pathgrant.AccessWrite, Tree: true, Rules: []string{"kept"}})
 				}
 				rt := approvalstate.NewSandboxPathGrantRuntime()
 				rt.SetPathGrantsSource(func(string, string) []pathgrant.Path { return grants }, pathgrant.AccessWrite)
@@ -1654,7 +1662,7 @@ func TestProtectionHoldsBeforeEveryFolderThatNeedsNoApproval(t *testing.T) {
 					ControlPlaneScope: confine.ControlPlaneAccessScope{Roots: []string{own}},
 				})
 				testutil.FailErr(t, "authorize", err)
-				answered := approved || guard.named && place == "granted"
+				answered := approved && !guard.newer || guard.named && place == "granted"
 				open := !guard.holds || guard.asks && answered
 				if got.Authorized != open || got.Raised != (guard.asks && !answered) {
 					t.Errorf("%s in the %s folder, approved %v: %+v", name, place, approved, got)

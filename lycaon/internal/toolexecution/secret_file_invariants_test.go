@@ -386,7 +386,8 @@ func TestInvariant3_SlotLevelResolutionAndBatchOperations(t *testing.T) {
 	}
 }
 
-// A line edit rejects secret values of several lines or with NUL bytes with SECRET_REFERENCE_VALUE_UNSAFE before any card.
+// A line edit rejects secret values of several lines or with NUL bytes
+// with SECRET_REFERENCE_VALUE_UNSAFE before any card.
 func TestInvariant4_UnsafeRawValueRejection(t *testing.T) {
 	for _, unsafeVal := range []string{
 		"has\nnewline",

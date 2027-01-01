@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,16 +48,19 @@ func (w *observedWaits) Block(ctx context.Context, state commandprogram.WaitStat
 }
 
 func (w *observedWaits) current() (commandprogram.WaitState, bool) {
+	if w == nil {
+		return commandprogram.WaitState{}, false
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.state, w.waiting > 0
 }
 
 // resumeFixture runs submitted text through the real evaluator on a clock the
-// test moves.
+// test moves. Each program stores its waits from its own goroutine.
 type resumeFixture struct {
 	*parkFixture
-	waits *observedWaits
+	waits atomic.Pointer[observedWaits]
 }
 
 func newResumeFixture(t *testing.T) *resumeFixture {
@@ -67,7 +71,8 @@ func newResumeFixture(t *testing.T) *resumeFixture {
 	f.Runtime.Clock, f.Runtime.Parking = f.clock, f.parking
 	f.Runtime.Evaluate = func(ctx context.Context, plan commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
 		waits := &observedWaits{ProgramWaits: ports.Waits}
-		f.waits, ports.Waits = waits, waits
+		f.waits.Store(waits)
+		ports.Waits = waits
 		return commandprogram.Evaluate(ctx, plan, ports)
 	}
 	testutil.FailErr(t, "create a directory to enter", os.MkdirAll(filepath.Join(f.Dir, "sub", "a"), 0o755))
@@ -84,7 +89,7 @@ func (f *resumeFixture) park(t *testing.T, source string) (*recordedPark, comman
 // parkIn runs source with optional cwd until its call parks.
 func (f *resumeFixture) parkIn(t *testing.T, source, cwd string) (*recordedPark, commandprogram.WaitState) {
 	t.Helper()
-	f.waits = nil
+	f.waits.Store(nil)
 	before := f.parking.count()
 	args := map[string]any{"command": source}
 	if cwd != "" {
@@ -116,23 +121,17 @@ func (f *resumeFixture) parkIn(t *testing.T, source, cwd string) (*recordedPark,
 			}
 		}
 	}
-	state, _ := f.waits.current()
+	state, _ := f.waits.Load().current()
 	return parked, state
 }
 
 func (f *resumeFixture) shortSleep() bool {
-	if f.waits == nil {
-		return false
-	}
-	state, waiting := f.waits.current()
+	state, waiting := f.waits.Load().current()
 	return waiting && !state.Until.IsZero() && state.Until.Sub(f.clock.Now()) < toolcontract.ProgramInlineWait
 }
 
 func (f *resumeFixture) jobWait() bool {
-	if f.waits == nil {
-		return false
-	}
-	state, waiting := f.waits.current()
+	state, waiting := f.waits.Load().current()
 	return waiting && state.Until.IsZero() && len(state.Jobs) > 0
 }
 
@@ -145,7 +144,7 @@ func (f *resumeFixture) end(t *testing.T, parked *recordedPark) command.ProgramO
 			testutil.FailErr(t, "settle program", settled.err)
 			return decodeOutcome(t, settled.result)
 		case <-time.After(time.Millisecond):
-			if _, waiting := f.waits.current(); waiting {
+			if _, waiting := f.waits.Load().current(); waiting {
 				if due := f.clock.TimersDue(); len(due) > 0 {
 					f.clock.Advance(due[0])
 				}
@@ -347,7 +346,7 @@ func TestLostProgramResumesFromItsLatestWait(t *testing.T) {
 				start = state.Until
 				f.clock.Advance(state.Until.Sub(f.clock.Now()))
 				testutil.WaitFor(t, "the next wait on the lease", func() bool {
-					next, waiting := f.waits.current()
+					next, waiting := f.waits.Load().current()
 					reached := waiting && next.Until.After(state.Until) && !bytes.Equal(parked.kept(), kept)
 					if reached {
 						state = next

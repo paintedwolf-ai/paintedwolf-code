@@ -388,6 +388,7 @@ func compileFilesystemPlan(rules FilesystemRules) (linuxsandbox.Filesystem, erro
 				lastPlanReadDirs.Store(pc.readDirs)
 				return linuxsandbox.Filesystem{}, err
 			}
+		case opStart: // The path rules above decide starts.
 		case opUnlink:
 			for _, match := range rule.matches {
 				pc.fs.PinnedAncestors = append(pc.fs.PinnedAncestors, match.literal)

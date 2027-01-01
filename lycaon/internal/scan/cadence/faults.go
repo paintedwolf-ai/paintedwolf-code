@@ -94,6 +94,7 @@ func markUnavailableDispatch(ctx context.Context, c *Service, claimed scanbase.S
 	}
 	row.UpdatedAt = nowUTC(c)
 	if err := c.series.MarkSeriesUnavailable(ctx, *row); err != nil {
+		slog.WarnContext(ctx, "mark scan series unavailable", "scanner_id", row.ScannerID, "error", err)
 	}
 }
 

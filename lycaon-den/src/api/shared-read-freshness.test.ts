@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLycaonClient } from "./client-impl.ts";
 import { subscribeEvents } from "./events.ts";
-import { lycaonJson } from "./http.ts";
+import { lycaonFetch, lycaonJson } from "./http.ts";
 import { wireProject } from "./mocks/project-fixture.ts";
 import { observeSourceOperationCompletion } from "./source-operation-completion.ts";
 import { createAppStore } from "../store/app-state.ts";
@@ -1012,6 +1012,29 @@ describe("connection-scoped shared read freshness", () => {
     const result = await signaledRead;
     expect(getCalls).toBe(2);
     expect(result.roots).toEqual([]);
+  });
+
+  it.each([
+    { during: "a query sent as POST", read: "/v1/projects/p1", method: "POST", path: "/v1/projects/p1/findings/query", reads: 1 },
+    { during: "the release of a reading lease", read: "/v1/projects/p1", method: "DELETE", path: "/v1/projects/p1/source/views/v1/interests/i1", reads: 1 },
+    { during: "a write", read: "/v1/projects/p1", method: "DELETE", path: "/v1/projects/p1/promotion", reads: 2 },
+    { during: "a write, when it reads an immutable presentation", read: "/v1/projects/p1/source/views/v1/presentations/r1/rows?offset=0&limit=200", method: "DELETE", path: "/v1/projects/p1/promotion", reads: 1 },
+  ])("sends a read $reads time(s) during $during", async ({ read, method, path, reads }) => {
+    let releaseFirst!: (res: Response) => void;
+    let getCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? "GET") !== "GET") return new Response(null, { status: 204 });
+      getCalls++;
+      if (getCalls === 1) return new Promise<Response>((resolve) => { releaseFirst = resolve; });
+      return Response.json({ answer: getCalls });
+    }));
+    const conn = { baseUrl: "http://127.0.0.1:8787", apiToken: "token" };
+    const pending = lycaonJson<{ answer: number }>(conn, read, { signal: new AbortController().signal });
+    await vi.waitFor(() => expect(releaseFirst).toBeTypeOf("function"));
+    await lycaonFetch(conn, path, { method, body: method === "POST" ? "{}" : undefined });
+    releaseFirst(Response.json({ answer: 1 }));
+    expect(await pending).toEqual({ answer: reads });
+    expect(getCalls).toBe(reads);
   });
 
   it("fires one-time effects only once per connection across two subscriptions", async () => {
