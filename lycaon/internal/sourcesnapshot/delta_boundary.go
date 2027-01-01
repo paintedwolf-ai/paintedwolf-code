@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
@@ -310,7 +311,7 @@ func (r *deltaBoundaryReconciler) probeDirCap(ctx context.Context, dir string) (
 }
 
 func isReconcilableDirErr(err error) bool {
-	return os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP)
+	return fspath.Gone(err) || errors.Is(err, syscall.ELOOP)
 }
 
 func ancestorDirs(rel string) []string {

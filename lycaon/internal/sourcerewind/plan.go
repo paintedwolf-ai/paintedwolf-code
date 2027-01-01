@@ -5,12 +5,14 @@ package sourcerewind
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -125,7 +127,7 @@ func (s *Service) Prepare(ctx context.Context, p *project.Project, sessionID str
 			continue
 		}
 		if err := endpoint(root, file.Expected).Check(); err != nil {
-			issue("working_file_changed")
+			issue(pathIssue(err, "working_file_changed"))
 			continue
 		}
 		if file.Expected.State == api.SourceVersionStateContent {
@@ -139,7 +141,7 @@ func (s *Service) Prepare(ctx context.Context, p *project.Project, sessionID str
 			continue
 		}
 		if err := f.step(false).require(fseffect.StepUntouched); err != nil {
-			issue("destination_occupied")
+			issue(pathIssue(err, "destination_occupied"))
 			continue
 		}
 		op.Files = append(op.Files, f)
@@ -148,6 +150,15 @@ func (s *Service) Prepare(ctx context.Context, p *project.Project, sessionID str
 		return nil, &sourceledger.RewindBlockedError{Issues: plan.Issues}
 	}
 	return op, nil
+}
+
+// pathIssue names why a path is not in the state a rewind needs.
+func pathIssue(err error, otherwise string) string {
+	var unread *fspath.UnreadError
+	if errors.As(err, &unread) {
+		return "file_unreadable"
+	}
+	return otherwise
 }
 
 func (o *Operation) Paths() []string {
