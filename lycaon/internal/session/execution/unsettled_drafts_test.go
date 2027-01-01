@@ -13,8 +13,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// A live draft whose model output never settled holds no reply; recovery
-// withdraws it from prompt history and keeps a draft whose output settled.
+// A draft still live after its turn died reached nobody as a reply, whether or not
+// its model output settled; recovery withdraws it from prompt history.
 func TestRecoveryWithdrawsUnsettledLiveDrafts(t *testing.T) {
 	for _, fixture := range []struct {
 		name string
@@ -41,7 +41,7 @@ func TestRecoveryWithdrawsUnsettledLiveDrafts(t *testing.T) {
 				testutil.FailErr(t, "append drafts", st.Transcript.AppendMessages(ctx, sess.ID, live("settled"), live("unsettled")))
 				_, err = st.Turns.SettleModelOutput(ctx, store.ModelOutput{
 					ID: "output-1", TurnAttemptID: turn.Attempt.ID, SessionID: sess.ID, Iteration: 1,
-					MessageID: "settled", Content: "Reading.", ToolCallsJSON: "[]", ReasoningJSON: "null", CreatedAt: time.Now().UTC(),
+					MessageID: "settled", Content: "Reading.", ToolCallsJSON: `[{"id":"call","name":"read"}]`, ReasoningJSON: "null", CreatedAt: time.Now().UTC(),
 				})
 				testutil.FailErr(t, "settle output", err)
 
@@ -52,11 +52,11 @@ func TestRecoveryWithdrawsUnsettledLiveDrafts(t *testing.T) {
 						testutil.FailErr(t, "recover session", recovery.RecoverOrphanedTurnsForSession(ctx, sess.ID))
 					}
 				}
-				for id, wantPrompt := range map[string]bool{"settled": true, "unsettled": false} {
+				for _, id := range []string{"settled", "unsettled"} {
 					msg, err := st.Transcript.GetMessage(ctx, sess.ID, id)
 					testutil.FailErr(t, "read "+id, err)
-					if api.IsPromptHistoryMessage(msg) != wantPrompt {
-						t.Errorf("draft %s in prompt history = %v, want %v (status %q)", id, !wantPrompt, wantPrompt, msg.DraftStatus)
+					if api.IsPromptHistoryMessage(msg) {
+						t.Errorf("draft %s stays in prompt history (status %q)", id, msg.DraftStatus)
 					}
 				}
 			})

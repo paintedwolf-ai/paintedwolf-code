@@ -344,19 +344,17 @@ func (l *toolBatch) executeToolCallsInTurn(
 		return nil
 	}
 	// A batch that stops at a failed read ends the turn held; the next turn reads again.
+	runStopped := false
 	stopBatch := func(unread error) (toolBatchOutcome, error) {
 		var err error
-		result.history, result.turnTools, err = l.settleUnattemptedCalls(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, unread != nil)
+		result.history, result.turnTools, err = l.settleUnattemptedCalls(ctx, sess, sessionID, assistantMessageID, result.history, toolCalls, result.turnTools, &lastToolTS, st, callHold{unread: unread != nil, stopped: runStopped})
 		result.breakToolLoop = unread == nil
 		return result, cmp.Or(err, unread)
 	}
 	var notRunnable error
 	if l.Control.Deps.AssertRunnable != nil {
 		notRunnable = l.Control.Deps.AssertRunnable(ctx, sessionID)
-		if notRunnable != nil && stopsAnsweredTurn(assistantMessageID, notRunnable) {
-			result.breakToolLoop = true
-			return result, nil
-		}
+		runStopped = notRunnable != nil && stopsAnsweredTurn(assistantMessageID, notRunnable)
 	}
 	var frame inject.CoordinatorTurnFrame
 	var machine inject.Machine
@@ -373,6 +371,9 @@ func (l *toolBatch) executeToolCallsInTurn(
 	// Commit tool cards before execution.
 	if err := commitAssistant(); err != nil {
 		return result, err
+	}
+	if runStopped {
+		return stopBatch(nil)
 	}
 	if notRunnable != nil {
 		return stopBatch(notRunnable)

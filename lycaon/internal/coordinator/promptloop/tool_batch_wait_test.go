@@ -1030,10 +1030,12 @@ func TestTextIsEitherShownOrTheModelIsTold(t *testing.T) {
 		{"evidence unreadable", "Found it [read#3:2].", true, policycode.MidTurnNoteEvidenceUnreadable.String()},
 	}
 	refusedWait := api.Message{ID: "w0", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "wait", Outcome: api.ToolResultOutcomeRejected, Codes: []string{policycode.WaitHiddenText.String()}}}
+	unread := &noticeerr.UnreadError{Fact: "stop state", Cause: errors.New("offline")}
 	settings := []struct {
 		name, call string
 		before     []api.Message
 		runnable   error
+		ends       error  // what the batch returns
 		code       string // replaces the text's own code
 	}{
 		{name: "ordinary call", call: "recall"},
@@ -1041,7 +1043,8 @@ func TestTextIsEitherShownOrTheModelIsTold(t *testing.T) {
 		{name: "beside a wait no longer refused", call: "wait", code: policycode.MidTurnNoteWaitFallback.String(), before: slices.Concat(
 			[]api.Message{{ID: "old", Role: api.MessageRoleAssistant, Content: "Earlier.", ToolCalls: []api.ToolCall{{ID: "old-a", Name: "wait"}}}},
 			slices.Repeat([]api.Message{refusedWait}, limits.DefaultWaitVisibilityRepairs))},
-		{name: "batch that cannot start", call: "recall", runnable: &noticeerr.UnreadError{Fact: "stop state", Cause: errors.New("offline")}},
+		{name: "batch that cannot start", call: "recall", runnable: unread, ends: unread},
+		{name: "run that was stopped", call: "recall", runnable: errors.New("run stopped")},
 	}
 	for _, in := range settings {
 		for _, tc := range texts {
@@ -1056,8 +1059,11 @@ func TestTextIsEitherShownOrTheModelIsTold(t *testing.T) {
 				history := append(append([]api.Message{midTurnUser(), observed}, in.before...), api.Message{ID: "c1", Role: api.MessageRoleAssistant, Content: tc.text, ToolCalls: calls})
 				batch, err := h.loop.Batch.executeToolCallsInTurn(t.Context(), h.sess, h.sess.ID, calls,
 					tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, Agent: "coordinator"}}, history, "go", "c1", publishingSurface, midTurnState(t, publishingSurface))
-				if !errors.Is(err, in.runnable) {
-					t.Fatalf("batch error = %v, want %v", err, in.runnable)
+				if !errors.Is(err, in.ends) {
+					t.Fatalf("batch error = %v, want %v", err, in.ends)
+				}
+				if !slices.ContainsFunc(batch.history, func(m api.Message) bool { return m.ToolResult != nil && m.ToolResult.ToolCallID == "c1-a" }) {
+					t.Fatal("the call has no result")
 				}
 				want := []string{}
 				if tc.code != "" {

@@ -3,7 +3,7 @@ emit: banner
 severity: warning
 what: The `{{ tool }}` call did not run.
 cause: >-
-  {% if workflow_unread %}The host could not read the session's workflow state, so it held the call.{% else %}An earlier call ended the cycle or the host paused execution.{% endif %}
+  {% if workflow_unread %}The host could not read the session's workflow state, so it held the call.{% elif run_stopped %}The session's run was no longer active when this call was due to start.{% else %}An earlier call ended the cycle or the host paused execution.{% endif %}
 why: The host records unattempted calls separately from calls that ran or failed validation.
 fix: Review the preceding results and the current worker or approval state before continuing.
 instead: When execution resumes, retry only work that remains necessary; keep accepted work and pending decisions intact.
@@ -17,3 +17,7 @@ scenarios:
     vars:
       tool: edit
       workflow_unread: true
+  - id: run_stopped
+    vars:
+      tool: edit
+      run_stopped: true
