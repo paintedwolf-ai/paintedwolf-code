@@ -26,13 +26,17 @@ func (l *toolInvocations) refuseOutputDelivery(ctx context.Context, sess *api.Se
 		data["execution_failure_code"] = run.failure.Code
 		data["execution_failure_class"] = run.failure.Class
 	}
-	run.failure = rejectionFailure(code.String(), api.FailureClassOwnerError, invocationFailureOwner(run.contract, run.captures), data)
+	failure := rejectionFailure(code.String(), api.FailureClassOwnerError, invocationFailureOwner(run.contract, run.captures), data)
 	reject := l.rejectToolOccurrence(ctx, sess, tc, toolCtx, code, data)
-	run.content, run.reject = reject.Body, reject
+	run.reject = reject
 	run.facts.HostNote = ""
-	// The final refusal selects the card; earlier observations remain attached.
-	run.facts = reject.Facts.Merge(run.facts)
-	return l.withoutOutput(ctx, run)
+	return l.withholdOutput(ctx, run, hostWords{
+		content: reject.Body,
+		// The final refusal selects the card; earlier observations remain attached.
+		facts:     reject.Facts.Merge(run.facts),
+		failure:   failure,
+		keepsText: true,
+	})
 }
 
 // noteInterruption records that the call was cut off. A nil ran means that the
@@ -53,24 +57,34 @@ func (t toolInvocation) interruptedFailure() *api.InvocationFailure {
 // outputRefused reports whether the result's content is the host's alone.
 func (t toolInvocation) outputRefused() bool { return t.captures.loss == api.ResultWithheld }
 
-// withholdContent replaces content that policy does not let through, and with
-// it every fact stated about that content.
-// [OAR-OPS-6] Nothing captured beside that content may carry its text.
-func (t *toolInvocation) withholdContent(content string, facts guidance.ToolResultFacts) {
-	t.content, t.facts = content, facts
-	t.facts.ContentReplaced = true
-	t.captures.callRecord = t.captures.withoutText()
-	if t.failure != nil {
-		t.failure.Details = nil
-	}
+// hostWords is what a result says in place of its output.
+type hostWords struct {
+	content string
+	facts   guidance.ToolResultFacts
+	// failure replaces the call's own, whose details can quote the output.
+	failure *api.InvocationFailure
+	// keepsText leaves the text captured beside the output, for a reason that
+	// puts no doubt on it: the output was too large to keep, or the call refused.
+	keepsText bool
 }
 
-// withoutOutput is how every result loses its output. The content is what the
-// host says about that output. What the call did stays on the result and in its
-// text, and a call that was cut off stays an interruption.
-func (l *toolInvocations) withoutOutput(ctx context.Context, run toolInvocation) toolInvocation {
+// withholdOutput is how every result loses its output. What the call did stays
+// on the result and in its text, and a call that was cut off stays an
+// interruption.
+// [OAR-OPS-6] Nothing captured beside the output may carry its text.
+func (l *toolInvocations) withholdOutput(ctx context.Context, run toolInvocation, said hostWords) toolInvocation {
+	run.facts = said.facts
+	if !said.keepsText {
+		run.facts.ContentReplaced = true
+		run.captures.callRecord = run.captures.withoutText()
+	}
+	if said.failure != nil {
+		run.failure = said.failure
+	} else if run.failure != nil {
+		run.failure.Details = nil
+	}
 	run.captures.returnedOutput = returnedOutput{loss: api.ResultWithheld}
-	parts := []string{run.content, l.callRecordText(ctx, run)}
+	parts := []string{said.content, l.callRecordText(ctx, run)}
 	if run.interruption != nil {
 		code := policycode.ToolOwnerInterrupted
 		parts = slices.Insert(parts, 0, l.toolReject(code, run.interruption).Body)

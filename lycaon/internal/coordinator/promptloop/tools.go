@@ -313,17 +313,24 @@ func (l *toolInvocations) executeToolCall(
 func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session, run completedToolRun) (result toolInvocation) {
 	ownerInvoked := run.toolCtx.Effects.Out != nil && run.toolCtx.Effects.Out.OwnerInvoked
 	captures := toolCapturesFrom(run.toolCtx)
-	deliveryRefused := false
-	if out := run.toolCtx.Effects.Out; run.runErr == nil && out != nil && out.Command.DeliveryReject != nil {
-		deliveryRefused = true
+	var deliveryRefusal *guidance.Refusal
+	if out := run.toolCtx.Effects.Out; out != nil && out.Command.DeliveryReject != nil {
 		reject := out.Command.DeliveryReject
-		run.runErr = l.toolReject(reject.Code, reject.Data).WithCause(reject)
+		deliveryRefusal = l.toolReject(reject.Code, reject.Data).WithCause(reject)
+		// Nothing below may read output that is not delivered.
+		run.output = ""
+		if run.runErr == nil {
+			run.runErr = deliveryRefusal
+		}
 	}
 	toolContent := run.output
 	defer func() {
 		if program := captures.commandProgram; program != nil && program.State == api.CommandProgramStateInterrupted && result.interruption == nil {
 			ran := invocation.InterruptedRun(ctx, l.Deps.Invocations, run.receipt, true)
 			result.noteInterruption(ran, invocation.InterruptedCallFacts(run.call.Name, ran))
+		}
+		if deliveryRefusal != nil && result.interruption != nil {
+			result.content, result.facts = deliveryRefusal.Body, deliveryRefusal.Facts
 		}
 		if run.toolCtx.Effects.Out != nil {
 			result.facts = result.facts.Merge(run.toolCtx.Effects.Out.Facts)
@@ -341,17 +348,25 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 				}
 				result.content, result.facts = content, facts
 			}
-			if result.facts.ContentReplaced {
-				result.withholdContent(result.content, result.facts)
-			}
 			if run.runErr == nil && result.facts.Succeeded() {
 				renewsRepetition := run.advancesRepetitionContext() || strings.EqualFold(strings.TrimSpace(run.call.Name), toolcontract.ToolTerminalSend)
 				_ = l.Nudges.recordDoomLoopAttempt(ctx, run.sessionID, run.responseID, run.call.Name, run.call.Args, nil, renewsRepetition)
 			}
 		}
 		cutOffAndRefused := result.interruption != nil && (result.reject != nil || result.facts.Resolution() == api.ToolResultOutcomeRejected)
-		if deliveryRefused || result.facts.ContentReplaced || cutOffAndRefused {
-			result = l.withoutOutput(ctx, result)
+		said := hostWords{content: result.content, facts: result.facts}
+		switch {
+		case result.facts.ContentReplaced:
+			result = l.withholdOutput(ctx, result, said)
+		case deliveryRefusal != nil:
+			said.failure = result.failure
+			result = l.withholdOutput(ctx, result, said)
+		case cutOffAndRefused:
+			said.keepsText = true
+			if result.reject != nil {
+				said.content = result.reject.Body
+			}
+			result = l.withholdOutput(ctx, result, said)
 		}
 		observability.LogToolInvocation(observability.ToolInvocationCapture{
 			SessionID: run.sessionID, Tool: run.call.Name, Profile: run.toolCtx.Identity.Agent,

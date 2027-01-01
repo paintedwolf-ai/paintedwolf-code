@@ -47,8 +47,7 @@ func (l *toolBatch) settlementHostFault(ctx context.Context, sess *api.Session, 
 	// The copy renders as a refusal; the call failed rather than being refused.
 	facts := reject.Facts
 	facts.Outcome = api.ToolResultOutcomeError
-	run.withholdContent(reject.Body, facts)
-	run = l.Tools.withoutOutput(ctx, run)
+	run = l.Tools.withholdOutput(ctx, run, hostWords{content: reject.Body, facts: facts})
 	// The row's first code is the one the ledger states, also for a call that was
 	// cut off, whose text starts with the interruption.
 	run.facts = facts.Merge(run.facts)
