@@ -79,7 +79,7 @@ func (m *Service) beforeTool(
 		return "", false, implState.WorkflowUnread
 	}
 	surfaceID := m.surface.PromptTurnSurfaceID(sess.ID)
-	progressState, _, err := m.progressPrerequisitesWithSnapshot(ctx, sess)
+	progressState, err := m.progressPrerequisitesOf(ctx, sess)
 	if err != nil {
 		return "", false, err
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providers/ollama"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recall"
@@ -692,6 +693,69 @@ func TestFrameRolesSurviveFittingAndStayOffWire(t *testing.T) {
 			if (len(kept) == 0) != role.Properties().HistoryBoundary {
 				t.Fatalf("%s with ID %q left %d rows after cut", role, id, len(kept))
 			}
+		}
+	}
+}
+
+// A published summary stores the rows it retains. They stay in the request as
+// earlier requests sent them, and a spent host instruction does not return.
+func TestPublishedViewKeepsRetainedRowsAsSent(t *testing.T) {
+	installRewordedContinuationRenderer(t)
+	cfg := limitstest.Budget(t, boundaryTestConfig(t), limitstest.Window{Tokens: 196608, HardCeilingPct: 81, TargetPct: 20})
+	svc, sqlStore, sess := newTurnSession(t, cfg)
+	sess.ProviderID, sess.Model = "fixture", "large"
+	budgets := catalogRequestBudgets{modelcall.NewCatalog("fixture", []modelinfo.Entry{{ID: "large", ContextLength: 196608}})}
+	instruction := api.MessageContentPart{Content: "Read the finished report.", Origin: api.MessageOriginHost,
+		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted, Source: api.ContentSourceKickInstruction}
+	report := api.MessageContentPart{Content: "The garden survey finished.", Origin: api.MessageOriginHost,
+		Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted, Source: api.ContentSourceWorkerResultData}
+	signal := func(id string, kind api.MessageKind, content string, parts ...api.MessageContentPart) api.Message {
+		return api.Message{ID: id, Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem,
+			TrustTier: api.ContentTrustTierTrusted, Visibility: api.MessageVisibilityInternal, Kind: kind,
+			Content: content, ContentParts: parts}
+	}
+	canonical := seedBoundaryRows(t, sqlStore, sess.ID, []api.Message{
+		{ID: "opener", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Survey the garden."},
+		{ID: "started", Role: api.MessageRoleAssistant, Content: "Started the survey."},
+		signal("wake", api.MessageKindHostLoopWake, "Wait ended."),
+		signal("report", api.MessageKindHostKick, instruction.Content+"\n\n"+report.Content, instruction, report),
+		signal("instruction", api.MessageKindHostKick, instruction.Content, instruction),
+		{ID: "answer", Role: api.MessageRoleAssistant, Content: "The survey is done."},
+		{ID: "next", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Plan the planting."},
+	})
+	request := func() map[string]api.Message {
+		t.Helper()
+		loaded, err := svc.Load(t.Context(), sess)
+		testutil.FailErr(t, "load history", err)
+		fitted, err := svc.FitRequest(t.Context(), sess, loaded, requestFor(sess, "Standing instructions.", api.FilterProviderPromptHistory(loaded)), budgets, nil)
+		testutil.FailErr(t, "fit request", err)
+		rows := make(map[string]api.Message)
+		for _, row := range transcript.Project(fitted.Messages) {
+			if row.Ord > 0 {
+				rows[row.ID] = row
+			}
+		}
+		return rows
+	}
+	before := request()
+	covered := canonical[5]
+	testutil.FailErr(t, "publish view", sqlStore.Compaction.PutCompactionView(t.Context(), sess.ID, store.CompactionView{
+		Generation: 1, CoveredThroughOrd: covered.Ord, CoveredThroughID: covered.ID, SourceSeq: canonical[len(canonical)-1].Seq,
+		Messages: append([]api.Message{{
+			ID: "summary", Role: api.MessageRoleAssistant, Content: "The garden was surveyed.",
+			ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: "The garden was surveyed."}},
+		}}, canonical[:6]...),
+	}))
+	after := request()
+	if sess.CompactionGeneration != 1 {
+		t.Fatal("the published view was not applied")
+	}
+	if len(before) != 6 || len(after) != len(before) {
+		t.Fatalf("stored rows sent = %d before and %d after the view, want 6", len(before), len(after))
+	}
+	for id, sent := range before {
+		if now := after[id]; now.Role != sent.Role || now.Content != sent.Content {
+			t.Errorf("%s changed from %s %q to %s %q", id, sent.Role, sent.Content, now.Role, now.Content)
 		}
 	}
 }

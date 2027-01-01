@@ -829,10 +829,18 @@ func userRule(f Facts) (bool, []Fact, string) {
 // unreadCommand fires where a rule could hold for a command that nobody can name
 // before it runs. A deny rule asks here too, since it may be about another command.
 func unreadCommand(f Facts) (bool, []Fact, string) {
-	if f.UnreadStart == "" || f.Leased {
+	start := f.UnreadStart
+	if start == nil || f.Leased {
 		return false, nil, ""
 	}
-	return true, []Fact{fact("command.started_by", f.UnreadStart, "argv")}, f.UnreadStart
+	cited := []Fact{fact(FactCommandStartedBy, start.Program, "argv")}
+	if start.PersonRule {
+		cited = append(cited, fact(FactRuleLayer, RuleLayerPerson, "approval_rules"))
+	}
+	if start.ProjectRule {
+		cited = append(cited, fact(FactRuleLayer, RuleLayerProject, "approval_rules"))
+	}
+	return true, cited, start.Program
 }
 
 func userRuleReasons(f Facts) []string {

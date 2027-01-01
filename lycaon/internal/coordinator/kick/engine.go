@@ -290,6 +290,9 @@ func renderKickParts(kickID string, meta kickMeta, live CoordinatorKickRenderCon
 // kickPartBoundary separates a kick's instruction from its worker data.
 const kickPartBoundary = "\x1ePW_KICK_PART_SPLIT\x1e"
 
+// SplitPartsVar is the template variable that carries the part boundary.
+const SplitPartsVar = "split_parts"
+
 // HostMarker is what a kick reads as when nothing renders its copy.
 func HostMarker(kickID string) RenderedKick { return instructionKick("[host:" + kickID + "]") }
 
@@ -435,7 +438,7 @@ func (k *KickEngine) renderEagerKick(ctx context.Context, sessionID, templateID 
 		vars[key] = value
 	}
 	if partsDelim != "" {
-		vars["split_parts"] = partsDelim
+		vars[SplitPartsVar] = partsDelim
 	}
 	k.refreshRootRows(ctx, sessionID, meta, reader, vars)
 	text, err := cfg.engine.RenderKick(ctx, reader, templateID, vars)

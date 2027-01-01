@@ -198,6 +198,13 @@ anchors:
         scan_status: { type: string }
         scan_categories: { type: "string[]" }
         scan_findings_count: { type: int }
+        scan_complete: { type: bool }
+        scan_partial: { type: bool }
+        scan_compared: { type: bool }
+        scan_new_count: { type: int }
+        scan_new_critical_count: { type: int }
+        scan_resolved_count: { type: int }
+        scans_running: { type: "string[]" }
 
   - id: scan.delta
     title: Scan delta observed

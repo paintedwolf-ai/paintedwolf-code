@@ -212,7 +212,7 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 	}
 	testutil.FailErr(t, "unmarshal catalog", yaml.Unmarshal(rawCatalog, &catalog))
 
-	allowed := make(map[string]bool)
+	allowed := map[string]bool{kick.SplitPartsVar: true}
 	for _, a := range catalog.Anchors {
 		for k := range a.Envelope.Vars {
 			allowed[k] = true

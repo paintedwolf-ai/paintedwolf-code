@@ -1267,7 +1267,7 @@
       "branch_instruction": "{% if paintedwolf.grep_pattern_literal %}Search a narrower range of the input.{% else %}Use a fixed-string search (-F) when regular expressions are unnecessary.{% endif %}",
       "category": "recoverable",
       "emit": "guard:grep",
-      "summary": "{% if paintedwolf.grep_input_path %}grep stopped at {{ paintedwolf.grep_input_path }} line {{ paintedwolf.grep_stop_line }}, a {{ paintedwolf.grep_record_bytes }}-byte record.{% else %}{% if paintedwolf.limit_id %}grep: {{ paintedwolf.limit_id }} limit exceeded ({{ paintedwolf.observed }} \u003e {{ paintedwolf.maximum }}).{% else %}{% if paintedwolf.max_len %}grep: pattern exceeds the {{ paintedwolf.max_len }}-byte limit.{% else %}grep: pattern budget exceeded.{% endif %}{% endif %}{% endif %}"
+      "summary": "{% if paintedwolf.grep_input_path %}grep stopped at {{ paintedwolf.grep_input_path }} line {{ paintedwolf.grep_stop_line }}, a {{ paintedwolf.grep_record_bytes }}-byte record.{% else %}{% if paintedwolf.limit_id %}grep: {{ paintedwolf.limit_id }} limit exceeded ({{ paintedwolf.observed }} \u003e {{ paintedwolf.maximum }}).{% else %}grep: pattern budget exceeded.{% endif %}{% endif %}"
     },
     "GREP_PATH_NOT_FOUND": {
       "branch_instruction": "Pick an existing path before retrying grep",
@@ -2537,6 +2537,16 @@
       "emit": "guard:sandbox_read_path",
       "summary": "{{ tool }} was not granted read access to {{ paintedwolf.path }}."
     },
+    "SANDBOX_REFUSED_PROGRAM_FAILED": {
+      "category": "informational",
+      "emit": "guard:sandbox",
+      "summary": "The command is still running. In it, {{ paintedwolf.refused_failed_commands }} failed after the sandbox refused {{ paintedwolf.refused_failed_operations }}."
+    },
+    "SANDBOX_REFUSED_PROGRAM_STOPPED": {
+      "category": "informational",
+      "emit": "guard:sandbox",
+      "summary": "{{ paintedwolf.refused_stopped_commands }} did not end by itself. While it ran, the sandbox refused {{ paintedwolf.refused_stopped_operations }}."
+    },
     "SANDBOX_SOCKET_PATH_CHANGED": {
       "branch_instruction": "Request the socket again after its service has started",
       "category": "recoverable",
@@ -2603,17 +2613,17 @@
     "SANDBOX_TRY_CAPABILITIES": {
       "category": "recoverable",
       "emit": "guard:sandbox",
-      "summary": "In `{{ tool }}`, {% if paintedwolf.refused_nested_sandbox_processes %}{{ paintedwolf.refused_nested_sandbox_processes }} tried to start its own sandbox inside the host sandbox (`forbidden-sandbox-reinit`), and {% endif %}the sandbox refused more than one capability{% if paintedwolf.process_running %} while the job runs{% endif %}."
+      "summary": "In `{{ tool }}`, {% if paintedwolf.refused_nested_sandbox_processes %}{{ paintedwolf.refused_nested_sandbox_processes }} tried to start its own sandbox inside the host sandbox (`forbidden-sandbox-reinit`), and {% endif %}the sandbox refused more than one capability."
     },
     "SANDBOX_TRY_CREDENTIAL_STORE": {
       "category": "recoverable",
       "emit": "guard:sandbox",
-      "summary": "In `{{ tool }}`{% if paintedwolf.failed_stages %} ({{ paintedwolf.failed_stages }}){% endif %}, the sandbox refused access to the host OS credential store at {{ paintedwolf.refused_credential_store_paths }}{% if paintedwolf.process_running %} while the job runs{% endif %}."
+      "summary": "In `{{ tool }}`{% if paintedwolf.failed_stages %} ({{ paintedwolf.failed_stages }}){% endif %}, the sandbox refused access to the host OS credential store at {{ paintedwolf.refused_credential_store_paths }}."
     },
     "SANDBOX_TRY_HOST_EXECUTION": {
       "category": "recoverable",
       "emit": "guard:sandbox",
-      "summary": "In `{{ tool }}`, {% if paintedwolf.refused_nested_sandbox_processes %}{{ paintedwolf.refused_nested_sandbox_processes }} tried to start its own sandbox inside the host sandbox (`forbidden-sandbox-reinit`){% if paintedwolf.unsandboxed_refusals %}, and the sandbox also refused {{ paintedwolf.unsandboxed_refusals }}{% endif %}{% else %}the sandbox refused {{ paintedwolf.unsandboxed_refusals }}{% endif %}{% if paintedwolf.process_running %}, and the job is still running{% endif %}."
+      "summary": "In `{{ tool }}`, {% if paintedwolf.refused_nested_sandbox_processes %}{{ paintedwolf.refused_nested_sandbox_processes }} tried to start its own sandbox inside the host sandbox (`forbidden-sandbox-reinit`){% if paintedwolf.unsandboxed_refusals %}, and the sandbox also refused {{ paintedwolf.unsandboxed_refusals }}{% endif %}{% else %}the sandbox refused {{ paintedwolf.unsandboxed_refusals }}{% endif %}."
     },
     "SANDBOX_TRY_LOCAL_NETWORK": {
       "category": "recoverable",
@@ -2633,7 +2643,7 @@
     "SANDBOX_TRY_READ_PATH": {
       "category": "recoverable",
       "emit": "guard:sandbox",
-      "summary": "In `{{ tool }}`, the sandbox refused reads of protected paths {{ paintedwolf.refused_read_paths }}{% if paintedwolf.process_running %} while the job runs{% endif %}."
+      "summary": "In `{{ tool }}`, the sandbox refused reads of protected paths {{ paintedwolf.refused_read_paths }}."
     },
     "SANDBOX_TRY_SOCKET_PATH": {
       "category": "recoverable",
@@ -2643,7 +2653,7 @@
     "SANDBOX_TRY_WRITE_ROOT": {
       "category": "recoverable",
       "emit": "guard:sandbox",
-      "summary": "In `{{ tool }}`, the sandbox refused writes to {{ paintedwolf.ordinary_write_paths }}{% if paintedwolf.process_running %} while the job runs{% endif %}."
+      "summary": "In `{{ tool }}`, the sandbox refused writes to {{ paintedwolf.ordinary_write_paths }}."
     },
     "SANDBOX_WORKTREE_BEHIND_INDEX": {
       "category": "recoverable",
@@ -2968,6 +2978,11 @@
       "category": "recoverable",
       "emit": "guard:command",
       "summary": "The expected snapshot{% if paintedwolf.path %} at {{ paintedwolf.path }}{% endif %} was unavailable after the command completed."
+    },
+    "SNAPSHOT_PROGRAM_RUNNING": {
+      "category": "informational",
+      "emit": "guard:snapshot_program_running",
+      "summary": "{% if paintedwolf.snapshot_written %}The program wrote to `{{ paintedwolf.path }}` but has not exited, so no snapshot is attached.{% else %}The program is running and has written no snapshot to `{{ paintedwolf.path }}`.{% endif %}"
     },
     "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT": {
       "branch_instruction": "Once a current check has settled as failed or unverifiable, or no verification execution tool is available, report the limitation directly without repeating unchanged failures. This ends the turn without passing or advancing the workflow gate.{% if paintedwolf.cap %} {{ paintedwolf.cap }} settled attempts is a recovery ceiling, not a quota.{% endif %}",
@@ -3734,11 +3749,6 @@
       "category": "recoverable",
       "emit": "guard:worker_summary",
       "summary": "The worker stopped at the armed spend limit before it reported."
-    },
-    "WORKER_STARTED_IN_NEW_CHAT": {
-      "category": "informational",
-      "emit": "guard:worker_started_in_new_chat",
-      "summary": "{{ paintedwolf.worker }} had no chat yet, so this round started in a new chat without its earlier rounds."
     },
     "WORKER_SUMMARY_NO_ARTIFACT": {
       "branch_instruction": "Treat the implementation claim as unverified until the actual artifact evidence or no-change justification is established",

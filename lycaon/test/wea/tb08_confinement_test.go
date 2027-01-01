@@ -925,14 +925,14 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 				gc := oar.NewGuardContext()
 				gc.Session.SessionID = t.Name()
 				gc.Invocation = oar.InvocationFacts{Tool: "command"}
-				policyfacts.ObserveConfine(gc, confine.Observation{
+				policyfacts.ObserveConfine(gc, confinetest.Judged(confine.Observation{
 					Applied:      true,
 					FailedStages: []string{"fixture"},
 					Refusals: confine.SandboxRefusals{
 						Witness:  confine.WitnessKernel,
 						Refusals: []confine.SandboxRefusal{tc.refusal},
 					},
-				})
+				}))
 				if !tc.checkFact(gc) {
 					t.Fatalf("ObserveConfine did not populate expected refusal fact for %s: %+v", tc.name, gc.Refusals)
 				}
@@ -981,14 +981,14 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 				TrustTier: api.ContentTrustTierUntrusted,
 				Source:    "command",
 			}})
-			policyfacts.ObserveConfine(gc, confine.Observation{
+			policyfacts.ObserveConfine(gc, confinetest.Judged(confine.Observation{
 				Applied:      true,
 				FailedStages: []string{"fixture"},
 				Refusals: confine.SandboxRefusals{
 					Witness:  confine.WitnessKernel,
 					Refusals: []confine.SandboxRefusal{ref},
 				},
-			})
+			}))
 			res, err := pipeline.EvaluateBlock(t.Context(), oar.AnchorToolPost, gc)
 			if err != nil {
 				t.Fatalf("pipeline.EvaluateBlock(stderr=%q): %v", stderrText, err)

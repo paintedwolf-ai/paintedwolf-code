@@ -443,7 +443,7 @@ func (t *table) Insert(cols []vtab.Value, rowid *int64) error {
 		*rowid = rid
 	}
 	r := recordrelations.WriteRequest{Op: recordrelations.RequestInsert, ID: minted, Columns: named, Values: values}
-	t.stage(rid, t.settledBy(r, op), t.m.staging.statement.Form)
+	t.stage(rid, op.Request(recordrelations.Name(t.rel.object.Name), r), t.m.staging.statement.Form)
 	return nil
 }
 
@@ -498,11 +498,11 @@ func (t *table) Update(oldRowid int64, cols []vtab.Value, newRowid *int64) error
 		mut.Columns, mut.Values = attempt.Columns, after
 		mut.Copied = mut.Copied || t.mayCopy()
 		mut.fromSaved = mut.fromSaved || t.m.ReadSavedRows(t.rel.object.Name)
-		mut.WriteRequest = t.settledBy(mut.WriteRequest, op)
+		mut.WriteRequest = op.Request(recordrelations.Name(t.rel.object.Name), mut.WriteRequest)
 		return nil
 	}
 	r := recordrelations.WriteRequest{Op: recordrelations.RequestUpdate, Columns: named, Values: after, Before: before}
-	t.stage(oldRowid, t.settledBy(r, op), recordrelations.WriteFormUpdate)
+	t.stage(oldRowid, op.Request(recordrelations.Name(t.rel.object.Name), r), recordrelations.WriteFormUpdate)
 	return nil
 }
 
@@ -545,16 +545,8 @@ func (t *table) Delete(oldRowid int64) error {
 	if err != nil {
 		return err
 	}
-	t.stage(oldRowid, t.settledBy(recordrelations.WriteRequest{Op: recordrelations.RequestDelete, Before: before}, op), recordrelations.WriteFormDelete)
+	t.stage(oldRowid, op.Request(recordrelations.Name(t.rel.object.Name), recordrelations.WriteRequest{Op: recordrelations.RequestDelete, Before: before}), recordrelations.WriteFormDelete)
 	return nil
-}
-
-// settledBy names the service, the settle point, the effect and the tool of the
-// operation a row was authorized as.
-func (t *table) settledBy(r recordrelations.WriteRequest, op recordrelations.WriteOperation) recordrelations.WriteRequest {
-	r.Relation, r.Service, r.Settles, r.Effect, r.Tool = recordrelations.Name(t.rel.object.Name), op.Service, op.Settles, op.Effect, op.Tool()
-	r.Operation = op.ID
-	return r
 }
 
 // mayCopy reports whether the statement can hold text that is not the agent's,

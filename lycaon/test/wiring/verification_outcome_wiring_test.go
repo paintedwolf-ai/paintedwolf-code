@@ -1113,14 +1113,14 @@ func TestVerificationOwnerWakeAndExternalLauncherFailure(t *testing.T) {
 				// Bind refusal-wake assertion strictly to non-standing-system wake messages
 				// (req.Messages[1:], never standing system prompt sys[0]) and structured
 				// commandRefusalDigest fields from processcontrol/wake.go:305:
-				// handle=<ownedHandle>, state=running, unshown_refusals=1 (and no exit_code=9).
+				// handle=<ownedHandle>, state=running and the refused socket (and no exit_code=9).
 				wantHandleField := "handle=" + ownedHandle
 				for i := 1; i < len(req.Messages); i++ {
 					content := req.Messages[i].Content
 					if ownedHandle != "" &&
 						strings.Contains(content, wantHandleField) &&
 						strings.Contains(content, "state=running") &&
-						strings.Contains(content, "unshown_refusals=1") &&
+						strings.Contains(content, "/tmp/owner-wake.sock") &&
 						!strings.Contains(content, "exit_code=9") {
 						sawRefusalWake = true
 						sawRefusalHandle = true
@@ -1157,14 +1157,14 @@ func TestVerificationOwnerWakeAndExternalLauncherFailure(t *testing.T) {
 				// Bind terminal-wake assertion strictly to non-standing-system wake messages
 				// (req.Messages[1:]) carrying structured CommandCompletionDigest / watch_match
 				// terminal fields for ownedHandle (exit_code=9 or termination=), distinct from
-				// refusal wake (no unshown_refusals=1).
+				// refusal wake (state=running).
 				wantHandleField := "handle=" + ownedHandle
 				for i := 1; i < len(req.Messages); i++ {
 					content := req.Messages[i].Content
 					if ownedHandle != "" &&
 						(strings.Contains(content, wantHandleField) || strings.Contains(content, ownedHandle)) &&
 						(strings.Contains(content, "exit_code=9") || strings.Contains(content, `"exit_code":9`) || strings.Contains(content, `"exit_code": 9`) || strings.Contains(content, "termination=")) &&
-						!strings.Contains(content, "unshown_refusals=1") {
+						!strings.Contains(content, "state=running") {
 						sawTerminalWaitWake = true
 					}
 				}
@@ -1216,21 +1216,18 @@ func TestVerificationOwnerWakeAndExternalLauncherFailure(t *testing.T) {
 		var leaseCount int
 		_ = h.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM wait_leases WHERE session_id = ? AND status = 'armed'`, sess.ID).Scan(&leaseCount)
 		refusalWaitParked = leaseCount == 1 && h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Waits.IsSleeping(sess.ID)
-		h.Sessions.Manager.Processes.Background.AttachProgramStage(t.Context(), sess.ID, ownedHandle, bgprocess.ProgramStage{
-			Boundary: confine.Boundary{Applied: true},
-			Lease: staticStageRefusalLease{refusals: confine.SandboxRefusals{
-				Witness: confine.WitnessKernel,
-				Refusals: []confine.SandboxRefusal{{
-					Operation: "network-bind", Target: "/tmp/owner-wake.sock", Count: 1, Recovery: confine.RecoverHostExecution,
-				}},
+		refusals := confine.SandboxRefusals{
+			Witness: confine.WitnessKernel,
+			Refusals: []confine.SandboxRefusal{{
+				Operation: "network-bind", Target: "/tmp/owner-wake.sock", Process: "helper", Count: 1, Recovery: confine.RecoverHostExecution,
 			}},
+		}
+		jobs := h.Sessions.Manager.Processes.Background
+		jobs.AttachProgramStage(sess.ID, ownedHandle, bgprocess.ProgramStage{Boundary: confine.Boundary{Applied: true}, Lease: &confine.ActionLease{}})(bgprocess.StageEnd{
+			Refusals: refusals,
+			Programs: confine.ProgramRefusals{Failed: confine.RefusedPrograms{{Program: "helper", Commands: []string{"helper --listen"}, Refusals: refusals}}},
 		})
-		h.Sessions.Manager.Processes.HandleCommandRefusal(t.Context(), bgprocess.RefusalNotice{
-			SessionID:  sess.ID,
-			Handle:     ownedHandle,
-			OriginTool: "command",
-			Mode:       bgprocess.JobModeBackground,
-		})
+		jobs.ProgramWentOn(context.WithoutCancel(t.Context()), sess.ID, ownedHandle)
 	})
 
 	_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Run owned job and external render launcher.")
@@ -1314,13 +1311,3 @@ func TestVerificationOwnerWakeAndExternalLauncherFailure(t *testing.T) {
 	t.Logf("structured observations verified: handle=%q offeredWaitCond=%v refusalWaitParked=%v refusalWake=%v running->exited(9)=%v launcherStatus0=%v terminalRenderFail=%v",
 		ownedHandle, offeredWaitCond, refusalWaitParked, sawRefusalWake && sawRefusalHandle && sawWaitRefusalResult, sawRunningBeforeExit && sawExitedCode9, sawLauncherStatusZero, sawTerminalRenderFail)
 }
-
-type staticStageRefusalLease struct {
-	refusals confine.SandboxRefusals
-}
-
-func (l staticStageRefusalLease) Refusals() confine.SandboxRefusals { return l.refusals }
-func (staticStageRefusalLease) OnRefusal(func())                    {}
-func (staticStageRefusalLease) LineageID() string                   { return "" }
-func (staticStageRefusalLease) ObservedHosts() []confine.EgressHost { return nil }
-func (staticStageRefusalLease) HostsOmitted() int                   { return 0 }
