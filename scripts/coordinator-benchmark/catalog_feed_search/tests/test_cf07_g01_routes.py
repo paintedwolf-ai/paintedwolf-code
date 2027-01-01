@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
-import json
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -12,7 +10,6 @@ import unittest
 from ..generators import BoundaryConfig
 from ..families.cf07_g01 import (
     G01_COMMANDS,
-    _await_command_completion,
     _command_for_route,
     _fetch_complete_stdout,
     _walk_rg_files,
@@ -248,29 +245,6 @@ class TestCF07G01Routes(unittest.TestCase):
         bad_bytes_call = self._make_call(truncated_stdout, tool_result_json=bad_bytes_tr, command="rg --no-heading -n -H alpha .")
         self.assertIsNone(_fetch_complete_stdout(fake_session, bad_bytes_call, page_lines=2))
 
-    def test_cf07_g01_follows_a_summary_that_runs_on(self) -> None:
-        def verdict(call: CapturedToolCall) -> object:
-            return evaluate_g01_observation("summarize", call, cold_no_complete_gen=False, tree_mutated_during_call=False)["verdict"]
-
-        def follow(running: str, output: str) -> CapturedToolCall:
-            replies = itertools.cycle(({"content": "{}"}, {"content": json.dumps({"stdout": output})}))
-            session = SimpleNamespace(invoke_tool=lambda _tool, _args: self._make_call("", tool_result_json=next(replies)))
-            return _await_command_completion(session, self._make_call('{"coverage":{},', tool_result_json={"content": running}))
-
-        running = '[command#1]\n{"state":"running","handle":"bg-sum-1"}'
-        ended = '[{"ended_at":"now","exit_code":0}]\n'
-        settled = follow(running, ended + json.dumps([{"text": '{"coverage":{},'}, {"text": '"gather":{}}'}]))
-        self.assertEqual((settled.stdout, settled.status_code), ('{"coverage":{},"gather":{}}', 0))
-        self.assertEqual(verdict(settled), "PASS")
-        for gap, call in (
-            ("running_command_without_handle", follow('{"state":"running"}', ended)),
-            ("command_output_missing", follow(running, "")),
-            ("command_wait_timeout", follow(running, '[{"ended_at":null,"exit_code":null}]')),
-            ("missing_program_status_code", follow(running, '[{"ended_at":"now","exit_code":null}]')),
-        ):
-            with self.subTest(gap=gap):
-                self.assertEqual((call.outcome, call.rejection_code, verdict(call)), ("incomplete", gap, "DEFECT"))
-
     def test_cf07_g01_cold_rg_files_live_fallback_positive_and_negative_controls(self) -> None:
         ref = {"pkg_00/file_000.txt", "pkg_00/file_001.txt", "pkg_01/file_000.txt"}
         exact_stdout = "pkg_00/file_000.txt\npkg_00/file_001.txt\npkg_01/file_000.txt\n"
@@ -383,7 +357,7 @@ class TestCF07G01Routes(unittest.TestCase):
         self.assertEqual(no_ref["verdict"], "DEFECT", no_ref)
 
         # Negative control 5: every cold route walks the live tree, so none may fail.
-        for route in ("find", "rg_files", "grep", "wc", "summarize"):
+        for route in ("find", "rg_files", "grep", "wc"):
             failed_call = evaluate_g01_observation(
                 route,
                 mk_call("", outcome="failed", code="EXEC_ERROR"),

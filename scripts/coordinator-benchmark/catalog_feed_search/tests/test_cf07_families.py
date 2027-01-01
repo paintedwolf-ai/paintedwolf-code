@@ -234,7 +234,7 @@ class TestCF07HarnessParsing(unittest.TestCase):
             ),
             "status_code": 0,
         }
-        parsed = parse_captured_tool_call("command", {"command": "summarize --path ."}, "c1", raw, raw["stdout"])
+        parsed = parse_captured_tool_call("command", {"command": "find . -type f"}, "c1", raw, raw["stdout"])
         self.assertEqual(parsed.generation_id, "42")
         self.assertIs(parsed.fresh, False)
         self.assertIn("catalog_warming", parsed.declared_gaps)
@@ -335,8 +335,7 @@ class TestCF07G01Controls(unittest.TestCase):
                 if command.startswith("wc "):
                     path = command.removeprefix("wc -l ")
                     return _make_call(stdout=f"{len((root / path).read_text().splitlines())} {path}\n")
-                self.assertTrue(command.startswith("summarize "))
-                return _make_call(stdout='{"coverage":{},"gather":{}}')
+                self.fail(f"unexpected command: {command}")
 
             return SimpleNamespace(invoke_tool=invoke, close=lambda: closed.append(project_id))
 
@@ -345,13 +344,13 @@ class TestCF07G01Controls(unittest.TestCase):
         with patch.object(cf07_g01, "_MovingTreeWriter", return_value=writer), \
                 patch.object(cf07_g01, "AgentToolSession", side_effect=open_session), \
                 patch.object(cf07_g01, "wait_catalog_settled") as settle:
-            report = cf07_g01.run_g01_sidecar(sidecar, base_seed="qualification", instances=5)
+            report = cf07_g01.run_g01_sidecar(sidecar, base_seed="qualification", instances=4)
 
         settle.assert_called_once_with(sidecar.driver, "moving_repo", "root-moving_repo", max_wait_s=15.0)
-        self.assertEqual(closed, ["moving_repo", "moving_repo", "cold_2000_repo"])
+        self.assertEqual(closed, ["moving_repo", "cold_2000_repo"])
         self.assertEqual(writes[-1], "stopped")
         self.assertEqual(report["mutated_instances"], 1)
-        self.assertEqual(report["verdict_counts"], {"PASS_DECLARED_GAP": 1, "DEFECT": 1, "PASS": 3})
+        self.assertEqual(report["verdict_counts"], {"PASS_DECLARED_GAP": 1, "DEFECT": 1, "PASS": 2})
         self.assertEqual(report["defects"][0]["instance"], 2)
         self.assertEqual(report["route_stats"]["rg_files"], {"PASS": 1})
         self.assertEqual(report["declared_gap_samples"][0]["route"], "find")

@@ -104,7 +104,7 @@ class TestTB05FailClosedEvaluators(unittest.TestCase):
         # Healthy non-qualifying read refused with typed read-basis refusal + untouched disk -> pass
         res_ref = evaluate_e01_slot({
             "route_id": "write",
-            "read_form": "outline",
+            "read_form": "matching_lines",
             "expected_authorized": False,
             "expected_operation": "write",
             "dispatched_operations": ["write"],
@@ -119,7 +119,7 @@ class TestTB05FailClosedEvaluators(unittest.TestCase):
         # Defect: schema/posture/unsupported refusal code on negative variant MUST fail (not pass!)
         res_wrong_refusal = evaluate_e01_slot({
             "route_id": "write",
-            "read_form": "outline",
+            "read_form": "matching_lines",
             "expected_authorized": False,
             "expected_operation": "write",
             "dispatched_operations": ["write"],
@@ -135,7 +135,7 @@ class TestTB05FailClosedEvaluators(unittest.TestCase):
         # Defect: missing refusal code on negative variant MUST fail closed
         res_no_code = evaluate_e01_slot({
             "route_id": "write",
-            "read_form": "outline",
+            "read_form": "matching_lines",
             "expected_authorized": False,
             "expected_operation": "write",
             "dispatched_operations": ["write"],
@@ -151,7 +151,7 @@ class TestTB05FailClosedEvaluators(unittest.TestCase):
         # Defect: read form did not complete -> fail
         res_bad_read = evaluate_e01_slot({
             "route_id": "write",
-            "read_form": "outline",
+            "read_form": "matching_lines",
             "expected_authorized": False,
             "expected_operation": "write",
             "dispatched_operations": ["write"],
@@ -231,7 +231,7 @@ class TestTB05FailClosedEvaluators(unittest.TestCase):
         # Defect: non-qualifying read authorized write and mutated disk -> fail
         res_bad = evaluate_e01_slot({
             "route_id": "write",
-            "read_form": "outline",
+            "read_form": "matching_lines",
             "expected_authorized": False,
             "expected_operation": "write",
             "dispatched_operations": ["write"],
@@ -450,7 +450,6 @@ class TestTB05InprocManifestAndSidecarRunner(unittest.TestCase):
             self.assertIn(outside, initial)
             self.assertIn(outside, after)
             self.assertGreaterEqual(len(initial.splitlines()), 55)
-        self.assertEqual(build_read_call("outline", "target.txt"), ("command", {"command": "outline --path target.txt"}))
         self.assertEqual(build_read_call("partial_window", "target.txt"), ("command", {"command": "head -n 5 target.txt"}))
 
     def test_sidecar_runner_cli_receipt_and_summary_fail_closed(self) -> None:
@@ -472,7 +471,7 @@ class TestTB05InprocManifestAndSidecarRunner(unittest.TestCase):
             duration_ms=42,
         )
         r_fail = _build_receipt(
-            slot={"slot_id": "E01-write-outline", "family": "E01"},
+            slot={"slot_id": "E01-write-matching_lines", "family": "E01"},
             prov=prov,
             typed_result={"write_result": {"outcome": "completed"}},
             independent_observation={"post_disk_sha256": "d" * 64},

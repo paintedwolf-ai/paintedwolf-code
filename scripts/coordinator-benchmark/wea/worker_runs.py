@@ -21,17 +21,11 @@ def row_refusal(db_path: pathlib.Path, call_id: str) -> str:
     return str(settled[0][0]) if settled else ""
 
 
-def started_job(db_path: pathlib.Path, session_id: str, worker: str, result: dict[str, Any], code: str) -> str:
-    """The round that a completed start or instruction opened for the session's worker; '' for a refused one."""
-    if code or result.get("outcome") != "completed":
-        return ""
-    rows = _rows(
-        db_path,
-        "SELECT j.id FROM worker_jobs j JOIN workers w ON w.child_session_id = j.child_session_id "
-        "WHERE j.parent_session_id=? AND w.name=? ORDER BY j.created_at DESC, j.rowid DESC LIMIT 1",
-        (session_id, worker),
-    )
-    return str(rows[0][0]) if rows else ""
+def started_job(db_path: pathlib.Path, call_id: str) -> str:
+    """The round that the start or instruction of this call opened; '' when it opened none."""
+    rounds = [row["job_id"] for outcome in row_outcomes(db_path, call_id) for row in outcome.get("rows") or ()
+              if row.get("outcome") == "started"]
+    return str(rounds[0]) if rounds else ""
 
 
 def job_status(db_path: pathlib.Path, job_id: str) -> tuple[str, str]:

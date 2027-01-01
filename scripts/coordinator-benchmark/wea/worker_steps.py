@@ -38,14 +38,14 @@ def start_worker(
     name = worker_name or f"worker-{uuid.uuid4().hex[:8]}"
     row = record_rows.worker(
         name, agent_type, goal=goal, done_when=goal, mode="write" if paths else "read", paths=paths or ["."], **columns)
-    _, res, code = call_tool(app, session_id, "command", record_rows.start(row))
-    return started_job(ledger_path(app.directory), session_id, name, res, code), res, code
+    call_id, res, code = call_tool(app, session_id, "command", record_rows.start(row))
+    return started_job(ledger_path(app.directory), call_id), res, code
 
 
 def instruct(app: Any, session_id: str, worker_name: str, text: str, **columns: Any) -> tuple[str, dict[str, Any], str]:
     """Instruct a worker and return the round that this opened."""
-    _, res, code = call_tool(app, session_id, "command", record_rows.instruct(worker_name, text, **columns))
-    return started_job(ledger_path(app.directory), session_id, worker_name, res, code), res, code
+    call_id, res, code = call_tool(app, session_id, "command", record_rows.instruct(worker_name, text, **columns))
+    return started_job(ledger_path(app.directory), call_id), res, code
 
 
 def park_wait(app: Any, session_id: str, program: str = record_rows.WORKER_CAME_BACK, *, seconds: int = 60) -> str:

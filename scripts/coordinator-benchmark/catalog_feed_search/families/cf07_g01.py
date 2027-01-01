@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import replace
-import json
 from pathlib import Path
 import re
 import subprocess
@@ -12,15 +10,13 @@ import tempfile
 import threading
 import time
 
-from command_results import await_job
-
 from ..generators import BoundaryConfig, TreeGenOptions, generate_tree_spec, materialize_tree
 from ..live_controls import wait_catalog_settled
 from ..references import reference_walk
 from ..seeds import ReplaySelector, seed_rng
-from .cf07_harness import AgentToolSession, CapturedToolCall, D1SidecarProcess, _extract_json_object
+from .cf07_harness import AgentToolSession, CapturedToolCall, D1SidecarProcess
 
-G01_COMMANDS = ("find", "rg_files", "grep", "wc", "summarize")
+G01_COMMANDS = ("find", "rg_files", "grep", "wc")
 
 
 def _command_for_route(route: str, sample_file: str) -> str:
@@ -32,8 +28,6 @@ def _command_for_route(route: str, sample_file: str) -> str:
         return "rg --no-heading -n -H alpha ."
     if route == "wc":
         return f"wc -l {sample_file}"
-    if route == "summarize":
-        return 'summarize --path . --focus "inspect moving tree"'
     raise ValueError(f"unknown G01 route: {route}")
 
 
@@ -88,45 +82,6 @@ def _stdout_output_meta(call: CapturedToolCall) -> dict[str, object] | None:
 
 
 _SAFE_OUTPUT_PATH_RE = re.compile(r"^\$output/[A-Za-z0-9._-]+$")
-
-
-def _running_handle(call: CapturedToolCall) -> str | None:
-    """Return the background handle when a command call settled in state=running."""
-    tr = call.tool_result_json if isinstance(call.tool_result_json, dict) else {}
-    envelope = _extract_json_object(str(tr.get("content") or "")) or {}
-    cp = tr.get("command_program") if isinstance(tr.get("command_program"), dict) else {}
-    state = str(envelope.get("state") or cp.get("state") or tr.get("state") or "").lower()
-    running = envelope.get("running") is True or tr.get("running") is True or state == "running"
-    if not running:
-        return None
-    for src in (envelope, tr, cp):
-        for key in ("handle", "process_id", "background_handle"):
-            val = src.get(key)
-            if isinstance(val, str) and val:
-                return val
-    return ""
-
-
-def _await_command_completion(session: AgentToolSession, call: CapturedToolCall) -> CapturedToolCall:
-    """The call with the end and the whole recorded output of a command that ran on.
-
-    A command whose end or output cannot be read comes back with the outcome "incomplete".
-    """
-    handle = _running_handle(call)
-    if handle is None:
-        return call
-    if not handle:
-        return replace(call, outcome="incomplete", rejection_code="running_command_without_handle", stdout="", stderr="")
-
-    def run(args: dict[str, object]) -> tuple[str, dict[str, object]]:
-        answer = session.invoke_tool("command", args)
-        return answer.call_id, {**answer.tool_result_json, "outcome": answer.outcome}
-
-    job = await_job(run, handle, seconds=60)
-    status = job["final_output"]["exit_code"]
-    gap = next(iter(job["gaps"]), None) or (None if isinstance(status, int) else "missing_program_status_code")
-    return replace(call, outcome="incomplete" if gap else "completed", rejection_code=gap or call.rejection_code,
-                   stdout=job["final_output"]["stdout"], stderr="", status_code=status)
 
 
 def _fetch_complete_stdout(session: AgentToolSession, call: CapturedToolCall, *, page_lines: int = 350) -> str | None:
@@ -296,13 +251,6 @@ def evaluate_g01_observation(
             got_lines = _parse_wc_lines(call.stdout)
             if got_lines is None or got_lines not in expected_wc_lines:
                 issues.append(f"wc line count {got_lines!r} not in expected set {sorted(expected_wc_lines)}")
-        elif route == "summarize":
-            try:
-                parsed = json.loads(call.stdout.strip()) if call.stdout.strip().startswith("{") else None
-            except ValueError:
-                parsed = None
-            if not isinstance(parsed, dict) or "coverage" not in parsed or "gather" not in parsed:
-                issues.append("summarize did not return structured SummarizeResponse with coverage and gather")
 
         # An answer is a stale snapshot only if it lacks a file whose write ended before the
         # call began. Without those writes, any answer behind the moved tree must say so.
@@ -458,8 +406,7 @@ def run_g01_sidecar(
         try:
             sample_files = [e.path for e in spec0.entries if e.kind == "file"]
             fallback_file = sample_files[0] if sample_files else "moving/churn_0.txt"
-            # Keep G01 session batches small (4 calls = 1 full find/grep/wc/summarize cycle)
-            # so summarize packs never bloat the transcript or trigger background process caps.
+            # Keep G01 session batches small: one full find/rg/grep/wc cycle.
             batch_size = 4
             for batch_start in range(0, instances, batch_size):
                 batch_end = min(instances, batch_start + batch_size)
@@ -482,7 +429,7 @@ def run_g01_sidecar(
                         writes_before = len(writes_snapshot)
                         pre_call_written = {inst_rel} | {str(w["path"]) for w in writes_snapshot}
                         cmd = _command_for_route(route, inst_rel if route == "wc" else fallback_file)
-                        call = _await_command_completion(session, session.invoke_tool("command", {"command": cmd}))
+                        call = session.invoke_tool("command", {"command": cmd})
                         writes_after = len(writer.writes)
                         ref_after = _reference_files_for_route(route, tree_dir, boundary_config, rg_bin=rg_bin)
                         complete_out = (
@@ -553,7 +500,7 @@ def run_g01_sidecar(
                 if is_warming:
                     any_route_warming = True
                 cmd = _command_for_route(route, "pkg_00/file_000.txt")
-                call = _await_command_completion(cold_session, cold_session.invoke_tool("command", {"command": cmd}))
+                call = cold_session.invoke_tool("command", {"command": cmd})
                 route_cold_ref = cold_rg_ref_files if route in ("rg_files", "grep") else cold_find_ref_files
                 complete_out = (
                     _fetch_complete_stdout(cold_session, call)

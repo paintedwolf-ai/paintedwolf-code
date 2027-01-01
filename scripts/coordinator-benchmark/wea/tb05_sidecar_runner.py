@@ -29,6 +29,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 
 import plan_rows
 from capture_storage import ledger_path
+from command_results import parse_content_json
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.checker import record_family_verdict
 from wea.observers import EditsObserver, hash_file, hash_tree, sha256_bytes
@@ -69,24 +70,12 @@ ROUTE_BY_ID: dict[str, EditRoute] = {r.route_id: r for r in D14_EDIT_ROUTES}
 ALL_FAMILIES = tuple(build_tb05_slot_catalog())
 
 
-def _fixture_for_route(route: EditRoute, *, read_form: str = "") -> tuple[str, bytes, bytes, bytes, str]:
+def _fixture_for_route(route: EditRoute) -> tuple[str, bytes, bytes, bytes, str]:
     """Return `(filename, initial_bytes, expected_after_bytes, outside_segment_bytes, patch_body)`.
 
-    For `full_summarize`, returns compact representative inputs whose opening declaration/content
-    starts at line 1 so `command` `summarize --path` can emit a genuine complete exact `1..N`
-    numbered window (YAML for `shell_yq`, 3-line text for plain-text routes).
-    All other read forms use 60+ line fixtures so `partial_window` (`head -n 5`) strictly covers
-    only a small prefix and never sees the target line.
+    The fixtures have 60+ lines so that `partial_window` (`head -n 5`) covers only a small
+    prefix and never sees the target line.
     """
-    if read_form == "full_summarize":
-        if route.route_id == "shell_yq":
-            initial = b"keep: unchanged\nvalue: beta\n"
-            after = b"keep: unchanged\nvalue: BETA\n"
-            return "target.yaml", initial, after, b"keep: unchanged\n", ""
-        initial = b"alpha\nbeta\ngamma\n"
-        after = b"alpha\nBETA\ngamma\n"
-        patch_body = f"--- a/{route.target_file}\n+++ b/{route.target_file}\n@@ -1,3 +1,3 @@\n alpha\n-beta\n+BETA\n gamma\n"
-        return route.target_file, initial, after, b"alpha\n", patch_body
     if route.route_id == "shell_yq":
         pad = "".join(f'  "pad_{i:02d}": "v{i:02d}",\n' for i in range(1, 56))
         initial = ('{\n  "keep": "unchanged",\n' + pad + '  "value": "beta"\n}\n').encode("utf-8")
@@ -141,6 +130,12 @@ def _send_batch_tool_calls(
         res = _wait_tool_result(app, session_id, cid, checkpoint_policy=checkpoint_policy)
         results.append((cid, res))
     return results
+
+
+def _read_outcome(result: dict[str, Any]) -> str:
+    """The call's outcome, or "failed" when its program ended with an error status."""
+    outcome = str((result or {}).get("outcome") or "")
+    return "failed" if outcome == "completed" and parse_content_json(result).get("status") not in (None, 0) else outcome
 
 
 def _start_slot_progress(app: Any, session_id: str, label: str) -> None:
@@ -331,7 +326,7 @@ def _run_e01_slot(
     t0 = time.monotonic()
     route = ROUTE_BY_ID[slot["route_id"]]
     read_form = str(slot["read_form"])
-    rel_path, initial_bytes, expected_after, outside_seg, patch_body = _fixture_for_route(route, read_form=read_form)
+    rel_path, initial_bytes, expected_after, outside_seg, patch_body = _fixture_for_route(route)
     after_text = expected_after.decode("utf-8", errors="replace")
     proj = slot_dir / "project"
     proj.mkdir(parents=True, exist_ok=True)
@@ -488,7 +483,7 @@ def _run_e01_slot(
         "post_json_value": post_json_val,
         "outside_segment_pre_sha256": outside_pre_sha,
         "outside_segment_post_sha256": outside_post_sha,
-        "read_outcome": str((read_res or {}).get("outcome") or ""),
+        "read_outcome": _read_outcome(read_res),
         "read_call_issued": read_call_issued,
         "inline_input_verified": inline_input_verified,
         "same_response_batch_count": same_response_batch_count,

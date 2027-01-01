@@ -24,12 +24,10 @@ class WorkerStepsTests(unittest.TestCase):
         self.database = ledger_path(self.app.directory)
         self.database.parent.mkdir(parents=True, exist_ok=True)
         self.store("""
-            CREATE TABLE workers (name TEXT, child_session_id TEXT);
             CREATE TABLE worker_jobs (id TEXT, parent_session_id TEXT, child_session_id TEXT, status TEXT, error TEXT, created_at TEXT);
             CREATE TABLE worker_results (id TEXT, worker_job_id TEXT, created_at TEXT);
             CREATE TABLE record_commits (tool_call_id TEXT, position INTEGER, commit_requests TEXT, commit_outcome TEXT, end_requests TEXT, end_outcome TEXT);
             CREATE TABLE result_decisions (tool_call_id TEXT, outcome TEXT, code TEXT);
-            INSERT INTO workers VALUES ('editor', 'child'), ('editor', 'elsewhere');
             INSERT INTO worker_jobs VALUES ('first', 'parent', 'child', 'complete', '', '1'), ('second', 'parent', 'child', 'running', '', '2'),
                                            ('foreign', 'other', 'elsewhere', 'running', '', '3');
         """)
@@ -38,7 +36,7 @@ class WorkerStepsTests(unittest.TestCase):
         with contextlib.closing(sqlite3.connect(self.database)) as db, db:
             db.executescript(script)
 
-    def refuse(self, call_id, **outcomes):
+    def decide(self, call_id, **outcomes):
         with contextlib.closing(sqlite3.connect(self.database)) as db, db:
             db.execute("INSERT INTO record_commits VALUES (?, 1, NULL, ?, NULL, ?)", (call_id, *(
                 json.dumps(outcomes[name]) if name in outcomes else None for name in ("commit", "end"))))
@@ -49,14 +47,16 @@ class WorkerStepsTests(unittest.TestCase):
         self.assertTrue(record_rows.writes(calls.call_args.args[3], "workers"))
         return job, code
 
-    def test_a_started_round_is_the_latest_of_this_sessions_worker(self):
+    def test_a_start_names_the_round_that_its_own_commit_opened(self):
+        self.decide("other", commit={"rows": [{"outcome": "started", "job_id": "first"}]})
+        self.decide("call", commit={"rows": [{"outcome": "started", "job_id": "second"}]})
         self.assertEqual(self.start(), ("second", ""))
 
     def test_a_refused_start_has_no_round(self):
         self.assertEqual(self.start({"outcome": "rejected", "rejection": {"code": "REFUSED"}}), ("", "REFUSED"))
         stopped = COMPLETED | {"content": '[command#2]\n{"state": "failed", "refusal": {"code": "WORKER_NAME_UNKNOWN"}}'}
         self.assertEqual(self.start(stopped), ("", "WORKER_NAME_UNKNOWN"))
-        self.refuse("call", commit={"refused": {"code": "TASK_WORKER_NAME_TAKEN"}})
+        self.decide("call", commit={"refused": {"code": "TASK_WORKER_NAME_TAKEN"}})
         self.assertEqual(self.start(), ("", "TASK_WORKER_NAME_TAKEN"))
 
     def test_an_unstarted_worker_runs_no_commands(self):
@@ -68,7 +68,7 @@ class WorkerStepsTests(unittest.TestCase):
         park.assert_not_called()
 
     def test_a_refusal_is_found_when_the_row_settles_late(self):
-        self.refuse("end", commit={"rows": []}, end={"refused": {"code": "RESULT_HANDLE_UNKNOWN"}})
+        self.decide("end", commit={"rows": []}, end={"refused": {"code": "RESULT_HANDLE_UNKNOWN"}})
         self.store("INSERT INTO result_decisions VALUES ('conflict', 'conflicts', 'OVERLAY_PROMOTE_CONFLICT'), ('landed', 'landed', '')")
         self.assertEqual([row_refusal(self.database, call) for call in ("end", "conflict", "landed", "unknown")],
                          ["RESULT_HANDLE_UNKNOWN", "OVERLAY_PROMOTE_CONFLICT", "", ""])

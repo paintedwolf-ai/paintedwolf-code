@@ -52,14 +52,13 @@ def capture_version(profile, call, operation):
 class SidecarEditControls(unittest.TestCase):
     def test_route_fixtures_preserve_the_outside_span_and_differ_at_the_target(self):
         for route in runner.D14_EDIT_ROUTES:
-            for method in ("full_read", "full_summarize"):
-                with self.subTest(route=route.route_id, method=method):
-                    name, before, after, outside, patch_body = runner._fixture_for_route(route, read_form=method)
-                    self.assertNotEqual(before, after)
-                    self.assertIn(outside, before)
-                    self.assertIn(outside, after)
-                    if patch_body:
-                        self.assertIn(f"+++ b/{name}", patch_body)
+            with self.subTest(route=route.route_id):
+                name, before, after, outside, patch_body = runner._fixture_for_route(route)
+                self.assertNotEqual(before, after)
+                self.assertIn(outside, before)
+                self.assertIn(outside, after)
+                if patch_body:
+                    self.assertIn(f"+++ b/{name}", patch_body)
 
     def test_e01_requires_real_dispatch_evidence_even_if_a_callable_is_named(self):
         with isolated_editor() as (root, profile, app, calls):

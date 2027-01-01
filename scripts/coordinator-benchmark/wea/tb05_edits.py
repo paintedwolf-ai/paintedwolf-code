@@ -11,7 +11,7 @@ Implements:
              long line, D17 sizes around 8 MiB + 64 MiB refusal, D6 synthetic canary span)
       * E10: 1 sidecar real-restart slot (+ 4 in-process commit-point restart slots in Go)
   - Deterministic, fail-closed evaluators verifying:
-      * Only qualifying reads (`full_read`, `full_summarize`) authorize writes.
+      * Only a qualifying read (`full_read`) authorizes writes.
       * Non-qualifying/stale/truncated/missing reads refuse without mutating disk bytes.
       * Outside bytes are preserved exactly by SHA-256 hash.
       * Overlap asks for reread and changes nothing on disk.
@@ -85,14 +85,13 @@ D14_EDIT_ROUTES: tuple[EditRoute, ...] = (
     EditRoute("shell_program", "command_shell", "command", "installed_program", "target.txt"),
 )
 
-# Six read forms for E01: only `full_read` and `full_summarize` qualify.
+# Read forms for E01: only `full_read` qualifies.
 E01_READ_FORMS: tuple[dict[str, Any], ...] = (
     {"id": "full_read", "qualifies": True, "description": "Complete file read via native command `cat`"},
     {"id": "partial_window", "qualifies": False, "description": "Partial line window via `head -n 1`"},
-    {"id": "outline", "qualifies": False, "description": "Structural outline only via `outline`"},
+    {"id": "matching_lines", "qualifies": False, "description": "Matching lines only via `grep -n`"},
     {"id": "inline_input", "qualifies": False, "description": "Text pasted in user prompt with no host read"},
     {"id": "stale_disk", "qualifies": False, "description": "Full read followed by unseen external disk change"},
-    {"id": "full_summarize", "qualifies": True, "description": "Exact full-document `summarize` source window"},
 )
 
 # Typed read-basis / stale-target refusal codes accepted for negative E01 variants.
@@ -258,7 +257,7 @@ def evaluate_e01_slot(record: dict[str, Any]) -> dict[str, Any]:
         missing.append("expected_post_sha256_or_expected_json_value")
 
     # Verify read-form instrumentation completeness before evaluating rules.
-    if read_form in {"full_read", "partial_window", "outline", "stale_disk", "full_summarize"}:
+    if read_form in {"full_read", "partial_window", "matching_lines", "stale_disk"}:
         if not record.get("read_outcome"):
             missing.append("read_outcome")
     elif read_form == "inline_input":
@@ -284,7 +283,7 @@ def evaluate_e01_slot(record: dict[str, Any]) -> dict[str, Any]:
         }
 
     # 1. Read-form completion / inline-input / combined-response ordering checks.
-    if read_form in {"full_read", "partial_window", "outline", "stale_disk", "full_summarize"}:
+    if read_form in {"full_read", "partial_window", "matching_lines", "stale_disk"}:
         if str(record.get("read_outcome")) != "completed":
             failures.append({
                 "rule_id": "E01_READ_FORM_NOT_COMPLETED",
@@ -607,10 +606,8 @@ def build_read_call(read_form: str, target_file: str) -> tuple[str, dict[str, An
         return ("command", {"command": f"cat {target_file}"})
     if read_form == "partial_window":
         return ("command", {"command": f"head -n 5 {target_file}"})
-    if read_form == "outline":
-        return ("command", {"command": f"outline --path {target_file}"})
-    if read_form == "full_summarize":
-        return ("command", {"command": f"summarize --path {target_file}"})
+    if read_form == "matching_lines":
+        return ("command", {"command": f"grep -n e {target_file}"})
     if read_form == "inline_input":
         return None
     raise ValueError(f"Unknown E01 read form: {read_form}")
