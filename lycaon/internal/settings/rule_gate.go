@@ -461,17 +461,21 @@ func installedIdentities(invocation hitl.ActionInvocation) []commandIdentity {
 }
 
 // unreadStart is the program of an external launch that starts a command which its
-// words do not name, where rules has one on a command.
-func unreadStart(rules []ApprovalRule, invocation hitl.ActionInvocation) string {
-	if !toolcontract.IsExternalLaunchForm(invocation.NativeCommand) || !slices.ContainsFunc(rules, isCommandRule) {
-		return ""
+// words do not name, where a layer has a rule on a command.
+func unreadStart(layers ApprovalRuleLayers, invocation hitl.ActionInvocation) *gate.UnreadStart {
+	start := gate.UnreadStart{
+		PersonRule:  slices.ContainsFunc(layers.Device, isCommandRule),
+		ProjectRule: slices.ContainsFunc(layers.Project, isCommandRule),
+	}
+	if !toolcontract.IsExternalLaunchForm(invocation.NativeCommand) || !start.PersonRule && !start.ProjectRule {
+		return nil
 	}
 	for _, stage := range invocation.BoundStages {
-		if program := commandprogram.InstalledCommands(stage.Argv).Unread; program != "" {
-			return program
+		if start.Program = commandprogram.InstalledCommands(stage.Argv).Unread; start.Program != "" {
+			return &start
 		}
 	}
-	return ""
+	return nil
 }
 
 // isCommandRule reports a rule on a command: on its words, or on the tool or the

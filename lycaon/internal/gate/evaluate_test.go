@@ -146,7 +146,7 @@ func fixtures() []fixture {
 	ruleSilent.Leased = true
 
 	unreadFires := baseFacts(StagePreSpawn)
-	unreadFires.UnreadStart = "bash"
+	unreadFires.UnreadStart = &UnreadStart{Program: "bash", PersonRule: true}
 	unreadSilent := unreadFires
 	unreadSilent.Leased = true
 

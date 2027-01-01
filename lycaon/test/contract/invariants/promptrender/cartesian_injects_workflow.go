@@ -489,7 +489,7 @@ func workerLegContexts(offered []string) []inject.WorkerLegContext {
 			ReservedPaths: []inject.ReservedPath{
 				{Path: "pkg/a.go", Worker: "peer-a", LegLabel: "slice-a"},
 				{Path: "pkg/b.go"},
-				{Path: "pkg/parser", Worker: "peer-b"},
+				{Path: "internal/auth/login.go", Worker: "peer-b"},
 			},
 			LayoutTopLevel: []string{"cmd/", "internal/"},
 			ReviewHandle:   "rev-1",

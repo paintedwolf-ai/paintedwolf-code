@@ -17,8 +17,8 @@ import (
 type heldBranch struct {
 	mu      sync.Mutex
 	recover func(context.Context) error
-	// failure is what the last recovery failed with, reported once and not every round.
-	failure string
+	// reported holds once a failed recovery was returned, so that it is not every round.
+	reported bool
 }
 
 var heldBranches sync.Map // branch root -> *heldBranch
@@ -30,8 +30,8 @@ func BranchHeld(branchRoot string) bool {
 }
 
 // RecoverHeldBranches recovers and frees every held branch in which no program is
-// left. The queue's maintenance calls it; nobody waits for it. It returns only
-// failures that the round before did not have.
+// left. The queue's maintenance calls it; nobody waits for it. It returns the
+// first failure of each branch.
 func RecoverHeldBranches(ctx context.Context) error {
 	var errs []error
 	heldBranches.Range(func(root, value any) bool {
@@ -42,8 +42,8 @@ func RecoverHeldBranches(ctx context.Context) error {
 		switch {
 		case err == nil:
 			heldBranches.CompareAndDelete(root, value)
-		case !errors.Is(err, ErrBranchInUse) && err.Error() != held.failure:
-			held.failure = err.Error()
+		case !errors.Is(err, ErrBranchInUse) && !held.reported:
+			held.reported = true
 			errs = append(errs, err)
 		}
 		return ctx.Err() == nil
