@@ -265,6 +265,8 @@ var validAskRules = []AskRule{AskNone, AskReadScope, AskAllowed}
 type WriteDiscriminator struct {
 	Column string   `yaml:"column"`
 	Values []string `yaml:"values,omitempty"`
+	// Omitted also selects the operation for a row without a value there.
+	Omitted bool `yaml:"omitted,omitempty"`
 }
 
 // WriteOperation is one typed operation variant in a relation's write block.
@@ -828,7 +830,7 @@ func discriminatorsDisjoint(a, b *WriteDiscriminator) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	if a.Column != b.Column {
+	if a.Column != b.Column || a.Omitted && b.Omitted {
 		return false
 	}
 	for _, va := range a.Values {

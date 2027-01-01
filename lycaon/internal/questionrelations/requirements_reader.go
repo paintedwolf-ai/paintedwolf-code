@@ -220,29 +220,3 @@ func readPromotionRequirements(ctx context.Context, rc ReaderContext, sessionID,
 	}
 	return out, unreadable, nil
 }
-
-// ReadDecisionDetails computes decision_details rows inside rc.Tx.
-func ReadDecisionDetails(ctx context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.DecisionDetailsRow, error) {
-	if rc.Tx == nil {
-		return nil, errors.New("questionrelations: read transaction required")
-	}
-	if !rc.Reach.AllowedKind(recordrelations.CoordinationKind) {
-		return nil, nil
-	}
-	decisions, err := questionledgers.ListDecisionsTx(ctx, rc.Tx, rc.sessionID(), rc.isWorker(), stringFilter(req, "id"))
-	if err != nil {
-		return nil, err
-	}
-	out := make([]recordrelations.DecisionDetailsRow, 0, len(decisions))
-	for _, d := range decisions {
-		out = append(out, recordrelations.DecisionDetailsRow{
-			Id:           d.DecisionID,
-			Question:     d.Question,
-			Options:      optString(d.OptionsJSON),
-			BlockerClass: optString(d.BlockerClass),
-			ArtifactIds:  optString(d.ArtifactIDsJSON),
-			RetryOf:      optString(d.RetryOf),
-		})
-	}
-	return out, nil
-}

@@ -89,7 +89,12 @@ func BindReaders(readers *recordrelations.Readers, within readScope) {
 	readers.Requirements = bindReader(within, ReadRequirements)
 	readers.WorkerDetails = bindReader(within, complete(ReadWorkerDetails))
 	readers.VerificationDetails = bindReader(within, complete(ReadVerificationDetails))
-	readers.DecisionDetails = bindReader(within, complete(ReadDecisionDetails))
+	readers.DecisionRequests = bindReader(within, complete(ReadDecisionRequests))
+	readers.UserQuestions = bindReader(within, complete(ReadUserQuestions))
+	// An answer is read back from the state of its request.
+	readers.DecisionAnswers = bindReader(within, complete(func(context.Context, ReaderContext, recordrelations.Request) ([]recordrelations.DecisionAnswersRow, error) {
+		return nil, nil
+	}))
 	readers.Elapsed = bindReader(within, complete(func(_ context.Context, rc ReaderContext, _ recordrelations.Request) ([]recordrelations.ElapsedRow, error) {
 		return ReadElapsed(rc), nil
 	}))

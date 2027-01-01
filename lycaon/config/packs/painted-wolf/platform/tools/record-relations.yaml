@@ -48,7 +48,8 @@
 # write         optional write block declaring owner rules, admitted forms,
 #               column authority (agent | host) and optional shape, closed
 #               values and referenced row, settle point
-#               (commit | invocation_end), qualified Go service function and
+#               (commit | invocation_end), turn (ends | parks) for a row that
+#               decides the turn of its call, qualified Go service function and
 #               effect class (host_state | workspace | egress | credential).
 #               An operation's id is its lasting name: a person's rules, answers
 #               and settings know it by that name. approval is what its card says:
@@ -1697,7 +1698,7 @@ relations:
     completeness: delivery_only
     subject: none
     reader: none
-  decision_details:
+  decision_requests:
     database: records
     kind: coordination
     owner: workers
@@ -1713,7 +1714,152 @@ relations:
       revision_inputs:
         - { store: main, table: worker_decision_log, contract: transactional }
       keys:
-        - { columns: [id], stability: stable, disclosure: retained }
+        - { columns: [request_id], stability: stable, disclosure: retained }
+    write:
+      columns:
+        request_id: host
+        worker_id: host
+        worker: host
+        round: host
+        question: agent
+        options: { authority: agent, shape: json }
+        blocker_class: agent
+        artifact_id: agent
+        artifact_ids: { authority: agent, shape: json }
+        retry_of: host
+        state: host
+        created_at: host
+        answered_at: host
+      operations:
+        - id: decision_requests.insert
+          owner:
+            - role: worker_leg
+          forms: [insert]
+          settles: invocation_end
+          turn: parks
+          service: github.com/lycaon/lycaon/internal/session/decisions.(*RequestRows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [request_id]
+          id_column: request_id
+          permanent_rows: true
+          immutable_rows: true
+          defaults: { blocker_class: decision }
+          approval:
+            tier: reversible
+            title: Ask the coordinator for a decision
+            text: |-
+              Question: {question}
+              Options: {options}
+          released_tools: [request_decision]
+  decision_answers:
+    database: records
+    kind: coordination
+    owner: workers
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: none
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        request_id: { authority: agent, references: { relation: decision_requests, column: request_id } }
+        answer: agent
+        relayed_question_id: { authority: agent, references: { relation: user_questions, column: question_id } }
+      operations:
+        - id: decision_answers.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert, insert_select]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/worker.(*DecisionAnswerRows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [request_id]
+          permanent_rows: true
+          immutable_rows: true
+          read_back_staged_only: true
+          approval:
+            tier: reversible
+            title: Answer a worker's question
+            text: |-
+              Answer: {answer}
+          released_tools: [answer_decision]
+          released_calls:
+            answer_decision:
+              expressions:
+                request_id: "(SELECT request_id FROM decision_requests WHERE worker = {worker} AND state = 'waiting')"
+  user_questions:
+    database: records
+    kind: session
+    owner: workflows
+    evidence: { kind: none }
+    untrusted: []
+    persistable: false
+    completeness: delivery_only
+    subject: none
+    reader: none
+    write:
+      own_rows: true
+      columns:
+        question_id: host
+        prompt: agent
+        options: { authority: agent, shape: json }
+        response_type: agent
+        purpose: agent
+        artifacts: { authority: agent, shape: json }
+        secret: { authority: agent, shape: json }
+        state: host
+        answer: host
+        secret_variable: host
+        created_at: host
+        answered_at: host
+      operations:
+        - id: user_questions.insert
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          discriminator: { column: response_type, values: [text, single_choice, multi_choice], omitted: true }
+          settles: invocation_end
+          turn: parks
+          service: github.com/lycaon/lycaon/internal/workflow/inputs.(*QuestionRows).Apply
+          effect: host_state
+          ask: allowed
+          stable_key: [question_id]
+          id_column: question_id
+          permanent_rows: true
+          immutable_rows: true
+          approval:
+            tier: reversible
+            title: Ask you a question
+            text: |-
+              Question: {prompt}
+              Options: {options}
+          released_tools: [ask_user]
+          released_calls:
+            ask_user: {}
+        - id: user_questions.insert_secret
+          owner:
+            - role: coordinator_session
+          forms: [insert]
+          discriminator: { column: response_type, values: [secret] }
+          settles: invocation_end
+          turn: parks
+          service: github.com/lycaon/lycaon/internal/workflow/inputs.(*QuestionRows).Apply
+          effect: credential
+          stable_key: [question_id]
+          id_column: question_id
+          permanent_rows: true
+          immutable_rows: true
+          approval:
+            tier: reversible
+            title: Ask you for a secret
+            text: |-
+              Question: {prompt}
+              Secret: {secret}
+          released_tools: [ask_user]
   elapsed:
     database: records
     kind: session
