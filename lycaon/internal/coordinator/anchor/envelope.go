@@ -27,7 +27,7 @@ type Envelope struct {
 	WorkerAttempt           int
 	EvidenceDigest          string
 	CommandCompletionDigest string
-	CommandExitObservation  kick.DeliveryObservation
+	Observation             kick.DeliveryObservation
 	// CommandRefusal renders what the kernel refused a command job at delivery time.
 	CommandRefusal    func(context.Context) string
 	TopologyOutput    string
@@ -70,8 +70,8 @@ func (e Envelope) KickOptions() []kick.KickOption {
 	if d := strings.TrimSpace(e.CommandCompletionDigest); d != "" {
 		opts = append(opts, kick.WithCommandCompletion(d))
 	}
-	if e.CommandExitObservation != nil {
-		opts = append(opts, kick.WithDeliveryObservation(e.CommandExitObservation))
+	if e.Observation != nil {
+		opts = append(opts, kick.WithDeliveryObservation(e.Observation))
 	}
 	if e.CommandRefusal != nil {
 		opts = append(opts, kick.WithCommandRefusal(e.CommandRefusal))

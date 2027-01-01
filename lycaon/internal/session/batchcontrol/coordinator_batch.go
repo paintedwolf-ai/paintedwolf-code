@@ -86,7 +86,7 @@ func (m *Service) Reconcile(ctx context.Context, sessionID string) {
 	}
 
 	if state.BatchPhase == batch.PhaseIntegrate {
-		m.IntegrateComplete(ctx, sess, sessionID)
+		m.IntegrateComplete(ctx, sess, state.WorkerGeneration)
 		m.Apply(ctx, sessionID, batch.EventSynthesisReady, seq)
 		return
 	}
@@ -95,16 +95,22 @@ func (m *Service) Reconcile(ctx context.Context, sessionID string) {
 	}
 }
 
-func (m *Service) IntegrateComplete(ctx context.Context, sess *api.Session, sessionID string) {
+// IntegrateComplete reminds the agent to try and report what landed, unless an
+// answer that knew of it has been given.
+func (m *Service) IntegrateComplete(ctx context.Context, sess *api.Session, generation int64) {
 	if m == nil || sess == nil {
 		return
 	}
+	report := landingReport{batch: m, sessionID: sess.ID, generation: generation}
+	if report.Observed() {
+		return
+	}
 	paths, err := workeroutcomes.ParentSessionMergedWriteChangedPaths(ctx, m.workerQueue, sess.ProjectID, sess.ID)
-	env := anchor.Envelope{}
+	env := anchor.Envelope{Observation: report}
 	if err == nil && len(paths) > 0 {
 		env.PromotedPaths = paths
 	}
-	m.guidance.Emit(ctx, sessionID, anchor.OverlayPromoteComplete, env)
+	m.guidance.Emit(ctx, sess.ID, anchor.OverlayPromoteComplete, env)
 }
 
 func (m *Service) DisarmTerminal(ctx context.Context, sessionID string) {

@@ -45,6 +45,9 @@ type Service struct {
 	loop            Loop
 	workerQueue     workeroutcomes.CycleLedger
 	turns           scopedstore.LRU[bool]
+	// requested and answered hold the worker generation that the last model
+	// request and the last committed answer knew of.
+	requested, answered scopedstore.LRU[int64]
 }
 
 func New(sessionStore Sessions, transcriptStore Transcript, state State, verification Verification, guidance Guidance) *Service {

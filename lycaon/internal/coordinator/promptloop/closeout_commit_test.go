@@ -325,8 +325,9 @@ func TestCloseoutCitationRepairPreservesReportOnCommit(t *testing.T) {
 					},
 				},
 			})
-			cleared := 0
+			cleared, answered := 0, 0
 			loop.Closeout.Deps.ClearCloseoutStall = func(context.Context, string) { cleared++ }
+			loop.Closeout.Deps.AnswerCommitted = func(string) { answered++ }
 			raw := "[cite: c1 => command#1]"
 			if removeAll {
 				raw = "The merge failed."
@@ -338,6 +339,9 @@ func TestCloseoutCitationRepairPreservesReportOnCommit(t *testing.T) {
 			testutil.FailErr(t, "commit citation repair", err)
 			if !out.committed || assembled != removeAll {
 				t.Fatalf("commit=%v assembled=%v", out.committed, assembled)
+			}
+			if answered != 1 {
+				t.Fatalf("the committed answer was noted %d times, want 1", answered)
 			}
 			if cleared != 1 || st.closeoutRetry.attempt != 0 || st.closeoutRetry.prevKey != "" || len(st.closeoutRetry.codes) != 0 {
 				t.Fatalf("accepted report retained retry state: clears=%d state=%+v", cleared, st.closeoutRetry)

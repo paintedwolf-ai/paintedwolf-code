@@ -87,6 +87,8 @@ type ContextDeps struct {
 
 type ContextSurfaceDeps struct {
 	ObservePrompt func(ctx context.Context, sessionID string) func(inject.CoordinatorTurnFrame) error
+	// RequestStarts runs before each coordinator request is assembled.
+	RequestStarts func(ctx context.Context, sessionID string)
 	// CommitTurnContext advances delivered findings and messages after a successful response.
 	CommitTurnContext  func(ctx context.Context, sessionID, responseID string, delivered []api.Message) error
 	PrepareAgentPolicy func(context.Context, *api.Session, []api.Message) (tools.AgentPolicyBinding, error)
@@ -176,6 +178,8 @@ type CloseoutTrackingDeps struct {
 	NoteCloseoutGroundingReject         func(ctx context.Context, sessionID, code, offenderKey string, draft guidance.CloseoutDraft, unread []jsonshape.Issue) (attempt int, prevKey string)
 	ResumeCloseoutWork                  func(ctx context.Context, sessionID string)
 	ClearCloseoutStall                  func(ctx context.Context, sessionID string)
+	// AnswerCommitted runs once the answer that ends a turn is recorded.
+	AnswerCommitted func(sessionID string)
 }
 
 type ProjectionDeps struct {

@@ -226,3 +226,36 @@ func TestADeadlineNamesWhatTheAwaitedJobWasRefused(t *testing.T) {
 		t.Fatalf("deadline winner = %+v", winner)
 	}
 }
+
+// toldRefusal is a failure that the agent learns of by another way: before the
+// wake is judged, or while its report is rendered.
+type toldRefusal struct{ told bool }
+
+func (r *toldRefusal) Observe()       { r.told = true }
+func (r *toldRefusal) Observed() bool { return r.told }
+
+// A wake for a failure that has been told since does not end a wait with an
+// empty report. The job's end still ends it.
+func TestAToldRefusalEndsNoWait(t *testing.T) {
+	for name, toldBefore := range map[string]bool{"told before the wake": true, "told while the wake is judged": false} {
+		t.Run(name, func(t *testing.T) {
+			loop, _, reg := completionWaitFixture(t)
+			delivered := recordDeliveries(loop)
+			_, err := reg.Run(t.Context(), "wait", completionWaitArgs(), tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s1",
+				ProjectID: testdbseed.DefaultProjectID}})
+			testutil.FailErr(t, "park process wait", err)
+			told := &toldRefusal{told: toldBefore}
+			loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "command-1", anchor.Envelope{Observation: told, CommandRefusal: func(context.Context) string {
+				told.Observe()
+				return ""
+			}})
+			loop.Turns.WaitForAsyncTurns(t.Context())
+			if got := delivered(); len(got) != 0 || !loop.Waits.IsSleeping("s1") {
+				t.Fatalf("a told failure ended the wait: %+v", got)
+			}
+			loop.Nudges.NudgeProcessFinished(t.Context(), "s1", "command-1", anchor.Envelope{CommandCompletionDigest: "handle=command-1 exit_code=0"})
+			testutil.WaitFor(t, "the end is delivered", func() bool { return len(delivered()) == 1 })
+			loop.Turns.WaitForAsyncTurns(t.Context())
+		})
+	}
+}
