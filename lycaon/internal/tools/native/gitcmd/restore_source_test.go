@@ -189,6 +189,8 @@ func TestRestoreRefusesToLoseAnIgnoredFile(t *testing.T) {
 		place  func(t *testing.T, path string)
 		kept   keptContent
 		reason string
+		// tracked files stood below the ignored one's place.
+		tracked bool
 	}{
 		"folder": {reason: git.ReasonIgnoredFilesNotShown, place: func(t *testing.T, path string) {
 			testutil.FailErr(t, "folder", os.MkdirAll(path, 0o755))
@@ -198,6 +200,9 @@ func TestRestoreRefusesToLoseAnIgnoredFile(t *testing.T) {
 			testutil.FailErr(t, "write", os.WriteFile(path, make([]byte, sourceblob.MaxRevisionContentBytes+1), 0o600))
 		}},
 		"withheld": {reason: git.ReasonIgnoredFilesNotKept, kept: keptContent{withheld: "sub/b.txt"}, place: func(t *testing.T, path string) {
+			testutil.FailErr(t, "write", os.WriteFile(path, []byte("typed\n"), 0o600))
+		}},
+		"withheld in the folder's place": {reason: git.ReasonIgnoredFilesNotKept, kept: keptContent{withheld: "sub"}, tracked: true, place: func(t *testing.T, path string) {
 			testutil.FailErr(t, "write", os.WriteFile(path, []byte("typed\n"), 0o600))
 		}},
 		"unreadable": {reason: git.ReasonIgnoredFilesUnreadable, place: func(t *testing.T, path string) {
@@ -211,10 +216,14 @@ func TestRestoreRefusesToLoseAnIgnoredFile(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t)
 			h.git("reset", "-q", "--hard")
-			h.git("rm", "-q", "--cached", "sub/b.txt")
-			h.write(".git/info/exclude", "/sub/b.txt\n")
-			target := filepath.Join(h.root, "sub", "b.txt")
-			testutil.FailErr(t, "make room", os.Remove(target))
+			name := "sub"
+			if !tc.tracked {
+				name = "sub/b.txt"
+				h.git("rm", "-q", "--cached", name)
+			}
+			h.write(".git/info/exclude", "/"+name+"\n")
+			target := filepath.Join(h.root, filepath.FromSlash(name))
+			testutil.FailErr(t, "make room", os.RemoveAll(target))
 			tc.place(t, target)
 			before, err := os.Lstat(target)
 			testutil.FailErr(t, "read what is in the way", err)

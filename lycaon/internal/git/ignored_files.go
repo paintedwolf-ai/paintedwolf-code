@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -155,19 +156,32 @@ func replacedIgnoredFiles(ctx context.Context, dir string, writes folderWrites) 
 	}
 	opts := hermeticOpts(0)
 	opts.Input = []byte(input.String())
-	out, code, err := gitexec.Run(ctx, repo.Root, []string{"check-ignore", "-z", "--stdin"}, opts)
+	// With the index, Git calls no path ignored that has tracked files below it.
+	out, code, err := gitexec.Run(ctx, repo.Root, []string{"check-ignore", "--no-index", "-z", "--stdin"}, opts)
 	if err != nil {
 		return nil, err
 	}
 	if code != 0 && code != 1 {
 		return nil, fmt.Errorf("find ignored files: %s", strings.TrimSpace(string(out)))
 	}
-	var replaced []string
+	matching := map[string]string{}
 	for file := range strings.SplitSeq(string(out), "\x00") {
-		if place, ok := places[strings.TrimPrefix(file, "./")]; ok {
-			replaced = append(replaced, place)
+		file = strings.TrimPrefix(file, "./")
+		if place, ok := places[file]; ok {
+			matching[file] = place
 		}
 	}
+	if len(matching) == 0 {
+		return nil, nil
+	}
+	tracked, err := readOperationIndex(ctx, repo.Root, hermeticOpts(0), uniquePaths(slices.Collect(maps.Values(matching)))...)
+	if err != nil {
+		return nil, err
+	}
+	for key := range tracked {
+		delete(matching, key.path)
+	}
+	replaced := slices.Collect(maps.Values(matching))
 	return withoutUnchanged(ctx, repo.Root, writes, uniquePaths(replaced))
 }
 
