@@ -217,9 +217,9 @@ func ResolveAbs(roots []RootRef, activeRootID, path string) (abs string, root Ro
 	return abs, chosen, nil
 }
 
-// Place is where a model path leads, also outside the folder that it starts
+// LeadsTo is where a model path leads, also outside the folder that it starts
 // from. It is empty for a path that names no folder.
-func Place(roots []RootRef, activeRootID, path string) string {
+func LeadsTo(roots []RootRef, activeRootID, path string) string {
 	if filepath.IsAbs(path) {
 		return filepath.Clean(path)
 	}
