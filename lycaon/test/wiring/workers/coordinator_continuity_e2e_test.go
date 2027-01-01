@@ -432,7 +432,7 @@ func runWorkerRoundContinuity(t *testing.T, resumesWhileWorking bool) {
 
 	// Release the runnable workers only once w7 is parked and the parent waits.
 	var firstLease await.Lease
-	testutil.WaitFor(t, "first parent all_workers_idle lease armed while w7 parked", func() bool {
+	testutil.WaitFor(t, "first parent wait armed while w7 parked", func() bool {
 		lease, ok, leaseErr := awaitStore.ForSession(ctx, sess.ID)
 		testutil.FailErr(t, "read parent wait", leaseErr)
 		if !ok || len(lease.Conditions) == 0 || lease.Conditions[0].Kind != await.ConditionProgramDone {
@@ -493,9 +493,9 @@ func runWorkerRoundContinuity(t *testing.T, resumesWhileWorking bool) {
 	testutil.WaitFor(t, "follow-up batch returned", func() bool { return stage.Load() >= 7 })
 	requireWorkerStarts(t, ctx, h, sess, 2, "w2", "w3", "w4", "w5", "w6")
 
-	// Synchronize fresh second parent all_workers_idle lease independently of child parking.
+	// Synchronize fresh second parent wait independently of child parking.
 	var secondLease await.Lease
-	testutil.WaitFor(t, "fresh second parent all_workers_idle lease armed", func() bool {
+	testutil.WaitFor(t, "fresh second parent wait armed", func() bool {
 		lease, ok, leaseErr := awaitStore.ForSession(ctx, sess.ID)
 		testutil.FailErr(t, "read parent wait", leaseErr)
 		if !ok || lease.ID == firstLease.ID {
@@ -597,8 +597,8 @@ func runWorkerRoundContinuity(t *testing.T, resumesWhileWorking bool) {
 	if counters.waits.Load() < 2 || secondLease.ID == "" || secondLease.ID == firstLease.ID {
 		t.Fatalf("waits=%d first=%s second=%s", counters.waits.Load(), firstLease.ID, secondLease.ID)
 	}
-	assertWaitLeaseWinner(t, ctx, h.DB, "first", firstLease.ID, "all_workers_idle")
-	assertWaitLeaseWinner(t, ctx, h.DB, "second", secondLease.ID, "all_workers_idle")
+	assertWaitLeaseWinner(t, ctx, h.DB, "first", firstLease.ID, await.ConditionProgramDone)
+	assertWaitLeaseWinner(t, ctx, h.DB, "second", secondLease.ID, await.ConditionProgramDone)
 	if len(publishedMsgs) != 1 {
 		t.Fatalf("published completion reports = %d, want 1", len(publishedMsgs))
 	}

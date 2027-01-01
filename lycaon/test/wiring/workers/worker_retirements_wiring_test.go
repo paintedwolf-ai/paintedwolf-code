@@ -165,11 +165,11 @@ func verifyOverlayHandlesAndWithdraw(
 
 	call.Identity.ToolCallID = uuid.NewString()
 	_, err = worker.PreviewResult(ctx, h.Workers.Merge, h.Workers.Ops, sess.ID, r1)
-	testutil.FailErr(t, "preview_overlay R1", err)
+	testutil.FailErr(t, "look at R1", err)
 
 	call.Identity.ToolCallID = uuid.NewString()
 	_, err = h.Decide(t, call, recordrelations.Shelvings, map[string]any{"overlay_id": r1, "reason": "Hold while checking round 2"})
-	testutil.FailErr(t, "shelve_overlay R1", err)
+	testutil.FailErr(t, "shelve R1", err)
 
 	scripts.Push("implementer",
 		api.ToolCall{ID: "w2", Name: "command", Args: map[string]any{"command": "printf 'package mod\\nvar V = 999\\n' > mod.go"}},
@@ -188,11 +188,11 @@ func verifyOverlayHandlesAndWithdraw(
 	// Rejecting R2 drops only R2 and restores R1's checkpoint for promotion.
 	call.Identity.ToolCallID = uuid.NewString()
 	_, err = h.Decide(t, call, recordrelations.Rejections, map[string]any{"overlay_id": r2, "reason": "Drop experiment"})
-	testutil.FailErr(t, "reject_overlay R2", err)
+	testutil.FailErr(t, "reject R2", err)
 
 	call.Identity.ToolCallID = uuid.NewString()
 	_, err = h.Decide(t, call, recordrelations.Landings, map[string]any{"overlay_id": r1})
-	testutil.FailErr(t, "promote_overlay R1", err)
+	testutil.FailErr(t, "land R1", err)
 	landed, err := os.ReadFile(filepath.Join(dir, "mod.go"))
 	testutil.FailErr(t, "read landed mod.go", err)
 	if !strings.Contains(string(landed), "V = 1") {
