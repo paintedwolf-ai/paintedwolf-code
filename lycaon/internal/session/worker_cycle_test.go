@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -460,7 +461,14 @@ func TestWorktreeReach_workerInheritance(t *testing.T) {
 		Store:     services.Promotions,
 		Workspace: ws,
 		Projects:  reg,
-		DataDir:   dataDir,
+		SessionRoots: func(ctx context.Context, id string) ([]projectroot.RootRef, error) {
+			chat, err := sessionStore.Sessions.Get(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			return mgr.Workspace.Roots(ctx, chat)
+		},
+		DataDir: dataDir,
 	}
 	_, err = mergeSvc.PromoteOverlay(t.Context(), sess.ID, branched.ID, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "PromoteOverlay", err)
