@@ -650,6 +650,7 @@ var takingCommands = map[string]string{
 	"rm":       "rm notes.txt",
 	"python":   "python: open('notes.txt','w').write('agent\\n')",
 	"unlink":   "python: import os; os.remove('notes.txt')",
+	"rewrite":  "python: import os; open('notes.txt','w').write('agent\\n'); os.rename('notes.txt','moved.txt')",
 }
 
 // A change that the session did not read and somebody else made stays, until
@@ -758,6 +759,40 @@ func TestAReplacedUnreadChangeIsReported(t *testing.T) {
 				t.Fatalf("notice %v", details)
 			}
 		})
+	}
+}
+
+// Lines of a change that is no text cannot be shown, so it stops nothing. The
+// result always names the file.
+func TestAnUnreadChangeThatIsNoTextIsReported(t *testing.T) {
+	const picture = "one\x00\xff\xfePERSON"
+	for taken, source := range map[string]string{"unread_replaced": takingCommands["redirect"], "unread_removed": takingCommands["rm"]} {
+		t.Run(taken, func(t *testing.T) {
+			u := newUnreadChange(t)
+			u.record(t, "notes.txt", api.SourceChangeOriginExternal, "", "", readText)
+			u.run(t, "cat notes.txt")
+			u.record(t, "notes.txt", api.SourceChangeOriginUser, "", readText, picture)
+			if out := u.run(t, source); !ran(out) || u.text("notes.txt") == picture {
+				t.Fatalf("outcome %+v %+v, text %q", out, out.Refusal, u.text("notes.txt"))
+			}
+			details := u.notice()
+			files, _ := details[taken].([]string)
+			by, _ := details["changed_by_person"].([]string)
+			if want := []string{"notes.txt"}; !slices.Equal(files, want) || !slices.Equal(by, want) {
+				t.Fatalf("notice %v", details)
+			}
+		})
+	}
+}
+
+// A plain rename takes the unread change along.
+func TestARenameKeepsAnUnreadChange(t *testing.T) {
+	u := newUnreadChange(t)
+	u.record(t, "notes.txt", api.SourceChangeOriginExternal, "", "", readText)
+	u.run(t, "cat notes.txt")
+	u.write(t, "notes.txt", personText)
+	if out := u.run(t, "python: import os; os.rename('notes.txt','moved.txt')"); !ran(out) || u.text("moved.txt") != personText || u.notice() != nil {
+		t.Fatalf("outcome %+v %+v, text %q, notice %v", out, out.Refusal, u.text("moved.txt"), u.notice())
 	}
 }
 
