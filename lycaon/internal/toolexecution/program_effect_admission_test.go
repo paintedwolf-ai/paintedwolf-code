@@ -149,6 +149,7 @@ func TestReadOnlyRemedyNeverIncludesMixedMutationArgv(t *testing.T) {
 func TestProgramsAndEntriesHonorProfileAndSurfaceAdmission(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load stock profiles", err)
+	profiles = append(profiles, sandbox.ToolProfile{ID: "no_command", Tools: map[string]bool{"fetch_url": true}, CommandEffects: toolcontract.AllCommandEffects()})
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, profiles)
 	registry := tools.NewDefaultRegistry()
 	for _, name := range []string{"command"} {
@@ -194,7 +195,8 @@ func TestProgramsAndEntriesHonorProfileAndSurfaceAdmission(t *testing.T) {
 		wantAllowed   bool
 	}{
 		{"implement", "command", true},
-		{"web_research", "command", false},
+		{"web_research", "command", true},
+		{"no_command", "command", false},
 	} {
 		_, err := executor.Invoke(t.Context(), tc.tool, map[string]any{"command": "true"}, tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: "sess", Agent: tc.profile},

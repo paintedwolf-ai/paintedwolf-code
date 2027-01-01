@@ -60,7 +60,7 @@ func TestProgramSurfaceRequiresExplicitNativeSelection(t *testing.T) {
 	if len(empty.Definitions()) != 0 {
 		t.Fatal("registration leaked into empty native surface")
 	}
-	for _, active := range [][]toolcontract.OperationDefinition{{read, read}, {nativeDefinition(t, "update_progress")}, {toolcontract.OperationDefinition{}}} {
+	for _, active := range [][]toolcontract.OperationDefinition{{read, read}, {nativeDefinition(t, "request_tools")}, {toolcontract.OperationDefinition{}}} {
 		if _, err := executor.Metadata.SelectNativeOperations(t.Context(), platform.ToolFilter{ProfileID: "fixture"}, active); err == nil {
 			t.Fatal("invalid or hidden structured-only binding admitted")
 		}
