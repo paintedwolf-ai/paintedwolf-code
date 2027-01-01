@@ -97,11 +97,9 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 
 	// Baseline publication does not wait for optional provider work.
 	baseline := sc.Baseline()
-	working, chunks := baseline.CompactOversizedChunksOnly(ctx, info, ctxMsgs)
-	report.ChunksCompacted = chunks
-	changed := chunks > 0
+	working, changed := ctxMsgs, false
 
-	// Full summaries run only above the session watermark.
+	// Below the session watermark the rows a request already carried stay as sent.
 	cfg = sc.Config()
 	bounds := canonicalTailBounds(cfg)
 	budgetEst := m.BudgetTokens(ctx, sess, compaction.EstimateMessagesTokens(working))
@@ -132,7 +130,7 @@ func (m *Service) runBackgroundCompactionPage(ctx context.Context, sessionID str
 			report.Continuation = sessionReport.Continuation
 			report.SynthesisSources = sessionReport.SynthesisSources
 			report.SessionCompacted = sessionReport.SessionCompacted
-			report.ChunksCompacted += sessionReport.ChunksCompacted
+			report.ChunksCompacted = sessionReport.ChunksCompacted
 			changed = true
 		}
 	}
