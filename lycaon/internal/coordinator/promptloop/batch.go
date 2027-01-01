@@ -161,7 +161,7 @@ func partitionToolBatchRuns(reg tools.ToolRegistry, calls []api.ToolCall) [][]ap
 			left, leftOK := registryContract(reg, calls[i].Name)
 			right, rightOK := registryContract(reg, calls[i+1].Name)
 			groupable = leftOK && rightOK && toolcontract.BatchGroupableCalls(
-				calls[i].Name, calls[i].Args, left, calls[i+1].Name, calls[i+1].Args, right,
+				calls[i].Name, left, calls[i+1].Name, right,
 			)
 		}
 		if groupable {
@@ -170,7 +170,7 @@ func partitionToolBatchRuns(reg tools.ToolRegistry, calls []api.ToolCall) [][]ap
 				previous, previousOK := registryContract(reg, calls[j-1].Name)
 				current, currentOK := registryContract(reg, calls[j].Name)
 				if !previousOK || !currentOK || !toolcontract.BatchGroupableCalls(
-					calls[j-1].Name, calls[j-1].Args, previous, calls[j].Name, calls[j].Args, current,
+					calls[j-1].Name, previous, calls[j].Name, current,
 				) {
 					break
 				}

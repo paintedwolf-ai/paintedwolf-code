@@ -1,4 +1,5 @@
-# Retired mode and dest arguments: use command with portable curl for transfers.
+# Retired mode, dest and parallel arguments: independent calls of one response
+# run side by side without being told; use command with portable curl for transfers.
 tags: [web, network, research]
 description: >-
   Read web sources as extracted markdown with cached line paging and source
@@ -20,13 +21,6 @@ schema:
       type: integer
       minimum: 1
       description: Max lines from offset; omit both for head + map
-    parallel:
-      type: boolean
-      default: false
-      description: >-
-        Run concurrently with sibling fetch_url calls in this assistant
-        response. Set true only for already-known independent URLs (max 4). Omit to
-        preserve serial execution.
     unredact:
       type: string
       maxLength: 64

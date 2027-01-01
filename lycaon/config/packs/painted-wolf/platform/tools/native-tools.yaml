@@ -289,10 +289,6 @@ grant_identity_neutral_args:
   source_history:
     - limit
     - before_ordinal
-  fetch_url:
-    - parallel
-  web_search:
-    - parallel
   scan_pack:
     - completion
     - timeout_ms
@@ -684,7 +680,7 @@ batch_policy:
   held_stop: serial
   complete_leg: serial
   capture_page: serial
-  fetch_url: same_tool
+  fetch_url: shared
   fanout_plan: serial
   handoff_release: serial
   handoff_release_all: serial
@@ -735,7 +731,7 @@ batch_policy:
   wait: serial
   watch: serial
   watch_control: serial
-  web_search: same_tool
+  web_search: shared
   worker_cancel: serial
   worker_history: shared
   workflow_advance: serial
@@ -748,20 +744,11 @@ batch_policy:
   summarize: same_tool
   survey_repo: shared
 
-# Boolean schema arguments that explicitly enable otherwise serial same-tool
-# calls in one assistant response. Omission preserves serial execution.
-batch_opt_in_arg:
-  fetch_url: parallel
-  web_search: parallel
-
 # Per-tool caps for concurrent batches. The host cap remains the ceiling.
 batch_concurrency_limit:
   fetch_url: 4
   web_search: 4
   summarize: 4
-
-# Presence of the named argument keeps that call serial even when opted in.
-batch_serial_when_arg: {}
 
 # Execution-order exceptions for one assistant tool-call slice.
 turn_order:

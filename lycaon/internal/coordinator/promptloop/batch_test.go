@@ -145,32 +145,18 @@ func TestConcurrentRunLimitUsesTightestContract(t *testing.T) {
 	}
 }
 
-func TestPartitionToolBatchRuns_webResearchRequiresExplicitOptIn(t *testing.T) {
-	reg := batchTestRegistry(t, "web_search", "fetch_url")
-	serial := []api.ToolCall{
-		{Name: "web_search", Args: map[string]any{"query": "one"}},
-		{Name: "web_search", Args: map[string]any{"query": "two"}},
-	}
-	if runs := partitionToolBatchRuns(reg, serial); len(runs) != 2 {
-		t.Fatalf("serial runs = %v want two singleton runs", runs)
-	}
-	parallel := []api.ToolCall{
-		{Name: "web_search", Args: map[string]any{"query": "one", "parallel": true}},
-		{Name: "web_search", Args: map[string]any{"query": "two", "parallel": true}},
-	}
-	runs := partitionToolBatchRuns(reg, parallel)
-	if len(runs) != 1 || len(runs[0]) != 2 {
-		t.Fatalf("parallel runs = %v want one two-call run", runs)
+// Calls of one response cannot read each other's results, so reads of the web
+// run together with any other reads.
+func TestPartitionToolBatchRunsReadsTheWebTogether(t *testing.T) {
+	reg := batchTestRegistry(t, "web_search", "fetch_url", "read", "write")
+	runs := partitionToolBatchRuns(reg, []api.ToolCall{
+		{Name: "web_search"}, {Name: "web_search"}, {Name: "fetch_url"}, {Name: "read"}, {Name: "write"},
+	})
+	if len(runs) != 2 || len(runs[0]) != 4 {
+		t.Fatalf("runs = %v, want the four reads together", runs)
 	}
 	if got := concurrentRunLimit(reg, runs[0]); got != 4 {
-		t.Fatalf("web_search concurrency = %d want 4", got)
-	}
-	fetches := []api.ToolCall{
-		{Name: "fetch_url", Args: map[string]any{"url": "https://example.test/a", "parallel": true}},
-		{Name: "fetch_url", Args: map[string]any{"url": "https://example.test/b", "parallel": true}},
-	}
-	if runs := partitionToolBatchRuns(reg, fetches); len(runs) != 1 {
-		t.Fatalf("independent fetch runs = %v want one parallel run", runs)
+		t.Fatalf("concurrency = %d, want 4", got)
 	}
 }
 

@@ -22,12 +22,6 @@ schema:
       minimum: 1
       maximum: 30
       description: Max results (default 10, max 30)
-    parallel:
-      type: boolean
-      default: false
-      description: >-
-        Run up to 4 sibling web_search calls in this response concurrently only
-        when their queries are already known and independent. Omit for serial execution.
     unredact:
       type: string
       maxLength: 64

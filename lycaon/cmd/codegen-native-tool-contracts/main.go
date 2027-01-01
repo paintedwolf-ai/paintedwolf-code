@@ -263,17 +263,9 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 	b.WriteString(rev)
 	b.WriteString(", Batch: ")
 	b.WriteString(batch)
-	if row.BatchOptInArg != "" {
-		b.WriteString(", BatchOptInArg: ")
-		b.WriteString(strconv.Quote(row.BatchOptInArg))
-	}
 	if row.BatchConcurrencyLimit > 0 {
 		b.WriteString(", BatchConcurrencyLimit: ")
 		b.WriteString(strconv.Itoa(row.BatchConcurrencyLimit))
-	}
-	if row.BatchSerialWhenArg != "" {
-		b.WriteString(", BatchSerialWhenArg: ")
-		b.WriteString(strconv.Quote(row.BatchSerialWhenArg))
 	}
 	b.WriteString(", Order: ")
 	b.WriteString(order)

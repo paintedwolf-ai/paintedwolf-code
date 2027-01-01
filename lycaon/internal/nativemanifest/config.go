@@ -50,10 +50,7 @@ type Config struct {
 	ApprovalReversibility map[string]string   `yaml:"approval_reversibility"`
 	Owner                 map[string]string   `yaml:"owner"`
 	BatchPolicy           map[string]string   `yaml:"batch_policy"`
-	// BatchOptInArg names the argument that enables sibling concurrency.
-	BatchOptInArg         map[string]string   `yaml:"batch_opt_in_arg"`
 	BatchConcurrencyLimit map[string]int      `yaml:"batch_concurrency_limit"`
-	BatchSerialWhenArg    map[string]string   `yaml:"batch_serial_when_arg"`
 	TurnOrder             map[string]string   `yaml:"turn_order"`
 	Lifecycle             map[string]string   `yaml:"lifecycle"`
 	AskAllowed            []string            `yaml:"ask_allowed"`
