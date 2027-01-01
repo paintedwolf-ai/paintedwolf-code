@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -171,6 +174,63 @@ func TestAProgramPlansLegsAndLeavesThePhase(t *testing.T) {
 				t.Errorf("a plan started %v", got)
 			}
 		})
+	}
+}
+
+// switchingModel answers each prompt with what the test sets next.
+type switchingModel struct{ modelcall.LLMClient }
+
+// A run on a sealed definition reads instructions that name removed tools. Each
+// such call is refused with the statement that does its work, and the run goes
+// on with that statement as it is offered.
+func TestARunOnASealedDefinitionGoesOnWithTheOfferedStatements(t *testing.T) {
+	model := &switchingModel{}
+	p := newProgramHost(t)
+	s := p.withClient(t, model, wire.CreateSessionRequest{Posture: wire.SessionPostureOrchestrate}, "")
+	s.coordinates(t)
+	runs := s.h.Workflows.Manager
+	var version string
+	for _, m := range runs.Resolver.Overlay.List() {
+		if m.ID == "recon-pack" && !m.Retired {
+			version = m.Version
+		}
+	}
+	run, err := runs.Starts.StartHuman(s.h.OwnerCtx(t, t.Context()), s.session, wire.StartWorkflowRunRequest{WorkflowID: "recon-pack", WorkflowVersion: version})
+	testutil.FailErr(t, "start the workflow", err)
+	_, err = s.h.DB.ExecContext(t.Context(), `UPDATE workflow_runs SET workflow_version = '1.0.0' WHERE id = ?`, run.ID)
+	testutil.FailErr(t, "put the run on the sealed definition", err)
+
+	for i, step := range []struct {
+		tool, from, phase string
+		args              map[string]any
+	}{
+		{"fanout_plan", "plan", "plan", map[string]any{"rationale": "Two separate areas", "legs": []any{
+			map[string]any{"agent_type": "path-explorer", "subject": "Packages", "prompt": "List the top-level packages"},
+			map[string]any{"agent_type": "path-explorer", "subject": "Tests", "prompt": "Find the test's entry points"},
+		}}},
+		{"workflow_advance", "plan", "execute", map[string]any{}},
+		{"workflow_transition", "reconcile", "report", map[string]any{"transition_id": "report"}},
+	} {
+		_, err := s.h.DB.ExecContext(t.Context(), `UPDATE workflow_runs SET current_phase = ? WHERE id = ?`, step.from, run.ID)
+		testutil.FailErr(t, "put the run in the phase "+step.from, err)
+		old, now := fmt.Sprintf("old-%d", i), fmt.Sprintf("now-%d", i)
+		model.LLMClient = llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
+			Pattern: "run the program", ToolCalls: []llm.MockToolCall{{ID: old, Name: step.tool, Args: step.args}}, FollowUpText: "Refused.",
+		}}})
+		testutil.FailErr(t, "call "+step.tool, s.prompt(t.Context()))
+		refusal := s.toolTextOf(t, old)
+		_, rest, _ := strings.Cut(refusal, "````sh\n")
+		statement, _, offered := strings.Cut(rest, "\n````")
+		if !offered || !strings.Contains(refusal, policycode.ToolNotOffered.String()) {
+			t.Fatalf("%s offers no statement: %s", step.tool, refusal)
+		}
+		model.LLMClient = programModelCall(now, map[string]any{"command": strings.TrimSpace(statement)})
+		testutil.FailErr(t, "run the statement for "+step.tool, s.prompt(t.Context()))
+		got, err := runs.Store.Runs.Get(t.Context(), run.ID)
+		testutil.FailErr(t, "read the run", err)
+		if got.CurrentPhase != step.phase {
+			t.Fatalf("after %s the phase is %s, want %s: %s", step.tool, got.CurrentPhase, step.phase, s.toolTextOf(t, now))
+		}
 	}
 }
 
