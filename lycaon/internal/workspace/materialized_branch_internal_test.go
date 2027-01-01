@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -287,6 +288,63 @@ func requireRestartReDerives(t *testing.T, rebuilt bool) {
 		t.Fatalf("the worker's commit left the checkpoint: refs=%v want %s", manifest.PrivateGit.Refs, commit)
 	}
 	assertPublishedCopyKept(t, next, &Binding{ID: "job-restart", Root: root})
+}
+
+// After a restart several readers can want a folder at once. They all get one view of it, also those that
+// found it closed and ask after another has opened it, so its captures take turns.
+func TestEveryReaderOfARestartedFolderGetsOneView(t *testing.T) {
+	source := materializedSource(t)
+	gittest.InitCommit(t, source, "initial")
+	branches := t.TempDir()
+	first := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
+	binding, err := first.CreateWorkerWorkspace(t.Context(), source, "job-restart")
+	testutil.FailErr(t, "create", err)
+	root := filepath.Clean(binding.Root)
+	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(root, "main.go"), []byte("package edited\n"), 0o644))
+
+	releaseBranchClaimState(root)
+	sharedBranchViews.Delete(root)
+	next := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
+	_, err = next.RecoverWorkerViews(t.Context())
+	testutil.FailErr(t, "startup recovery", err)
+	branchClaimsMu.RLock()
+	closed := branchClaimStates[root]
+	branchClaimsMu.RUnlock()
+	if closed.reopen == nil {
+		t.Fatal("recovery did not offer the folder")
+	}
+
+	gone, leave := context.WithCancel(t.Context())
+	leave()
+	_, _ = closed.reopen(gone)
+	const readers = 4
+	views := make([]*branchLayeredView, readers)
+	errs := make([]error, 2*readers)
+	var wg sync.WaitGroup
+	for i := range readers {
+		wg.Go(func() { views[i], errs[i] = closed.reopen(t.Context()) })
+		wg.Go(func() {
+			_, errs[readers+i] = PublishBranchCheckpoint(t.Context(), next.placement.stateRoot, root)
+		})
+	}
+	wg.Wait()
+	testutil.FailErr(t, "read the folder", errors.Join(errs...))
+	late, err := closed.reopen(t.Context())
+	testutil.FailErr(t, "read the open folder", err)
+	for i, view := range views {
+		if view != late {
+			t.Fatalf("reader %d has a view of its own", i)
+		}
+	}
+	storeDir, checkpointID, ok := BranchCheckpoint(root)
+	if !ok {
+		t.Fatal("no checkpoint after restart")
+	}
+	store, err := checkpoint.NewStore(storeDir)
+	testutil.FailErr(t, "open store", err)
+	if entries := manifestByPath(t, store, checkpointID); len(entries) != 1 || !entries["main.go"].ContentChanged {
+		t.Fatalf("captured %+v, want the edited file", entries)
+	}
 }
 
 // A restart rebuilds the view's record from the folder, so what the worker did after its last capture

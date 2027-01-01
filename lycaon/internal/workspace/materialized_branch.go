@@ -322,9 +322,23 @@ func (m *Manager) offerMaterializedBranch(root, jobID string, meta JobMeta) {
 	branchClaimsMu.Lock()
 	defer branchClaimsMu.Unlock()
 	if _, known := branchClaimStates[root]; !known {
+		// Reopening clears the folder's working area, so one caller reopens it and the others get that view.
+		turn := make(chan struct{}, 1)
 		branchClaimStates[root] = branchClaimRecord{
 			state: snapshotFromJobMeta(root, meta),
 			reopen: func(ctx context.Context) (*branchLayeredView, error) {
+				select {
+				case turn <- struct{}{}:
+					defer func() { <-turn }()
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				branchClaimsMu.RLock()
+				open := branchClaimStates[root].layered
+				branchClaimsMu.RUnlock()
+				if open != nil {
+					return open, nil
+				}
 				view, err := m.reopenMaterializedBranch(ctx, root, jobID)
 				return view, branchUnreadable(ctx, m.placement.stateRoot, root, err)
 			},
