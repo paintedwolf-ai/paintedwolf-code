@@ -133,7 +133,7 @@ func (v *PassReadView) PassDetail(ctx context.Context, passID, fallbackCanonical
 		return nil, err
 	}
 	wantFindings := hydrateFindings && v.store.reads != nil
-	scans, err := hydratePassScanRows(ctx, qtx, sum.rec.PassID, sum.scanRows, wantFindings)
+	scans, unread, err := hydratePassScanRows(ctx, qtx, sum.rec.PassID, sum.scanRows, wantFindings)
 	if err != nil {
 		return nil, err
 	}
@@ -146,6 +146,7 @@ func (v *PassReadView) PassDetail(ctx context.Context, passID, fallbackCanonical
 		Scans:            scans,
 		MemberPhases:     phases,
 		OwedOnPath:       sum.owedOnPath,
+		Damaged:          unread,
 		FindingsHydrated: wantFindings,
 	}, nil
 }
@@ -189,11 +190,12 @@ func (v *PassReadView) PassesForProject(ctx context.Context, projectID string, o
 		hydrated := false
 		if selected {
 			hydrated = opts.HydrateFindings && v.store.reads != nil
-			scans, err = hydratePassScanRows(ctx, qtx, sum.rec.PassID, sum.scanRows, hydrated)
+			var unread error
+			scans, unread, err = hydratePassScanRows(ctx, qtx, sum.rec.PassID, sum.scanRows, hydrated)
 			if err != nil && !db.IsDamaged(err) {
 				return nil, err
 			}
-			damaged = errors.Join(damaged, err)
+			damaged = errors.Join(damaged, unread, err)
 		}
 		out = append(out, PassWithScans{
 			Pass:             sum.rec,
@@ -207,8 +209,7 @@ func (v *PassReadView) PassesForProject(ctx context.Context, projectID string, o
 }
 
 // ScopedScans lists authorized folder scans up to limit from the pinned
-// snapshot. It returns the scans it can read beside an UnreadScansError that
-// names the others.
+// snapshot, beside an UnreadScansError when some are damaged.
 func (v *PassReadView) ScopedScans(ctx context.Context, projectID, rootID, incarnation, canonicalPath string, limit int, hydrateFindings bool) ([]api.CodeScan, bool, error) {
 	projectID = strings.TrimSpace(projectID)
 	rootID = strings.TrimSpace(rootID)
@@ -254,13 +255,14 @@ func (v *PassReadView) ScopedScans(ctx context.Context, projectID, rootID, incar
 			}
 			return nil, false, gErr
 		}
-		scan, rErr := storedScanFromRow(ctx, qtx, row, hydrateFindings)
+		scan, rErr := listedScanFromRow(ctx, qtx, row, hydrateFindings)
 		if db.IsDamaged(rErr) {
 			unread = unread.with(ref.ID, rErr)
-			continue
-		}
-		if rErr != nil {
+		} else if rErr != nil {
 			return nil, false, rErr
+		}
+		if scan == nil {
+			continue
 		}
 		scan.AssessmentID = ref.PassID
 		out = append(out, *scan)
@@ -324,16 +326,22 @@ func (v *PassReadView) SessionScans(ctx context.Context, sessionID, scanID strin
 		if err != nil {
 			return nil, err
 		}
-		scan, err := storedScanFromRow(ctx, qtx, row, false)
-		if err == nil && scan.DetailPrunedAt == "" && scan.FindingSetID != "" && withFindings(scan.CanonicalPath) {
-			scan.Findings, err = loadFindingEntries(ctx, qtx, scan.FindingSetID)
+		scan, err := listedScanFromRow(ctx, qtx, row, false)
+		if scan != nil && scan.DetailPrunedAt == "" && scan.FindingSetID != "" && withFindings(scan.CanonicalPath) {
+			findings, loadErr := loadFindingEntries(ctx, qtx, scan.FindingSetID)
+			if loadErr != nil {
+				scan, err = nil, loadErr
+			} else {
+				scan.Findings = findings
+			}
 		}
 		if db.IsDamaged(err) {
 			unread = unread.with(state.ID, err)
-			continue
-		}
-		if err != nil {
+		} else if err != nil {
 			return nil, err
+		}
+		if scan == nil {
+			continue
 		}
 		out = append(out, *scan)
 	}

@@ -29,8 +29,8 @@ func (e *DamagedError) Error() string {
 
 func (e *DamagedError) Unwrap() []error { return []error{db.ErrDamaged, e.Err} }
 
-// UnreadScansError accompanies the scans of a listing that could be read and
-// names the others.
+// UnreadScansError accompanies a listing and names the scans with a damaged part.
+// One of them is still in the listing when its result and its facts are sound.
 type UnreadScansError struct {
 	ScanIDs []string
 	Err     error

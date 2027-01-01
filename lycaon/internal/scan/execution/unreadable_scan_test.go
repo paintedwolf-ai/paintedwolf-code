@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/scantest"
+	"github.com/lycaon/lycaon/internal/testutil/snapshottest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -45,7 +46,7 @@ func TestUnreadableScanHoldsUpNoOther(t *testing.T) {
 			stored := scanbase.NewSQLStore(testdbfixture.Open(t, "scan.db"))
 			damagedRoot, soundRoot := t.TempDir(), t.TempDir()
 			writeScanSource(t, soundRoot, "main.go", "package main\n")
-			snapshot := publishTestSnapshot(t, testSnapshots(t, stored), soundRoot)
+			snapshot := publishTestSnapshot(t, snapshottest.Open(t, stored.DB(), t.TempDir()), soundRoot)
 			created := time.Now().UTC().Add(-time.Hour)
 			lease := created
 			scan := api.CodeScan{
@@ -71,7 +72,7 @@ func TestUnreadableScanHoldsUpNoOther(t *testing.T) {
 				t.Fatalf("open scans = %v, want both", open)
 			}
 			runner := NewRunner(store, &scanfixtures.MockRegistry{Scanner: &scanfixtures.MockScanner{IDVal: "mock"}}, scanfixtures.DiscardIngester{}, scancfg.DefaultRunnerConfig(), nil)
-			runner.Snapshots = testSnapshots(t, store)
+			runner.Snapshots = snapshottest.Open(t, store.DB(), t.TempDir())
 			coordinator := scanbase.NewCoordinator(store, nil, runner.Snapshots)
 			runner.Coordinator = coordinator
 			terminal := make(chan api.CodeScan, 4)
@@ -161,7 +162,7 @@ func TestUnreadableStoreCostsNoScan(t *testing.T) {
 	store := scanbase.NewSQLStore(testdbfixture.Open(t, "scan.db"))
 	root := t.TempDir()
 	writeScanSource(t, root, "main.go", "package main\n")
-	snapshots := testSnapshots(t, store)
+	snapshots := snapshottest.Open(t, store.DB(), t.TempDir())
 	snapshot := publishTestSnapshot(t, snapshots, root)
 	created := time.Now().UTC().Add(-time.Hour)
 	for index, id := range []string{"sound", "damaged"} {

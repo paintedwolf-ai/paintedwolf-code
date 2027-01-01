@@ -343,11 +343,27 @@ func hydrateScanFacts(ctx context.Context, q *db.Queries, scan *api.CodeScan) (*
 }
 
 func storedScanFromRow(ctx context.Context, q *db.Queries, row db.CodeScans, includeFindings bool) (*api.CodeScan, error) {
-	scan, err := codeScanFromRow(row)
+	scan, err := listedScanFromRow(ctx, q, row, includeFindings)
 	if err != nil {
 		return nil, err
 	}
-	return hydrateStoredScan(ctx, q, scan, includeFindings)
+	return scan, nil
+}
+
+// listedScanFromRow returns a scan whose result and facts are sound also beside
+// the error that names what is damaged in its state.
+func listedScanFromRow(ctx context.Context, q *db.Queries, row db.CodeScans, includeFindings bool) (*api.CodeScan, error) {
+	scan, unread := scanStateFromRow(row)
+	if scan.Status == api.CodeScanStatusComplete {
+		if err := decodeScanResult(row, scan); err != nil {
+			return nil, err
+		}
+	}
+	scan, err := hydrateStoredScan(ctx, q, scan, includeFindings)
+	if err != nil {
+		return nil, err
+	}
+	return scan, unread
 }
 
 // hydrateStoredScan is the single place that populates a stored scan's current

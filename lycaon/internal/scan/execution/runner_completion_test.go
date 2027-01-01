@@ -56,7 +56,7 @@ func TestOnlyCompletedScansAreIndexed(t *testing.T) {
 			scanner := &scantest.MockScanner{Result: &scanoutput.Result{FindingsCount: 1, Findings: []api.SecurityFinding{finding}}}
 			runner := NewRunner(store, &scantest.MockRegistry{Scanner: scanner},
 				&scanbase.IngesterImpl{Module: scancfg.DefaultModuleConfig()}, scancfg.DefaultRunnerConfig(), nil)
-			runner.Snapshots = testSnapshots(t, store)
+			runner.Snapshots = snapshottest.Open(t, store.DB(), t.TempDir())
 			root := t.TempDir()
 			testdbseed.InsertProjectRoot(t, store.DB(), testdbseed.DefaultProjectID, root)
 			writeScanSource(t, root, "main.go", "package main\n")

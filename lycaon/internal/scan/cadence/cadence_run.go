@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	scanbase "github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 

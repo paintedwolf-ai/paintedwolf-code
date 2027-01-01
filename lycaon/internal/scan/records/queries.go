@@ -62,18 +62,26 @@ func (p *Provider) listScopedScans(ctx context.Context, view PassReadSession, sc
 	if err != nil {
 		return scopedScans{}, err
 	}
-	found := scopedScans{scans: scans, cut: truncated || len(unread) > 0, gaps: unread}
+	found := scopedScans{scans: scans, damaged: unread}
+	for _, gap := range unread {
+		if !slices.ContainsFunc(scans, func(s api.CodeScan) bool { return s.ID == gap.Subject }) {
+			found.gaps = append(found.gaps, gap)
+		}
+	}
+	found.cut = truncated || len(found.gaps) > 0
 	if truncated {
 		found.gaps = append(found.gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonBudget, Subject: scope.RootID, Count: 1})
 	}
 	return found, nil
 }
 
-// scopedScans is the listing of a folder's scans. cut says that it lacks some.
+// scopedScans is the listing of a folder's scans. cut says that it lacks some,
+// and gaps which. damaged names every scan with a damaged part, listed or not.
 type scopedScans struct {
-	scans []api.CodeScan
-	cut   bool
-	gaps  []recordrelations.Incomplete
+	scans   []api.CodeScan
+	cut     bool
+	gaps    []recordrelations.Incomplete
+	damaged []recordrelations.Incomplete
 }
 
 // unreadScans turns damaged scans into gaps and returns every other failure.
@@ -193,7 +201,7 @@ func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, req record
 			if err != nil {
 				return err
 			}
-			scans, incomplete = listed.scans, listed.gaps
+			scans, incomplete = listed.scans, appendNew(listed.gaps, listed.damaged)
 		}
 		unplaced, err := p.scanPassGaps(ctx, view, scope, scans)
 		if err != nil {

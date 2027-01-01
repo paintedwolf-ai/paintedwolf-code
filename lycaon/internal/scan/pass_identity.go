@@ -613,14 +613,22 @@ func (s *FullPassStore) ResolveScanPassForScope(ctx context.Context, projectID, 
 
 // PassWithScans reads one durable scan pass together with its hydrated scans,
 // missing-member phases, and per-path obligations from a single SQLite read
-// snapshot. Returns (nil, nil) when unknown.
+// snapshot. Returns (nil, nil) when unknown, and an error when any of it is
+// damaged, because a pass's completion is judged from it.
 func (s *FullPassStore) PassWithScans(ctx context.Context, passID string) (*PassWithScans, error) {
 	view, err := s.OpenReadView(ctx)
 	if err != nil || view == nil {
 		return nil, err
 	}
 	defer view.Close()
-	return view.PassDetail(ctx, passID, "", true)
+	pass, err := view.PassDetail(ctx, passID, "", true)
+	if err != nil || pass == nil {
+		return nil, err
+	}
+	if pass.Damaged != nil {
+		return nil, pass.Damaged
+	}
+	return pass, nil
 }
 
 type passSummary struct {

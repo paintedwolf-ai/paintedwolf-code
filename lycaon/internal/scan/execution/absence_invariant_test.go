@@ -82,7 +82,7 @@ func newHistorySeries(t *testing.T) *historySeries {
 	root := ledgerRoot(t)
 	store := ledgerFixture(t, root, "sast", "execution-1")
 	series := &historySeries{t: t, root: root, store: store, notes: map[string][2]int{}}
-	series.runner = &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores, database: store.DB()}
+	series.runner = &Runner{reads: store.Reads, runs: store.Runs, findings: store.Findings, ignores: store.Ignores}
 	series.runner.OnDelta = func(_ context.Context, scan api.CodeScan, delta DeltaAttribution) {
 		series.notes[scan.ID] = [2]int{
 			len(delta.IntroducedByEdits) + len(delta.NewlyRecorded), len(delta.FixedByEdits) + len(delta.Cleared),

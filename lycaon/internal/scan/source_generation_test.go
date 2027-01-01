@@ -53,7 +53,7 @@ func TestDiffSourceGenerationsDerivesExactUpsertsAndDeletions(t *testing.T) {
 // counts as deleted, whatever stopped the walk.
 func TestDiffSourceGenerationsDeletesOnlyWhatWasLookedFor(t *testing.T) {
 	store := NewSQLStore(testdbfixture.Open(t, "scan.db"))
-	snapshots := testSnapshots(t, store)
+	snapshots := snapshottest.Open(t, store.DB(), t.TempDir())
 	root := t.TempDir()
 	writeScanSource(t, root, "dir/missing.go", "old")
 	previous, err := snapshots.EnsurePath(t.Context(), root, sourcesnapshot.VerifyContent)

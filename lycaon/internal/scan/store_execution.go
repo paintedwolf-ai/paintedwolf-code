@@ -299,7 +299,7 @@ func (s *RunStore) MarkPendingSuperseded(ctx context.Context, id, replacementSca
 		if err := s.tx.emitScanTx(ctx, tx, replacementScanID); err != nil {
 			return err
 		}
-		return s.tx.endWithoutResultTx(ctx, tx, id, "SCAN_SUPERSEDED")
+		return s.tx.emitScanTx(ctx, tx, id)
 	})
 	return won && err == nil, err
 }

@@ -92,7 +92,6 @@ func TestRecordFindingHistoryDoesNotEmitOnDeltaWhenEventPersistenceFails(t *test
 		runs:     store.Runs,
 		findings: store.Findings,
 		ignores:  store.Ignores,
-		database: store.DB(),
 		OnDelta: func(context.Context, api.CodeScan, DeltaAttribution) {
 			deltaCalls++
 		},

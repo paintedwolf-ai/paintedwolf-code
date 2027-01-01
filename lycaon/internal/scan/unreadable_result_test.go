@@ -37,7 +37,7 @@ func TestUnreadableScanNeverReadsAsEmpty(t *testing.T) {
 				later := scan
 				later.ID = "later"
 				testutil.FailErr(t, "insert later scan", store.Runs.Insert(ctx, authorityScan("later", "assessment-later", scan.CanonicalPath, "snapshot-later", scan.ScannerID, api.ScanTargetFull, nil), nil, ""))
-				_, err := store.Reads.PreviousComplete(ctx, later)
+				_, err := store.Reads.PreviousComplete(ctx, later, nil)
 				return err
 			},
 		}},
