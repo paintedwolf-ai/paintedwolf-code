@@ -261,7 +261,7 @@ func (o *TreeOverlay) FactFingerprint(ctx context.Context) (pagedview.Fingerprin
 				break
 			}
 			for _, node := range nodes {
-				result = result.Combine(TreeRowFingerprint(node.Path, "review-fact", false, node.Directory, ""))
+				result = result.Combine(TreeRowFingerprint(node.Path, "review-fact", false, node.Directory))
 			}
 			after = nodes[len(nodes)-1].Path
 		}

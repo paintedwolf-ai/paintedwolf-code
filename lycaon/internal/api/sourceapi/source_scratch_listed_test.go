@@ -102,7 +102,7 @@ func (f *scratchTree) open(t *testing.T, chatID string) *wire.SourceTreeView {
 	return view
 }
 
-// refresh re-reads the selected chat the way Den does after a source event.
+// refresh selects the chat again and returns the tree.
 func (f *scratchTree) refresh(t *testing.T, view *wire.SourceTreeView, chatID string) *wire.SourceTreeView {
 	t.Helper()
 	return readSourceViewResponse(t, callSourceViewHandlerAs(t, f.ctx, f.server.Trees.HandleApplySourceViewIntent, f.project.ID, view.ID, wire.SourceTreeViewUpdate{

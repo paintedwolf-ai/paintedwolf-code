@@ -64,6 +64,7 @@ type mountedWorkerRoot struct {
 
 type workerMount struct {
 	loading      map[Address]bool // presence means reading, true requests a follow-up
+	unread       map[Address]bool // folders whose last listing failed
 	workspaceKey string
 	incarnation  string
 	branchRoot   string
@@ -236,6 +237,7 @@ func (v *View) buildWorkerMount(ctx context.Context, resolver WorkerWorkspaceRes
 	}
 	m := &workerMount{
 		loading:      make(map[Address]bool),
+		unread:       make(map[Address]bool),
 		workspaceKey: ws.WorkspaceKey,
 		incarnation:  inc,
 		branchRoot:   mounted.BranchRoot,

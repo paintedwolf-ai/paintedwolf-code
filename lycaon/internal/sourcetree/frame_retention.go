@@ -118,17 +118,17 @@ func (p *Projection) prefixFingerprint(ctx context.Context, dir string, count in
 		}
 		symlink = entry.IsSymlink
 	}
-	result := sourcecatalog.TreeRowFingerprint(dir, "directory", symlink, open, "")
+	result := sourcecatalog.TreeRowFingerprint(dir, "directory", symlink, open)
 	if count <= 1 {
 		return result, nil
 	}
 	count--
-	marker, message, err := p.ancillary(ctx, dir)
+	marker, err := p.ancillary(ctx, dir)
 	if err != nil {
 		return pagedview.Fingerprint{}, err
 	}
 	if marker != "" {
-		result = result.Combine(sourcecatalog.TreeRowFingerprint(dir, marker, false, false, message))
+		result = result.Combine(sourcecatalog.TreeRowFingerprint(dir, marker, false, false))
 		count--
 		if count == 0 {
 			return result, nil
@@ -144,7 +144,7 @@ func (p *Projection) prefixFingerprint(ctx context.Context, dir string, count in
 	}
 	result = result.Combine(before)
 	if !last.IsDir {
-		return result.Combine(sourcecatalog.TreeRowFingerprint(last.Path, "file", last.IsSymlink, false, "")), nil
+		return result.Combine(sourcecatalog.TreeRowFingerprint(last.Path, "file", last.IsSymlink, false)), nil
 	}
 	partial, err := p.prefixFingerprint(ctx, last.Path, within+1)
 	return result.Combine(partial), err
