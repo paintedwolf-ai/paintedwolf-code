@@ -682,3 +682,9 @@ var previewTitleKeys = map[string][]string{
 func PreviewTitleKeys(name string) []string {
 	return slices.Clone(previewTitleKeys[strings.ToLower(strings.TrimSpace(name))])
 }
+
+const (
+	programWaitJob     = "Waiting for a command to finish"
+	programWaitRecords = "Waiting for a change in"
+	programWaitTime    = "Waiting for a set time"
+)
