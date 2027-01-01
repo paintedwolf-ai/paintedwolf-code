@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testsecret"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
+	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 )
 
@@ -53,6 +54,24 @@ func TestPythonOutputCutInsideASecretKeepsNoPieceOfIt(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Where one screen stops must not split a whole secret that the other one finds.
+func TestPythonOutputCutNeverSplitsAWholeSecret(t *testing.T) {
+	f := testsecret.New(t, "project", "session", "session")
+	const before = "first line\n"
+	// The value ends in the start of a token, which the cut left unfinished.
+	const managed = "orchard gate ghp_x7Kq2mB9vT4nW8"
+	ref := f.Put(t, "split", managed, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
+	var echo secretcap.EchoScreen
+	echo.Add(f.Resolve(t, map[string]any{"fixture": ref}))
+	scr := runEvidenceScreen{&echo, pythonevidence.TestSecretScreener{}}
+	resp := ToolResponse{Stdout: before + managed, StdoutCut: true}
+	(&Service{}).screenResponseOutput(t.Context(), ToolRequest{}, &resp, pythonevidence.ViewerScope{}, "test", scr, nil)
+	if !strings.HasPrefix(resp.Stdout, "first") {
+		t.Fatalf("shown %q, want what came before the secret", resp.Stdout)
+	}
+	exposure.Absent(t, resp.Stdout, "orchard")
 }
 
 // The inline part of a long output is its start and its end, cut at whole

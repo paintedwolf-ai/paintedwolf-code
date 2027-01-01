@@ -241,10 +241,10 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 	resp.InlineBudgetBytes = budget
 
 	if resp.StdoutCut {
-		resp.Stdout = scr.BeforeOpenEnd(resp.Stdout)
+		resp.Stdout = resp.Stdout[:scr.ScreenableEnd(resp.Stdout, len(resp.Stdout))]
 	}
 	if resp.StderrCut {
-		resp.Stderr = scr.BeforeOpenEnd(resp.Stderr)
+		resp.Stderr = resp.Stderr[:scr.ScreenableEnd(resp.Stderr, len(resp.Stderr))]
 	}
 	screenedStdout, redStdout := pythonevidence.ScreenText(scr, resp.Stdout)
 	screenedStderr, redStderr := pythonevidence.ScreenText(scr, resp.Stderr)
@@ -368,6 +368,13 @@ func (s runEvidenceScreen) ScreenText(text string) (string, int) {
 	return out, count
 }
 
-func (s runEvidenceScreen) BeforeOpenEnd(text string) string {
-	return s.durable.BeforeOpenEnd(s.echo.BeforeOpenEnd(text))
+// ScreenableEnd returns an end that suits both screens, since where one stops can
+// split what the other finds.
+func (s runEvidenceScreen) ScreenableEnd(text string, end int) int {
+	for {
+		at := s.echo.ScreenableEnd(text, end)
+		if end = s.durable.ScreenableEnd(text, at); end == at {
+			return end
+		}
+	}
 }

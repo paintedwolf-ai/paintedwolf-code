@@ -28,27 +28,27 @@ func (s *EchoScreen) ReferenceEchoes(text string) string {
 	return s.rewrite(text)
 }
 
-// BeforeOpenEnd returns text, which was cut off at its end, up to the first
-// binding that may have begun there.
-func (s *EchoScreen) BeforeOpenEnd(text string) string {
+// ScreenableEnd returns where text, which was cut off at its end, has to stop: at
+// end, or before a binding that end would split or the cut left unfinished.
+func (s *EchoScreen) ScreenableEnd(text string, end int) int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if len(s.exact) == 0 {
-		return text
+		return end
 	}
 	buf := []byte(text)
-	for at := 0; at < len(buf); {
-		literal, step := s.next(buf, at, len(buf)-at, false)
+	for at := 0; at < end; {
+		literal, step := s.next(buf, at, end-at, false)
 		switch {
 		case literal > 0:
 			at += literal
-		case step == moreInput:
-			return text[:at]
+		case step == moreInput || at+step.size > end:
+			return at
 		default:
 			at += step.size
 		}
 	}
-	return text
+	return end
 }
 
 // attribute adds to found every binding that text holds, also one that another

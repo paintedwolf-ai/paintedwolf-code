@@ -317,7 +317,7 @@ func (s literalSecretScreener) ScreenText(text string) (string, int) {
 	return out, count
 }
 
-func (literalSecretScreener) BeforeOpenEnd(text string) string { return text }
+func (literalSecretScreener) ScreenableEnd(_ string, end int) int { return end }
 
 func TestPythonReceiptScreensAllGuestControlledFieldsAndPreservesDistinctReads(t *testing.T) {
 	ctx := t.Context()

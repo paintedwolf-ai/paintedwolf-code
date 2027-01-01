@@ -24,9 +24,9 @@ const redactedMarker = secretmatch.RedactedMarker
 // model feedback.
 type SecretScreener interface {
 	ScreenText(text string) (screened string, redactedCount int)
-	// BeforeOpenEnd returns what of a text that was cut off can be screened: the
-	// part before any secret that may have begun at its end.
-	BeforeOpenEnd(text string) string
+	// ScreenableEnd returns where a text that was cut off at its end has to stop, so
+	// that no piece of a secret is left: at end or before it.
+	ScreenableEnd(text string, end int) int
 }
 
 // HostSecretScreener adapts Painted Wolf's secretmatch.Matcher as the
@@ -61,14 +61,14 @@ func (h *HostSecretScreener) ScreenText(text string) (string, int) {
 	return out, total + len(replacements)
 }
 
-// BeforeOpenEnd implements SecretScreener. Text it cannot read is withheld.
-func (h *HostSecretScreener) BeforeOpenEnd(text string) string {
+// ScreenableEnd implements SecretScreener. Text it cannot read is withheld.
+func (h *HostSecretScreener) ScreenableEnd(text string, end int) int {
 	if text == "" || h == nil || h.matcher == nil {
-		return text
+		return end
 	}
-	out, err := h.matcher.BeforeOpenEnd(h.ctx, text)
+	out, err := h.matcher.ScreenableEnd(h.ctx, text, end)
 	if err != nil {
-		return ""
+		return 0
 	}
 	return out
 }
@@ -99,13 +99,13 @@ func (TestSecretScreener) ScreenText(text string) (string, int) {
 	return (&HostSecretScreener{matcher: matcher, ctx: context.Background()}).ScreenText(text)
 }
 
-// BeforeOpenEnd implements SecretScreener with the bundled catalog.
-func (TestSecretScreener) BeforeOpenEnd(text string) string {
+// ScreenableEnd implements SecretScreener with the bundled catalog.
+func (TestSecretScreener) ScreenableEnd(text string, end int) int {
 	matcher, err := fixtureSecretMatcher()
 	if err != nil {
-		return ""
+		return 0
 	}
-	return (&HostSecretScreener{matcher: matcher, ctx: context.Background()}).BeforeOpenEnd(text)
+	return (&HostSecretScreener{matcher: matcher, ctx: context.Background()}).ScreenableEnd(text, end)
 }
 
 func effectiveScreener(s SecretScreener) SecretScreener {

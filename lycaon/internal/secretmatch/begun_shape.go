@@ -181,18 +181,19 @@ func (m *Matcher) openEnd(ctx context.Context, text string, needles []streamNeed
 	return end, nil
 }
 
-// BeforeOpenEnd returns text without its end, if a protected value may have
-// begun there and the rest of it was cut off.
-func (m *Matcher) BeforeOpenEnd(ctx context.Context, text string) (string, error) {
+// ScreenableEnd returns where text, which was cut off at its end, has to stop: at
+// end, or before a protected value that end would split or the cut left unfinished.
+func (m *Matcher) ScreenableEnd(ctx context.Context, text string, end int) (int, error) {
 	memory := &streamMemory{maximum: StreamMemoryBytes, ctx: ctx}
 	needles, err := m.streamEvidence(ctx, memory)
 	if err != nil {
-		return "", err
+		return 0, err
 	}
-	end, err := m.openEnd(ctx, maskReferenceTokens(text).text, needles, false)
+	open, err := m.openEnd(ctx, maskReferenceTokens(text).text, needles, false)
 	if err != nil {
-		return "", err
+		return 0, err
 	}
+	end = min(end, open)
 	// A finished value can reach over the start of an unfinished one.
 	spans := MatchByteSpans(text, m.screenRaw(ctx, text))
 	for changed := true; changed; {
@@ -203,5 +204,5 @@ func (m *Matcher) BeforeOpenEnd(ctx context.Context, text string) (string, error
 			}
 		}
 	}
-	return text[:end], nil
+	return end, nil
 }

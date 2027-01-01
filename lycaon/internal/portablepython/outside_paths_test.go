@@ -22,7 +22,7 @@ func (s fixedTokenScreener) ScreenText(in string) (string, int) {
 	return strings.ReplaceAll(in, s.token, "[REDACTED]"), 1
 }
 
-func (fixedTokenScreener) BeforeOpenEnd(text string) string { return text }
+func (fixedTokenScreener) ScreenableEnd(_ string, end int) int { return end }
 
 func TestFinalizeResponseScreensOutsidePathsAndOmitsFromJSON(t *testing.T) {
 	t.Parallel()

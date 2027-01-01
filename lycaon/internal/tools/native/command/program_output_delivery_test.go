@@ -311,6 +311,11 @@ func TestChildOutputCutInsideASecretKeepsNoPieceOfIt(t *testing.T) {
 		return []secretmatch.HarvestedValue{{Secret: secret, RuleID: secretmatch.ManagedRuleID, NonDisclosable: true}}
 	})
 	f.rt.Projector = captureprojection.New(matcher, nil)
+	// Keeping a failed child's output takes more than the fixture's allowance.
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	testutil.FailErr(t, "read the program's memory limits", err)
+	f.run.memory, err = toolcontract.NewProgramMemory(limits)
+	testutil.FailErr(t, "create the program's memory", err)
 	testutil.FailErr(t, "bind capture", f.rt.bindProgramCapture(t.Context(), f.run))
 	request := commandprogram.OperationRequest{Invocation: toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ExecutionID: execution}}}
 	streams, finish, err := f.run.childOutputs(t.Context(), request, commandprogram.Streams{})
