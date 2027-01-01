@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pathnotice"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -30,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -148,6 +150,11 @@ func (a *watchApp) call(t *testing.T, tool, program string, args map[string]any)
 		ArgsDigest: receipt.ArgsDigest, ContractDigest: contract.Digest(), Contract: contract,
 	}
 	return a.answerWithoutQuestion(t, program, func(ctx context.Context) (string, error) {
+		if tool == "python" {
+			// Python is given the databases only on a request that can use them in a command.
+			table := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "write": true}})
+			ctx = toolreach.WithRequest(ctx, promptstest.StockToolReach(t, "command", "python").WithProgramTable(table))
+		}
 		return a.ToolRegistry.Run(ctx, tool, args, tc)
 	})
 }
