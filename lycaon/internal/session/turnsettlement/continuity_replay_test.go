@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
@@ -458,7 +457,6 @@ func TestParkedWorkerKeepsEveryConsumerOutstanding(t *testing.T) {
 		t.Run(fmt.Sprintf("%d_workers_parked_at_%d_%s", c.n, c.parkedAt, c.mix), func(t *testing.T) {
 			ctx := t.Context()
 			f := newReplayFixture(t, fmt.Sprintf("parked-%d-%d-%s", c.n, c.parkedAt, c.mix))
-			intentStart := f.clock.Now().UTC().Add(-time.Second)
 			seeded := progresstest.SeedRows(t, f.progressStore, f.sess.ID,
 				progress.RowSpec{Label: "Item 1"},
 				progress.RowSpec{Label: "Item 2"},
@@ -466,7 +464,6 @@ func TestParkedWorkerKeepsEveryConsumerOutstanding(t *testing.T) {
 			workers := make([]workerrecords.Worker, c.n)
 			jobIDs := make([]string, c.n)
 			resultIDs := make([]string, c.n)
-			anyPartial := false
 			lastSettled := -1
 			for i := range c.n {
 				workers[i] = f.createWorker(fmt.Sprintf("worker-%d", i+1), fmt.Sprintf("child-%d", i+1))
@@ -482,7 +479,6 @@ func TestParkedWorkerKeepsEveryConsumerOutstanding(t *testing.T) {
 					continue
 				}
 				leg := c.legStatus(i)
-				anyPartial = anyPartial || leg == "partial"
 				resultIDs[i] = f.settleRound(workers[i], 1, jobIDs[i], leg, true)
 				lastSettled = i
 			}
@@ -511,13 +507,6 @@ func TestParkedWorkerKeepsEveryConsumerOutstanding(t *testing.T) {
 			if reject, blocked := f.guards.BeforeFinish(ctx, f.sess, history, "Everything is done.", guidance.CloseoutDraft{},
 				"implement_investigate", true, []string{"update_progress"}, true); !blocked || reject == nil {
 				t.Fatalf("finish must hold while a worker is parked: blocked=%v reject=%v", blocked, reject)
-			}
-			if anyPartial {
-				aff, err := f.opsReader.SessionAffordances(ctx, f.actor, intentStart)
-				testutil.FailErr(t, "session affordances", err)
-				if !slices.Contains(aff.ToolNames(), "instruct_worker") || !slices.Contains(aff.ToolNames(), "worker_history") {
-					t.Fatalf("reusable partial workers must keep instruct_worker and worker_history, got %v", aff.ToolNames())
-				}
 			}
 
 			waitID := f.takeUpWaitForAllWorkers("wait-r1")

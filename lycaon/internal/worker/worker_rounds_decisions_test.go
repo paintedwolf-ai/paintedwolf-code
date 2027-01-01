@@ -151,7 +151,7 @@ func (f *roundsRoundsFixture) runTool(t *testing.T, tool, callID string, args ma
 	t.Helper()
 	var roster tools.TurnWorkerRoster
 	if tool == InstructWorkerTool && f.ops != nil {
-		aff, err := f.ops.Reader.SessionAffordances(t.Context(), f.coord, time.Time{})
+		aff, err := f.ops.Reader.SessionAffordances(t.Context(), f.coord)
 		testutil.FailErr(t, "observe worker roster", err)
 		roster = tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
 	}
@@ -638,7 +638,7 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 		f.settleJobWithCheckpoint(t, "job-closed", "")
 		// Capture the real turn roster before the worker closes, simulating a
 		// turn compiled while closed-w was still live on round 1.
-		affBeforeClose, err := f.ops.Reader.SessionAffordances(t.Context(), f.coord, time.Time{})
+		affBeforeClose, err := f.ops.Reader.SessionAffordances(t.Context(), f.coord)
 		testutil.FailErr(t, "observe roster before close", err)
 		_, err = f.db.ExecContext(t.Context(), `UPDATE workers SET child_session_id = NULL WHERE id = ?`, w.WorkerID)
 		testutil.FailErr(t, "clear child session", err)

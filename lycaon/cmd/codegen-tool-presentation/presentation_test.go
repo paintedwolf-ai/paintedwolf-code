@@ -1,11 +1,12 @@
 package main
 
 import (
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/configlayout"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -528,9 +529,11 @@ func TestValidateRetirementsAndNewProperties(t *testing.T) {
 	})
 }
 
-func TestWaitPresentationCoversExactlyTheSchemaInPriorityOrder(t *testing.T) {
-	cfg, schemas, _ := loadBundled(t)
-	kinds := toolschema.ConditionKindEnum(schemas.Tools["wait"].Schema)
+func TestWaitPresentationCoversExactlyTheReleasedKindsInPriorityOrder(t *testing.T) {
+	cfg, _, _ := loadBundled(t)
+	declared, err := toolschema.LoadConditionKinds()
+	testutil.FailErr(t, "load condition kinds", err)
+	kinds := releasedWaitKinds(declared)
 	if len(kinds) == 0 || len(cfg.WaitConditions) != len(kinds) {
 		t.Fatalf("wait conditions: %v, presentation: %v", kinds, cfg.WaitConditions)
 	}

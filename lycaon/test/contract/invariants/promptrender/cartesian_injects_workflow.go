@@ -498,8 +498,7 @@ func runWorkerInjectRenders(
 		firstOfReader[i] = true
 	}
 	for idx, wr := range wReps {
-		waitSchema := wr.auth.Schemas["wait"]
-		wCmd := inject.RenderCommandJobsBlock(ctx, injRenderer, wr.auth.Reader, waitSchema, "wsess", jobs, now, "worker")
+		wCmd := inject.RenderCommandJobsBlock(ctx, injRenderer, wr.auth.Reader, "wsess", jobs, now, "worker")
 		if wCmd != "" {
 			sum.WorkerArtifactCount++
 			viols := checkClaimsOnce(s, "worker/command-jobs ("+wr.ws.ID+")", wCmd, wr.auth, wr.ws.ParentSessionMode, wr.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)

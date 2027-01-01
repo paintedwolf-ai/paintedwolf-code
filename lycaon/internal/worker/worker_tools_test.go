@@ -148,7 +148,7 @@ func (f *workerToolsFixture) run(t *testing.T, tool, call string, args map[strin
 
 func (f *workerToolsFixture) observedRoster(t *testing.T) tools.TurnWorkerRoster {
 	t.Helper()
-	aff, err := f.ops.Reader.SessionAffordances(t.Context(), f.coord, time.Time{})
+	aff, err := f.ops.Reader.SessionAffordances(t.Context(), f.coord)
 	testutil.FailErr(t, "observe worker roster", err)
 	return tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
 }

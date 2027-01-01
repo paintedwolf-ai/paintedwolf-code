@@ -12,7 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/hostcmd"
@@ -24,7 +23,6 @@ import (
 	scancoverage "github.com/lycaon/lycaon/internal/scan/coverage"
 	"github.com/lycaon/lycaon/internal/session/viewcontext"
 	"github.com/lycaon/lycaon/internal/spawn"
-	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
@@ -152,43 +150,14 @@ func measureCoordinatorInjectBlock(
 			}
 			jobs = append(jobs, job)
 		}
-		eff, err := extpacks.CatalogForConsumers()
-		contractcheck.FailErr(t, "CatalogForConsumers command_jobs", err)
-		schemas, _, err := extpacks.LoadEffectiveToolSchemas(eff)
-		contractcheck.FailErr(t, "LoadEffectiveToolSchemas command_jobs", err)
-		waitMeta, _ := schemas.ToolMeta("wait")
-		waitSchema := toolschema.ProjectToolArgsSchema("wait", waitMeta.ArgsSchema, toolschema.ProjectOptions{
-			PruneWaitConditions: true,
-			WaitConditions:      []string{"process_done"},
-		})
 		if spec.ID == "worker_command_jobs" {
 			workerReader, err := prompts.DeclaredReader(nil, "implement")
 			contractcheck.FailErr(t, "DeclaredReader worker_command_jobs", err)
-			return inject.RenderCommandJobsBlock(ctx, renderer, workerReader, waitSchema, "sess-inject-test", jobs, now, "worker")
+			return inject.RenderCommandJobsBlock(ctx, renderer, workerReader, "sess-inject-test", jobs, now, "worker")
 		}
 		fullReader, err := prompts.DeclaredReader(nil, prompts.CoordinatorProfileID)
 		contractcheck.FailErr(t, "DeclaredReader command_jobs", err)
-		direct := inject.RenderCommandJobsBlock(ctx, renderer, fullReader, waitSchema, "sess-inject-test", jobs, now, "coordinator")
-		floorPlan, err := prompts.CompileSurfacePlan("implement_investigate", 1)
-		contractcheck.FailErr(t, "CompileSurfacePlan command_jobs", err)
-		profiles, err := sandbox.LoadToolProfiles()
-		contractcheck.FailErr(t, "load profiles command_jobs", err)
-		floorReader, err := prompts.NewReader(prompts.HostFacts{
-			Profiles:  profiles,
-			RootCount: 1,
-			WebSearch: true,
-		}, prompts.TurnProjection{
-			ProfileID: prompts.CoordinatorProfileID,
-			SurfaceID: "implement_investigate",
-			Plan:      floorPlan.Promote("wait"),
-			Offered:   (floorPlan.Promote("wait")).ImmediateNames(),
-		})
-		contractcheck.FailErr(t, "NewReader floor command_jobs", err)
-		deferred := inject.RenderCommandJobsBlock(ctx, renderer, floorReader, waitSchema, "sess-inject-test", jobs, now, "coordinator")
-		if len(deferred) > len(direct) {
-			return deferred
-		}
-		return direct
+		return inject.RenderCommandJobsBlock(ctx, renderer, fullReader, "sess-inject-test", jobs, now, "coordinator")
 	case "source_changes":
 		// OwnTruncated selects the longer of the two overflow lines.
 		brief := inject.SourceChangeBrief{OwnTruncated: true, OtherFiles: 240, OtherEffects: 999}

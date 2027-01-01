@@ -174,7 +174,7 @@ func runCoordinatorInjectRenders(
 			if jIdx > 0 && !firstOfReader[idx] {
 				continue
 			}
-			cmdBlock := inject.RenderCommandJobsBlock(ctx, injRenderer, jobAuth.Reader, jobAuth.Schemas["wait"], "sess-inj", jobs, now, "coordinator")
+			cmdBlock := inject.RenderCommandJobsBlock(ctx, injRenderer, jobAuth.Reader, "sess-inj", jobs, now, "coordinator")
 			if cmdBlock != "" {
 				sum.InjectAndGuidanceCount++
 				lbl := "inject/command-jobs (" + cr.state.ID + ")"

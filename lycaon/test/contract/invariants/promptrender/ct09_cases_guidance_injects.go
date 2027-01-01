@@ -546,17 +546,23 @@ func sourceChangesCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, 
 	}}, nil
 }
 
+// JobActionKey tells readers apart by what the ledger lets them do with a job.
+func JobActionKey(auth hoststate.TurnAuthority) string {
+	return fmt.Sprintf("output=%t end=%t refusals=%t stop=%t",
+		auth.Reader.CanQueryTable("output"), auth.Reader.CanQueryTable("process_details"),
+		auth.Reader.CanQueryTable("sandbox_refusals"), auth.Reader.Facts()["token_session_owned_process_control"] == true)
+}
+
 // commandJobsCases renders inject.RenderCommandJobsBlock for each ledger
 // shape: running and exited rows. A coordinator's authority is projected with the live resources, which
 // promote the resources' control tools.
 func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
-	shapes := []string{"running", "watched", "exited", "exited-refused", "exited-uncounted"}
+	shapes := []string{"running", "background", "exited", "exited-refused", "exited-uncounted"}
 	jobsFor := func(shape string) []bgprocess.JobSnapshot {
 		running := bgprocess.JobSnapshot{Handle: "cmd-run", Mode: bgprocess.JobModeAwaited, OriginTool: "command", StartedAt: e.now.Add(-30 * time.Second), Timeout: 2 * time.Minute, Stages: []hostcmd.StageResult{{Command: "go test ./..."}}}
 		exited := bgprocess.JobSnapshot{Handle: "cmd-exit", Mode: bgprocess.JobModeBackground, OriginTool: "command", StartedAt: e.now.Add(-2 * time.Minute), Exited: true, ExitCode: 1, Refusals: new(0)}
 		switch shape {
-		case "watched":
-			running.WatchHandle = "watch-1"
+		case "background":
 			running.Mode = bgprocess.JobModeBackground
 			running.Timeout = 0
 			return []bgprocess.JobSnapshot{running}
@@ -571,19 +577,15 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 		}
 		return []bgprocess.JobSnapshot{running}
 	}
-	jobFacts := []string{"has_running", "has_exited", "has_watched", "has_unwatched_wait", "jobs"}
-	repFacts := []string{"wait_process_done_allowed", "wait_watch_match_allowed", "watch_control_offered", casegen.AnyFact}
+	jobFacts := []string{"has_running", "has_exited", "jobs"}
+	repFacts := []string{"can_read.output", "can_read.process_details", "can_read.sandbox_refusals", "token_session_owned_process_control", casegen.AnyFact}
 
 	coords := coordinatorRepsBy(e.cReps,
 		func(cr coordRep) bool { return slices.Contains(cr.auth.Offered, "command") },
 		func(cr coordRep) string {
-			return offers(cr.auth, "wait", "command_output")
+			return JobActionKey(cr.auth)
 		})
-	type authKey struct {
-		rep     int
-		watched bool
-	}
-	auths := map[authKey]hoststate.TurnAuthority{}
+	auths := map[int]hoststate.TurnAuthority{}
 	coordKnobs := []casegen.Knob{
 		repKnob(repFacts, len(coords), func(i int) string { return coords[i].state.ID }),
 		indexKnob("jobs", jobFacts, shapes),
@@ -591,7 +593,7 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 	var workers []workerRep
 	seen := map[string]bool{}
 	for _, wr := range e.wReps {
-		key := offers(wr.auth, "wait", "command_output")
+		key := JobActionKey(wr.auth)
 		commandReachable := slices.Contains(wr.auth.Offered, "command") || slices.Contains(wr.auth.Reader.Requestable(), "command")
 		if commandReachable && !seen[key] {
 			seen[key] = true
@@ -608,19 +610,16 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 			render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 				idx := knobValue[int](coordKnobs, set, "rep")
 				jobs := jobsFor(shapes[knobValue[int](coordKnobs, set, "jobs")])
-				watched := slices.ContainsFunc(jobs, func(job bgprocess.JobSnapshot) bool { return job.WatchHandle != "" })
-				key := authKey{idx, watched}
-				auth, ok := auths[key]
+				auth, ok := auths[idx]
 				if !ok {
-					resources := toolcontract.ResourcePresence{CommandJobs: true, Watches: key.watched}
-					a, err := hoststate.FreezeTurnAuthorityWithResources(ctx, coords[idx].state, resources)
+					a, err := hoststate.FreezeTurnAuthorityWithResources(ctx, coords[idx].state, toolcontract.ResourcePresence{CommandJobs: true})
 					if err != nil {
 						return guidanceRender{}, err
 					}
-					auth, auths[key] = a, a
+					auth, auths[idx] = a, a
 				}
 				cr := coordRep{state: coords[idx].state, auth: auth}
-				return coordinatorRender(inject.RenderCommandJobsBlock(ctx, e.inj, auth.Reader, auth.Schemas["wait"], "sess-jobs", jobs, e.now, "coordinator"), cr), nil
+				return coordinatorRender(inject.RenderCommandJobsBlock(ctx, e.inj, auth.Reader, "sess-jobs", jobs, e.now, "coordinator"), cr), nil
 			},
 		},
 		{
@@ -628,7 +627,7 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 			render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 				wr := workers[knobValue[int](workerKnobs, set, "rep")]
 				jobs := jobsFor(shapes[knobValue[int](workerKnobs, set, "jobs")])
-				return workerRender(inject.RenderCommandJobsBlock(ctx, e.inj, wr.auth.Reader, wr.auth.Schemas["wait"], "wsess-jobs", jobs, e.now, "worker"), wr), nil
+				return workerRender(inject.RenderCommandJobsBlock(ctx, e.inj, wr.auth.Reader, "wsess-jobs", jobs, e.now, "worker"), wr), nil
 			},
 		},
 	}, nil

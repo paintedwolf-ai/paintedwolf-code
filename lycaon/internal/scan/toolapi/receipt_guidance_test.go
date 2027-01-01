@@ -1,11 +1,13 @@
 package toolapi
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -22,10 +24,14 @@ func TestReceiptFollowupReadsFailureThroughTheOfferedSchema(t *testing.T) {
 	catalog, err := toolschema.LoadBundled()
 	testutil.FailErr(t, "read tool catalog", err)
 	schemas := map[string]map[string]any{}
-	for _, name := range append(toolcontract.ScanInspectionTools(), toolcontract.ToolWait) {
+	for _, name := range append(toolcontract.ScanInspectionTools(), toolcontract.ToolCommand) {
 		schemas[name] = catalog.Tools[name].Schema
 	}
-	request := toolreach.Freeze([]string{toolcontract.ToolScanSummary, toolcontract.ToolWait}, toolsurface.Plan{}).WithSchemas(schemas)
+	request := toolreach.Freeze([]string{toolcontract.ToolScanSummary, toolcontract.ToolCommand}, toolsurface.Plan{}).WithSchemas(schemas).
+		WithProgramTable(toolreach.NewProgramTable(nil, nil).
+			WithRecordsDatabase(recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)).
+			WithRecordRelations(func(string, string) bool { return true }).
+			WithDatabaseCommands(func(context.Context, []string) bool { return true }))
 	ctx := toolreach.WithRequest(t.Context(), request)
 	dir, err := scan.CanonicalPath(t.TempDir())
 	testutil.FailErr(t, "resolve root", err)
@@ -48,7 +54,7 @@ func TestReceiptFollowupReadsFailureThroughTheOfferedSchema(t *testing.T) {
 	}
 	pending := receipt()
 	wait, _ := pending.nextCalls(ctx, false, false)
-	if _, ok := request.Sequence(ctx, wait); wait.Tool != toolcontract.ToolWait || !ok || !strings.Contains(pending.Message, wait.Text()) {
+	if _, ok := request.Sequence(ctx, wait); wait.Tool != toolcontract.ToolCommand || !ok || !strings.Contains(pending.Message, wait.Text()) {
 		t.Fatalf("pending wait unavailable: %+v", wait)
 	}
 	claimed, err := store.Runs.ClaimNext(ctx)

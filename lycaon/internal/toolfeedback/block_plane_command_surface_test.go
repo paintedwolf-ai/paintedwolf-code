@@ -39,7 +39,7 @@ func TestCommandSurfaceRejectsRenderGuidance(t *testing.T) {
 			reject: &toolrejection.ToolReject{Code: policycode.CommandInFlight, Data: map[string]any{
 				"live_command_handles": []string{"command-1"}, "handles_text": "command-1",
 			}},
-			want: []string{"command-1", "command_output"},
+			want: []string{"command-1"},
 		},
 		{
 			tool: "command",
@@ -63,22 +63,10 @@ func TestCommandSurfaceRejectsRenderGuidance(t *testing.T) {
 			reject: &toolrejection.ToolReject{Code: policycode.HttpRequestHostDenied, Data: map[string]any{"host": "api.example.test"}},
 			want:   []string{"The HTTP destination was not authorized"},
 		},
-		{
-			tool: "wait", reject: &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{
-				"tool": "wait", "argument_schema_tool": "wait", "field": "conditions", "reason": "watch_handle=watch-1",
-				"replacement_args_json": `{"until_complete":true,"conditions":[{"kind":"watch_match","handles":["watch-1"]}]}`,
-			}},
-			want: []string{"watch_match", "watch-1", "until_complete"},
-		},
-		{
-			tool:   "wait",
-			reject: &toolrejection.ToolReject{Code: policycode.WaitConditionNotAllowed, Data: map[string]any{"condition": "process_done", "profile": "implement", "wait_allowed_conditions": []string{"timer"}}},
-			want:   []string{"process_done", "implement", "timer"},
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.reject.Code.String(), func(t *testing.T) {
-			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{tc.tool, "command_output"}))
+			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{tc.tool}))
 			err := bp.RejectObservation(ctx, tc.tool, "implement", map[string]any{}, tc.reject)
 			if err == nil {
 				t.Fatalf("%s produced no Decision — the agent would receive the bare code", tc.reject.Code)
