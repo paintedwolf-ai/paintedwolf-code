@@ -93,7 +93,7 @@ func TestProgramActivitiesUseSettledForegroundExits(t *testing.T) {
 		status, failed int
 		nonzero        int
 	}{
-		{"unhandled pipeline", "external -- /bin/sh -c 'exit 4' | true", 4, 1, 2},
+		{"unhandled pipeline", "external -- /bin/sh -c 'exit 4' | true", 4, 1, 1},
 		{"conditional recovery", "external -- /bin/sh -c 'exit 1' || true", 0, 0, 1},
 		{"sequence recovery", "external -- /bin/sh -c 'exit 1'; true", 0, 0, 1},
 	} {

@@ -111,13 +111,13 @@ SELECT CAST(COALESCE(MAX(iteration), 0) AS INTEGER) AS max_iteration
 FROM model_outputs
 WHERE turn_attempt_id = ?;
 
--- name: ListPendingModelOutputs :many
-SELECT output.*
+-- name: ListSessionsWithPendingModelOutputs :many
+SELECT DISTINCT output.session_id
 FROM model_outputs output
 LEFT JOIN model_output_projections projection ON projection.model_output_id = output.id
-WHERE projection.model_output_id IS NULL
-ORDER BY output.settled_at, output.id
-LIMIT 256;
+WHERE output.session_id > sqlc.arg(after) AND projection.model_output_id IS NULL
+ORDER BY output.session_id
+LIMIT sqlc.arg(page_size);
 
 -- name: ListPendingModelOutputsForSession :many
 SELECT output.*

@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/blobstore"
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/invocation"
@@ -801,9 +802,12 @@ func TestArchiveUnpackFallbackNonENOENTStatError(t *testing.T) {
 			t.Fatalf("expected AbandonProgramPublication error on unreadable dir, got nil")
 		}
 		restarted := &command.ProgramRuntime{Recorder: f.Recorder, Provenance: f.Runtime.Provenance, Blobs: f.Runtime.Blobs}
-		testutil.FailErr(t, "RecoverProgramPublications leaves pending", restarted.RecoverProgramPublications(ctx, func(context.Context, string) (string, error) {
+		items, fault := bootrecovery.SplitItems(restarted.RecoverProgramPublications(ctx, func(context.Context, string) (string, error) {
 			return f.OutputDir, nil
 		}))
+		if fault != nil || len(items) != 1 || items[0].ID != "prog-stat" {
+			t.Fatalf("unsettled = %v, fault = %v, want the unreadable output alone", items, fault)
+		}
 		var pubState string
 		var fbCount int
 		testutil.FailErr(t, "read pub state", f.Database.QueryRowContext(ctx,
@@ -1497,7 +1501,10 @@ func TestRecoverProgramPublicationDamagedVsUnreadableOutputs(t *testing.T) {
 
 		resolver := func(_ context.Context, _ string) (string, error) { return f.OutputDir, nil }
 		restarted := &command.ProgramRuntime{Recorder: f.Recorder, Provenance: f.Runtime.Provenance, Blobs: f.Runtime.Blobs}
-		testutil.FailErr(t, "recovery with unreadable stdout", restarted.RecoverProgramPublications(ctx, resolver))
+		items, fault := bootrecovery.SplitItems(restarted.RecoverProgramPublications(ctx, resolver))
+		if fault != nil || len(items) != 1 || items[0].ID != programID {
+			t.Fatalf("unsettled = %v, fault = %v, want the unreadable output alone", items, fault)
+		}
 
 		stderrBody, err := os.ReadFile(filepath.Join(f.OutputDir, programID+".stderr"))
 		testutil.FailErr(t, "read sibling stderr", err)

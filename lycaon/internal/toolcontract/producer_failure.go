@@ -11,3 +11,7 @@ const AcceptedUnpublishedWrite = "accepted_unpublished_write"
 
 // OutputWithheld records staged bytes discarded before destination publication.
 const OutputWithheld = "output_withheld"
+
+// JudgedPipeline is the evidence of a check in a pipeline: the execution of
+// the pipeline whose earlier stages decided its status.
+const JudgedPipeline = "judged_pipeline"
