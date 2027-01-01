@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -116,47 +117,51 @@ func ReportReplaced(ctx context.Context, tc tools.ToolContext, changes ...Unseen
 	if len(changes) == 0 || tc.Effects.Out == nil {
 		return
 	}
-	facts := map[string][]string{}
-	add := func(name, value string) {
-		if value != "" && !slices.Contains(facts[name], value) {
-			facts[name] = append(facts[name], value)
+	files := func(holds func(UnseenChange) bool) []string {
+		var out []string
+		for _, change := range changes {
+			if holds(change) && change.display != "" && !slices.Contains(out, change.display) {
+				out = append(out, change.display)
+			}
 		}
+		return out
 	}
+	var agents, earlier, missing []string
 	for _, change := range changes {
-		switch {
-		case change.duringRun:
-			add("unread_saved_during_run", change.display)
-		case change.replaced.Removes:
-			add("unread_removed", change.display)
-		default:
-			add("unread_replaced", change.display)
-		}
-		if change.person {
-			add("changed_by_person", change.display)
-		}
-		for _, agent := range change.agents {
-			add("changed_by_agents", change.display)
-			add("changing_agents", agent)
-		}
-		if change.outside {
-			add("changed_outside", change.display)
-		}
-		if change.unknown {
-			add("changed_by_unknown", change.display)
-		}
-		if earlier := change.keptPath(ctx, tc); earlier != "" {
-			add("earlier_content", earlier)
+		agents = append(agents, change.agents...)
+		if kept := change.keptPath(ctx, tc); kept != "" {
+			earlier = append(earlier, kept)
 		} else {
-			add("earlier_content_missing", change.display)
+			missing = append(missing, change.display)
 		}
 	}
-	details := make(map[string]any, len(facts))
-	for name, values := range facts {
-		details[name] = values
+	details := map[string]any{
+		"unread_saved_during_run": files(func(c UnseenChange) bool { return c.duringRun }),
+		"unread_removed":          files(func(c UnseenChange) bool { return !c.duringRun && c.replaced.Removes }),
+		"unread_replaced":         files(func(c UnseenChange) bool { return !c.duringRun && !c.replaced.Removes }),
+		"changed_by_person":       files(func(c UnseenChange) bool { return c.person }),
+		"changed_by_agents":       files(func(c UnseenChange) bool { return len(c.agents) > 0 }),
+		"changing_agents":         distinct(agents),
+		"changed_outside":         files(func(c UnseenChange) bool { return c.outside }),
+		"changed_by_unknown":      files(func(c UnseenChange) bool { return c.unknown }),
+		"earlier_content":         distinct(earlier),
+		"earlier_content_missing": distinct(missing),
 	}
+	maps.DeleteFunc(details, func(_ string, value any) bool { return len(value.([]string)) == 0 })
 	tc.Effects.Out.WithLock(func(o *tools.ToolInvocationOut) {
 		o.Facts = o.Facts.WithFeedback(policycode.UnreadChangeReplaced, details, &api.FeedbackSubject{Kind: "path", ID: changes[0].display})
 	})
+}
+
+// distinct is values without blanks and repeats, in order.
+func distinct(values []string) []string {
+	var out []string
+	for _, value := range values {
+		if value != "" && !slices.Contains(out, value) {
+			out = append(out, value)
+		}
+	}
+	return out
 }
 
 // unseenChange compares a file with what the session last read or wrote of it.
