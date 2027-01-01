@@ -3,7 +3,7 @@ id: RESULT_CHANGES_NOT_ADMITTED
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.later_round_unsettled, paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.promotion_in_flight, paintedwolf.rejection_code, paintedwolf.result_change, paintedwolf.state, paintedwolf.worker]
+requires_facts: [paintedwolf.change_action, paintedwolf.later_round_unsettled, paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.promotion_in_flight, paintedwolf.rejection_code, paintedwolf.result_change, paintedwolf.state, paintedwolf.worker]
 when: paintedwolf.rejection_code == "RESULT_CHANGES_NOT_ADMITTED"
 effect: block
 x-paintedwolf-category: recoverable
