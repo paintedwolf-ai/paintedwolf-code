@@ -120,7 +120,11 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 	if err := s.store.leases["main"].Validate(ctx); err != nil {
 		return err
 	}
-	err := s.meter(ctx, func(ctx context.Context) error {
+	text, toks, secret, err := s.storedText(text, toks)
+	if err != nil {
+		return err
+	}
+	err = s.meter(ctx, func(ctx context.Context) error {
 		switch admit.Fold(toks[0]) {
 		case "attach", "detach":
 			req, err := s.admitAttach(toks)
@@ -144,6 +148,9 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 				return s.wrapFailedDatabase(prepareError(toks, err), ref.Database)
 			}
 			return prepareError(toks, err)
+		}
+		if secret && !p.HasRequestWrites() {
+			return s.misplacedSecret()
 		}
 		return s.executePlan(ctx, p)
 	})

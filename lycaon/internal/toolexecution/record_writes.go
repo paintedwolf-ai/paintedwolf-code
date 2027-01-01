@@ -14,6 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/rowsecrets"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
@@ -56,7 +58,7 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 		},
 		Admission: func() recordcommits.Admission {
 			c := &recordCommit{r: r, tc: tc}
-			return recordcommits.Admission{Admit: c.admit, Approve: c.approve}
+			return recordcommits.Admission{Screen: c.screen, Admit: c.admit, Approve: c.approve}
 		},
 		Applied: func(record recordcommits.Record) { noteWrites(tc.Effects.Out, record) },
 		Ended:   func(record recordcommits.Record) { noteEnd(tc.Effects.Out, record) },
@@ -163,6 +165,21 @@ type recordCommit struct {
 	r    *Records
 	tc   tools.ToolContext
 	acts []*policyAct
+}
+
+// screen replaces the secret values in the requests, for the checks, the card,
+// the store and every reader alike, and tells the call where it did.
+func (c *recordCommit) screen(ctx context.Context, requests []recordrelations.WriteRequest) error {
+	if c.r.Secrets == nil {
+		return nil
+	}
+	attribution := secretmatch.AskAttributionFrom(ctx)
+	attribution.ProjectID, attribution.SessionID, attribution.RootSessionID = c.tc.Identity.ProjectID, c.tc.Identity.SessionID, c.tc.ChatSessionID()
+	found, err := rowsecrets.Screen(secretmatch.WithAskAttribution(ctx, attribution), c.r.Secrets.secretMatcher, c.r.writes.Relations, requests)
+	if out := c.tc.Effects.Out; out != nil && err == nil {
+		out.WithLock(func(out *tools.ToolInvocationOut) { out.Facts = out.Facts.WithRowSecrets(found) })
+	}
+	return err
 }
 
 // admit judges the commit by the folders and profile that hold when it is

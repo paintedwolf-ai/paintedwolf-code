@@ -73,6 +73,9 @@ type Proposal struct {
 // it before the commit and again after any wait, so it keeps what a person has
 // already answered. A typed refusal refuses the commit.
 type Admission struct {
+	// Screen rewrites the text of the requests in place before anything else
+	// reads them: a check, a service, a card or the store.
+	Screen func(ctx context.Context, requests []recordrelations.WriteRequest) error
 	// Admit judges the requests and returns the preparers of their services.
 	Admit func(ctx context.Context, requests []recordrelations.WriteRequest) (map[string]Preparer, error)
 	// Approve reviews the prepared requests and may wait for a person. It calls
@@ -140,8 +143,14 @@ func (p *Proposal) settle(ctx context.Context) (asked bool, err error) {
 	return asked, err
 }
 
-// prepare admits the requests and completes them for the state the host is in.
+// prepare screens and admits the requests and completes them for the state the
+// host is in.
 func (p *Proposal) prepare(ctx context.Context) error {
+	if p.admit.Screen != nil {
+		if err := p.admit.Screen(ctx, p.requests); err != nil {
+			return err
+		}
+	}
 	if p.admit.Admit == nil {
 		return nil
 	}

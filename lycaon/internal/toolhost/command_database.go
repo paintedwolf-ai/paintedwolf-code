@@ -175,6 +175,8 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 			return command.NativePrepared{}, workspace.ErrUnavailable
 		}
 		args[len(args)-len(opts.Statements)-1] = path
+		marked := request.WithMarks().Argv.Values()
+		copy(args[len(args)-len(opts.Statements):], marked[len(marked)-len(opts.Statements):])
 		check := func(ctx context.Context) error {
 			return frame.Guard(ctx, []string{entry.Key}, func() error { return nil })
 		}
@@ -211,7 +213,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				if commandprogram.InBackgroundJob(ctx) {
 					requests = requests.In(recordrelations.WriteContextBackgroundJob)
 				}
-				in := shell.Invocation{Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution, CopyState: copyState, Records: requests}
+				in := shell.Invocation{Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution, CopyState: copyState, Records: requests, Secrets: request.Marks}
 				result, err := shell.Run(ctx, in)
 				if result.Untrusted {
 					command.MarkUntrustedOutput(ctx)

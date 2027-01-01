@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/indexwatch"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/rowsecrets"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
@@ -508,6 +509,17 @@ func ObserveLostVersion(gc *oar.GuardContext, lost *guidance.LostVersion) {
 	}
 	gc.PutRejectData(policycode.VersionFileNotRetained.String(), map[string]any{
 		"path": lost.Path, "version_path": lost.VersionPath, "version_not_retained": true,
+	})
+}
+
+// ObserveRowSecrets publishes the columns in which the host replaced a secret
+// value to post-tool policy.
+func ObserveRowSecrets(gc *oar.GuardContext, found rowsecrets.Found) {
+	if gc == nil || len(found.References)+len(found.Masked) == 0 {
+		return
+	}
+	gc.PutRejectData(policycode.RowSecretReplaced.String(), map[string]any{
+		"row_secret_references": found.References, "row_secret_masks": found.Masked,
 	})
 }
 

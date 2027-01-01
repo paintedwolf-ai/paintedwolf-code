@@ -1479,6 +1479,18 @@ host_facts:
  - name: paintedwolf.opaque_operation
    type: string
    diagnostic: true
+ - name: paintedwolf.secret_in_sql
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.secret_row_tables
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.row_secret_references
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.row_secret_masks
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.secret_expression
    type: string
    diagnostic: true
