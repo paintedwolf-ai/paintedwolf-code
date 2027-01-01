@@ -214,7 +214,7 @@ type Refusal struct {
 	Limit          string             `json:"limit,omitempty"`
 	SinceOptions   []Since            `json:"since_options,omitempty"`
 	// Until is the end of the time in which a generated relation has no row.
-	Until      string `json:"until,omitempty"`
+	Until string `json:"until,omitempty"`
 	// SQLError is the kind of the error or its code, never the text of an engine.
 	SQLError   string `json:"sql_error,omitempty"`
 	Suggestion string `json:"suggestion,omitempty"`
@@ -337,12 +337,12 @@ type AuthorizerFacts struct {
 	// that Withheld or Functions names, so the rest of its reads is not known.
 	Stopped bool
 	// Refused says why compilation ended. It is nil for a statement that compiled.
-	Refused      *Refusal
-	Reads        []AuthorizerRead
-	Functions    []string
-	TempObjects  []string
-	Schemas      []string
-	Withheld     []string
+	Refused     *Refusal
+	Reads       []AuthorizerRead
+	Functions   []string
+	TempObjects []string
+	Schemas     []string
+	Withheld    []string
 	// Unserved are the relations read that no owner serves at the moment. That
 	// says nothing about whether the recipient may read them.
 	Unserved []string
