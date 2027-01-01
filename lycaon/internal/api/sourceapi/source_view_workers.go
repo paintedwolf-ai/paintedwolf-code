@@ -138,11 +138,6 @@ func (s *Trees) refreshTreeWorkers(ctx context.Context, view *sourceView) {
 	if s.Views == nil || s.Views.Workspace == nil || s.Views.Workspace.WorkerWorkspaces == nil {
 		return
 	}
-	if unread {
-		// The chat's places were left as they were while its workers could not be read.
-		s.refreshTreeChat(ctx, view)
-		return
-	}
 	proj, err := s.chatWorkerWorkspaces(ctx, scope, chatID, true)
 	if err != nil {
 		return
@@ -180,6 +175,10 @@ func (s *Trees) refreshTreeWorkers(ctx context.Context, view *sourceView) {
 	} else if detailsChanged {
 		view.notifier.Notify(true)
 	}
+	if unread {
+		// The chat's places were left as they were while its workers could not be read.
+		s.refreshTreeChat(ctx, view)
+	}
 }
 
 func (s *Trees) markTreeWorkersUnread(view *sourceView, chatID string) {
@@ -216,7 +215,7 @@ func (s *Trees) rereadUnread(view *sourceView) {
 	workers := view.navigation.workersUnread
 	view.mu.Unlock()
 	if workers {
-		s.background.Go(view.ctx, func(ctx context.Context) { s.refreshTreeChat(ctx, view) })
+		s.background.Go(view.ctx, func(ctx context.Context) { s.refreshTreeWorkers(ctx, view) })
 	}
 }
 

@@ -26,6 +26,47 @@ func TestCommandJournalRetainsEarlyRetriesPastFormerLimit(t *testing.T) {
 	}
 }
 
+// A command without effect invalidates nothing that names the revision, and its
+// answer stays the same when it is asked for again later.
+func TestCommandWithoutEffectKeepsTheRevision(t *testing.T) {
+	commands := NewCommands[int](nil)
+	t.Cleanup(commands.Close)
+	initial := commands.Revision()
+	type answer struct {
+		result   int
+		revision string
+	}
+	answers := map[string]answer{}
+	calls := 0
+	commit := func(changed bool) func() (int, bool, error) {
+		return func() (int, bool, error) { calls++; return calls, changed, nil }
+	}
+	for _, id := range []string{"first", "second", "third"} {
+		result, revision, err := commands.Apply(t.Context(), id, initial, []byte(id), commit(false))
+		testutil.FailErr(t, "apply a command without effect", err)
+		if revision != initial {
+			t.Fatalf("revision moved from %s to %s", initial, revision)
+		}
+		answers[id] = answer{result, revision}
+	}
+	result, moved, err := commands.Apply(t.Context(), "change", initial, []byte("change"), commit(true))
+	testutil.FailErr(t, "apply a change at the kept revision", err)
+	if moved == initial {
+		t.Fatal("a change kept the revision")
+	}
+	answers["change"] = answer{result, moved}
+	for id, want := range answers {
+		result, revision, err := commands.Apply(t.Context(), id, initial, []byte(id), commit(true))
+		testutil.FailErr(t, "repeat a command", err)
+		if (answer{result, revision}) != want {
+			t.Fatalf("%s repeated = %d at %s, want %+v", id, result, revision, want)
+		}
+	}
+	if calls != len(answers) {
+		t.Fatalf("commands ran %d times, want %d", calls, len(answers))
+	}
+}
+
 func TestReceiptReservationPreventsUncertainReplay(t *testing.T) {
 	r := &Receipts{}
 	t.Cleanup(r.Close)

@@ -42,7 +42,7 @@ describe("Files presentation lifecycle", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("retains complete rows during preparation and reports host directory failures", async () => {
+  it("retains complete rows during preparation and shows an unreadable folder without an alert", async () => {
     const fixture = treeViewFixture([treeRow(".", "directory", true)]);
     mount(fixture);
     await waitFor(() => expect(button(".")).toBeTruthy());
@@ -50,10 +50,11 @@ describe("Files presentation lifecycle", () => {
     expect(button(".")).toBeTruthy();
     expect(screen.queryByText("Loading…")).toBeNull();
     fixture.preparing(false);
-    fixture.rows([treeRow(".", "directory", true), { ...treeRow("src"), kind: "error", error: "Directory unavailable" }]);
+    fixture.rows([treeRow(".", "directory", true), { ...treeRow("src"), kind: "unavailable" }]);
     fixture.notify();
-    await screen.findByRole("alert");
-    expect(screen.getByRole("alert").textContent).toContain("Directory unavailable");
+    await waitFor(() => expect(document.querySelector(".den-files-tree__hint")).toBeTruthy());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.querySelector(".den-files-tree__hint--error")).toBeNull();
     expect(screen.queryByText("Loading…")).toBeNull();
   });
 

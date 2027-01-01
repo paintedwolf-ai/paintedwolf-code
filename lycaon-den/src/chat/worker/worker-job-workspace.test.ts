@@ -47,6 +47,34 @@ describe("createWorkerJobWorkspace", () => {
     dispose();
   });
 
+  it("asks again until the host can tell, and stops with its reader", async () => {
+    vi.useFakeTimers();
+    try {
+      const unreadable = new LycaonApiError("later", 503, "source_unavailable");
+      const getWorkerJobWorkspace = vi.fn().mockRejectedValueOnce(unreadable).mockRejectedValueOnce(unreadable).mockResolvedValueOnce(descriptor("inc-1"));
+      let workspace!: () => unknown;
+      const open = () => createRoot((d) => {
+        workspace = createWorkerJobWorkspace(() => ({ getWorkerJobWorkspace }), () => "session-1", "job-1");
+        return d;
+      });
+      const dispose = open();
+      flush();
+      await vi.advanceTimersByTimeAsync(10_000);
+      flush();
+      expect(workspace()).toEqual({ workspaceKey: "key-1", expectedIncarnation: "inc-1" });
+      dispose();
+
+      getWorkerJobWorkspace.mockReset().mockRejectedValue(unreadable);
+      const close = open();
+      flush();
+      await vi.advanceTimersByTimeAsync(0);
+      close();
+      const asked = getWorkerJobWorkspace.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(getWorkerJobWorkspace).toHaveBeenCalledTimes(asked);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("asks again when the family session changes and drops an answer for the old one", async () => {
     let answer: (value: WorkerWorkspaceDescriptor) => void = () => {};
     const getWorkerJobWorkspace = vi.fn(() => new Promise<WorkerWorkspaceDescriptor>((resolve) => { answer = resolve; }));
