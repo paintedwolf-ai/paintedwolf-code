@@ -1,7 +1,9 @@
 package native
 
 import (
+	"cmp"
 	"context"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -66,8 +68,10 @@ func TestMutationRoutingSeparatesAttachedLinkedMovedAndExternalPaths(t *testing.
 	}
 	settle := func(dirs ...string) {
 		t.Helper()
+		// Without a test deadline the wait has no limit; zero would not wait at all.
+		limit := cmp.Or(testutil.WaitTimeout(t), math.MaxInt64)
 		for _, dir := range dirs {
-			if status := repochange.SettleRootStatus(t.Context(), dir, testutil.WaitTimeout(t)); status == repochange.SettleUnsettled {
+			if status := repochange.SettleRootStatus(t.Context(), dir, limit); status == repochange.SettleUnsettled {
 				t.Fatalf("the changes of %s were not delivered", dir)
 			}
 		}
