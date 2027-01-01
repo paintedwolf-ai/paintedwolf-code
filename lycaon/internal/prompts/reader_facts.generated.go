@@ -26,6 +26,7 @@ var declaredReaderFactScalarNames = []string{
 	"command_external_hidden",
 	"command_external_shown",
 	"command_on_floor",
+	"command_runs_programs",
 	"coordination_records",
 	"execution_mode",
 	"has_any_git_root",
@@ -117,6 +118,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"command_external_hidden":             {Name: "command_external_hidden", Type: "bool", States: "The explicit external selector on command is hidden for this session."},
 	"command_external_shown":              {Name: "command_external_shown", Type: "bool", States: "The explicit external selector on command is visible for this session."},
 	"command_on_floor":                    {Name: "command_on_floor", Type: "bool", States: "Command is immediately offered on the floor without request_tools."},
+	"command_runs_programs":               {Name: "command_runs_programs", Type: "bool", States: "The command tool runs programs on files, not only on the session records and skill files."},
 	"coordination_records":                {Name: "coordination_records", Type: "string", States: "Quoted sqlite3 operand of the session records when this reader can query worker and board relations there; empty otherwise."},
 	"execution_mode":                      {Name: "execution_mode", Type: "string", States: "Active coordinator execution mode family."},
 	"has_any_git_root":                    {Name: "has_any_git_root", Type: "bool", States: "At least one attached workspace root is a Git repository."},
@@ -240,6 +242,7 @@ var (
 	ReaderFactCommandExternalHidden           = ReaderScalarKey[bool]{Name: "command_external_hidden", Type: "bool"}
 	ReaderFactCommandExternalShown            = ReaderScalarKey[bool]{Name: "command_external_shown", Type: "bool"}
 	ReaderFactCommandOnFloor                  = ReaderScalarKey[bool]{Name: "command_on_floor", Type: "bool"}
+	ReaderFactCommandRunsPrograms             = ReaderScalarKey[bool]{Name: "command_runs_programs", Type: "bool"}
 	ReaderFactCoordinationRecords             = ReaderScalarKey[string]{Name: "coordination_records", Type: "string"}
 	ReaderFactExecutionMode                   = ReaderScalarKey[string]{Name: "execution_mode", Type: "string"}
 	ReaderFactHasAnyGitRoot                   = ReaderScalarKey[bool]{Name: "has_any_git_root", Type: "bool"}
