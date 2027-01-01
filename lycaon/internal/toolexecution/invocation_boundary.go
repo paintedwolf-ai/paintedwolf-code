@@ -418,7 +418,9 @@ func asksAboutUnlistedFiles(tool string, args map[string]any, tc tools.ToolConte
 	op := tc.Invocation.NativeOperation
 	if op == nil || !op.ReviewsEachFile() || !approval.Required() || approval.Decision == nil || approval.Denied ||
 		slices.ContainsFunc(approval.Decision.Gates(), func(reason api.ApprovalGate) bool { return reason != api.GateUserRule }) ||
-		slices.ContainsFunc(approval.MatchedRules, func(match hitl.ApprovalRuleMatch) bool { return match.Category != string(hitl.ApprovalGrantCategoryPath) }) {
+		slices.ContainsFunc(approval.MatchedRules, func(match hitl.ApprovalRuleMatch) bool {
+			return match.Category != string(hitl.ApprovalGrantCategoryPath)
+		}) {
 		return false
 	}
 	changes, folders := changedPaths(tool, args, tc), 0
