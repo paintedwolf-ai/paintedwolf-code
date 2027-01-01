@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -470,9 +471,10 @@ type storedStart struct {
 	Planned *PlannedWorker           `json:"planned,omitempty"`
 	New     workerrecords.WorkerSpec `json:"new"`
 
-	Subject *workerrecords.ReviewSubject `json:"subject,omitempty"`
-	Review  *storedReview                `json:"review,omitempty"`
-	OpID    string                       `json:"op_id"`
+	Subject  *workerrecords.ReviewSubject `json:"subject,omitempty"`
+	Review   *storedReview                `json:"review,omitempty"`
+	Handover []scratch.HandoverEntry      `json:"handover,omitempty"`
+	OpID     string                       `json:"op_id"`
 }
 
 type storedTaskHost struct {
@@ -495,7 +497,7 @@ type storedReview struct {
 func (p PreparedStart) MarshalJSON() ([]byte, error) {
 	t := p.Task
 	out := storedStart{
-		Task: t, Planned: p.Planned, New: p.New, Subject: p.Subject, OpID: p.opID,
+		Task: t, Planned: p.Planned, New: p.New, Subject: p.Subject, Handover: p.Handover, OpID: p.opID,
 		Host: storedTaskHost{
 			Prompt: t.Prompt, ToolCallID: t.SourceCall.ID, ArgsDigest: t.SourceCall.ArgsDigest,
 			Root: t.WorkspaceRoot, BaselinePath: t.WorkspaceBaselinePath, OverlayPath: t.WorkspaceOverlayPath,
@@ -525,7 +527,7 @@ func (p *PreparedStart) UnmarshalJSON(raw []byte) error {
 	t.WorkspaceRoot, t.WorkspaceBaselinePath, t.WorkspaceOverlayPath = in.Host.Root, in.Host.BaselinePath, in.Host.OverlayPath
 	t.WorkspaceRoots = in.Host.WorkspaceRoots
 	*p = PreparedStart{
-		Task: t, Planned: in.Planned, New: in.New, Subject: in.Subject, opID: in.OpID,
+		Task: t, Planned: in.Planned, New: in.New, Subject: in.Subject, Handover: in.Handover, opID: in.OpID,
 	}
 	if in.Review != nil {
 		p.Review = &reviewcoverage.Reservation{Binding: in.Review.Binding, RunRevision: in.Review.RunRevision}

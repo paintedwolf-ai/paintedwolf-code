@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -130,7 +131,7 @@ func (f *handoverFixture) start(t *testing.T, args map[string]any) (*api.WorkerT
 func (f *handoverFixture) staged(t *testing.T) []string {
 	t.Helper()
 	entries, err := os.ReadDir(filepath.Join(f.state, enginepaths.ScratchHandoverDirName))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
 		t.Fatal(err)
 	}
 	var names []string
