@@ -36,7 +36,7 @@ func TestWriteClassRuleFollowsTheCall(t *testing.T) {
 			t.Errorf("%s did not match write", tool)
 		}
 	}
-	for _, tool := range []string{"write", "edit", "delete", "move", "copy", "mkdir", "chmod", "chown"} {
+	for _, tool := range []string{"write", "delete", "move", "copy", "mkdir", "chmod", "chown"} {
 		if !matches(tool, nil) {
 			t.Errorf("%s did not match write", tool)
 		}

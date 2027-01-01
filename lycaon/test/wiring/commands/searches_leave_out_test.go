@@ -32,8 +32,6 @@ func folderReads(t *testing.T) []pathTemplate {
 		// Mutating templates run on their own copies in coveredCall.run.
 		// A commit or a stash here would change later reads.
 		switch template.covers {
-		case "code_rewrite":
-			template.args["dry_run"] = true
 		case "mkdir", "extract_archive", "git_commit", "git_checkout", "git_merge", "git_restore", "git_stash":
 			continue
 		}
@@ -68,7 +66,6 @@ var mustShow = []string{
 	"ls -R '{d}'", "tree '{d}'", "du -a '{d}'", "find '{d}' -type f", "grep -r canary '{d}'", "grep -rl canary .", "rg canary '{d}'", "rg --files '{d}'",
 	"diff -r '{d}' sub", "cp -r '{d}' copy; ls -R copy; rm -r copy", "tar -cf all.tar '{d}'; tar -tf all.tar; rm all.tar",
 	"zip -q -r all.zip '{d}'; unzip -l all.zip; rm all.zip", "ls -R '{d}' | sort",
-	"code-rewrite --path '{d}' --recursive --pattern 'package $A' --rewrite 'package rewritten' --dry-run",
 	"git status --untracked-files=all", "git diff", "git diff --stat HEAD", "git diff --cached", "git diff --cached --stat", "git diff HEAD -- ':(top)data'",
 	"git log -p", "git log --name-only", "git log -p -- 'data/*.go'", "git show HEAD", "git show --stat HEAD", "git show HEAD^{tree} HEAD:data HEAD",
 	"git show HEAD:data", "git show folder-tag", "git show nested-folder-tag", "git ls-tree -r folder-tag", "git grep canary folder-tag", "git cat-file -p HEAD:data", "git stash show", "git ls-files", "git ls-files -s '{d}'", "git ls-tree -r HEAD", "git ls-tree -r HEAD:data",

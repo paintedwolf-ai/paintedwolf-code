@@ -5,7 +5,7 @@ package toolcontract
 var compiledContracts = map[string]Contract{
 	"answer_decision":                {Owner: "worker_decisions", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
 	"ask_user":                       {Owner: "checkpoints", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
-	"capture_page":                   {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityLoopbackConnect},
+	"capture_page":                   {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityLoopbackConnect, FileChangeWhenArg: "download_dir"},
 	"chmod":                          {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"chown":                          {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"command":                        {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityHostResource | CapabilitySocket | CapabilityDirectIP | CapabilityProcessControl | CapabilityCredentialStore | CapabilityHostExecution | CapabilityLocalListen | CapabilityLoopbackConnect | CapabilityTerminalCapture | CapabilityWriteRoot | CapabilityReadPath | CapabilityPackageExecution, AskAllowed: true, SecretReferenceSurface: SecretSurfaceCommand},
@@ -50,7 +50,7 @@ var compiledContracts = map[string]Contract{
 	"preview_overlay":                {Owner: "worker_merge", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0},
 	"process_list":                   {Owner: "processes", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0},
 	"process_signal":                 {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
-	"promote_overlay":                {Owner: "worker_merge", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleJournaledMutation, Capabilities: 0},
+	"promote_overlay":                {Owner: "worker_merge", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleJournaledMutation, Capabilities: 0, LandsWorkerFiles: true},
 	"python":                         {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true, DisplayOnlyArgs: []string{"purpose"}},
 	"read":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true, PaginatedArguments: []string{"offset", "limit", "symbol", "ranges"}},
 	"read_findings":                  {Owner: "findings", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
@@ -58,7 +58,7 @@ var compiledContracts = map[string]Contract{
 	"recall":                         {Owner: "sessions", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
 	"record_finding":                 {Owner: "findings", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
 	"reject_overlay":                 {Owner: "worker_merge", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
-	"render_view":                    {Owner: "visual", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
+	"render_view":                    {Owner: "visual", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, FileChangeWhenArg: "dest"},
 	"request_decision":               {Owner: "checkpoints", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderTerminal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SessionScope: SessionScopeWorkerChild},
 	"request_tools":                  {Owner: "tool_surface", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true, SurveyNeutral: true},
 	"restore_version":                {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
@@ -96,7 +96,7 @@ var compiledContracts = map[string]Contract{
 	"workflow_catalog_summaries":     {Owner: "workflows", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, AskAllowed: true},
 	"workflow_compose":               {Owner: "workflows", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
 	"workflow_compose_from_template": {Owner: "workflows", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0},
-	"workflow_persist":               {Owner: "workflows", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
+	"workflow_persist":               {Owner: "workflows", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange},
 	"workflow_transition":            {Owner: "workflows", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
 	"write":                          {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, ChunkablePayload: true, BoundedInProcess: true, SecretReferenceSurface: SecretSurfaceFile, SecretReferenceArgs: []string{"content"}},
 }
@@ -446,6 +446,28 @@ var compiledWorkerControls = []string{"instruct_worker", "worker_history", "work
 var compiledMutatesContent = map[string]struct{}{
 	"content_apply": {},
 	"write":         {},
+}
+
+// Path mutations include host-produced tools without contract rows.
+var compiledMutatesPath = map[string]struct{}{
+	"capture_page":    {},
+	"chmod":           {},
+	"chown":           {},
+	"content_apply":   {},
+	"copy":            {},
+	"delete":          {},
+	"extract_archive": {},
+	"git_checkout":    {},
+	"git_commit":      {},
+	"git_merge":       {},
+	"git_restore":     {},
+	"git_stash":       {},
+	"http_request":    {},
+	"mkdir":           {},
+	"move":            {},
+	"render_view":     {},
+	"restore_version": {},
+	"write":           {},
 }
 
 // Unlisted tools are unclassified; declared "none" tools have no path capability.

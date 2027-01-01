@@ -66,8 +66,7 @@ func TestEveryCommandAsksOnceForAFileOutside(t *testing.T) {
 		"basename": true, "dirname": true,
 		// Commands whose catalog examples reference files not in Setup or require
 		// a prior read / workspace write rather than a single outside-file approval.
-		"chown": true, "code-rewrite": true, "edit": true, "gunzip": true,
-		"jq-edit": true, "ls": true, "replace-lines": true, "tar": true,
+		"chown": true, "gunzip": true, "ls": true, "tar": true,
 		"touch": true, "unzip": true, "zcat": true,
 	}
 	for _, spec := range catalog.Commands {

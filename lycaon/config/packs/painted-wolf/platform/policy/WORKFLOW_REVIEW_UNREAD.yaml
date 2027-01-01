@@ -16,12 +16,12 @@ instead: Branch on Code WORKFLOW_REVIEW_UNREAD. Every other way to write this fi
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      tool: edit
+      tool: write
       path: src/api/client.ts
       profile: implement
   - id: worker_leg
     vars:
-      tool: edit
+      tool: write
       path: src/api/client.ts
       profile: implement
       worker_leg: true

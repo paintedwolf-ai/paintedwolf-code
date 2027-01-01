@@ -211,6 +211,27 @@
       "emit": "guard:visual_capture",
       "summary": "The host refused download_dir {{ paintedwolf.path }} as a destination for page attachments."
     },
+    "CAPTURE_DOWNLOAD_INCOMPLETE": {
+      "branch_instruction": "Tell the user where the incomplete file is and why it was not finished.",
+      "category": "informational",
+      "emit": "banner",
+      "severity": "info",
+      "summary": "Saving the download to {{ paintedwolf.path }} stopped partway: {{ paintedwolf.detail }}"
+    },
+    "CAPTURE_DOWNLOAD_REFUSED": {
+      "branch_instruction": "Continue without the refused file, or ask the user where it belongs.",
+      "category": "informational",
+      "emit": "banner",
+      "severity": "info",
+      "summary": "The capture is complete. A file with a refusal in downloads was not saved; the completed ones were. Do not repeat the capture for a refused file."
+    },
+    "CAPTURE_DOWNLOAD_UNCONFIRMED": {
+      "branch_instruction": "Tell the user where the file is and what is uncertain about it.",
+      "category": "informational",
+      "emit": "banner",
+      "severity": "info",
+      "summary": "The file was saved at {{ paintedwolf.path }}, but its content could not be confirmed afterwards.{% if paintedwolf.synced %} Another program may have changed it.{% else %} The folder entry could not be confirmed on disk either. The file may not survive a power cut.{% endif %}"
+    },
     "CAPTURE_MODE_INVALID": {
       "branch_instruction": "Use screenshot, filmstrip, or timeline",
       "category": "recoverable",
@@ -1082,6 +1103,11 @@
       "emit": "guard:fetch_url",
       "summary": "fetch_url could not read this {% if paintedwolf.content_type %}`{{ paintedwolf.content_type }}` {% endif %}source."
     },
+    "FILES_LEFT_OUT": {
+      "category": "informational",
+      "emit": "guard:files_left_out",
+      "summary": "{% if paintedwolf.copy_lacks_files %}The copy or archive was made without{% else %}This result leaves out the contents of{% endif %} files and folders that each take an answer of their own: {{ paintedwolf.left_out_count }}.{% if paintedwolf.left_out_locations %} They belong to: {{ paintedwolf.left_out_locations }}.{% endif %}{% if paintedwolf.left_out_rules %} Path rules that cover them: {{ paintedwolf.left_out_rules }}.{% endif %}{% if paintedwolf.left_out_commits %} Commits missing from this history because they change nothing else: {{ paintedwolf.left_out_commits }}.{% endif %}{% if paintedwolf.copy_lacks_files %} The command ends with a status other than 0 because the copy is not complete; what it could copy is there.{% endif %}"
+    },
     "FILE_CHANGE_APPROVAL_UNAVAILABLE": {
       "branch_instruction": "Do not retry the file change through another command while approval is unavailable.",
       "category": "recoverable",
@@ -1890,7 +1916,7 @@
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has a stale preview"
     },
     "OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED": {
-      "branch_instruction": "Preview first, then give tier-appropriate resolutions for every conflict path, then promote.",
+      "branch_instruction": "{% if paintedwolf.whole_file_count %}Preserve the current project file if you cannot verify the replacement.{% else %}Preview first, then give tier-appropriate resolutions for every conflict path, then promote.{% endif %}",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} needs resolutions{% if paintedwolf.path %} for `{{ paintedwolf.path }}`{% endif %}"
@@ -2434,6 +2460,21 @@
       "category": "recoverable",
       "emit": "guard:path",
       "summary": "{{ paintedwolf.path }} names folder {{ paintedwolf.root_label }}, which was {{ paintedwolf.root_status }}."
+    },
+    "SANDBOX_ACCESS_APPROVED": {
+      "category": "recoverable",
+      "emit": "guard:sandbox",
+      "summary": "{% if paintedwolf.approved_write_paths %}Writes to {{ paintedwolf.approved_write_paths }} are now approved.{% endif %}{% if paintedwolf.approved_read_paths %} Reads of {{ paintedwolf.approved_read_paths }} are now approved.{% endif %}"
+    },
+    "SANDBOX_ACCESS_DECLINED": {
+      "category": "user-decision",
+      "emit": "guard:sandbox",
+      "summary": "{% if paintedwolf.declined_write_paths %}Writes to {{ paintedwolf.declined_write_paths }} were declined.{% endif %}{% if paintedwolf.declined_read_paths %} Reads of {{ paintedwolf.declined_read_paths }} were declined.{% endif %}"
+    },
+    "SANDBOX_ACCESS_PENDING": {
+      "category": "user-decision",
+      "emit": "guard:sandbox",
+      "summary": "{% if paintedwolf.pending_write_paths %}Writes to {{ paintedwolf.pending_write_paths }} are awaiting approval.{% endif %}{% if paintedwolf.pending_read_paths %} Reads of {{ paintedwolf.pending_read_paths }} are awaiting approval.{% endif %}"
     },
     "SANDBOX_APPROVAL_UNAVAILABLE": {
       "branch_instruction": "{% if paintedwolf.approval_refused_automatically %}Branch on Code; report the policy refusal, not a decision by the person{% else %}Branch on Code; do not report the requested effect as forbidden{% endif %}",
@@ -3876,6 +3917,11 @@
     "WORKFLOW_REVIEW_ROUND_CONTINUES": {
       "category": "expected_behavior",
       "summary": "The review phase remains open. Continue its work and record the next verdict with `submit_verdict`."
+    },
+    "WORKFLOW_REVIEW_UNREAD": {
+      "branch_instruction": "Branch on Code WORKFLOW_REVIEW_UNREAD. Every other way to write this file is refused for the same reason, so do not look for a way around it.",
+      "category": "recoverable",
+      "summary": "The change to `{{ paintedwolf.path }}` was not written, because the host could not read whether the workflow asks a person to review it."
     },
     "WORKFLOW_SESSION_COMPOSE_REQUIRED": {
       "branch_instruction": "Use the current workflow contract and explicit human start action; do not invent a start or composition API call.",

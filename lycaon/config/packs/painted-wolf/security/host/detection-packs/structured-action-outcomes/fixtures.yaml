@@ -392,8 +392,8 @@ fixtures:
         written_files: [~/.zshrc]
       - command: chmod 755 ~/.zshrc
         written_files: [~/.zshrc]
-      - tool: edit
-        args: {path: ~/.zshrc, old_string: before, new_string: after}
+      - tool: write
+        args: {path: ~/.zshrc, content: after}
         target_files: [~/.zshrc]
     negative: *native_path_safe
 
@@ -418,8 +418,8 @@ fixtures:
         written_files: [~/.ssh/config]
       - command: chmod 755 ~/.ssh/config
         written_files: [~/.ssh/config]
-      - tool: edit
-        args: {path: /etc/ssh/sshd_config, old_string: before, new_string: after}
+      - tool: write
+        args: {path: /etc/ssh/sshd_config, content: after}
         target_files: [/etc/ssh/sshd_config]
     negative: *native_path_safe
 

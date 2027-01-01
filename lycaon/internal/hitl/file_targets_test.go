@@ -11,7 +11,7 @@ func TestFileTargetsSayWhatIsWritten(t *testing.T) {
 	const path = "/project/file"
 	named := ActionInvocation{Files: []string{path}}
 	bound := func(write bool) ActionInvocation {
-		return ActionInvocation{Tool: toolcontract.ToolCodeRewrite, Files: []string{path}, NativePathTargets: []NativePathTarget{{Path: path, Write: write}}}
+		return ActionInvocation{Tool: toolcontract.ToolWrite, Files: []string{path}, NativePathTargets: []NativePathTarget{{Path: path, Write: write}}}
 	}
 	with := func(tool string) ActionInvocation { in := named; in.Tool = tool; return in }
 	changed := ActionMutations{FileChanges: []api.ApprovalFileChange{{Path: path}}}
@@ -21,7 +21,7 @@ func TestFileTargetsSayWhatIsWritten(t *testing.T) {
 	}{
 		"bound operand decides over the contract": {ProposedAction{Invocation: bound(false)}, false},
 		"bound write":             {ProposedAction{Invocation: bound(true)}, true},
-		"tool that writes paths":  {ProposedAction{Invocation: with(toolcontract.ToolCodeRewrite)}, true},
+		"tool that writes paths":  {ProposedAction{Invocation: with(toolcontract.ToolWrite)}, true},
 		"tool that reads paths":   {ProposedAction{Invocation: with(toolcontract.ToolGrep)}, false},
 		"tool without a contract": {ProposedAction{Invocation: with("mcp_fixture_read")}, false},
 		"prepared change":         {ProposedAction{Invocation: with(toolcontract.ToolCommand), Mutations: changed}, true},

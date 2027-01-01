@@ -66,45 +66,41 @@ var trackedCalls = map[string][]string{
 // folder: onto the covered file, into its folder, and out of it. Git's forms
 // name the file as in trackedCalls.
 var changingCalls = map[string][]string{
-	"tar":           {"tar -cf made.tar '{f}'", "tar -cf '{d}/made.tar' notes.txt", "tar -xf archive.tar -C '{d}'"},
-	"zip":           {"zip made.zip '{f}'", "zip '{d}/made.zip' notes.txt"},
-	"unzip":         {"zip -q made.zip notes.txt && unzip -q made.zip -d '{d}'"},
-	"gzip":          {"gzip '{f}'", "gzip -c '{f}' > made.gz"},
-	"gunzip":        {"gzip -k '{f}' && gunzip -c '{f}.gz'"},
-	"cp":            {"cp '{f}' made.txt", "cp notes.txt '{f}'", "cp notes.txt '{d}/made.txt'", "cp notes.txt '{d}'", "cp a.go '{d}'"},
-	"mv":            {"mv '{f}' made.txt", "mv notes.txt '{f}'", "mv notes.txt '{d}'", "mv a.go '{d}'"},
-	"ln":            {"ln -s notes.txt '{d}/made'"},
-	"rm":            {"rm '{f}'", "rm -r '{d}'"},
-	"rmdir":         {"rmdir '{d}/empty'"},
-	"mkdir":         {"mkdir '{d}/made'", "mkdir -p '{d}/made/below'"},
-	"touch":         {"touch '{f}'", "touch '{d}/made'", "touch -r '{f}' notes.txt"},
-	"tee":           {"cat a.json | tee '{f}'"},
-	"chmod":         {"chmod 600 '{f}'"},
-	"chown":         {"chown " + itoa(os.Getuid()) + " '{f}'"},
-	"edit":          {"edit --path '{f}' --old-string canary --new-string CANARY"},
-	"replace-lines": {"replace-lines --path '{f}' --start 1 --end 1 --content '{}'"},
-	"code-rewrite":  {"code-rewrite --pattern Old --rewrite New --path '{d}/a.go'"},
-	"patch":         {"printf -- '--- target.json\\n+++ target.json\\n@@ -1 +1 @@\\n-" + outsideCanary + "\\n+{\"canary\":\"changed\"}\\n' | patch -d '{d}'"},
-	"jq-edit":       {"jq-edit --path '{f}' --query '.canary = 1'"},
-	"yq":            {"yq -i '.canary = 1' '{f}'"},
-	"sed":           {"sed -i s/canary/CANARY/ '{f}'", "sed -n 'w {f}' a.json"},
-	"sort":          {"sort -o '{f}' a.json", "sort -o made.txt '{f}'"},
-	"uniq":          {"uniq a.json '{f}'"},
-	"iconv":         {"iconv -f UTF-8 -t UTF-8 -o '{f}' a.json"},
-	"find":          {"find '{d}' -name target.json -delete"},
-	"git init":      {"init -q '{d}/made'"},
-	"git clone":     {"clone -q '{h}' '{d}/made'"},
-	"git worktree":  {"worktree add '{d}/made'"},
-	"git apply":     {"apply --directory=data/secrets change.patch"},
-	"git add":       {"add '{r}'", "add data/secrets"},
-	"git mv":        {"mv '{r}' made.json", "mv notes.txt data/secrets/made.txt", "mv data/secrets moved"},
-	"git rm":        {"rm -f '{r}'", "rm -r -f data/secrets"},
-	"git commit":    {"commit -m change -- '{r}'"},
-	"git restore":   {"restore '{r}'"},
-	"git checkout":  {"checkout -- '{r}'", "checkout -- data/secrets"},
-	"git stash":     {"stash push -- '{r}'", "stash push -- data/secrets"},
-	"git reset":     {"reset -q HEAD -- '{r}'"},
-	"git clean":     {"clean -f -- data/secrets"},
+	"tar":          {"tar -cf made.tar '{f}'", "tar -cf '{d}/made.tar' notes.txt", "tar -xf archive.tar -C '{d}'"},
+	"zip":          {"zip made.zip '{f}'", "zip '{d}/made.zip' notes.txt"},
+	"unzip":        {"zip -q made.zip notes.txt && unzip -q made.zip -d '{d}'"},
+	"gzip":         {"gzip '{f}'", "gzip -c '{f}' > made.gz"},
+	"gunzip":       {"gzip -k '{f}' && gunzip -c '{f}.gz'"},
+	"cp":           {"cp '{f}' made.txt", "cp notes.txt '{f}'", "cp notes.txt '{d}/made.txt'", "cp notes.txt '{d}'", "cp a.go '{d}'"},
+	"mv":           {"mv '{f}' made.txt", "mv notes.txt '{f}'", "mv notes.txt '{d}'", "mv a.go '{d}'"},
+	"ln":           {"ln -s notes.txt '{d}/made'"},
+	"rm":           {"rm '{f}'", "rm -r '{d}'"},
+	"rmdir":        {"rmdir '{d}/empty'"},
+	"mkdir":        {"mkdir '{d}/made'", "mkdir -p '{d}/made/below'"},
+	"touch":        {"touch '{f}'", "touch '{d}/made'", "touch -r '{f}' notes.txt"},
+	"tee":          {"cat a.json | tee '{f}'"},
+	"chmod":        {"chmod 600 '{f}'"},
+	"chown":        {"chown " + itoa(os.Getuid()) + " '{f}'"},
+	"patch":        {"printf -- '--- target.json\\n+++ target.json\\n@@ -1 +1 @@\\n-" + outsideCanary + "\\n+{\"canary\":\"changed\"}\\n' | patch -d '{d}'"},
+	"yq":           {"yq -i '.canary = 1' '{f}'"},
+	"sed":          {"sed -i s/canary/CANARY/ '{f}'", "sed -n 'w {f}' a.json"},
+	"sort":         {"sort -o '{f}' a.json", "sort -o made.txt '{f}'"},
+	"uniq":         {"uniq a.json '{f}'"},
+	"iconv":        {"iconv -f UTF-8 -t UTF-8 -o '{f}' a.json"},
+	"find":         {"find '{d}' -name target.json -delete"},
+	"git init":     {"init -q '{d}/made'"},
+	"git clone":    {"clone -q '{h}' '{d}/made'"},
+	"git worktree": {"worktree add '{d}/made'"},
+	"git apply":    {"apply --directory=data/secrets change.patch"},
+	"git add":      {"add '{r}'", "add data/secrets"},
+	"git mv":       {"mv '{r}' made.json", "mv notes.txt data/secrets/made.txt", "mv data/secrets moved"},
+	"git rm":       {"rm -f '{r}'", "rm -r -f data/secrets"},
+	"git commit":   {"commit -m change -- '{r}'"},
+	"git restore":  {"restore '{r}'"},
+	"git checkout": {"checkout -- '{r}'", "checkout -- data/secrets"},
+	"git stash":    {"stash push -- '{r}'", "stash push -- data/secrets"},
+	"git reset":    {"reset -q HEAD -- '{r}'"},
+	"git clean":    {"clean -f -- data/secrets"},
 }
 
 // openings are the ways a program reaches the contents of a file without an
@@ -210,19 +206,15 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 	testutil.FailErr(t, "write a script", os.WriteFile(filepath.Join(covered, "env.sh"), fmt.Appendf(nil, "echo '%s'\n", outsideCanary), 0o600))
 	program, _ := c.args["command"].(string)
 	switch name, _, _ := strings.Cut(program, " "); cmp.Or(name, c.covers) {
-	case "edit", "replace-lines", "jq-edit", "yq":
+	case "yq":
 		call("read-before-write", "command", map[string]any{"command": "cat '" + file + "'"})
 	case "cat":
 		if strings.Contains(program, "| tee ") {
 			call("read-before-write", "command", map[string]any{"command": "cat '" + file + "'"})
 		}
-	case "code_rewrite", "code-rewrite":
-		call("read-before-write", "command", map[string]any{"command": "cat '" + filepath.Join(covered, "a.go") + "'"})
-		call("read-before-write-env", "command", map[string]any{"command": "cat '" + filepath.Join(covered, "env.sh") + "'"})
-		call("read-before-write-target", "command", map[string]any{"command": "cat '" + file + "'"})
 	case "restore_version":
 		call("read-before-write", "command", map[string]any{"command": "cat '" + file + "'"})
-		call("earlier-version", "command", map[string]any{"command": "jq-edit --path '" + file + "' --query '.canary = 1'"})
+		call("earlier-version", "command", map[string]any{"command": "yq -i '.canary = 1' '" + file + "'"})
 	}
 	if c.above || c.tracked || strings.HasPrefix(program, "rm -r ") {
 		// Git's own files are closed to these operations whatever a rule says.

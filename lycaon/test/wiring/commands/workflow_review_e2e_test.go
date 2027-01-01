@@ -236,19 +236,14 @@ func TestUnreadWorkflowReviewHoldsTheTurn(t *testing.T) {
 	manager.Policy.Runs = runs
 
 	const before = "package a\n\nfunc Old() {}\n"
-	calls := map[string]func(path string) map[string]any{
-		"code_rewrite": func(path string) map[string]any {
-			return map[string]any{"pattern": "Old", "rewrite": "New", "path": path}
-		},
-		"command": func(path string) map[string]any { return map[string]any{"command": "printf 'package b\\n' > " + path} },
-	}
-	for tool, args := range calls {
+	programs := map[string]string{"redirect": "printf 'package b\\n' > ", "editor": "sed -i s/Old/New/ "}
+	for name, program := range programs {
 		for _, who := range []string{"chat", "worker"} {
-			t.Run(who+"/"+tool, func(t *testing.T) {
+			t.Run(who+"/"+name, func(t *testing.T) {
 				runs.armed.Store(true)
-				path := who + "-" + tool + ".go"
+				path := who + "-" + name + ".go"
 				testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(s.dir, path), []byte(before), 0o644))
-				host.models.use(s.session, readThen(path, tool, args(path)))
+				host.models.use(s.session, readThen(path, "command", map[string]any{"command": program + path}))
 				changing := func() string { return s.session }
 				if who == "chat" {
 					held, err := s.h.Sessions.Manager.Submissions.Prompt(t.Context(), s.session, "write the file")
