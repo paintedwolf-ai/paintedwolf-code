@@ -103,11 +103,11 @@ func (l *Waits) enterSleep(ctx context.Context, sessionID string, arm sleepArm) 
 	}
 	st.mu.Unlock()
 	if leaseID != "" {
-		checkUnshownProcessRefusals(wakeCtx, l.loopDeps().CheckProcessRefusals, sessionID, waitTriggers, processHandles, refusalHandles)
+		checkUntoldProcessRefusals(wakeCtx, l.loopDeps().CheckProcessRefusals, sessionID, waitTriggers, processHandles, refusalHandles)
 	}
 }
 
-func checkUnshownProcessRefusals(
+func checkUntoldProcessRefusals(
 	ctx context.Context,
 	check func(ctx context.Context, sessionID string, handles []string, anyProcess bool),
 	sessionID string,
@@ -118,9 +118,15 @@ func checkUnshownProcessRefusals(
 	if check == nil {
 		return
 	}
+	if handles, anyProcess := awaitedProcesses(triggers, processHandles, refusalHandles); len(handles) > 0 || anyProcess {
+		check(ctx, sessionID, handles, anyProcess)
+	}
+}
+
+// awaitedProcesses are the jobs a wait is for or watches, or any job.
+func awaitedProcesses(triggers []WaitTrigger, processHandles, refusalHandles []string) (handles []string, anyProcess bool) {
 	subscribesProcess := waitSubscribesProcessDone(triggers)
-	anyProcess := subscribesProcess && len(processHandles) == 0
-	var handles []string
+	anyProcess = subscribesProcess && len(processHandles) == 0
 	if subscribesProcess {
 		handles = append(handles, processHandles...)
 	}
@@ -129,11 +135,9 @@ func checkUnshownProcessRefusals(
 			handles = append(handles, h)
 		}
 	}
-	if len(handles) == 0 && !anyProcess {
-		return
-	}
-	check(ctx, sessionID, handles, anyProcess)
+	return handles, anyProcess
 }
+
 func (l *Waits) armSleepTimerLocked(st *sessionSleep, wakeCtx context.Context, sessionID, reason string, leaseUnread bool) {
 	if _, ok := waitTriggerSet(st.waitTriggers)[WaitTriggerTimer]; !ok {
 		st.timer = nil
@@ -164,6 +168,7 @@ func (l *Waits) armSleepTimerLocked(st *sessionSleep, wakeCtx context.Context, s
 			return
 		}
 		until := st.until
+		handles, anyProcess := awaitedProcesses(st.waitTriggers, st.processHandles, st.refusalHandles)
 		st.timer = nil
 		st.timerGeneration++
 		// The deadline also retires the activity lease.
@@ -172,7 +177,7 @@ func (l *Waits) armSleepTimerLocked(st *sessionSleep, wakeCtx context.Context, s
 		if hadLease {
 			l.publishWaitLease(wakeCtx, expired)
 		}
-		l.expire(wakeCtx, sessionID, expiredSleep{leaseID: armedLeaseID, leaseUnread: leaseUnread, until: until, reason: reason})
+		l.expire(wakeCtx, sessionID, expiredSleep{leaseID: armedLeaseID, leaseUnread: leaseUnread, until: until, reason: reason, processes: handles, anyProcess: anyProcess})
 	})
 }
 
@@ -184,6 +189,10 @@ type expiredSleep struct {
 	leaseUnread bool
 	until       time.Time
 	reason      string
+	// processes are the jobs the sleep was for; anyProcess holds for a sleep that
+	// any of them ends.
+	processes  []string
+	anyProcess bool
 }
 
 // expire ends the wait of an expired sleep, never a newer one, and wakes the
@@ -213,6 +222,9 @@ func (l *Waits) expire(ctx context.Context, sessionID string, sleep expiredSleep
 	}
 	unrecorded := false
 	winner := awaitstore.Condition{Kind: string(WaitTriggerTimer), Outcome: awaitstore.OutcomeTimedOut}
+	if refused := l.loopDeps().RefusedWhileRunning; refused != nil && (len(sleep.processes) > 0 || sleep.anyProcess) {
+		winner.Report = refused(sessionID, sleep.processes, sleep.anyProcess)
+	}
 	l.Subscriptions.end(ctx, &waitEnding{
 		lease: awaitstore.Lease{SessionID: sessionID}, status: "timed_out", winner: winner,
 		find: func(ctx context.Context) (awaitstore.Lease, bool, error) {

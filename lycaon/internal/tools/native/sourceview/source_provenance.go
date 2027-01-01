@@ -2,9 +2,7 @@ package sourceview
 
 import (
 	"github.com/lycaon/lycaon/internal/sourcebranch"
-	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 )
 
 const (
@@ -23,17 +21,6 @@ func LedgerLocation(tctx tools.ToolContext, absPath string) (branch sourcebranch
 		return sourcebranch.Trunk, "", "", false
 	}
 	return branch, root.ID, path, true
-}
-
-func ChangeOf(effect sourceledger.Effect, viewerSessionID string) *surveyreceipt.SourceChange {
-	change := &surveyreceipt.SourceChange{
-		Actor:  string(effect.ActorClassFor(viewerSessionID)),
-		Detail: effect.ActorDisplay(viewerSessionID),
-		Op:     string(effect.Op),
-		At:     effect.TS.UTC().Format(StampTimeLayout),
-	}
-	change.Turn = effect.AuthoredTurn()
-	return change
 }
 
 func ShortSHA(sha string) string {

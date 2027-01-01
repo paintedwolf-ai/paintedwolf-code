@@ -26,8 +26,8 @@ import (
 )
 
 // A write the kernel refused gets the grant to declare when the invocation
-// failed or is still running; a refusal a successful command absorbed raises
-// no card. The retry is what asks.
+// failed; a refusal that a running or successful command absorbed raises no
+// card. The retry is what asks.
 func TestRefusedWriteGuidanceNamesTheGrant(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "config"))
 	project := t.TempDir()
@@ -47,7 +47,7 @@ func TestRefusedWriteGuidanceNamesTheGrant(t *testing.T) {
 		fires   bool
 	}{
 		{"swallowed failure", []string{"touch -f AGENTS.md"}, false, true},
-		{"still running", nil, true, true},
+		{"still running", nil, true, false},
 		{"success", nil, false, false},
 	} {
 		mgr := newPostToolGuidanceManager(t)
@@ -70,24 +70,22 @@ func TestRefusedWriteGuidanceNamesTheGrant(t *testing.T) {
 	}
 }
 
-// An operation no capability admits routes to host execution, and a running
-// job is told to stop before the retry.
+// An operation no capability admits routes to host execution.
 func TestUnsandboxedRefusalRoutesToHostExecution(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "config"))
 	boundary := confine.BoundaryOf(&confine.Confinement{Roots: []string{t.TempDir()}})
 	socket := "/Users/person/.colima/_lima/_networks/user-v2/user-v2_fd.sock"
 	obs := confine.StampRefusal("command", "sess-host", boundary, confine.RefusalContext{
-		Running: true, RunningHandle: "command-1",
+		FailedStages: []string{"colima start"}, FailedExecutable: "colima",
 		Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{{
 			Operation: "network-bind", Target: socket, Process: "limactl", Count: 3,
 			Recovery: confine.RecoverHostExecution,
 		}}},
 	}).Observation
 	mgr := newPostToolGuidanceManager(t)
-	out, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "kill" })), &api.Session{ID: "sess-host"}, "command",
-		map[string]any{"command": "colima start"}, `{"running":true}`, 1, guidance.ToolResultFacts{Confine: obs})
+	out, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"})), &api.Session{ID: "sess-host"}, "command",
+		map[string]any{"command": "colima start"}, `{"exit_code":1}`, 1, guidance.ToolResultFacts{Confine: obs})
 	out += facts.HostNote
-	assertJobControls(t, "command-1", facts, false, true)
 	for _, want := range []string{"Code: " + policycode.SandboxTryHostExecution.String(), socket, "capability_request.host_execution"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("guidance lacks %q:\n%s", want, out)

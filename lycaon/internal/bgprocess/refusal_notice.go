@@ -3,29 +3,20 @@ package bgprocess
 import (
 	"context"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 )
 
-// refusalNoticeSettle gathers one burst of refusals into one notice.
-const refusalNoticeSettle = 250 * time.Millisecond
+// failureWatermark is how many failures of refused programs the model was told
+// of. Only advance writes it so no other path can drift from delivered text.
+type failureWatermark struct{ told int }
 
-// refusalWatermark records the highest refusal count delivered to the model.
-// Only advance writes it so no other path can drift from delivered text.
-type refusalWatermark struct{ shown int }
+func (w *failureWatermark) advance(told int) { w.told = max(w.told, told) }
 
-func (w *refusalWatermark) advance(shown int) {
-	if shown > w.shown {
-		w.shown = shown
-	}
-}
-
-func (w refusalWatermark) count() int { return w.shown }
-
-// RefusalNotice identifies a visible running job with unshown kernel refusals.
-// State and refusal details are read live at delivery time.
+// RefusalNotice identifies a visible running job that went on after the sandbox
+// refused one of its programs something and that program failed. What it says is
+// read live at delivery.
 type RefusalNotice struct {
 	Handle     string
 	SessionID  string
@@ -39,43 +30,38 @@ type RefusalNotice struct {
 // RefusalPublisher receives refusal notices for visible running jobs.
 type RefusalPublisher func(ctx context.Context, notice RefusalNotice)
 
-func (r *Output) watchRefusals(ctx context.Context, proc *Process) {
-	proc.facts.Action.OnRefusal(func() { r.refusalObserved(ctx, proc) })
-	// Refusals can arrive before listener registration.
-	if len(proc.facts.Refusals().Refusals) > 0 {
-		r.refusalObserved(ctx, proc)
-	}
-}
-
-func (r *Output) refusalObserved(ctx context.Context, proc *Process) {
-	r.jobs.mu.Lock()
-	defer r.jobs.mu.Unlock()
-	if ctx != nil {
-		proc.refusalCtx = ctx
-	}
-	if r.refused == nil || proc.refusalNotice != nil || !proc.running {
+// ProgramWentOn records that a program job started or awaits something after a
+// refused program of it failed, so that failure did not end the command, and
+// offers a notice of it. A failure that does end the command is in its end.
+func (r *Registry) ProgramWentOn(ctx context.Context, sessionID, handle string) {
+	proc, err := r.jobs.lookup(sessionID, handle)
+	if err != nil || proc == nil {
 		return
 	}
-	proc.refusalNotice = time.AfterFunc(refusalNoticeSettle, func() { r.publishRefusals(ctx, proc) })
+	r.jobs.mu.Lock()
+	proc.program.passed, proc.noticeCtx = proc.program.refused.Failed.Count(), ctx
+	r.jobs.mu.Unlock()
+	r.Output.offerRefusals(ctx, proc)
 }
 
-func (r *Output) publishRefusals(ctx context.Context, proc *Process) {
-	r.jobs.mu.Lock()
-	proc.refusalNotice = nil
-	r.jobs.mu.Unlock()
-	r.offerRefusals(ctx, proc)
+// untoldFailuresLocked counts the failures a visible running job went on after
+// that no delivered result or notice told of.
+func (proc *Process) untoldFailuresLocked() int {
+	// A silent foreground job reports them in its call's result.
+	if proc.silent || proc.discarded || !proc.running {
+		return 0
+	}
+	return max(0, proc.program.passed-proc.failuresTold.told)
 }
 
 func (r *Output) offerRefusals(ctx context.Context, proc *Process) {
 	r.jobs.mu.Lock()
-	// Silent foreground jobs report refusals in their tool result.
-	if r.refused == nil || proc.silent || proc.discarded || !proc.running ||
-		len(proc.confinementLocked().Refusals().Refusals) <= proc.refusals.count() {
+	publish := r.refused
+	if publish == nil || proc.untoldFailuresLocked() == 0 {
 		r.jobs.mu.Unlock()
 		return
 	}
 	notice := refusalNoticeLocked(proc)
-	publish := r.refused
 	r.jobs.mu.Unlock()
 	publish(ctx, notice)
 }
@@ -88,72 +74,42 @@ func refusalNoticeLocked(proc *Process) RefusalNotice {
 	}
 }
 
-// UnshownRefusalNotice builds a refusal notice for a visible running job that
-// currently has unshown refusals.
-func (r *Registry) UnshownRefusalNotice(sessionID, handle string) (RefusalNotice, bool) {
+// UntoldRefusalNotice is the notice a job would send now, if it has one.
+func (r *Registry) UntoldRefusalNotice(sessionID, handle string) (RefusalNotice, bool) {
 	if r == nil {
 		return RefusalNotice{}, false
 	}
 	r.jobs.mu.Lock()
 	defer r.jobs.mu.Unlock()
 	proc := r.jobs.sessions[strings.TrimSpace(sessionID)][strings.TrimSpace(handle)]
-	if proc == nil || proc.silent || proc.discarded || !proc.running {
-		return RefusalNotice{}, false
-	}
-	if len(proc.confinementLocked().Refusals().Refusals) <= proc.refusals.count() {
+	if proc == nil || proc.untoldFailuresLocked() == 0 {
 		return RefusalNotice{}, false
 	}
 	return refusalNoticeLocked(proc), true
 }
 
-// NoteRefusalsShown advances the delivery watermark after a tool result.
-func (r *Output) NoteRefusalsShown(sessionID, handle string, shown int) {
+// NoteFailuresTold records that a delivered result or notice told of this many
+// failures of the job's refused programs. It offers a notice of any that came
+// while that one was on its way.
+func (r *Output) NoteFailuresTold(sessionID, handle string, told int) {
 	proc, err := r.jobs.lookup(sessionID, handle)
 	if err != nil || proc == nil {
 		return
 	}
 	r.jobs.mu.Lock()
-	proc.refusals.advance(shown)
+	proc.failuresTold.advance(told)
+	ctx := proc.noticeCtx
 	r.jobs.mu.Unlock()
-}
-
-// ConfirmRefusalsDelivered records that a refusal report containing shown
-// refusals reached the model. If the running job already accumulated more
-// refusals than that report held, it immediately offers a notice for the rest.
-func (r *Output) ConfirmRefusalsDelivered(sessionID, handle string, shown int) {
-	proc, err := r.jobs.lookup(sessionID, handle)
-	if err != nil || proc == nil {
-		return
-	}
-	r.jobs.mu.Lock()
-	proc.refusals.advance(shown)
-	hasMore := r.refused != nil && proc.running && !proc.silent && !proc.discarded &&
-		len(proc.confinementLocked().Refusals().Refusals) > proc.refusals.count()
-	ctx := proc.refusalCtx
-	r.jobs.mu.Unlock()
-	if hasMore {
-		if ctx == nil {
-			ctx = context.Background()
-		}
+	if ctx != nil {
 		r.offerRefusals(ctx, proc)
 	}
 }
 
-// UnshownRefusals counts the job's refusals no delivered result or notice has shown.
-func (r *Output) UnshownRefusals(sessionID, handle string) int {
-	proc, err := r.jobs.lookup(sessionID, handle)
-	if err != nil || proc == nil {
-		return 0
-	}
-	r.jobs.mu.Lock()
-	defer r.jobs.mu.Unlock()
-	return max(0, len(proc.confinementLocked().Refusals().Refusals)-proc.refusals.count())
-}
-
-// RefusalObservation returns the confinement refusals of a job while it runs,
-// how many there are and how many of them nothing has shown. An ended job has
-// none here: its end reports them.
-func (r *Registry) RefusalObservation(sessionID, handle string) (obs confine.Observation, total, unshown int, ok bool) {
+// RefusalObservation is what the sandbox has refused a job while it runs.
+// failures counts those of its refused programs that it tells of, and untold
+// how many of them nothing has told of. An ended job has none here: its end
+// reports them.
+func (r *Registry) RefusalObservation(sessionID, handle string) (obs confine.Observation, failures, untold int, ok bool) {
 	if r == nil {
 		return confine.Observation{}, 0, 0, false
 	}
@@ -165,16 +121,14 @@ func (r *Registry) RefusalObservation(sessionID, handle string) (obs confine.Obs
 	}
 	originTool, procSessionID := proc.originTool, proc.SessionID
 	confinement := proc.confinementLocked()
-	refusals := confinement.Refusals()
-	shown := proc.refusals.count()
+	failures, untold = proc.program.refused.Failed.Count(), proc.untoldFailuresLocked()
 	r.jobs.mu.Unlock()
-	total = len(refusals.Refusals)
-	unshown = max(0, total-shown)
 	return confine.StampRefusal(originTool, procSessionID, confinement.Boundary, confine.RefusalContext{
 		MediatedNetwork:        confinement.Network(),
 		RemotePackageExecution: confinement.Report.RemotePackageExecution,
 		Running:                true,
 		RunningHandle:          proc.Handle,
-		Refusals:               refusals,
-	}).Observation, total, unshown, true
+		Refusals:               confinement.Refusals(),
+		Programs:               confinement.Programs(),
+	}).Observation, failures, untold, true
 }

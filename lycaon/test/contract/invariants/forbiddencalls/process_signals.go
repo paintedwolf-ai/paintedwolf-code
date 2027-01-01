@@ -49,7 +49,6 @@ var rawSignalAdapters = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/launchguard", Reason: "owns raw launch guardian process handles"},
 	{Call: "check", Finding: "violation", Key: "internal/confine/linuxsandbox", Reason: "owns namespace relay and target handles"},
 	{Call: "check", Finding: "violation", Key: "internal/exec/supervisor_linux.go", Reason: "process supervisor mirrors the child's exit signal"},
-	{Call: "check", Finding: "violation", Key: "internal/exec/supervisor_tree_linux.go", Reason: "process supervisor signals identified descendants"},
 	{Call: "check", Finding: "violation", Key: "internal/exec/relay_linux.go", Reason: "process supervisor relays signals to its child"},
 }
 

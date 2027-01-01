@@ -121,6 +121,9 @@ components:
             any explicit pause or other windows' holds unchanged.
         client_id:
           type: string
+          minLength: 1
+          maxLength: 256
+          pattern: '^[a-zA-Z0-9:._-]+$'
           description: >-
             Window client_id owning an arranging hold when op is "hold" and transient
             is true.

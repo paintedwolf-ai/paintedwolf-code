@@ -29,7 +29,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const workersService = "workers"
+var workersService, _ = recordrelations.WriteService(recordrelations.Workers)
 
 // rowsFixture starts workers through the task tool or through rows, on the
 // same dependencies.
@@ -104,13 +104,22 @@ func (f *rowsFixture) admission(call string) recordcommits.Admission {
 	return admission
 }
 
+// workerRequest builds a request as the product does, from the operation's declaration.
+func workerRequest(t *testing.T, operation string, r recordrelations.WriteRequest) recordrelations.WriteRequest {
+	t.Helper()
+	relation, _ := recordrelations.Lookup(string(recordrelations.Workers))
+	op, ok := relation.Write.OperationByID(operation)
+	if !ok {
+		t.Fatalf("workers declares no operation %s", operation)
+	}
+	return op.Request(recordrelations.Workers, r)
+}
+
 func (f *rowsFixture) propose(t *testing.T, call string, rows ...map[string]any) (*recordcommits.Call, *recordcommits.Proposal, error) {
 	t.Helper()
 	requests := make([]recordrelations.WriteRequest, len(rows))
 	for i, values := range rows {
-		requests[i] = recordrelations.WriteRequest{
-			Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestInsert, Operation: "workers.insert", Values: values, Settles: recordrelations.SettleCommit, Copied: f.copied,
-		}
+		requests[i] = workerRequest(t, "workers.insert", recordrelations.WriteRequest{Op: recordrelations.RequestInsert, Values: values, Copied: f.copied})
 	}
 	c := f.store().Begin("coord", call, "coordinator")
 	p, err := c.Propose(t.Context(), "op-"+call, requests, f.admission(call))
@@ -392,10 +401,10 @@ func (f *rowsFixture) stop(t *testing.T, call, name, reason string) error {
 		}
 	}
 	c := f.store().Begin("coord", call, "coordinator")
-	p, err := c.Propose(t.Context(), "op-"+call, []recordrelations.WriteRequest{{
-		Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestUpdate, Operation: "workers.stop", Settles: recordrelations.SettleCommit,
-		Columns: []string{"stop", "stop_reason"}, Before: map[string]any{"worker_id": w.ID, "name": w.Name, "stop": prior}, Values: map[string]any{"stop": "requested", "stop_reason": reason}, Copied: f.copied,
-	}}, f.admission(call))
+	p, err := c.Propose(t.Context(), "op-"+call, []recordrelations.WriteRequest{workerRequest(t, "workers.stop", recordrelations.WriteRequest{
+		Op: recordrelations.RequestUpdate, Columns: []string{"stop", "stop_reason"},
+		Before: map[string]any{"worker_id": w.ID, "name": w.Name, "stop": prior}, Values: map[string]any{"stop": "requested", "stop_reason": reason}, Copied: f.copied,
+	})}, f.admission(call))
 	if err != nil {
 		return err
 	}
@@ -525,10 +534,10 @@ func TestUpdatedResultsAheadStartsAndStopsNothing(t *testing.T) {
 	testutil.FailErr(t, "worker", err)
 	jobs := countJobs(t, f.db)
 	c := f.store().Begin("coord", "call", "coordinator")
-	p, err := c.Propose(t.Context(), "op", []recordrelations.WriteRequest{{
-		Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestUpdate, Operation: "workers.results_ahead", Settles: recordrelations.SettleCommit,
-		Columns: []string{"results_ahead"}, Before: map[string]any{"worker_id": f.workerID, "results_ahead": before.ResultsAhead}, Values: map[string]any{"results_ahead": before.ResultsAhead + 4},
-	}}, f.admission("call"))
+	p, err := c.Propose(t.Context(), "op", []recordrelations.WriteRequest{workerRequest(t, "workers.results_ahead", recordrelations.WriteRequest{
+		Op: recordrelations.RequestUpdate, Columns: []string{"results_ahead"},
+		Before: map[string]any{"worker_id": f.workerID, "results_ahead": before.ResultsAhead}, Values: map[string]any{"results_ahead": before.ResultsAhead + 4},
+	})}, f.admission("call"))
 	testutil.FailErr(t, "propose", err)
 	_, err = c.Commit(t.Context(), p)
 	testutil.FailErr(t, "commit", err)
@@ -837,10 +846,9 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 			if _, ok := rowValues["results_ahead"]; !ok {
 				rowValues["results_ahead"] = nil
 			}
-			req := recordrelations.WriteRequest{
-				Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestInsert, Operation: "workers.insert",
-				Position: 1, Columns: tc.columns, Values: rowValues, Settles: recordrelations.SettleCommit,
-			}
+			req := workerRequest(t, "workers.insert", recordrelations.WriteRequest{
+				Op: recordrelations.RequestInsert, Position: 1, Columns: tc.columns, Values: rowValues,
+			})
 			actTool, actArgs, err := f.store().Act(req)
 			testutil.FailErr(t, "Act", err)
 			if actTool != "task" || !reflect.DeepEqual(actArgs, tc.args) {
@@ -903,7 +911,7 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 			start, err := f.rows.starts.Prepare(t.Context(), req)
 			check("task", start, err)
 			preparer := WorkerRowPreparer{Rows: f.rows, Tool: tctx}
-			row := recordrelations.WriteRequest{Relation: recordrelations.Workers, Operation: "workers.insert", Op: recordrelations.RequestInsert, Position: 1, Values: rowOf(t, args)}
+			row := workerRequest(t, "workers.insert", recordrelations.WriteRequest{Op: recordrelations.RequestInsert, Position: 1, Values: rowOf(t, args)})
 			start, err = preparer.prepare(t.Context(), recordcommits.Commit{SessionID: "coord", OperationID: "op", Position: 1}, row, nil)
 			check("row", start, err)
 			if tc.field != "" {
@@ -951,11 +959,10 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 	t.Run("explicit and invalid results_ahead", func(t *testing.T) {
 		f := newRowsFixture(t)
 		planWorker(t, f)
-		req := recordrelations.WriteRequest{
-			Relation: recordrelations.Workers, Service: workersService, Op: recordrelations.RequestInsert, Operation: "workers.insert",
-			Position: 1, Columns: []string{"workflow_work_id", "results_ahead"},
+		req := workerRequest(t, "workers.insert", recordrelations.WriteRequest{
+			Op: recordrelations.RequestInsert, Position: 1, Columns: []string{"workflow_work_id", "results_ahead"},
 			Values: map[string]any{"workflow_work_id": "leg-1", "name": nil, "results_ahead": int64(5)},
-		}
+		})
 		act, err := f.rows.Act(req)
 		testutil.FailErr(t, "Act explicit results_ahead", err)
 		if act.Args["results_ahead"] != int64(5) {
@@ -982,12 +989,11 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 func TestWorkerRowBinaryStopAtApprovalAndRecovery(t *testing.T) {
 	f := newRowsFixture(t)
 	ctx := t.Context()
-	r := recordrelations.WriteRequest{
-		Relation: recordrelations.Workers, Service: workersService, Settles: recordrelations.SettleCommit,
-		Op: recordrelations.RequestUpdate, Operation: "workers.stop", Position: 1,
+	r := workerRequest(t, "workers.stop", recordrelations.WriteRequest{
+		Op: recordrelations.RequestUpdate, Position: 1,
 		Columns: []string{"stop", "stop_reason"}, Before: map[string]any{"worker_id": f.workerID, "name": "surveyor"},
 		Values: map[string]any{"stop": "requested", "stop_reason": []byte("abc")},
-	}
+	})
 	refused := func(err error) {
 		t.Helper()
 		var rejection *recordrelations.RequestRefusedError

@@ -15,7 +15,7 @@ import (
 // receipt. Retry through the deadline heap with fresh cursors and backoff.
 func replayAfterSubscription(ctx context.Context, s *Store, reg Registration) {
 	if err := replayProducerFacts(ctx, s, reg); err != nil {
-		_ = s.retryDeadline(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindProducerReplay, ID: reg.WatchID}}, err)
+		s.rescheduleDeadline(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindProducerReplay, ID: reg.WatchID}}, err)
 	}
 }
 

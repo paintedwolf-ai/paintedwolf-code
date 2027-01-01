@@ -58,7 +58,7 @@ x-paintedwolf-scenarios:
     vars:
       session_role: coordinator
       closeout_plan_open: true
-      progress_open_labels: ['"Repair parser"', '"Verify rollout"', '"Update guide"']
+      progress_open_labels: ['"Add retry limit"', '"Cover the timeout"', '"Describe the setting"']
       progress_open_omitted: 2
       progress_failed_checks: 1
   - id: check-unmet

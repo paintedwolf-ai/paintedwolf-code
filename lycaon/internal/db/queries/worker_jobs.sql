@@ -813,7 +813,7 @@ WHERE j.id = ?;
 INSERT INTO worker_result_dispositions (result_id, worker_id, accounted_operation_id, accounted_at)
 SELECT r.result_id, r.worker_id, sqlc.arg(operation_id), sqlc.arg(accounted_at)
 FROM messages m
-JOIN worker_round_changes r ON r.job_id = json_extract(NULLIF(m.tool_result_json, ''), '$.dispatch.worker_id')
+JOIN worker_round_changes r ON r.job_id = CASE WHEN json_valid(m.tool_result_json) THEN json_extract(m.tool_result_json, '$.dispatch.worker_id') END
 JOIN worker_jobs j ON j.id = r.job_id AND j.parent_session_id = m.session_id
 LEFT JOIN worker_decisions d ON d.job_id = j.id
 WHERE m.session_id = sqlc.arg(session_id) AND m.ord >= sqlc.arg(ord)

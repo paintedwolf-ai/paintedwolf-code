@@ -92,7 +92,7 @@ func TestLedgerListsAnExitUntilItsSessionWasShownIt(t *testing.T) {
 	_, err = service.database.ExecContext(t.Context(), `ALTER TABLE unreadable_results RENAME TO owed_results`)
 	testutil.FailErr(t, "make the owed results readable", err)
 	testutil.FailErr(t, "show the end", db.InTx(t.Context(), service.database, db.New(service.database), nil, func(_ *db.Queries, tx *sql.Tx) error {
-		_, err := owedresults.CloseSourcesTx(t.Context(), tx, "session", owedresults.ClosedByRead, "message",
+		_, err := owedresults.CloseSourcesTx(t.Context(), tx, "session", "message",
 			map[owedresults.Kind][]string{owedresults.KindProcess: {handle}})
 		return err
 	}))

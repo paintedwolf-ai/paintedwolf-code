@@ -44,7 +44,11 @@ func TestInstalledCommandsHaveOneReading(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule), tc.want, tc.count)
+			result := invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule)
+			invariantstest.Expect(t, result, tc.want, tc.count)
+			if name == "a rule on the first word" {
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/settings/rules.go", 9, 8, invariants.ID{Call: "check", Finding: "violation", Key: "internal/settings/rules.go:names"})
+			}
 		})
 	}
 }

@@ -33,7 +33,7 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/workers.go:WithdrawPlannedOfRun", Reason: "closes unstarted planned workers for a run; the roster drops them on the next request"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/stops.go:MarkTextCopied", Reason: "marks that a stop's reason was copied from saved text; readers of the worker take it on their next request and no event payload carries it"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/messages.go:AppendMessage", Reason: "stores a message and advances its worker's sequence; recipients read their page on their next request"},
-	{Call: "check", Finding: "violation", Key: "internal/workerrecords/dispositions.go:AccountJobsTx", Reason: "marks results accounted inside the caller's transaction; the roster reads dispositions on each request and no event payload carries one"},
+	{Call: "check", Finding: "violation", Key: "internal/session/progressclosure/reconciliation.go:AcknowledgeTx", Reason: "marks results accounted inside the caller's transaction; the roster reads dispositions on each request and no event payload carries one"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/dispositions.go:accountResultRow", Reason: "marks one result accounted; the roster reads dispositions on each request and no event payload carries one"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/dispositions.go:setChangeInTx", Reason: "records a result's change state; the roster reads dispositions on each request and no event payload carries one"},
 	{Call: "check", Finding: "violation", Key: "internal/worker/sql_queue_completion.go:MarkOutcomeDeliveredFor", Reason: "acknowledges that an outcome its job already announced reached the coordinator; no event payload carries the acknowledgement, the next claim is woken through NotifyRunnable, and the coordinator's reading sees its generation move"},
@@ -57,7 +57,9 @@ var silentMutators = []invariants.Exemption{
 
 	// The session plan is published through progress write observers.
 
-	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:writeRowsTransition", Reason: "runs inside AppendMessagesWith; its returned transition rows enqueue message events in the same transaction, and post-commit observers invalidate the progress projection"},
+	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:Apply", Reason: "commits through AppendMessagesWith, which enqueues the returned transition rows in the same transaction; post-commit observers invalidate the progress projection"},
+	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:BindRun", Reason: "commits through AppendMessagesWith, which enqueues the returned transition rows in the same transaction; post-commit observers invalidate the progress projection"},
+	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:SeedIfMissing", Reason: "commits through AppendMessagesWith, which enqueues the returned transition rows in the same transaction; post-commit observers invalidate the progress projection"},
 	{Call: "check", Finding: "violation", Key: "internal/progress/sql_transition.go:Clear", Reason: "clears visible rows while preserving next_item_seq; rewind announces through commitRewindSQL and post-commit observers invalidate the progress projection"},
 	{Call: "check", Finding: "violation", Key: "internal/progress/plan_rows.go:MintItem", Reason: "gives out an item number for a row that may still be withdrawn; no event payload carries the counter"},
 	{Call: "check", Finding: "violation", Key: "internal/progress/plan_rows.go:MintCheck", Reason: "gives out a check number for a row that may still be withdrawn; no event payload carries the counter"},
@@ -76,7 +78,6 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_submission.go:claimPromptSubmissionsTx", Reason: "claims queued receipts for one dispatch; the queue snapshot is published through PublishQueue"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_submission.go:finishPromptSubmission", Reason: "finishes a claimed submission"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_submission.go:cancelQueuedSubmissions", Reason: "cancels queued receipts and releases the session queue hold when emptied; the queue snapshot is published through PublishQueue"},
-	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_submission.go:updateQueuedInputs", Reason: "edits queued receipt inputs and releases the session queue hold for send; the queue snapshot is published through PublishQueue"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_attachment.go:InterruptPromptSubmissionsBySession", Reason: "interrupts a stopped session's receipts; the stop path publishes the queue snapshot"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_attachment.go:InterruptRunningPromptSubmissionsBySession", Reason: "interrupts a stopped session's running receipt; the stop path publishes the queue snapshot"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_attachment.go:ReturnStoppedPromptSubmissions", Reason: "lets a stopped session's unopened receipts wait again; the stop path publishes the queue snapshot"},

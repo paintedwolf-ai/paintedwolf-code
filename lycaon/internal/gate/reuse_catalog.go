@@ -15,6 +15,14 @@ const (
 	FactBoundaryEgress         = "boundary.egress"
 	FactBoundaryExecution      = "boundary.execution"
 	FactSecretIssuerUnverified = "secret.issuer_unverified"
+	FactCommandStartedBy       = "command.started_by"
+	FactRuleLayer              = "rule.layer"
+)
+
+// Values of FactRuleLayer.
+const (
+	RuleLayerPerson  = "person"
+	RuleLayerProject = "project"
 )
 
 // Quiet is what a quiet answer to a reason keys on.
