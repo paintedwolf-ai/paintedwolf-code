@@ -174,7 +174,7 @@ func TestAWorkersQueryLeavesItsInstructionsToItsRound(t *testing.T) {
 	}
 	if len(shown) < 3 || !strings.Contains(shown[0], "read whole") || !strings.Contains(shown[1], "sign in with ") || strings.Contains(shown[1], sinkSentinel) ||
 		!strings.Contains(shown[2], "read in part") || strings.Count(shown[2], line) == lines {
-		t.Fatalf("the worker's commands did not show an instruction whole, screened and cut: %d results", len(shown))
+		t.Fatalf("the worker's commands did not show an instruction whole, screened and cut: %.1500q", shown)
 	}
 	reads, err := records.Messages.Reads(ctx, coord, made.WorkerID, child.ID)
 	testutil.FailErr(t, "stored reads", err)
