@@ -1,0 +1,1 @@
+`sqlite3 {{ coordination_records }} "UPDATE workers SET stop = 'requested', stop_reason = '<why>' WHERE name = '<worker>'"`

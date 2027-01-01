@@ -1,7 +1,7 @@
 ## Routing turn
 
 {% if has_file_tools %}
-Read the latest result of a read worker. Start read workers only for gaps it did not cover — {% if profile_has_task %}`task(agent_type=…)`{% else %}read workers{% endif %} with **`scope.mode: read`**.
+Read the latest result of a read worker. Start read workers only for gaps it did not cover.
 
 {% include "partials/coordinator-parallel-read-scout-fanout.md" %}
 
