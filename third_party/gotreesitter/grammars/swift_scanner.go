@@ -3,6 +3,7 @@
 package grammars
 
 import (
+	"strings"
 	"unicode"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
@@ -583,6 +584,12 @@ func swtIsLegalCustomOperator(charIdx int, firstChar rune, curChar rune) bool {
 	}
 }
 
+// swtEndsOperand reports whether an operator before ch belongs to the operand on
+// its left.
+func swtEndsOperand(ch rune) bool {
+	return ch == 0 || unicode.IsSpace(ch) || strings.ContainsRune(")]},:;>{", ch)
+}
+
 // ---------- eat_operators ----------
 
 func swtEatOperators(
@@ -618,6 +625,7 @@ func swtEatOperators(
 		strIdx = 1
 	}
 	fullMatch := -1
+	optionals := firstChar == '?' && priorChar == 0 && !unicode.IsSpace(lexer.Previous())
 
 	for {
 		la := lexer.Lookahead()
@@ -715,12 +723,18 @@ func swtEatOperators(
 		}
 
 		lastExaminedChar = la
+		optionals = optionals && la == '?'
 		lexer.Advance(false)
 		strIdx++
 
 		if encountered == 0 && !swtIsLegalCustomOperator(strIdx, firstChar, lexer.Lookahead()) {
 			break
 		}
+	}
+
+	if optionals && swtEndsOperand(lexer.Lookahead()) {
+		// Int?? is an optional of an optional; a ?? b and a??b are operators.
+		return false, 0
 	}
 
 	if fullMatch != -1 {

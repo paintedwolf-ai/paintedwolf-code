@@ -2497,6 +2497,9 @@ func (d *dfaTokenSource) shouldSplitCompactCloseAngleToken(tok Token, gtSym, shi
 		!d.hasUnclosedAngleBefore(int(tok.StartByte)) {
 		return false
 	}
+	if d != nil && d.language != nil && d.language.Name == "swift" && !d.hasSwiftUnclosedAngleBefore(int(tok.StartByte)) {
+		return false
+	}
 	gtSpec := d.activeActionSpecificity(gtSym)
 	shiftSpec := d.activeActionSpecificity(shiftSym)
 	if gtSpec > shiftSpec {
@@ -2522,9 +2525,8 @@ func (d *dfaTokenSource) shouldSplitCompactCloseAngleToken(tok Token, gtSym, shi
 // actually precedes the run, or a shift expression gets torn into two '>'
 // tokens and the parse fails.
 //
-// Dart and Swift are deliberately absent. Swift runs its own
-// splitSwiftWideCloseAngleToken path with an equivalent angle-depth gate, and
-// Dart is left on the previous behaviour rather than changed unmeasured here.
+// Dart is absent: it is left on the previous behaviour rather than changed
+// unmeasured here.
 func requiresUnclosedAngleForCloseAngleSplit(languageName string) bool {
 	switch languageName {
 	case "java", "typescript", "tsx":
@@ -3685,10 +3687,8 @@ func (d *dfaTokenSource) nextExternalToken() (Token, bool) {
 // This function only ever runs for language "swift" (guard below), so Java
 // and JavaScript/TypeScript `>>>`/`>>>=` shift operators never reach it.
 //
-// Known limitation, tracked separately and not fixed here: a run like
-// `>>>?` (close-angle run immediately followed by optional-chaining `?`)
-// isn't handled by this split — the all-'>' check below refuses it as soon
-// as it sees the `?`, so `A<B<C<Int>>>?` still needs its own follow-up fix.
+// The run may end in the mark of an optional type, as in A<B<Int>>?. Its last
+// closer is then left to shouldDeferSwiftOptionalGenericCloseToDFA.
 func (d *dfaTokenSource) splitSwiftWideCloseAngleToken(tok Token, states []StateID) (Token, int, uint32, uint32, bool) {
 	if d == nil || d.language == nil || d.language.Name != "swift" || d.lexer == nil ||
 		tok.EndPoint.Row != tok.StartPoint.Row || tok.EndByte <= tok.StartByte+1 {
@@ -3701,10 +3701,8 @@ func (d *dfaTokenSource) splitSwiftWideCloseAngleToken(tok Token, states []State
 		}
 		tok.Text = bytesToStringNoCopy(d.lexer.source[start:end])
 	}
-	for i := 0; i < len(tok.Text); i++ {
-		if tok.Text[i] != '>' {
-			return tok, 0, 0, 0, false
-		}
+	if closers := strings.TrimRight(tok.Text, "?!"); len(closers) < 2 || strings.Trim(closers, ">") != "" {
+		return tok, 0, 0, 0, false
 	}
 	if !d.hasSwiftUnclosedAngleBefore(int(tok.StartByte)) {
 		return tok, 0, 0, 0, false
@@ -3738,35 +3736,17 @@ func (d *dfaTokenSource) splitSwiftWideCloseAngleToken(tok Token, states []State
 	return tok, 0, 0, 0, false
 }
 
-// hasSwiftUnclosedAngleBefore reports whether an unclosed '<' opens before
-// byte pos in the current statement/scope. This is the same "are we inside a
-// generic argument list" heuristic hasUnclosedAngleBefore uses.
-// The scan stops at a statement/scope boundary (; { } ( )) so an operator in
-// one statement is never mistaken for a generic closer left open by an
-// unrelated, already-closed earlier statement.
+// hasSwiftUnclosedAngleBefore is hasUnclosedAngleBefore for Swift, where a space
+// before the run makes it an operator: x < y && z >> (w).
 func (d *dfaTokenSource) hasSwiftUnclosedAngleBefore(pos int) bool {
-	if d == nil || d.lexer == nil || pos <= 0 {
+	if d == nil || d.lexer == nil || pos <= 0 || unicode.IsSpace(rune(d.lexer.source[pos-1])) {
 		return false
 	}
-	depth := 0
-	for i := pos - 1; i >= 0; i-- {
-		switch d.lexer.source[i] {
-		case ';', '{', '}', '(', ')':
-			return depth > 0
-		case '>':
-			depth--
-		case '<':
-			depth++
-			if depth > 0 {
-				return true
-			}
-		}
-	}
-	return depth > 0
+	return d.hasUnclosedAngleBefore(pos)
 }
 
 // shouldDeferSwiftOptionalGenericCloseToDFA reports that the byte pair at the
-// lexer position is `>?` and that at least one active state resolves the DFA's
+// lexer position is `>?` or `>!` and that at least one active state resolves the DFA's
 // plain `>` candidate by reducing a production (closing an open generic
 // argument list), not merely shifting it. A shift-only match means some other
 // live GLR stack reads `>` as the start of an unrelated construct (for
@@ -3776,17 +3756,13 @@ func (d *dfaTokenSource) hasSwiftUnclosedAngleBefore(pos int) bool {
 // reduce restricts deferral to states where `>` genuinely closes a
 // `type_arguments` list, matching the C tree-sitter behavior of splitting the
 // generic close from the following `?` only in that context.
-//
-// Known limitation: this only recognizes the exact `>?` byte pair. A run of
-// closing angle brackets before the `?` (for example `A<B<Int>>?`) still
-// combines into one external `_custom_operator` token and is out of scope for
-// this fix; see the follow-up issue for the `>`-run-then-`?` family.
+// splitSwiftWideCloseAngleToken takes the closers before the last one.
 func (d *dfaTokenSource) shouldDeferSwiftOptionalGenericCloseToDFA(valid []bool, states []StateID) bool {
 	if d == nil || d.language == nil || d.lexer == nil || d.lookupActionIndex == nil || d.language.Name != "swift" {
 		return false
 	}
 	pos := d.lexer.pos
-	if pos < 0 || pos+1 >= len(d.lexer.source) || d.lexer.source[pos] != '>' || d.lexer.source[pos+1] != '?' {
+	if pos < 0 || pos+1 >= len(d.lexer.source) || d.lexer.source[pos] != '>' || d.lexer.source[pos+1] != '?' && d.lexer.source[pos+1] != '!' {
 		return false
 	}
 	customOperator := false

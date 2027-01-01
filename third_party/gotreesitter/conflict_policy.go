@@ -3,6 +3,7 @@ package gotreesitter
 import (
 	"bytes"
 	"unicode"
+	"unicode/utf8"
 )
 
 func conflictPolicyChoice(lang *Language, tok Token, currentState StateID, actions []ParseAction) (ParseAction, bool) {
@@ -405,10 +406,45 @@ func swiftConflictChoice(lang *Language, source []byte, s *glrStack, tok Token, 
 	if lang.Name != "swift" || len(actions) < 2 {
 		return ParseAction{}, false
 	}
+	if chosen, ok := swiftOwnershipWordChoice(lang, source, s, tok, actions); ok {
+		return chosen, true
+	}
 	if chosen, ok := swiftNameConflictChoice(lang, source, s, tok, actions); ok {
 		return chosen, true
 	}
 	return swiftTrailingClosureConflictChoice(lang, source, s, tok, actions)
+}
+
+// swiftOwnershipWordChoice decides whether consume, copy or unsafe begins an
+// expression or is an ordinary name. It begins one when a word follows on the
+// line; before a bracket or an operator it is a name, as in copy(x).
+func swiftOwnershipWordChoice(lang *Language, source []byte, s *glrStack, tok Token, actions []ParseAction) (ParseAction, bool) {
+	var shift, name ParseAction
+	shifts, names := 0, 0
+	for _, action := range actions {
+		switch {
+		case action.Type == ParseActionShift:
+			shift = action
+			shifts++
+		case action.Type == ParseActionReduce && symbolHasName(lang, action.Symbol, "_contextual_simple_identifier"):
+			name = action
+			names++
+		default:
+			return ParseAction{}, false
+		}
+	}
+	if shifts != 1 || names != 1 {
+		return ParseAction{}, false
+	}
+	word := stackEntryNodeSymbol(s.top())
+	if !symbolHasName(lang, word, "consume") && !symbolHasName(lang, word, "copy") && !symbolHasName(lang, word, "unsafe") {
+		return ParseAction{}, false
+	}
+	first, _ := utf8.DecodeRune(source[min(int(tok.StartByte), len(source)):])
+	if first == '_' || first == '`' || first == '"' || first == '$' || unicode.IsLetter(first) || unicode.IsDigit(first) {
+		return shift, true
+	}
+	return name, true
 }
 
 // swiftNameConflictChoice decides whether a name is read as a type or a value

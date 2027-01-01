@@ -75,6 +75,27 @@ func SwiftGrammar() *Grammar {
 			Str("repeat"),
 			Str("package"),
 			Sym("_parameter_ownership_modifier"),
+			// Modifiers that are ordinary names elsewhere: let prefix = open.
+			Str("prefix"),
+			Str("infix"),
+			Str("postfix"),
+			Str("final"),
+			Str("open"),
+			Str("optional"),
+			Str("dynamic"),
+			Str("required"),
+			Str("override"),
+			Str("convenience"),
+			Str("nonisolated"),
+			Str("weak"),
+			Str("unowned"),
+			Str("mutating"),
+			Str("nonmutating"),
+			// The precedence of the expression that each can begin, so that the
+			// parser decides from the next word.
+			Prec(12, Str("consume")),
+			Prec(12, Str("copy")),
+			Prec(-2, Str("unsafe")),
 		))
 
 	g.Define("identifier",
@@ -681,7 +702,7 @@ func SwiftGrammar() *Grammar {
 		))
 
 	g.Define("optional_type",
-		PrecLeft(0,
+		PrecRight(0,
 			Seq(
 				Field("wrapped",
 					Choice(
@@ -851,6 +872,10 @@ func SwiftGrammar() *Grammar {
 					Sym("opaque_type"),
 					Sym("existential_type"),
 					Sym("dictionary_type"),
+					Seq(
+						Sym("type_modifiers"),
+						Sym("_unannotated_type"),
+					),
 				),
 			),
 			Str(")"),
@@ -1388,6 +1413,36 @@ func SwiftGrammar() *Grammar {
 			),
 		))
 
+	g.Define("unsafe_expression",
+		PrecRight(-2,
+			Seq(
+				Str("unsafe"),
+				Field("expr",
+					Sym("_expression"),
+				),
+			),
+		))
+
+	g.Define("consume_expression",
+		PrecRight(12,
+			Seq(
+				Str("consume"),
+				Field("expr",
+					Sym("_expression"),
+				),
+			),
+		))
+
+	g.Define("copy_expression",
+		PrecRight(12,
+			Seq(
+				Str("copy"),
+				Field("expr",
+					Sym("_expression"),
+				),
+			),
+		))
+
 	g.Define("_await_operator",
 		Alias(
 			Str("await"),
@@ -1475,6 +1530,9 @@ func SwiftGrammar() *Grammar {
 			Sym("super_expression"),
 			Sym("try_expression"),
 			Sym("await_expression"),
+			Sym("unsafe_expression"),
+			Sym("consume_expression"),
+			Sym("copy_expression"),
 			Sym("_referenceable_operator"),
 			Sym("key_path_expression"),
 			Sym("key_path_string_expression"),
@@ -1687,18 +1745,21 @@ func SwiftGrammar() *Grammar {
 	g.Define("capture_list",
 		Seq(
 			Str("["),
-			Seq(
-				Sym("capture_list_item"),
-				Repeat(
-					Seq(
+			Choice(
+				Seq(
+					Sym("capture_list_item"),
+					Repeat(
+						Seq(
+							Str(","),
+							Sym("capture_list_item"),
+						),
+					),
+					Choice(
 						Str(","),
-						Sym("capture_list_item"),
+						Blank(),
 					),
 				),
-				Choice(
-					Str(","),
-					Blank(),
-				),
+				Blank(),
 			),
 			Str("]"),
 		))
@@ -1944,6 +2005,12 @@ func SwiftGrammar() *Grammar {
 					),
 				),
 				Sym("default_keyword"),
+				Seq(
+					Token(
+						Str("@unknown"),
+					),
+					Sym("default_keyword"),
+				),
 			),
 			Str(":"),
 			Sym("statements"),
@@ -3910,6 +3977,14 @@ func SwiftGrammar() *Grammar {
 					Field("must_inherit",
 						Sym("_type"),
 					),
+					Repeat(
+						Seq(
+							Str(","),
+							Field("must_inherit",
+								Sym("_type"),
+							),
+						),
+					),
 				),
 				Blank(),
 			),
@@ -3922,6 +3997,10 @@ func SwiftGrammar() *Grammar {
 					Sym("_equal_sign"),
 					Field("default_value",
 						Sym("_type"),
+					),
+					Choice(
+						Sym("type_constraints"),
+						Blank(),
 					),
 				),
 				Blank(),
@@ -4305,6 +4384,7 @@ func SwiftGrammar() *Grammar {
 		Choice(
 			Str("borrowing"),
 			Str("consuming"),
+			Str("__consuming"),
 		))
 
 	g.Define("use_site_target",
@@ -4515,6 +4595,15 @@ func SwiftGrammar() *Grammar {
 		[]string{"_contextual_simple_identifier", "type_parameter_pack"},
 		[]string{"_contextual_simple_identifier", "type_pack_expansion"},
 		[]string{"_contextual_simple_identifier", "visibility_modifier"},
+		[]string{"_contextual_simple_identifier", "function_modifier"},
+		[]string{"_contextual_simple_identifier", "inheritance_modifier"},
+		[]string{"_contextual_simple_identifier", "property_modifier"},
+		[]string{"_contextual_simple_identifier", "member_modifier"},
+		[]string{"_contextual_simple_identifier", "ownership_modifier"},
+		[]string{"_contextual_simple_identifier", "mutation_modifier"},
+		[]string{"_contextual_simple_identifier", "consume_expression"},
+		[]string{"_contextual_simple_identifier", "copy_expression"},
+		[]string{"_contextual_simple_identifier", "unsafe_expression"},
 	)
 
 	g.SetExternals(
