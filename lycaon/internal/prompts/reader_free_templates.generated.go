@@ -25,6 +25,7 @@ var readerFreeTemplates = map[string]readerfactspec.ReaderFreeKind{
 	"synthesis-evidence":                readerfactspec.ReaderFreeKind("structural_inject"),
 	"utility/activity-change-system":    readerfactspec.ReaderFreeKind("utility"),
 	"utility/activity-change-user":      readerfactspec.ReaderFreeKind("utility"),
+	"utility/call-record":               readerfactspec.ReaderFreeKind("structural_guidance"),
 	"utility/call-result-missing":       readerfactspec.ReaderFreeKind("structural_guidance"),
 	"utility/catalog-discovery":         readerfactspec.ReaderFreeKind("structural_guidance"),
 	"utility/command-result-missing":    readerfactspec.ReaderFreeKind("structural_guidance"),
