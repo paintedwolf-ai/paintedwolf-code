@@ -5,7 +5,6 @@ package prompts
 import "github.com/lycaon/lycaon/internal/readerfactspec"
 
 var declaredReaderFactScalarNames = []string{
-	"agent_tools",
 	"can_any_git_read",
 	"can_ask_user_secret",
 	"can_command_external_selector",
@@ -98,7 +97,6 @@ var declaredReaderFactScalarNames = []string{
 }
 
 var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
-	"agent_tools":                         {Name: "agent_tools", Type: "[]map[string]any", States: "Offered worker tools with required argument summaries."},
 	"can_any_git_read":                    {Name: "can_any_git_read", Type: "bool", States: "At least one workspace root has Git, is not a worker branch, and offers Git inspection forms through command."},
 	"can_ask_user_secret":                 {Name: "can_ask_user_secret", Type: "bool", States: "Ask-user is offered and its projected schema accepts response_type secret and the secret object."},
 	"can_command_external_selector":       {Name: "can_command_external_selector", Type: "bool", States: "Command is offered with external execution and the explicit external selector is visible."},
@@ -221,7 +219,6 @@ var capabilityBindingPrefixes = []string{
 
 // Typed scalar keys generated from platform/host/reader-facts.yaml.
 var (
-	ReaderFactAgentTools                      = ReaderScalarKey[[]map[string]any]{Name: "agent_tools", Type: "[]map[string]any"}
 	ReaderFactCanAnyGitRead                   = ReaderScalarKey[bool]{Name: "can_any_git_read", Type: "bool"}
 	ReaderFactCanAskUserSecret                = ReaderScalarKey[bool]{Name: "can_ask_user_secret", Type: "bool"}
 	ReaderFactCanCommandExternalSelector      = ReaderScalarKey[bool]{Name: "can_command_external_selector", Type: "bool"}

@@ -54,6 +54,15 @@ func TestScanRefusalsFollowTheWayThatWasCalled(t *testing.T) {
 	}
 }
 
+func TestInterruptedCallsReadAsWhatTheHostKnows(t *testing.T) {
+	stock, h, cells := refusalCells(t, []string{"command"})
+	var summary CartesianSummary
+	contractcheck.FailErr(t, "deliver interrupted calls", runInterruptedCalls(t.Context(), stock, h, cells, &summary))
+	if len(summary.Violations) > 0 {
+		t.Fatal(summary.Violations)
+	}
+}
+
 func TestSecretRefusalsNameOnlyFormsTheReaderCanRun(t *testing.T) {
 	stock, h, cells := refusalCells(t, []string{"command"},
 		[]string{"tee", "FILE"}, []string{"yq", "-i", ".", "FILE"}, []string{"external"})

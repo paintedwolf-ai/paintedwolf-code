@@ -92,7 +92,7 @@ An export reads the transcript from one snapshot. It carries messages, tool resu
 
 ## Continuous context budgets
 
-The durable transcript is not the model prompt. Synchronous fitting reduces history toward the model's ceiling without dropping the task or policy; background compaction prepares better projections while canonical messages stay intact, and a view is rebuilt if anything it covers changed. [Prompt assembly](prompt-assembly.md) owns the mechanism.
+The durable transcript is not the model prompt. Synchronous fitting reduces history toward the model's ceiling without dropping the task or policy; background compaction prepares better projections while canonical messages stay intact, and a view is repaired or rebuilt if what it covers changed. [Prompt assembly](prompt-assembly.md) owns the mechanism.
 
 ### Prompt caching
 

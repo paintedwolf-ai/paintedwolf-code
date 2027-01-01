@@ -129,7 +129,6 @@ var readerScalarBehavioralFamily = map[string]string{
 	"surface_publishes_text":   "role_specific",
 	"step_writes":              "role_specific",
 	"card_may_dispatch":        "role_specific",
-	"agent_tools":              "role_specific",
 	"worker_check_ins":         "role_specific",
 
 	// Visual-show scalars.

@@ -10,9 +10,13 @@ Worker dispatch allowlist ({{ surface_id }}); else `DISALLOWED_AGENT`.
 {% endif %}
 
 {% for a in spawn_agents %}
-- **`{{ a.id }}`** — {{ a.description }}{% if a.surface_variable %} ({% if a.can_edit %}edits inline{% else %}routes product writes via workers{% endif %}{% if a.runs_programs %}; runs installed programs{% elif a.can_command %}; runs built-in programs only{% endif %} on this surface){% else %} ({% if a.runs_programs %}runs installed programs{% elif a.can_command %}runs built-in programs only{% else %}no command{% endif %}{% if not a.reads_project %}; cannot read project files{% endif %}){% endif %}{% if a.check_ins %}
-  Reaches you with {% for check_in in a.check_ins %}{% include "partials/coordinator-reach-tool.md" %}{% if not forloop.Last %}, {% endif %}{% endfor %}.{% endif %}
+- **`{{ a.id }}`** — {{ a.description }}{% if a.surface_variable %} ({% if a.can_edit %}edits inline{% else %}routes product writes via workers{% endif %}{% if a.runs_programs %}; runs installed programs{% elif a.can_command %}; runs built-in programs only{% endif %} on this surface){% else %} ({% if a.runs_programs %}runs installed programs{% elif a.can_command %}runs built-in programs only{% else %}no command{% endif %}{% if not a.reads_project %}; cannot read project files{% endif %}){% endif %}
 {% endfor %}
+{% if reach_groups %}
+Workers reach you with:
+{% for group in reach_groups %}- {% for id in group.agent_ids %}**`{{ id }}`**{% if not forloop.Last %}, {% endif %}{% endfor %}
+  {% for check_in in group.check_ins %}{% include "partials/coordinator-reach-tool.md" %}{% if not forloop.Last %}, {% endif %}{% endfor %}
+{% endfor %}{% endif %}
 
 {% if program_agent_ids %}Workers that run installed programs, such as a compiler, a package manager or the project's test runner: `{{ program_agent_ids|join:"`, `" }}`.{% elif profile_command_external_exec %}No worker here runs installed programs, such as a compiler, a package manager or the project's test runner. Run them yourself with `command`.{% else %}Installed programs, such as a compiler, a package manager or the project's test runner, cannot be run now: no worker here runs them, and neither can you.{% endif %}
 

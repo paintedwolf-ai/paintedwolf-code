@@ -34,6 +34,8 @@ type programStream struct {
 	truncated bool
 	mappings  *commandprogram.MappingBuffer
 	hostSpans []hostOriginSpan
+	// wrote is told after each write.
+	wrote func()
 }
 
 func newProgramStream(ctx context.Context, limit int64, admission tooloutput.SpillAdmission, memory *toolcontract.ProgramMemory) *programStream {
@@ -113,6 +115,9 @@ func (s *programStream) writeLocatedWithOrigin(p []byte, hostOrigin bool) (int, 
 	s.size += int64(n)
 	if hostOrigin && n > 0 {
 		s.hostSpans = append(s.hostSpans, hostOriginSpan{start: start, end: start + int64(n)})
+	}
+	if s.wrote != nil {
+		s.wrote()
 	}
 	if s.follower != nil && n > 0 {
 		var followErr error

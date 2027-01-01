@@ -109,7 +109,7 @@ func TestStopSignalsOnlyTheBoundProcessInstance(t *testing.T) {
 	stop := func(target stopTarget) (int, string) {
 		t.Helper()
 		var stderr bytes.Buffer
-		result, err := jobs.stop(t.Context(), "kill", stopPlan{signal: "TERM", targets: []stopTarget{target}}, commandprogram.Streams{Error: &stderr})
+		result, err := jobs.stop(t.Context(), "kill", stopPlan{signal: "TERM", targets: []stopTarget{target}}, commandprogram.Streams{Error: &stderr}, nil)
 		testutil.FailErr(t, "stop", err)
 		return result.Status, stderr.String()
 	}
@@ -132,7 +132,7 @@ func TestStopSignalsOnlyTheBoundProcessInstance(t *testing.T) {
 	}
 	process, err := hostprocess.Observe(foreign.Process.Pid)
 	testutil.FailErr(t, "observe foreign process", err)
-	_, err = jobs.stop(t.Context(), "kill", stopPlan{signal: "TERM", targets: []stopTarget{{process: process}}}, commandprogram.Streams{})
+	_, err = jobs.stop(t.Context(), "kill", stopPlan{signal: "TERM", targets: []stopTarget{{process: process}}}, commandprogram.Streams{}, nil)
 	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ProcessNotOwned {
 		t.Fatalf("stop of a foreign process = %v", err)
 	}

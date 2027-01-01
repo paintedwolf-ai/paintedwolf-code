@@ -147,6 +147,9 @@ host_facts:
    type: bool
  - name: paintedwolf.mid_turn_citation_attempted
    type: bool
+ - name: paintedwolf.mid_turn_uncited_told
+   type: bool
+   observation: True when this request already told the agent that uncited text stays hidden, and the agent has published no update since.
  - name: paintedwolf.mid_turn_dispatch_observed
    type: bool
    observation: True when the handles a refused wait names include a worker dispatch.
@@ -682,6 +685,18 @@ host_facts:
    type: (string) -> int
  - name: paintedwolf.tool_arg_bool
    type: (string) -> bool
+ - name: paintedwolf.call_did_not_run
+   type: bool
+   observation: True when an interrupted tool call never reached its tool.
+   diagnostic: true
+ - name: paintedwolf.call_result_lost
+   type: bool
+   observation: True when an interrupted tool call ran and its result was not kept.
+   diagnostic: true
+ - name: paintedwolf.call_run_unknown
+   type: bool
+   observation: True when the host does not know whether an interrupted tool call ran.
+   diagnostic: true
  - name: paintedwolf.changes_conflicted
    type: list<string>
    diagnostic: true
@@ -2791,9 +2806,6 @@ host_facts:
  - name: paintedwolf.provider
    type: string
    diagnostic: true
- - name: paintedwolf.pwd
-   type: string
-   diagnostic: true
  - name: paintedwolf.redirect
    type: bool
    diagnostic: true
@@ -2829,9 +2841,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.command_exit_status
    type: int
-   diagnostic: true
- - name: paintedwolf.saved_output_paths
-   type: list<string>
    diagnostic: true
  - name: paintedwolf.receipt_token
    type: string
@@ -3172,6 +3181,10 @@ host_facts:
  - name: paintedwolf.later_round_unsettled
    type: bool
    observation: True when a later round of the worker has not settled.
+   diagnostic: true
+ - name: paintedwolf.proposal_not_stored
+   type: bool
+   observation: True when the host could not store the workflow proposal that this call made.
    diagnostic: true
  - name: paintedwolf.promotion_in_flight
    type: bool

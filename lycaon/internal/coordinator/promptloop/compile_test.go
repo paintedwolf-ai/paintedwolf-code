@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -498,7 +499,7 @@ func TestWorkerGrantReceiptsBindOnlyTheDeclaredProjection(t *testing.T) {
 	raw := tools.ToolMeta{
 		Name:               toolcontract.ToolPython,
 		Description:        "base",
-		DescriptionEffects: map[string]string{string(modelcall.ToolPythonSecrets): "conditional"},
+		DescriptionEffects: map[string]string{toolschema.MutationClause: "writes", toolschema.PythonSecretClause: "conditional"},
 		ArgsSchema:         map[string]any{"type": "object"},
 	}
 	reg := tools.NewDefaultRegistry()
@@ -524,11 +525,13 @@ func TestWorkerGrantReceiptsBindOnlyTheDeclaredProjection(t *testing.T) {
 		}
 		return to.ToolSelection.TransitionReceipts(from.ToolSelection, before, to.Sources)
 	}
-	for _, grant := range []bool{false, true} {
-		from := project(tools.ProjectPythonDescription(raw, grant))
-		next := tools.ProjectPythonDescription(raw, !grant)
-		if got := receipts(from, project(next)); len(got) != 1 || got[0].Reason != string(modelcall.ToolPythonSecrets) {
-			t.Fatalf("transition from grant=%t produced %+v", grant, got)
+	readOnly, writes := toolcontract.PythonAuthority{ReadOnly: true}, toolcontract.PythonAuthority{}
+	secrets := toolcontract.PythonAuthority{ResolvesSecrets: true}
+	for _, change := range [][2]toolcontract.PythonAuthority{{readOnly, writes}, {writes, readOnly}, {writes, secrets}, {secrets, writes}} {
+		from := project(tools.ProjectPythonDescription(raw, change[0]))
+		next := tools.ProjectPythonDescription(raw, change[1])
+		if got := receipts(from, project(next)); len(got) != 1 || got[0].Reason != string(modelcall.ToolPythonEffects) {
+			t.Fatalf("transition %+v produced %+v", change, got)
 		}
 		next.ArgsSchema = map[string]any{"type": "object", "required": []any{"other"}}
 		if got := receipts(from, project(next)); len(got) != 0 {

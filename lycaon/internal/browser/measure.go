@@ -286,7 +286,7 @@ func probeElementsWithReach(page *rod.Page, selectors, styleKeys []string) ([]Me
 	ctx, cancel := pageOperationContext(page.GetContext(), page, ActionTimeout)
 	defer cancel()
 	page = page.Context(ctx)
-	if err := page.WaitLoad(); err != nil {
+	if err := awaitDocument(page); err != nil {
 		return nil, fmt.Errorf("probe elements wait load: %w", err)
 	}
 	raw, err := page.Eval(`(sels, props) => {

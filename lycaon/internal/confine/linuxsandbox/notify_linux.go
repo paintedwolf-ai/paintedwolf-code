@@ -219,7 +219,11 @@ func (s *supervisor) decideAndPerform(target *targetProcess, n seccompNotif, fd,
 	}
 	switch req.Op {
 	case OpListen:
-		return rawResult(unix.Syscall(unix.SYS_LISTEN, uintptr(sock), uintptr(n.Args[1]), 0))
+		result, errno := rawResult(unix.Syscall(unix.SYS_LISTEN, uintptr(sock), uintptr(n.Args[1]), 0))
+		if port := boundPort(sock); errno == 0 && req.HostListener && port != 0 {
+			s.refusals.listens(port)
+		}
+		return result, errno
 	case OpBind:
 		bind := func() (int64, unix.Errno) {
 			return rawResult(unix.Syscall(unix.SYS_BIND, uintptr(sock), uintptr(unsafe.Pointer(&raw[0])), uintptr(len(raw))))
@@ -254,6 +258,22 @@ func refusalOperation(op SocketOp) string {
 		return "network-bind"
 	}
 	return "network-outbound"
+}
+
+// boundPort is the TCP port sock is bound to, or zero.
+func boundPort(sock int) uint16 {
+	address, err := unix.Getsockname(sock)
+	if err != nil {
+		return 0
+	}
+	switch address := address.(type) {
+	case *unix.SockaddrInet4:
+		return uint16(address.Port) // #nosec G115 -- the kernel reports a 16-bit port
+	case *unix.SockaddrInet6:
+		return uint16(address.Port) // #nosec G115 -- the kernel reports a 16-bit port
+	default:
+		return 0
+	}
 }
 
 // decodeAddress fills the request's address from the supervisor's copy.

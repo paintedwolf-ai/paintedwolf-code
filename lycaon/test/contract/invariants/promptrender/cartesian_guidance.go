@@ -3,6 +3,7 @@ package promptrender
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/catalogview"
@@ -206,7 +207,6 @@ func renderReachBoundGuidance(
 				{"tool": "command", "handles": nil, "message_id": "m-2", "conclusion": `"ok"`},
 				{"tool": "", "handles": nil, "message_id": "m-3"},
 			},
-			"reference_only":  true,
 			"sources_omitted": 2,
 		}},
 		{"compaction/continuation-record", map[string]any{
@@ -217,6 +217,7 @@ func renderReachBoundGuidance(
 		}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "summary", "through_ord": 12, "summary_through_ord": 8,
+			"unsummarized_from_ord": 9, "unsummarized_through_ord": 12,
 			"facts": []string{"Fact A"}, "completed": []string{"Step 1"},
 			"reacquire": []string{"Re-read a.go"},
 			"compacted_sources": []map[string]any{
@@ -228,19 +229,25 @@ func renderReachBoundGuidance(
 			"sources_omitted": 3,
 		}},
 		{"compaction/continuation-record", map[string]any{
-			"level": "summary", "through_ord": 10, "summary_through_ord": 10, "reference_only": false,
+			"level": "summary", "through_ord": 10, "summary_through_ord": 9, "unsummarized_from_ord": 10, "unsummarized_through_ord": 10,
 		}},
 		{"compaction/continuation-record", map[string]any{
-			"level": "summary", "through_ord": 0, "summary_through_ord": 0, "reference_only": false,
+			"level": "summary", "through_ord": 10, "summary_through_ord": 10,
+		}},
+		{"compaction/continuation-record", map[string]any{
+			"level": "summary", "through_ord": 10, "summary_through_ord": 0, "unsummarized_from_ord": 1, "unsummarized_through_ord": 10,
 		}},
 		{"enrich/overlay-rebase-conflict", map[string]any{"overlay_id": "ov-1", "worker": "impl-1", "conflict_paths": []string{"a.go", "b.go"}}},
 		{"recall/body-missing", map[string]any{"handle": readHandle1, "message_id": "m-1", "after_ord": 1, "through_ord": 2}},
 		{"recall/history-continuation", map[string]any{"after_ord": 5, "through_ord": 10}},
 		{"recall/record-request", map[string]any{"message_id": "m-1", "after_ord": 1, "through_ord": 2}},
-		{"utility/command-output-omitted", map[string]any{"complete": true, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
-		{"utility/command-output-omitted", map[string]any{"complete": true, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": recordrelations.ReadRowCommand(readRelation, "worker-1", int64(5))}},
-		{"utility/command-output-omitted", map[string]any{"complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
-		{"utility/command-output-omitted", map[string]any{"complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": recordrelations.ReadRowCommand(readRelation, "worker-1", int64(5))}},
+		{"utility/command-output-omitted", map[string]any{"unchecked": false, "complete": true, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
+		{"utility/command-output-omitted", map[string]any{"unchecked": false, "complete": true, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": recordrelations.ReadRowCommand(readRelation, "worker-1", int64(5))}},
+		{"utility/command-output-omitted", map[string]any{"unchecked": false, "complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
+		{"utility/command-output-omitted", map[string]any{"unchecked": false, "complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": recordrelations.ReadRowCommand(readRelation, "worker-1", int64(5))}},
+		{"utility/command-output-omitted", map[string]any{"unchecked": true, "complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
+		{"utility/command-output-omitted", map[string]any{"unchecked": false, "complete": false, "omitted_lines": "0", "omitted_size": "0 bytes", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 0, "end_line": 0, "read_command": ""}},
+		{"utility/command-output-omitted", map[string]any{"unchecked": true, "complete": false, "omitted_lines": "0", "omitted_size": "0 bytes", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 0, "end_line": 0, "read_command": ""}},
 	}
 	for _, reason := range []string{"storage_full", "too_large", "write_failed"} {
 		cases = append(cases, struct {
@@ -471,6 +478,12 @@ func renderStructuralGuidanceVariants(
 			data map[string]any
 		}{"utility/call-result-missing", data})
 	}
+	for _, data := range callRecordStates() {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{"utility/call-record", data})
+	}
 	for _, user := range []bool{false, true} {
 		cases = append(cases, struct {
 			ref  string
@@ -513,6 +526,47 @@ func missingResultStates() []map[string]any {
 		state(false, false, "", []string{"main.go"}, 0),
 		state(false, false, "", []string{"main.go", "data.db"}, 7),
 	}
+}
+
+// callRecordStates are the calls whose output was refused: each thing a call can
+// have done on its own, and all of them together, for a call that ended and for
+// one that was cut off.
+func callRecordStates() []map[string]any {
+	facts := []map[string]any{
+		{"changed": []string{"main.go"}},
+		{"changed": []string{"main.go", "data.db"}, "changed_more": 7},
+		{"changed_unnamed": true},
+		{"records": []string{"plan"}},
+		{"records": []string{"plan", "findings"}},
+		{"notices": []string{"plan 3: another change came first."}},
+		{"exited": true, "exit_status": 0},
+		{"exited": true, "exit_status": 2},
+		{"running": "shell-1"},
+		{"ended": "shell-1"},
+		{"jobs": []string{"job-1"}},
+		{"jobs": []string{"job-1", "job-2"}},
+		{"worker": "path-explorer-1"},
+		{"instruction": "queued"},
+		{"step_done": true},
+		{"verdict": "approve"},
+		{"report_accepted": true},
+		{"operation": "overlay_promotion", "state": "promoted"},
+	}
+	all := map[string]any{}
+	for _, fact := range facts {
+		maps.Copy(all, fact)
+	}
+	delete(all, "changed_unnamed")
+	delete(all, "ended")
+	var states []map[string]any
+	for _, fact := range append(facts, all) {
+		for _, interrupted := range []bool{false, true} {
+			state := maps.Clone(fact)
+			state["interrupted"] = interrupted
+			states = append(states, state)
+		}
+	}
+	return states
 }
 
 func renderZeroToolUtilityPrompts(

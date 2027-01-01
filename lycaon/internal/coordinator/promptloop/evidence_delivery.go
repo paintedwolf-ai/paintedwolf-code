@@ -69,7 +69,7 @@ func projectedInvocationReceipt(tc api.ToolCall, run toolInvocation, settled inv
 		Tool:             tc.Name,
 		ToolCallID:       tc.ID,
 		Status:           settled.Status,
-		Invoked:          settled.Invoked,
+		Invoked:          settled.InvokedFact(),
 		Failure:          settled.Failure,
 		Isolation:        settled.Isolation,
 		SourceRevision:   settled.SourceRevision,

@@ -106,3 +106,61 @@ func TestStreamCatalogWorkBudgetClassifiesAsStreamLimitError(t *testing.T) {
 		}
 	}
 }
+
+// Screening can stop anywhere. What it released by then is a beginning of what
+// the whole screening releases, so a secret across its end leaves no piece there.
+func TestStreamStoppedAnywhereReleasesNoPieceOfASecret(t *testing.T) {
+	const managed, shaped = "orchard value 7731\nsecond line", "fixture_123456abcdef"
+	rule := config.Rule{RuleID: "fixture", Description: "Synthetic fixture", Regex: regexp.MustCompile(`fixture_[a-z0-9]{12}`), Keywords: []string{"fixture"}}
+	detector := detect.NewDetector(config.Config{Rules: map[string]config.Rule{"fixture": rule}, Keywords: map[string]struct{}{"fixture": {}}})
+	stopped := &StreamLimitError{Resource: "screen_work_units", Maximum: 1, Observed: 2}
+	for name, secret := range map[string]string{"managed": managed, "shaped": shaped} {
+		t.Run(name, func(t *testing.T) {
+			m := &Matcher{detector: detector}
+			m.SetScreenWindow(256, 128)
+			m.SetHarvestSource(func(context.Context) []HarvestedValue {
+				return []HarvestedValue{managedValue(managed, testReference)}
+			})
+			screen := func(raw string, stopAt int) (string, error) {
+				var out bytes.Buffer
+				checks := 0
+				_, err := m.ScreenBytes(t.Context(), strings.NewReader(raw), &out, "", StreamPolicy{}, StreamBounds{InputBytes: 1 << 20, OutputBytes: 1 << 20, MemoryBytes: 32 << 20, DetectorWork: 1 << 36}, nil, func() error {
+					if checks++; checks == stopAt {
+						return stopped
+					}
+					return nil
+				}, nil)
+				return out.String(), err
+			}
+			partial := 0
+			for offset := range 300 {
+				raw := strings.Repeat(".", offset) + " " + secret + " " + strings.Repeat(".", 600)
+				whole, err := screen(raw, 0)
+				testutil.FailErr(t, "screen whole", err)
+				if strings.Contains(whole, secret) {
+					t.Fatalf("offset %d: the whole screening released the secret", offset)
+				}
+				for stopAt := 1; ; stopAt++ {
+					released, err := screen(raw, stopAt)
+					if err == nil {
+						break
+					}
+					if !strings.HasPrefix(whole, released) {
+						t.Fatalf("offset %d, stop %d: released %q, not a beginning of %q", offset, stopAt, released, whole)
+					}
+					for n := 3; n <= len(secret); n++ {
+						if strings.HasSuffix(released, secret[:n]) {
+							t.Fatalf("offset %d, stop %d: a piece of the secret ends the release: %q", offset, stopAt, released)
+						}
+					}
+					if released != "" && released != whole {
+						partial++
+					}
+				}
+			}
+			if partial == 0 {
+				t.Fatal("no stop released a part")
+			}
+		})
+	}
+}

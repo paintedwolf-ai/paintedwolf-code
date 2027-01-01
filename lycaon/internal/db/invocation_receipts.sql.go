@@ -107,7 +107,7 @@ func (q *Queries) GetInvocationReceipt(ctx context.Context, id string) (Invocati
 const interruptRunningInvocationReceipts = `-- name: InterruptRunningInvocationReceipts :execrows
 UPDATE invocation_receipts
 SET status = 'interrupted', evidence_kind = 'recovery', failure_code = 'TOOL_OWNER_INTERRUPTED',
-	failure_class = 'interrupted', failure_retryable = 1, failure_owner_ref = owner, settled_at = ?
+	failure_class = 'interrupted', failure_retryable = CASE WHEN invoked = 0 THEN 1 ELSE 0 END, failure_owner_ref = owner, settled_at = ?
 WHERE status = 'running'
 `
 
@@ -122,7 +122,7 @@ func (q *Queries) InterruptRunningInvocationReceipts(ctx context.Context, settle
 const interruptRunningSessionInvocationReceipts = `-- name: InterruptRunningSessionInvocationReceipts :execrows
 UPDATE invocation_receipts
 SET status = 'interrupted', evidence_kind = 'user_stop', failure_code = 'TOOL_OWNER_INTERRUPTED',
-	failure_class = 'interrupted', failure_retryable = 1, failure_owner_ref = owner, settled_at = ?
+	failure_class = 'interrupted', failure_retryable = CASE WHEN invoked = 0 THEN 1 ELSE 0 END, failure_owner_ref = owner, settled_at = ?
 WHERE session_id = ? AND status = 'running'
 `
 
@@ -542,6 +542,18 @@ func (q *Queries) ListSettledInvocationReceiptsWithoutResult(ctx context.Context
 	return items, nil
 }
 
+const markInvocationReceiptStarted = `-- name: MarkInvocationReceiptStarted :execrows
+UPDATE invocation_receipts SET invoked = NULL WHERE id = ? AND status = 'running'
+`
+
+func (q *Queries) MarkInvocationReceiptStarted(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markInvocationReceiptStarted, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const settleInvocationReceipt = `-- name: SettleInvocationReceipt :execrows
 UPDATE invocation_receipts
 SET status = ?, invoked = ?, evidence_kind = ?, evidence_ref = ?, owner_ref = ?,
@@ -553,7 +565,7 @@ WHERE id = ? AND status = 'running'
 
 type SettleInvocationReceiptParams struct {
 	Status               string         `json:"status"`
-	Invoked              int64          `json:"invoked"`
+	Invoked              sql.NullInt64  `json:"invoked"`
 	EvidenceKind         string         `json:"evidence_kind"`
 	EvidenceRef          string         `json:"evidence_ref"`
 	OwnerRef             string         `json:"owner_ref"`

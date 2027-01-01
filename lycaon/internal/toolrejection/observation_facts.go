@@ -38,7 +38,6 @@ var rejectCodeObservation = map[string]string{
 	policycode.CommandOptionFileChanged.String():             "option_file_changed",
 	policycode.FzfHistoryRefused.String():                    "policy_denied",
 	policycode.FzfTerminalRequired.String():                  "terminal_required",
-	policycode.CommandPwdNotCwd.String():                     "pwd_not_cwd",
 	policycode.CommandRedirectionUnsupported.String():        "redirection_unsupported",
 	policycode.BrowserUnavailable.String():                   "unavailable",
 	policycode.CaptureActionsBounds.String():                 "resource_limit",

@@ -36,13 +36,6 @@ func TestCommandSurfaceRejectsRenderGuidance(t *testing.T) {
 		},
 		{
 			tool: "command",
-			reject: &toolrejection.ToolReject{Code: policycode.CommandPwdNotCwd, Data: map[string]any{
-				"command": "go mod tidy", "cwd": "@app/src", "pwd": "@app/src/subdir",
-			}},
-			want: []string{"env.PWD", "@app/src/subdir", "resolved working directory"},
-		},
-		{
-			tool: "command",
 			reject: &toolrejection.ToolReject{Code: policycode.CommandInFlight, Data: map[string]any{
 				"live_command_handles": []string{"command-1"}, "handles_text": "command-1",
 			}},

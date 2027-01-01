@@ -281,6 +281,13 @@ func TestTurnCancellationDoesNotReplaceOwnerOutcome(t *testing.T) {
 			testutil.FailErr(t, "open call", err)
 			run := toolInvocation{receipt: receipt, invoked: true, failure: tc.failure}
 			run.captures.commandProgram = tc.program
+			if tc.want == api.InvocationStatusInterrupted {
+				var ran *bool
+				if tc.program == nil {
+					ran = new(true)
+				}
+				run.noteInterruption(ran, invocation.InterruptedCallFacts("command", ran))
+			}
 			run.facts.Outcome = api.ToolResultOutcomeCompleted
 			if tc.failure != nil {
 				run.facts.Outcome = api.ToolResultOutcomeError
@@ -290,7 +297,7 @@ func TestTurnCancellationDoesNotReplaceOwnerOutcome(t *testing.T) {
 			settled, err := batch.settleToolResult(ctx, api.ToolCall{Name: "command"}, tools.ToolContext{}, api.Message{ID: "result"}, run)
 			testutil.FailErr(t, "settle after cancellation", err)
 			got := settled.receipt
-			if got.Status != tc.want || !got.Invoked || (got.Failure == nil) != (tc.want == api.InvocationStatusCompleted) {
+			if got.Status != tc.want || got.WasInvoked() == (tc.program != nil) || (got.Failure == nil) != (tc.want == api.InvocationStatusCompleted) {
 				t.Fatalf("settlement = %+v, want %v with owner failure %v", got, tc.want, tc.failure)
 			}
 			if tc.want == api.InvocationStatusInterrupted && got.Failure.Code != policycode.ToolOwnerInterrupted.String() {

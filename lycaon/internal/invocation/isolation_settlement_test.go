@@ -102,7 +102,7 @@ func TestIsolationSettlementStaysOnSelectedOwnerReceipt(t *testing.T) {
 	if settled.Owner != contract.Owner || settled.Owner == "isolation" {
 		t.Fatalf("isolation changed selected owner from %q to %q", contract.Owner, settled.Owner)
 	}
-	if settled.Invoked {
+	if !settled.NotInvoked() {
 		t.Fatal("pre-owner isolation stop recorded the subsystem owner as invoked")
 	}
 	if settled.Failure == nil || settled.Failure.Code != policycode.SandboxWriteRootDenied.String() ||
@@ -127,7 +127,7 @@ func TestIsolationSettlementStaysOnSelectedOwnerReceipt(t *testing.T) {
 		},
 	})
 	testutil.FailErr(t, "settle low-level isolation observation", err)
-	if settled.Owner != contract.Owner || !settled.Invoked || settled.Failure != nil ||
+	if settled.Owner != contract.Owner || !settled.WasInvoked() || settled.Failure != nil ||
 		settled.Isolation == nil || settled.Isolation.Code != policycode.SandboxTryWriteRoot.String() {
 		t.Fatalf("low-level isolation receipt = %+v", settled)
 	}
@@ -234,7 +234,7 @@ func TestInvocationReceiptSettlesOwnerSeamTerminalRejection(t *testing.T) {
 			},
 		})
 		testutil.FailErr(t, "settle "+tc.tool+" owner-seam rejection", err)
-		if settled.Status != api.InvocationStatusRejected || !settled.Invoked ||
+		if settled.Status != api.InvocationStatusRejected || !settled.WasInvoked() ||
 			settled.Isolation == nil || settled.Isolation.Code != outcome.Code.String() ||
 			settled.Failure == nil || settled.Failure.Code != outcome.Code.String() {
 			t.Fatalf("%s owner-seam receipt = %+v", tc.tool, settled)

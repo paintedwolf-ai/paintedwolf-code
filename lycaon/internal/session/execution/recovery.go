@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -206,6 +207,7 @@ func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.Un
 	toolResult.ToolCallID = rec.ToolCallID
 	toolResult.AssistantMessageID = item.AssistantMessageID
 	toolResult.Invocation = &rec
+	toolResult.FilesChangedUnknown = changesUnknown(rec)
 	return api.Message{
 		ID:         uuid.NewString(),
 		Role:       api.MessageRoleTool,
@@ -217,21 +219,34 @@ func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.Un
 	}, nil
 }
 
+// changesUnknown reports whether a call without a stored result may have changed
+// files: its kind of tool can, and it ran or nothing says that it did not.
+func changesUnknown(rec api.InvocationReceipt) bool {
+	switch rec.Lifecycle {
+	case toolcontract.LifecycleReadOnly.String(), toolcontract.LifecycleDBTransaction.String(), toolcontract.LifecycleEphemeralControl.String():
+		return false
+	}
+	return !rec.NotInvoked()
+}
+
 func (m *Recovery) interruptedResult(ctx context.Context, sessionID string, rec api.InvocationReceipt) (*api.ToolResult, error) {
-	code := policycode.ToolOwnerInterrupted
-	content := code.String()
+	reject := &toolrejection.ToolReject{
+		Code: policycode.ToolOwnerInterrupted,
+		Data: invocation.InterruptedCallFacts(rec.Tool, rec.Invoked),
+	}
 	if m.calls != nil {
 		changed, err := m.calls.InterruptedChanges(ctx, rec.Tool, sessionID, rec.ToolCallID)
 		if err != nil {
 			return nil, err
 		}
 		if changed != nil {
-			content, code = toolrejection.RenderReject(changed, m.rejects).Error(), changed.Code
+			maps.Copy(reject.Data, changed.Data)
+			reject.Code = changed.Code
 		}
 	}
-	return guidance.ComposeToolResult(content, guidance.ToolResultFacts{
+	return guidance.ComposeToolResult(toolrejection.RenderReject(reject, m.rejects).Error(), guidance.ToolResultFacts{
 		Outcome: api.ToolResultOutcomeError,
-		Codes:   []policycode.Code{code},
+		Codes:   []policycode.Code{reject.Code},
 	}), nil
 }
 
@@ -255,18 +270,15 @@ func (m *Recovery) completedResult(ctx context.Context, sessionID string, rec ap
 	return guidance.ComposeToolResult(content, guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeCompleted}), nil
 }
 
-// shownChanges bounds the names a missing result lists.
-const shownChanges = 20
-
 func (c CompletedCall) facts(rec api.InvocationReceipt) map[string]any {
-	shown := c.Changed[:min(len(c.Changed), shownChanges)]
+	shown, more := guidance.ShownNames(c.Changed)
 	return map[string]any{
 		"read_only": rec.Lifecycle == toolcontract.LifecycleReadOnly.String(),
 		// An accepted report is kept in the result alone.
 		"report_lost":  rec.Tool == toolcontract.ToolCompleteLeg,
 		"worker":       c.Worker,
 		"changed":      shown,
-		"changed_more": len(c.Changed) - len(shown),
+		"changed_more": more,
 	}
 }
 

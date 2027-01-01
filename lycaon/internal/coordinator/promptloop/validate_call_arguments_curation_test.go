@@ -45,12 +45,25 @@ func (l *argValidationLedger) Begin(_ context.Context, in invocation.Start) (*ap
 	return r, nil
 }
 
+func (l *argValidationLedger) MarkStarted(_ context.Context, id string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if r := l.receipts[id]; r != nil {
+		r.Invoked = nil
+	}
+	return nil
+}
+
 func (l *argValidationLedger) Settle(_ context.Context, id string, in invocation.Settlement) (*api.InvocationReceipt, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	r := l.receipts[id]
 	r.Status = in.Status
-	r.Invoked = in.Invoked
+	if in.InvokedUnknown {
+		r.Invoked = nil
+	} else {
+		r.Invoked = new(in.Invoked)
+	}
 	r.Failure = in.Failure
 	return r, nil
 }
@@ -64,6 +77,10 @@ func (l *argValidationLedger) ListSessionPage(context.Context, string, string, i
 }
 
 func (l *argValidationLedger) InterruptRunning(context.Context) (int64, error) { return 0, nil }
+
+func (*argValidationLedger) InterruptedCallRan(context.Context, string) (*bool, error) {
+	return nil, nil
+}
 
 func setupArgValidationLoop(
 	t *testing.T,

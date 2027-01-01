@@ -28,7 +28,7 @@ func writeNetworkRules(b *strings.Builder, c Confinement) error {
 	if c.Network == NetworkDirectIP || c.Browser {
 		writeLocalListenRules(b)
 	} else if c.LocalListen {
-		writeListenGrantRules(b, c.LocalListenPorts)
+		writeListenGrantRules(b, c.LocalListenPorts, c.refusalTag)
 	}
 	// One fact carries local outbound authority and its port limits.
 	if c.Network != NetworkDirectIP && c.LoopbackConnect {
@@ -103,8 +103,9 @@ func writeLocalListenRules(b *strings.Builder) {
 	b.WriteString("(allow network-inbound (local ip \"localhost:*\"))\n")
 }
 
-// writeListenGrantRules narrows an approved listener by port.
-func writeListenGrantRules(b *strings.Builder, ports []uint16) {
+// writeListenGrantRules narrows an approved listener by port. A bound action's
+// rules report when a process listens.
+func writeListenGrantRules(b *strings.Builder, ports []uint16, tag string) {
 	if len(ports) == 0 {
 		writeLocalListenRules(b)
 		return
@@ -112,7 +113,11 @@ func writeListenGrantRules(b *strings.Builder, ports []uint16) {
 	for _, p := range ports {
 		endpoint := sbplString("localhost:" + strconv.Itoa(int(p)))
 		b.WriteString("(allow network-bind (local ip " + endpoint + "))\n")
-		b.WriteString("(allow network-inbound (local ip " + endpoint + "))\n")
+		report := ""
+		if tag != "" {
+			report = " (with report)" + ruleMessage(tag, " "+listenMarker+strconv.Itoa(int(p)))
+		}
+		b.WriteString("(allow network-inbound (local ip " + endpoint + ")" + report + ")\n")
 	}
 }
 

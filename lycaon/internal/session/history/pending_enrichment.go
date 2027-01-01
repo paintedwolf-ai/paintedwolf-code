@@ -97,11 +97,11 @@ func (p *pendingEnrichment) claimDiscretionary(sessionID, episodeID string) bool
 }
 
 // stage durably stages completed valid enrichment and promotes it
-// immediately only on cold open (no active rendered prefix) or as the single
-// discretionary adoption permitted for one valid episode without an
-// intervening required break. Otherwise the staged candidate waits durably
+// immediately when nothing rendered would be lost (no active prefix, or an
+// active record without findings) or as the single discretionary adoption
+// permitted for one valid episode without an intervening required break. Otherwise the staged candidate waits durably
 // for the next eligible boundary (necessary cut, cold open, or restart rebuild).
-func (p *pendingEnrichment) stage(ctx context.Context, st Compaction, coldOpen bool, info compaction.SessionInfo, snapshot store.CompactionView, view *store.CompactionView, chunkRevision int64) (bool, error) {
+func (p *pendingEnrichment) stage(ctx context.Context, st Compaction, immediate bool, info compaction.SessionInfo, snapshot store.CompactionView, view *store.CompactionView, chunkRevision int64) (bool, error) {
 	episodeID := compactionEpisodeID(snapshot.Generation, snapshot.CoveredThroughOrd, snapshot.CoveredThroughID, snapshot.SourceSeq)
 	candidate := store.PendingCompactionEnrichment{
 		SourceGeneration:  snapshot.Generation,
@@ -122,10 +122,10 @@ func (p *pendingEnrichment) stage(ctx context.Context, st Compaction, coldOpen b
 	if !staged {
 		return false, synthesisStale
 	}
-	// Cold open adopts without spending the discretionary budget; an active
-	// rendered prefix allows at most one discretionary adoption until the
+	// An immediate adoption does not spend the discretionary budget; an active
+	// rendered prefix otherwise allows at most one discretionary adoption until the
 	// next required break.
-	if coldOpen || p.claimDiscretionary(info.ID, episodeID) {
+	if immediate || p.claimDiscretionary(info.ID, episodeID) {
 		return st.PromotePendingCompactionEnrichment(ctx, info.ID, candidate)
 	}
 	return false, nil

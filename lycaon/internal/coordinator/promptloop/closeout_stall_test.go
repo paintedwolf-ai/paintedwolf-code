@@ -307,7 +307,7 @@ func TestRetainedAnswerSurvivesObservingToolsOnly(t *testing.T) {
 				if output, ok := tc.results[name]; ok {
 					result := &api.ToolResult{Tool: name, ToolCallID: name + "-1", AssistantMessageID: assistant, Content: output}
 					if tc.refused {
-						result.Invocation = &api.InvocationReceipt{Status: api.InvocationStatusRejected}
+						result.Invocation = &api.InvocationReceipt{Status: api.InvocationStatusRejected, Invoked: new(bool)}
 					}
 					history = append(history, api.Message{Role: api.MessageRoleTool, ToolResult: result})
 				}

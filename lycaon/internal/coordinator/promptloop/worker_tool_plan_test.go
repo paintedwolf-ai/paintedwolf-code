@@ -82,15 +82,13 @@ func TestTaskSpawnAllowlistForTurnKeepsAgentsOfAnEmptyProject(t *testing.T) {
 	}
 }
 
-func TestTaskSpawnCommitted(t *testing.T) {
-	if !taskSpawnCommitted("task", &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted, Dispatch: &api.WorkerDispatch{WorkerID: "j"}}, true) {
-		t.Fatal("expected committed")
+func TestStartedWorkerNeedsATaskAndItsWorker(t *testing.T) {
+	started := toolInvocation{captures: toolCaptures{callRecord: callRecord{dispatch: &api.WorkerDispatch{WorkerID: "j"}}}}
+	if !started.startedWorker("task") {
+		t.Fatal("a task with a worker did not count as started")
 	}
-	if taskSpawnCommitted("task", &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted}, true) {
-		t.Fatal("expected not committed")
-	}
-	if taskSpawnCommitted("read", &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted, Dispatch: &api.WorkerDispatch{WorkerID: "j"}}, true) {
-		t.Fatal("expected not committed for read")
+	if (toolInvocation{}).startedWorker("task") || started.startedWorker("read") {
+		t.Fatal("a worker was counted without a task that started it")
 	}
 }
 
