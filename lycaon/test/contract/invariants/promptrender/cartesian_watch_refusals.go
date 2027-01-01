@@ -47,6 +47,7 @@ func queryRefusals() map[watchcommand.QueryRefusal][]sqlshape.Refusal {
 		watchcommand.QueryRelationWithheld:      relationReason(sqlshape.NonWatchableWithheld),
 		watchcommand.QueryRelationUndeclared:    relationReason(sqlshape.NonWatchableUndeclared),
 		watchcommand.QueryKindRequired:          {{Reason: sqlshape.RefusalKindRequired, Relation: relation}, {Reason: sqlshape.RefusalKindRequired, Relation: relation, Kind: "probe_kind"}},
+		watchcommand.QueryKindUnread:            {{Reason: sqlshape.RefusalKindUnread, Relation: relation}},
 		watchcommand.QueryColumnNotApplicable:   {{Reason: sqlshape.RefusalColumnNotApplicable, Relation: relation, Column: column, Kind: "probe_kind"}},
 		watchcommand.QueryTargetUnbound:         {{Reason: sqlshape.RefusalTargetUnbound, Relation: relation}},
 		watchcommand.QuerySnapshotScopedID:      {{Reason: sqlshape.RefusalSnapshotScopedID, Relation: relation, Column: column}},

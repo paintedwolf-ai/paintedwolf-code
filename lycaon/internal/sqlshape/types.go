@@ -124,6 +124,8 @@ const (
 	RefusalRelationNotWatchable  RefusalReason = "relation_not_watchable"
 	RefusalRelationRemoved       RefusalReason = "relation_removed"
 	RefusalKindRequired          RefusalReason = "kind_required"
+	// RefusalKindUnread refuses a statement in a form whose kinds cannot be read here.
+	RefusalKindUnread RefusalReason = "kind_unread"
 	RefusalFeedsOwnDelivery      RefusalReason = "feeds_own_delivery"
 	RefusalTempObject            RefusalReason = "temp_object"
 	RefusalCrossDatabase         RefusalReason = "cross_database"
@@ -169,6 +171,7 @@ var refusalPrecedence = []RefusalReason{
 	RefusalRelationRemoved,
 	RefusalRecordsUnavailable,
 	RefusalKindRequired,
+	RefusalKindUnread,
 	RefusalFeedsOwnDelivery,
 	RefusalTempObject,
 	RefusalCrossDatabase,

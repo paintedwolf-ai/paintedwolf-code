@@ -51,6 +51,9 @@ values:
   - id: kind_required
     comment: is a query that does not say which kinds of rows it reads, or names one that does not exist.
     groups: [unwatchable]
+  - id: kind_unread
+    comment: is a query in a form whose kinds the host cannot read.
+    groups: [unwatchable]
   - id: column_not_applicable
     comment: is a condition on a column that is empty for the kinds read.
     groups: [unwatchable]

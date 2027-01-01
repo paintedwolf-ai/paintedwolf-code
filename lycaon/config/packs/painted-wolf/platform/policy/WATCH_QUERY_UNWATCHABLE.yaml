@@ -18,7 +18,7 @@ fix: '{{ paintedwolf.reason_fix }}'
 instead: Do not assume that the query is being watched
 x-paintedwolf-reasons:
   fact: paintedwolf.rejection_reason
-  values: [invalid_sql, unknown_object, unknown_database, filter_required, query_fails, writes, no_change_source, relation_history, relation_feeds_delivery, relation_host_operation, relation_withheld, relation_undeclared, kind_required, column_not_applicable, target_unbound, snapshot_scoped_id, undeclared_function, nondeterministic, clock_dependent, time_shape, calendar_shape, never_due, occurrence_source, since_unsupported, occurrence_shape, order_sensitive, subquery_rows, unread_rows, unprovable, unstable_order, transition_key, parameters, other] # codegen:WatchQueryRefusal.unwatchable
+  values: [invalid_sql, unknown_object, unknown_database, filter_required, query_fails, writes, no_change_source, relation_history, relation_feeds_delivery, relation_host_operation, relation_withheld, relation_undeclared, kind_required, kind_unread, column_not_applicable, target_unbound, snapshot_scoped_id, undeclared_function, nondeterministic, clock_dependent, time_shape, calendar_shape, never_due, occurrence_source, since_unsupported, occurrence_shape, order_sensitive, subquery_rows, unread_rows, unprovable, unstable_order, transition_key, parameters, other] # codegen:WatchQueryRefusal.unwatchable
   words:
     invalid_sql:
       cause: 'The query is not valid SQL.'
@@ -59,6 +59,9 @@ x-paintedwolf-reasons:
     kind_required:
       cause: '{% if paintedwolf.watch_kind %}{{ paintedwolf.watch_relation }} has no kind named {{ paintedwolf.watch_kind }}.{% else %}The query does not say which kinds of {{ paintedwolf.watch_relation }} it reads, and each kind changes with other records.{% endif %}'
       fix: '{% if paintedwolf.watch_kind %}Use a kind that {{ paintedwolf.watch_relation }} has.{% else %}Add a condition on kind, with = or IN, to the WHERE clause. Join it to other conditions with AND.{% endif %}'
+    kind_unread:
+      cause: 'The host reads the kinds of {{ paintedwolf.watch_relation }} from the WHERE clause of a plain SELECT, and cannot read them in a query of this form.'
+      fix: 'Use one SELECT without WITH, CASE, a window function or a nested SELECT that gives a value, and name the kinds in its WHERE clause with = or IN.'
     column_not_applicable:
       cause: 'Rows of {{ paintedwolf.watch_relation }} with the kind {{ paintedwolf.watch_kind }} never have a {{ paintedwolf.watch_column }}.'
       fix: 'Leave {{ paintedwolf.watch_column }} out of the condition, or read another kind.'
@@ -197,6 +200,12 @@ x-paintedwolf-scenarios:
     vars:
       reason: kind_required
       watch_kind: worker
+      watch_relation: messages
+      profile: coordinator
+      tool: command
+  - id: kind_unread
+    vars:
+      reason: kind_unread
       watch_relation: messages
       profile: coordinator
       tool: command

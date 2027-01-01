@@ -1,4 +1,4 @@
-package session_test
+package coordinatorcontrol_test
 
 import (
 	"testing"

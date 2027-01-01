@@ -133,7 +133,7 @@ func checkBranchExpressions(req AnalyzeRequest, br *SelectBranch, aliases map[st
 		walkExpr(item.Expr, func(e Expr) {
 			switch n := e.(type) {
 			case ClockKeywordExpr:
-				rc.add(Refusal{Reason: RefusalClockDependent})
+				rc.add(Refusal{Reason: RefusalClockDependent, Function: strings.ToLower(n.Keyword)})
 			case FuncCallExpr:
 				checkFuncCallExpr(n, rc)
 			case ColumnRef:
@@ -158,7 +158,7 @@ func checkBranchExpressions(req AnalyzeRequest, br *SelectBranch, aliases map[st
 		walkExpr(br.Where, func(e Expr) {
 			switch n := e.(type) {
 			case ClockKeywordExpr:
-				rc.add(Refusal{Reason: RefusalClockDependent})
+				rc.add(Refusal{Reason: RefusalClockDependent, Function: strings.ToLower(n.Keyword)})
 			case FuncCallExpr:
 				checkFuncCallExpr(n, rc)
 			case ColumnRef:
@@ -178,7 +178,7 @@ func checkTimelessExpr(expr Expr, aliases map[string]string, specs map[string]Re
 	walkExpr(expr, func(e Expr) {
 		switch n := e.(type) {
 		case ClockKeywordExpr:
-			rc.add(Refusal{Reason: RefusalClockDependent})
+			rc.add(Refusal{Reason: RefusalClockDependent, Function: strings.ToLower(n.Keyword)})
 		case FuncCallExpr:
 			checkFuncCallExpr(n, rc)
 		case ColumnRef:

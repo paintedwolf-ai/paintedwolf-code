@@ -19,7 +19,7 @@ func checkFullSQL(req AnalyzeRequest, tokens []Token, specs map[string]RelationS
 			}
 		}
 		if spec.QuestionRelation {
-			rc.add(Refusal{Reason: RefusalKindRequired, Relation: rel})
+			rc.add(Refusal{Reason: RefusalKindUnread, Relation: rel})
 		}
 	}
 	checkFullSQLRows(tokens, specs, rc)

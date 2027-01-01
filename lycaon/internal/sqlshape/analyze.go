@@ -46,9 +46,9 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 	}
 
 	var rc refusalCollector
-	hasClockKW := tokensHaveClockKeyword(tokens)
-	if hasClockKW {
-		rc.add(Refusal{Reason: RefusalClockDependent})
+	clockKeyword := findClockKeyword(tokens)
+	if clockKeyword != "" {
+		rc.add(Refusal{Reason: RefusalClockDependent, Function: clockKeyword})
 	}
 
 	// Parameter count check.
@@ -100,7 +100,7 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 		}
 		return nil, rc.best
 	}
-	if len(readOrder) == 0 && !hasClockKW && !hasTemporalFunc {
+	if len(readOrder) == 0 && clockKeyword == "" && !hasTemporalFunc {
 		rc.add(Refusal{Reason: RefusalNoChangeSource})
 	}
 
@@ -329,13 +329,14 @@ func normalizeTransitions(req AnalyzeRequest) []Transition {
 	return slices.Clone(defaultKeylessTransitions)
 }
 
-func tokensHaveClockKeyword(tokens []Token) bool {
+// findClockKeyword returns the first keyword that gives the time, or "".
+func findClockKeyword(tokens []Token) string {
 	for _, tok := range tokens {
 		if tok.Kind == TokIdent && isClockKeyword(tok.Upper) {
-			return true
+			return strings.ToLower(tok.Upper)
 		}
 	}
-	return false
+	return ""
 }
 
 func checkDeliveryEffects(dest string, readOrder []string, readRelNames map[string]string, saved []SavedObject, catalog CatalogView, rc *refusalCollector) {
