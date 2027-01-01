@@ -82,54 +82,6 @@ func (f ToolResultFacts) WithRowSecrets(found rowsecrets.Found) ToolResultFacts 
 	return f
 }
 
-// RowWrites is what one write did in one relation. A repeated fact has the same
-// Write and counts once.
-type RowWrites struct {
-	Relation      recordrelations.Name
-	Write         string
-	Changed, Same int
-	// Unmatched is the form of a statement that succeeded and wrote no row.
-	Unmatched recordrelations.WriteFormKind
-}
-
-// WithRowWrites adds what writes did in record relations.
-func (f ToolResultFacts) WithRowWrites(writes ...RowWrites) ToolResultFacts {
-	out := slices.Clone(f.RowWrites)
-	for _, w := range writes {
-		if !slices.Contains(out, w) {
-			out = append(out, w)
-		}
-	}
-	f.RowWrites = out
-	return f
-}
-
-// RenderRowWrites says for each relation what the writes did there, and for each
-// form of statement that wrote no row that it did not.
-func RenderRowWrites(writes []RowWrites) []string {
-	var lines []string
-	add := func(line string) {
-		if line != "" && !slices.Contains(lines, line) {
-			lines = append(lines, line)
-		}
-	}
-	for _, w := range writes {
-		changed, same := 0, 0
-		for _, other := range writes {
-			if other.Relation == w.Relation {
-				changed, same = changed+other.Changed, same+other.Same
-			}
-		}
-		add(recordrelations.RowsChanged(w.Relation, changed, same))
-	}
-	for _, w := range writes {
-		if rel, ok := recordrelations.Lookup(string(w.Relation)); ok && w.Unmatched != "" {
-			add(recordrelations.Unmatched(rel, w.Unmatched))
-		}
-	}
-	return lines
-}
-
 // RecordOutcomeNotice names the outcome that one record of a relation had, and
 // the row of somebody else that caused it when that is another one.
 type RecordOutcomeNotice struct {
