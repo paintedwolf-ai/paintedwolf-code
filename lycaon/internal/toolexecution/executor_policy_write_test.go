@@ -397,7 +397,9 @@ func TestWorkflowReviewCoversAbsentRestoreAndBinaryWrites(t *testing.T) {
 				restorer := &native.RestoreVersionTool{Boundary: boundary, ContentApply: content}
 				registry := tools.NewDefaultRegistry()
 				testutil.FailErr(t, "register restore", registry.Register("restore_version", restorer.Run))
-				approvalGate := settings.NewBypassApprovalGate()
+				rules, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+				testutil.FailErr(t, "create approval store", err)
+				approvalGate := settings.NewRuleApprovalGate(rules, settingstest.EmptySources())
 				executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvalGate), registry, "implement")
 				executor.Approvals.SetCheckpointManager(t.Context(), manager, approvalGate)
 				executor.Approvals.SetContentReview(content)
