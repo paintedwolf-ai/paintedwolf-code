@@ -69,7 +69,7 @@ class WW03ReceiptTests(unittest.TestCase):
                 if retry == "fresh":
                     self.assertEqual(result["status"], "passed")
                     self.assertEqual(parked.call_count, 2)
-                    self.assertEqual(driver.call_wait.call_args.args[0], [{"kind": "process_done", "handles": ["fresh"]}])
+                    self.assertEqual(driver.call_wait.call_args.args[0], "wait fresh")
                 else:
                     self.assertEqual(result["status"], "incomplete")
                     self.assertEqual(result["barrier_error"]["phase"], "c02.retry")

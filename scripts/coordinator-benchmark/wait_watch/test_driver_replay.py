@@ -145,7 +145,7 @@ class _FakeApp:
                 "pending": True,
                 "id": "req-resumed",
                 "session_id": "sess-fake",
-                "tools": ["command", "wait", "watch", "watch_control"],
+                "tools": ["command"],
                 "messages": [{"role": "user", "content": report}],
             }
 
@@ -163,7 +163,7 @@ class _FakeApp:
                 "pending": True,
                 "id": "req-1",
                 "session_id": "sess-fake",
-                "tools": ["command", "wait", "watch", "watch_control"],
+                "tools": ["command"],
                 "messages": [{"role": "user", "content": body["text"]}],
             }
             return {"operation_id": body["operation_id"]}
@@ -175,8 +175,9 @@ class _FakeApp:
                 self._pending = None
                 return {"ok": True}
             call = calls[0]
-            cid, name, args = call["id"], call["name"], call.get("args") or {}
-            if name == "command":
+            cid, args = call["id"], call["args"]
+            waits = "timeout" in args["command"]
+            if not waits:
                 program = args["command"].rpartition("\nSQL\n")[2]
                 with sqlite3.connect(self._db_path) as db:
                     db.execute(
@@ -201,13 +202,13 @@ class _FakeApp:
                     "pending": True,
                     "id": "req-2",
                     "session_id": "sess-fake",
-                    "tools": ["command", "wait", "watch", "watch_control"],
+                    "tools": ["command"],
                     "messages": [{"role": "tool", "content": f"started {self._handle}"}],
                 }
-            elif name == "wait":
+            else:
                 with sqlite3.connect(self._db_path) as db:
                     db.execute(
-                        "INSERT INTO invocation_receipts(id, session_id, tool_call_id, tool_name, status) VALUES (?, 'sess-fake', ?, 'wait', 'completed')",
+                        "INSERT INTO invocation_receipts(id, session_id, tool_call_id, tool_name, status) VALUES (?, 'sess-fake', ?, 'command', 'completed')",
                         ("rcpt-wait-1", cid),
                     )
                 if self._exit_code is not None:
@@ -226,7 +227,7 @@ class _FakeApp:
                         "pending": True,
                         "id": "req-3",
                         "session_id": "sess-fake",
-                        "tools": ["command", "wait", "watch", "watch_control"],
+                        "tools": ["command"],
                         "messages": [{"role": "tool", "content": report}],
                     }
                 else:

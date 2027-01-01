@@ -116,9 +116,8 @@ class TestWw07RestartReceipts(unittest.TestCase):
                     {"standing_watch": {"watch_id": "kept", "owner_person_id": "owner", "state": "enabled"}},
                 ]
                 driver = Mock()
-                driver.call_watch.side_effect = [
-                    (None, None, {"handle": "discard", "standing_draft": True}),
-                    (None, None, {"handle": "retain", "standing_draft": True}),
+                driver.propose_standing_watch.side_effect = [
+                    {"handle": "discard", "standing_draft": True}, {"handle": "retain", "standing_draft": True},
                 ]
                 observer = Mock()
                 with patch.object(ww, "RestartableSidecar", return_value=app), \
@@ -229,7 +228,7 @@ class TestWw07RestartReceipts(unittest.TestCase):
                     {"runs": [{"run_id": "run-1", "session_id": "run-sess-1", "status": run_status}]},
                 ]
                 driver = Mock()
-                driver.call_watch.return_value = (None, None, {"handle": "draft-1", "standing_draft": True})
+                driver.propose_standing_watch.return_value = {"handle": "draft-1", "standing_draft": True}
                 observer = Mock()
                 with patch.object(ww, "RestartableSidecar", return_value=app), \
                         patch.object(ww, "WaitWatchDriver", return_value=driver), \

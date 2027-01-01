@@ -401,7 +401,7 @@ class WaitWatchCheckerAndObserverTests(unittest.TestCase):
                 res = super().request(path, body=body, missing=missing, method=method)
                 if path == "/harness/llm/respond" and isinstance(body, dict):
                     calls = body.get("tool_calls") or []
-                    if calls and calls[0].get("name") == "wait" and self._pending and self._exit_code is not None:
+                    if calls and "timeout" in calls[0]["args"]["command"] and self._pending and self._exit_code is not None:
                         self._pending["messages"] = [{"role": "tool", "content": "placeholder without report"}]
                 return res
 
