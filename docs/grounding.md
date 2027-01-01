@@ -18,7 +18,7 @@ Evidence-producing tool results mint durable records addressed by append-only ha
 
 The transcript is presentation history; the evidence ledger is the resolution substrate. Output is screened for secrets before either commits. Compaction may drop a tool row from the model's context but never rewrites the evidence row, which stays addressable in the session records, so prompt optimization cannot weaken auditability.
 
-Observation identity and file currency are separate. An exact handle keeps resolving its captured body after the file changes; an unqualified path resolves only current observations. The host never substitutes a newer body to make a contradictory historical citation pass. Supersession never invalidates a command, Git, or scan receipt merely because its output mentions the file. A `command#` handle proves that execution and its status; it grants no source read authority and supplies no verification verdict.
+Observation identity and file currency are separate. An exact handle keeps resolving its captured body after the file changes; an unqualified path resolves only current observations. Several of them can hold one line with different text, when the file changed or a worker read its own copy: each observed the line, so the citation stands, on the session's own last reading before a worker's. The host never substitutes a newer body to make a contradictory historical citation pass. Supersession never invalidates a command, Git, or scan receipt merely because its output mentions the file. A `command#` handle proves that execution and its status; it grants no source read authority and supplies no verification verdict.
 
 ## Proof layers
 
