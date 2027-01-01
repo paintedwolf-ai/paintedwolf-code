@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -95,6 +96,8 @@ func (s *Blueprints) BlueprintApprovalMatches(ctx context.Context, projectID, pa
 	return count == 1, err
 }
 
+// RelocateBlueprintPath moves every run bound to from and every chat whose next
+// start waits for it, in one transaction, and returns the chats it touched.
 func (s *Blueprints) RelocateBlueprintPath(ctx context.Context, projectID, from, to string) ([]string, error) {
 	projectID = strings.TrimSpace(projectID)
 	from = strings.TrimSpace(from)
@@ -107,7 +110,8 @@ func (s *Blueprints) RelocateBlueprintPath(ctx context.Context, projectID, from,
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := s.transactions.queries.WithTx(tx).RelocateWorkflowRunBlueprintPaths(ctx, db.RelocateWorkflowRunBlueprintPathsParams{
+	queries := s.transactions.queries.WithTx(tx)
+	rows, err := queries.RelocateWorkflowRunBlueprintPaths(ctx, db.RelocateWorkflowRunBlueprintPathsParams{
 		ToPath:    db.NullString(to),
 		UpdatedAt: timelayout.Format(time.Now().UTC()),
 		ProjectID: projectID,
@@ -135,6 +139,22 @@ func (s *Blueprints) RelocateBlueprintPath(ctx context.Context, projectID, from,
 		}
 		seen[sessionID] = struct{}{}
 		out = append(out, sessionID)
+	}
+	waiting, err := queries.ListSessionsWaitingForBlueprint(ctx, db.ListSessionsWaitingForBlueprintParams{
+		ProjectID: projectID, Field: runstate.PendingBlueprintLaunchField, Path: from,
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, sessionID := range waiting {
+		if err := changeScaffoldVars(ctx, queries, sessionID, func(vars map[string]any) map[string]any {
+			return runstate.SetPendingBlueprintLaunchPath(vars, to)
+		}); err != nil {
+			return nil, err
+		}
+		if _, ok := seen[sessionID]; !ok {
+			out = append(out, sessionID)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
