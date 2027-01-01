@@ -15,4 +15,4 @@ SQL
 
 The coordinator receives this row{% if profile_command_mutation %} and the files you changed{% endif %}, not the text of your replies. So `summary` holds the result itself, such as the whole list, text or answer that was asked for, and never only says that there is one.
 
-Put your own words, {% if mints.read %}line numbers {% endif %}and handles in place of these and double a `'` inside the text. Write `json_array()` for a list that has nothing in it.
+Put your own words{% if mints.read %}, line numbers{% endif %} and handles in place of these and double a `'` inside the text. Write `json_array()` for a list that has nothing in it.

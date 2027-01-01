@@ -19811,15 +19811,17 @@ export interface components {
         SourceTreeRow: {
             address: components["schemas"]["SourceTreeAddress"];
             name: string;
-            /** @enum {string} */
-            kind: "file" | "directory" | "workspace" | "loading" | "empty" | "error";
+            /**
+             * @description unavailable stands for the contents of a folder that cannot be listed right now and has no known entries.
+             * @enum {string}
+             */
+            kind: "file" | "directory" | "workspace" | "loading" | "empty" | "unavailable";
             depth: number;
             expanded: boolean;
             symlink?: boolean;
             deleted?: boolean;
             /** Format: uuid */
             file_id?: string;
-            error?: string;
             /**
              * Format: uuid
              * @description Worker workspace key for kind: workspace rows.

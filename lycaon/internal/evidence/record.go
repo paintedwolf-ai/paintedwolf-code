@@ -150,6 +150,7 @@ type Ledger struct {
 	handleOrder       []string            // stable (kind, ordinal) order for HandlesSorted
 	observationOrder  []string            // chronological assembly order for HandlesNewestFirst
 	unavailableBodies map[string]struct{} // handles whose persisted body blobs failed verification at load
+	ownWrites         map[string][]string // normalized path → digests of what this session itself stored there
 }
 
 // OffenderReport is the bounded reject display for hint templates.

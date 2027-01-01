@@ -296,9 +296,6 @@ func TestCallsThatStartNoProcessSaveNoDraft(t *testing.T) {
 		{"terminal capture without an executable", func() (string, error) {
 			return w.capture.Run(t.Context(), map[string]any{"command": "./missing-command", "terminal_capture": map[string]any{}}, w.tc)
 		}},
-		{"snapshot capture without an executable", func() (string, error) {
-			return w.capture.Run(t.Context(), map[string]any{"command": "./missing-command", "snapshot_capture": map[string]any{}}, w.tc)
-		}},
 		{"desktop capture", func() (string, error) {
 			return w.capture.Run(t.Context(), map[string]any{"command": "screencapture out.png", "terminal_capture": map[string]any{}}, w.tc)
 		}},
@@ -317,13 +314,10 @@ func TestCallsThatStartNoProcessSaveNoDraft(t *testing.T) {
 }
 
 func TestCapturedLaunchRunsTheSavedExecutable(t *testing.T) {
-	for _, capture := range []string{"terminal_capture", "snapshot_capture", "terminal_open"} {
+	for _, capture := range []string{"terminal_capture", "terminal_open"} {
 		t.Run(capture, func(t *testing.T) {
 			w := newLaunchDoorWorld(t)
 			script := scriptStart + "printf 'updated executable' > witness.partial\n" + leaveWitness
-			if capture == "snapshot_capture" {
-				script += "exit 42\n"
-			}
 			w.documents.Type("copy.sh", script)
 			w.documents.Publish = func(path, text string) error {
 				replacement := filepath.Join(w.dir, "replacement.sh")

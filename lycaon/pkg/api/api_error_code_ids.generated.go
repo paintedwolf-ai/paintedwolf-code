@@ -1646,7 +1646,7 @@ func ApiErrorCodeNoEditableFileValues() []ApiErrorCode {
 // published to the notice rail.
 func (v ApiErrorCode) IsNoticeRailSuppressed() bool {
 	switch v {
-	case ApiErrorCodeSourceViewNotFound, ApiErrorCodeSourceWorkspaceMismatch, ApiErrorCodeRateLimited:
+	case ApiErrorCodeSourceViewNotFound, ApiErrorCodeSourceViewRevisionChanged, ApiErrorCodeSourceWorkspaceMismatch, ApiErrorCodeRateLimited:
 		return true
 	}
 	return false
@@ -1654,7 +1654,7 @@ func (v ApiErrorCode) IsNoticeRailSuppressed() bool {
 
 // ApiErrorCodeNoticeRailSuppressedValues returns the notice_rail_suppressed group in vocab order.
 func ApiErrorCodeNoticeRailSuppressedValues() []ApiErrorCode {
-	return []ApiErrorCode{ApiErrorCodeSourceViewNotFound, ApiErrorCodeSourceWorkspaceMismatch, ApiErrorCodeRateLimited}
+	return []ApiErrorCode{ApiErrorCodeSourceViewNotFound, ApiErrorCodeSourceViewRevisionChanged, ApiErrorCodeSourceWorkspaceMismatch, ApiErrorCodeRateLimited}
 }
 
 // IsProjectRemovalUnconfirmed reports whether the value is in the

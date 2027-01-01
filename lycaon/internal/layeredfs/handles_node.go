@@ -285,6 +285,17 @@ func joinRel(parentRel, name string) string {
 	return filepath.ToSlash(parentRel + "/" + name)
 }
 
+// RememberContent records the digest of the content that a reader found in entry's file while writes went
+// on. It holds until the next write, and a listing then needs not read the file. A file written since the
+// listing that returned entry gets none.
+func (c *Core) RememberContent(entry ChangeEntry, sha string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if node := c.state.nodesByID[entry.NodeID]; node != nil && node.gen == entry.Generation && node.writes == entry.Writes {
+		node.knownSHA = sha
+	}
+}
+
 // OpenBackingReader opens a read-only stream to a private node's backing content by NodeID and Generation.
 func (c *Core) OpenBackingReader(nodeID NodeID, gen Generation) (io.ReadCloser, error) {
 	if err := c.barrier.enterOp(); err != nil {

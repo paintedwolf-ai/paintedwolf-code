@@ -16,6 +16,9 @@ const maxStatedFaults = 8
 type RowFaults struct {
 	Faults []argdiag.Fault
 	Forms  []ColumnForm
+	// Columns are all that the row may have, where a fault is about the row and
+	// no column corrects it.
+	Columns []string
 }
 
 // Facts are what a refusal of the row states: each fault and the form of each
@@ -40,6 +43,9 @@ func (found RowFaults) Facts(ctx context.Context) (map[string]any, error) {
 				"size": fault.Size, "limit": fault.Limit, "defect": string(fault.Defect.Kind), "at": fault.Defect.Offset + 1,
 			})
 		}
+	}
+	if len(found.Columns) > 0 {
+		facts["record_columns"] = found.Columns
 	}
 	if len(missing) > 0 {
 		facts["missing_required_paths"] = missing

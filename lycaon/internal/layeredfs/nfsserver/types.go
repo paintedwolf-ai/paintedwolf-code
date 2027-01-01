@@ -6,8 +6,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/layeredfs"
 	nfs "github.com/willscott/go-nfs"
+
+	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 // Default server bounds and protocol constants.

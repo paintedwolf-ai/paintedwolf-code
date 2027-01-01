@@ -5,4 +5,4 @@
 **Git on write workers:** Whether a write worker's view carries Git depends on the view; the worker's own frame states it.{% if can_read.source_changes %} Without Git, `source_files` in the folder's database of a worker lists what it changed, and `source_diff('<path>', 'baseline', 'head')` compares one file with its start.{% endif %}
 
 {% if session_scratch_dir %}
-**Scratch:** Keep notes, raw output and temporary scripts under `$scratch/`, not in the project. Each worker's `$scratch` is its own private folder: what you need from a worker comes back in its result, not as a scratch path.{% endif %}
+**Scratch:** Keep notes, raw output and temporary scripts under `$scratch/`, not in the project.{% endif %}

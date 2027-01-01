@@ -1,6 +1,10 @@
 package search
 
-import "time"
+import (
+	"time"
+
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 // ProjectScopeMode describes how the query narrows project visibility.
 type ProjectScopeMode string
@@ -131,6 +135,8 @@ type CompileContext struct {
 	RootSessionScope string
 	// StoreOnly drops the live-code leg.
 	StoreOnly bool
+	// WithoutKind leaves out store hits in messages of this kind. Empty keeps all.
+	WithoutKind api.MessageKind
 	// IncludeTombstoned includes retained addresses of deleted sessions.
 	IncludeTombstoned bool
 }

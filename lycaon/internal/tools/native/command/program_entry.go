@@ -191,6 +191,11 @@ type programRun struct {
 // freezes frame and surface, records the program, evaluates it under
 // supervision, settles it and returns the bounded owner projection.
 func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext) (string, error) {
+	return r.run(ctx, tool, args, tc, nil)
+}
+
+// run is Run with variables that the host adds to the program's environment.
+func (r *ProgramRuntime) run(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, environment []string) (string, error) {
 	source, tc, err := validateProgramCall(tool, args, tc)
 	if err != nil {
 		return "", err
@@ -309,7 +314,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		}
 		releaseOutputs()
 	}
-	run.launch.environment, err = programEnvironment(tc)
+	run.launch.environment, err = programEnvironment(tc, environment...)
 	if err != nil {
 		return "", endUnstartedProgram(ctx, r, run, err)
 	}

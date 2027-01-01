@@ -38,6 +38,7 @@ func rowRefusals() []rowRefusal {
 		{"too few", recordrelations.ScanRequests, map[string]any{"paths": `[]`}},
 		{"too long", recordrelations.UserQuestions, map[string]any{"secret": `{"name": "` + strings.Repeat("n", 81) + `"}`}},
 		{"unknown member", recordrelations.FanoutLegs, map[string]any{"scope": `{"folder": "app"}`}},
+		{"unknown column", recordrelations.Workers, map[string]any{"agent_type": "reader", "brief": `{"goal": "g", "done_when": ["d"]}`, "stop": int64(1)}},
 		{"open object", recordrelations.WorkflowCompositions, map[string]any{"params": `[]`}},
 		{"pattern", recordrelations.StandingWatches, map[string]any{"conditions": `[{"kind": "git_ref", "root": "app", "ref": "main"}]`}},
 		{"none of the forms", recordrelations.StandingWatches, map[string]any{"conditions": `[{"kind": "moon"}]`}},
@@ -53,8 +54,9 @@ func runRowRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 	}
 	type refused struct {
 		rowRefusal
-		forms []catalogview.ColumnForm
-		facts map[string]any
+		forms   []catalogview.ColumnForm
+		columns []string
+		facts   map[string]any
 	}
 	var rows []refused
 	for _, one := range rowRefusals() {
@@ -74,7 +76,7 @@ func runRowRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 			return err
 		}
 		facts["record_relation"], facts["database_row"] = string(one.relation), r.Position
-		rows = append(rows, refused{rowRefusal: one, forms: found.Forms, facts: facts})
+		rows = append(rows, refused{rowRefusal: one, forms: found.Forms, columns: found.Columns, facts: facts})
 	}
 	faults := make([]error, len(cells))
 	err = runCellSweeps(ctx, cells, sum, func(ctx context.Context, i int, cell oarproducers.AuthCell, part *CartesianSummary) error {
@@ -90,6 +92,11 @@ func runRowRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 			for _, form := range row.forms {
 				if !strings.Contains(obs.Body, form.Form.String()) {
 					faults[i] = errors.Join(faults[i], fmt.Errorf("%s: the refusal does not give the form of %s: %+v", label, form.Column, obs))
+				}
+			}
+			for _, column := range row.columns {
+				if !strings.Contains(obs.HostActions, column) {
+					faults[i] = errors.Join(faults[i], fmt.Errorf("%s: the refusal does not name the column %s: %+v", label, column, obs))
 				}
 			}
 			part.Violations = append(part.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)

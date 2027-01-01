@@ -145,7 +145,7 @@ func startPerformer(fs Filesystem) error {
 	}
 	process := -1
 	pid, err := syscall.ForkExec("/proc/self/exe", []string{"pw-confine-performer", PerformerFlag}, &syscall.ProcAttr{
-		Env:   coverageEnvironment(),
+		Env:   helperprocess.Environment(coverageEnvironment()),
 		Files: []uintptr{uintptr(devnull), uintptr(devnull), 2, uintptr(pair[1])},
 		Sys:   &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL, PidFD: &process},
 	})

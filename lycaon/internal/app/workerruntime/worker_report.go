@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -76,9 +78,12 @@ func (r *Runtime) workerReportInput(ctx context.Context, task *wire.WorkerTask, 
 	if err != nil {
 		return workercompletion.WorkerSummaryEvalInput{}, err
 	}
+	var checkout []projectroot.RootRef
 	var workspaceChanges *workercompletion.WorkspaceChangeObservation
 	if task.WorkspaceRoot != "" {
 		changed, changeErr := session.InspectOverlayChanges(ctx, task, projectRoots, "")
+		// Without the copy's record only what the round displayed can be cited.
+		checkout, _ = workspace.BranchRootAddresses(task.WorkspaceRoot)
 		workspaceChanges = &workercompletion.WorkspaceChangeObservation{Paths: changed, Err: changeErr}
 	}
 	bounds, err := manager.Workers.WorkerSummaryFinalizeOpts(ctx, child)
@@ -89,7 +94,7 @@ func (r *Runtime) workerReportInput(ctx context.Context, task *wire.WorkerTask, 
 		AgentType: task.AgentType, MaxChars: bounds.MaxChars, Report: report,
 		ChildSessionID: child.ID, ChildMessages: messages, ProjectDir: projectDir,
 		BaseRevision: r.workerBaseRevision(ctx, task, child.ID),
-		ProjectRoots: projectRoots, ActiveRootID: child.WorkspaceRootID,
+		ProjectRoots: projectRoots, ActiveRootID: child.WorkspaceRootID, Checkout: checkout,
 		WorkspaceChanges: workspaceChanges,
 		WorkspaceCheck:   bounds.WorkspaceCheck, Ledger: workercloseout.LedgerForMessages(bounds.Ledger, messages),
 		SessionLedger: bounds.Ledger,

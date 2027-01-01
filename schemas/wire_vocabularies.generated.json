@@ -555,6 +555,7 @@
         ],
         "notice_rail_suppressed": [
           "source_view_not_found",
+          "source_view_revision_changed",
           "source_workspace_mismatch",
           "rate_limited"
         ],

@@ -184,9 +184,11 @@ func citationTargetsUnavailableBody(ev evidence.Ledger, citation citationmd.Cita
 
 // citationRepairOffer names a replacement the model can actually send for a refused
 // coordinate: the path form with the cited lines the path's numbered records showed,
-// and when they showed none of them the bare handle of its newest record. A coordinate
-// on a worker's record may have no other repair, since nothing lets the coordinator
-// re-read for that worker. It names only what settles when it is sent back.
+// and when they showed none of them the bare handle of the newest record that showed
+// text of the file. A record that only concerns the file, such as a page served from
+// it, is no source for its lines and is never offered for them. A coordinate on a
+// worker's record may have no other repair, since nothing lets the coordinator re-read
+// for that worker. It names only what settles when it is sent back.
 func citationRepairOffer(roots evidence.CitationRoots, ev evidence.Ledger, citation citationmd.Citation) map[string]any {
 	if citation.Line <= 0 && citation.Path == "" {
 		return nil
@@ -211,7 +213,7 @@ func citationRepairOffer(roots evidence.CitationRoots, ev evidence.Ledger, citat
 	end := max(citation.EndLine, citation.Line)
 	active := currentRecords(ev, path)
 	newest := ""
-	if i := slices.IndexFunc(active, func(rec evidence.Record) bool { return !rec.Survey }); i >= 0 {
+	if i := slices.IndexFunc(active, func(rec evidence.Record) bool { return evidence.ShowsText(rec, path) }); i >= 0 {
 		newest = active[i].Handle
 	}
 	if run, ok := evidence.LongestObservedRun(active, path, citation.Line, end); ok {
@@ -219,10 +221,14 @@ func citationRepairOffer(roots evidence.CitationRoots, ev evidence.Ledger, citat
 			return map[string]any{"use": shown.Token()}
 		}
 	}
-	if newest == "" && known && cited.SupersededBy == "" && !cited.IsGate() && !cited.Survey && !ev.BodyUnavailable(citation.Handle) {
+	namesFile := citation.Path != ""
+	if cited := (citationmd.Citation{Path: citation.Path, Line: citation.Line, EndLine: citation.EndLine}); namesFile && citation.Handle != "" && citationSettles(roots, ev, cited) {
+		return map[string]any{"use": cited.Token()}
+	}
+	if newest == "" && !namesFile && known && cited.SupersededBy == "" && !cited.IsGate() && !cited.Survey && !ev.BodyUnavailable(citation.Handle) {
 		newest = citation.Handle
 	}
-	if newest == "" && len(ev.ByPath) == 0 {
+	if newest == "" && !namesFile && len(ev.ByPath) == 0 {
 		newest = newestCitableHandle(ev)
 	}
 	if newest == "" || !citationSettles(roots, ev, citationmd.Citation{Handle: newest}) {
