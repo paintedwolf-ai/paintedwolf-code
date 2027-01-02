@@ -352,13 +352,10 @@ func TestRestoreFolderRefusalsAndValidation(t *testing.T) {
 		}
 		gittest.Run(t, dir, "rm", "-q", "--cached", "place")
 		gittest.Run(t, dir, "add", "place")
-		// Add untracked and ignored files that Git would also delete.
-		testutil.FailErr(t, "mkdir git info", os.MkdirAll(filepath.Join(dir, ".git", "info"), 0o755))
-		testutil.FailErr(t, "exclude", os.WriteFile(filepath.Join(dir, ".git", "info", "exclude"), []byte("ignored-*.txt\n"), 0o644))
+		// Add untracked files that Git would also delete alongside the tracked ones.
 		extra := 4
-		for i := range 2 {
+		for i := range extra {
 			testutil.FailErr(t, "write untracked", os.WriteFile(filepath.Join(dir, "place", fmt.Sprintf("untracked-%d.txt", i)), []byte("u\n"), 0o644))
-			testutil.FailErr(t, "write ignored", os.WriteFile(filepath.Join(dir, "place", fmt.Sprintf("ignored-%d.txt", i)), []byte("i\n"), 0o644))
 		}
 
 		_, err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{

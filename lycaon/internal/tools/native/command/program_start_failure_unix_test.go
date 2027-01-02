@@ -42,7 +42,7 @@ func startFailures(t *testing.T, dir string) map[string]startFailure {
 	write("binary", "\x00\x01\x02\n", 0o755)
 	write("unusable", "#!"+dir+"/plain\n", 0o755)
 	write("rel-unusable", "#!./plain\n", 0o755)
-	write("rel-binary", "#!./binary\n", 0o755)
+	write("rel-orphan", "#!./no-such-interpreter\n", 0o755)
 	long := "./" + strings.Repeat("n", 300)
 	failures := map[string]startFailure{
 		"no such command":                     {word: "no-such-command", status: 127, tried: "no-such-command", reason: "command not found"},
@@ -50,7 +50,7 @@ func startFailures(t *testing.T, dir string) map[string]startFailure {
 		"missing interpreter":                 {word: "./orphan", status: 126, tried: "./orphan", reason: "/no/such/interpreter: bad interpreter: No such file or directory"},
 		"interpreter not executable":          {word: "./unusable", status: 126, tried: "./unusable", reason: dir + "/plain: bad interpreter: Permission denied"},
 		"relative interpreter not executable": {word: "./rel-unusable", status: 126, tried: "./rel-unusable", reason: "./plain: bad interpreter: Permission denied"},
-		"relative interpreter bad format":     {word: "./rel-binary", status: 126, tried: "./rel-binary", reason: "Exec format error"},
+		"relative missing interpreter":        {word: "./rel-orphan", status: 126, tried: "./rel-orphan", reason: "./no-such-interpreter: bad interpreter: No such file or directory"},
 		"folder":                              {word: "./folder", status: 126, tried: "./folder", reason: "Is a directory"},
 		"folder with a slash":                 {word: `"$PWD/folder/"`, status: 126, tried: dir + "/folder/", reason: "Is a directory"},
 		"not executable":                      {word: "./plain", status: 126, tried: "./plain", reason: "Permission denied"},

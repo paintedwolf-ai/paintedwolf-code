@@ -28,6 +28,15 @@ var projectHoldRules = []invariants.Invariant{{
 		invariants.Decl("internal/fseffect", "Replace"),
 		invariants.Decl("internal/gitexec", "Change"),
 	},
+	Exemptions: []invariants.Exemption{
+		{Call: "check", Finding: "violation", Key: "operationDeleteSession", Reason: "session deletion coordinates project lifecycle inside the session deletion owner"},
+		{Call: "check", Finding: "violation", Key: "operationSendPrompt", Reason: "admitted turns hold the project in the turn runner rather than during HTTP submission"},
+		{Call: "check", Finding: "violation", Key: "operationCancelProjectPromotion", Reason: "canceling a promotion takes the exclusive project mutation gate inside the promotion engine"},
+		{Call: "check", Finding: "violation", Key: "operationInvokeProjectCommand", Reason: "reaches MCP provider calls rather than direct project file writes"},
+		{Call: "check", Finding: "violation", Key: "operationInvokeSessionCommand", Reason: "reaches MCP provider calls rather than direct project file writes"},
+		{Call: "check", Finding: "violation", Key: "operationResolveContributionChoices", Reason: "reaches MCP provider calls rather than direct project file writes"},
+		{Call: "check", Finding: "violation", Key: "operationSearchContributionSource", Reason: "reaches MCP provider calls rather than direct project file writes"},
+	},
 	Check: func(r *invariants.Run) {
 		bodies := collectNamedCalls(r, "internal")
 		writes := map[*types.Func]bool{}
@@ -51,7 +60,7 @@ var projectHoldRules = []invariants.Invariant{{
 		}
 		opPaths := operationPaths(pkg)
 		checked := 0
-		for i, file := range pkg.Files {
+		for i := range pkg.Files {
 			ast.Inspect(pkg.Syntax()[i], func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok || len(call.Args) != 3 || !isRegisterV1Operation(pkg.Info, call.Fun) {
@@ -73,7 +82,7 @@ var projectHoldRules = []invariants.Invariant{{
 				if handler == nil || !writes[handler] || holders[handler] {
 					return true
 				}
-				r.ReportAt(call.Args[2].Pos(), invariants.ID{Call: "check", Finding: "violation", Key: file.Site(call.Args[2].Pos())},
+				r.ReportAt(call.Args[2].Pos(), invariants.ID{Call: "check", Finding: "violation", Key: opIdent.Name},
 					"route %s (%s) reaches file or repository writes via %s without holding the project (wrap in s.holdProject / s.holdChatProject or call requestscope.BeginRuntime)",
 					opIdent.Name, opPath, handler.FullName())
 				return true
