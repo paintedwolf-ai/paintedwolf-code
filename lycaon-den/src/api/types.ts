@@ -19705,6 +19705,8 @@ export interface components {
              * @description Chat whose outside locations are shown. Omit for project folders only.
              */
             chat_id?: string;
+            /** @description Saved open folders for the selected chat, applied only to folders without a rule in this view. */
+            disclosures?: components["schemas"]["SourceTreeDisclosure"][];
         };
         SourceTreeToggle: {
             /**
