@@ -732,6 +732,9 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		}
 		if run.tc.Execution.VerificationCheck && run.tc.Effects.Out.SourceRun != nil {
 			outcome.Outcome = run.tc.Effects.Out.SourceRun.Verdict
+			if e.checks.stated.OnlyBookkeeping() {
+				outcome.Outcome = api.SourceVerdictUnverifiable
+			}
 			outcome.Verification = e.checks.verification(outcome.ProgramID, outcome.Outcome, decision)
 			_, _, outcome.Verification.SourceChanged = e.sources.version()
 			e.checks.stateRelated(run.tc.Effects.Out)

@@ -47,13 +47,49 @@ func TestAPlanChangeIsNoCheck(t *testing.T) {
 				if run.IsCheck {
 					checked = append(checked, run.Command)
 				}
-				// A background job has a run of its own, which is no check.
-				if (run.IsCheck || c.checked == "") && (run.Verdict == string(evidence.GateVerdictPassed)) != run.IsCheck {
+				if run.IsCheck && run.Verdict != string(evidence.GateVerdictPassed) {
 					t.Errorf("recorded run %+v", run)
 				}
 			}
 			if strings.Join(checked, ";;") != c.checked {
 				t.Errorf("recorded the checks %q, want %q", checked, c.checked)
+			}
+		})
+	}
+}
+
+// Where only records were to change, the recorded run is the program's own.
+func TestARecordChangeKeepsItsOwnStatusUnderVerify(t *testing.T) {
+	p := newProgramHost(t)
+	for _, c := range []struct {
+		name, statement string
+		failed          bool
+	}{
+		{"an update", "UPDATE plan SET state='done' WHERE id = 1", false},
+		{"a failed update", "UPDATE plan SET state='no such state' WHERE id = 1", true},
+		{"a failed insert", "INSERT INTO plan (title, state) VALUES ('more', 'no such state')", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			program := `sqlite3 "$db/records.db" "` + c.statement + `" | verify`
+			s := p.withClient(t, programModel(map[string]any{"command": program}), wire.CreateSessionRequest{}, "")
+			s.coordinates(t)
+			s.h.SeedProgress(t, t.Context(), s.session)
+			testutil.FailErr(t, "prompt", s.prompt(t.Context()))
+			got := s.outcome(t, "program-1")
+			if (got.Status != 0) != c.failed {
+				t.Fatalf("status %d: %s", got.Status, got.Stderr)
+			}
+			runs, err := s.h.Sessions.Manager.Verification.WorkerSourceRuns(t.Context(), s.session)
+			testutil.FailErr(t, "read recorded runs", err)
+			verdict := evidence.GateVerdictPassed
+			if c.failed {
+				verdict = evidence.GateVerdictFailed
+			}
+			if len(runs) != 1 || runs[0].IsCheck || runs[0].Command != program || runs[0].ExitCode != got.Status || runs[0].Verdict != string(verdict) {
+				t.Errorf("program status %d, recorded %+v", got.Status, runs)
+			}
+			if got.Verification == nil || !got.Verification.OnlyChangedRecords {
+				t.Errorf("verification %+v", got.Verification)
 			}
 		})
 	}
