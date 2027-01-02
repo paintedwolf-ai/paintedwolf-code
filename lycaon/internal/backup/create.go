@@ -62,13 +62,10 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	// Saving a round takes the lock on the stored bodies itself. Taken here first, the two would
-	// wait for each other as soon as a cleanup asks for it in between.
+	defer retainCapture(opts.ConfigDir)()
 	if err := publishMountedRounds(ctx, opts.ConfigDir, opts.SQLDB); err != nil {
 		return Manifest{}, fmt.Errorf("%w: %w", ErrCaptureIncomplete, err)
 	}
-	release := retainCaptureBodies(opts.ConfigDir)
-	defer release()
 	if err := captureOpenDirectories(ctx, opts.ConfigDir, tmpDir, nil); err != nil {
 		return Manifest{}, err
 	}

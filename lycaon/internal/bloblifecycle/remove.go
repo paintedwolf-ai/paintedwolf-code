@@ -11,7 +11,7 @@ import (
 )
 
 // RemoveTree releases managed files only after all archive readers finish.
-// Database deletion commits before the lifecycle lock is acquired.
+// Database deletion commits before the lock is acquired.
 func RemoveTree(dataDir, path string) error {
 	root := filepath.Clean(dataDir)
 	clean := filepath.Clean(path)
@@ -19,9 +19,9 @@ func RemoveTree(dataDir, path string) error {
 	if err != nil || rel == "." || !filepath.IsLocal(rel) {
 		return fmt.Errorf("managed cleanup path is outside the data directory")
 	}
-	lifecycle := ForDevice(dataDir)
-	lifecycle.Lock()
-	defer lifecycle.Unlock()
+	folders := Folders(dataDir)
+	folders.Lock()
+	defer folders.Unlock()
 
 	heldRoot, err := os.OpenRoot(root)
 	if err != nil {

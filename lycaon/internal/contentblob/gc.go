@@ -71,11 +71,11 @@ func runGCPass(ctx context.Context, deps GCDeps) error {
 
 // RunGCBatch keeps reference checks and physical deletion inside one lifecycle.
 func RunGCBatch(ctx context.Context, deps GCDeps) (processed int, err error) {
-	lifecycle := bloblifecycle.ForDevice(deps.DataDir)
-	if !lifecycle.TryLock() {
+	release, ok := bloblifecycle.TryReclaim(deps.DataDir)
+	if !ok {
 		return 0, nil
 	}
-	defer lifecycle.Unlock()
+	defer release()
 	if err := deps.Guard.Verify(); err != nil {
 		return 0, err
 	}
