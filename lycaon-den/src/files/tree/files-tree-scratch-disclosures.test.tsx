@@ -414,7 +414,7 @@ describe("FilesTree scratch folder disclosure persistence", () => {
         await Promise.resolve();
         await Promise.resolve();
         expect(second.discloseCommands).toEqual([]);
-        expect(notices.items()).toEqual([]);
+        expect(notices.index().size).toBe(0);
       } finally {
         registerNoticePublisher(null);
       }
