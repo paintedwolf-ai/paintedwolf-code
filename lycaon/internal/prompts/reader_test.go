@@ -153,8 +153,8 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 			name:            "worker explore_readonly with command offered",
 			profileID:       "explore_readonly",
 			offered:         []string{"command"},
-			requestable:     []string{"fetch_url"},
-			wantRequestable: []string{"fetch_url"},
+			requestable:     []string{"page_open"},
+			wantRequestable: []string{"page_open"},
 			wantHeld: map[string]bool{
 				"command": true,
 				stopsJobs: true,
@@ -162,7 +162,7 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 			wantReachable: map[string]bool{
 				"command":   true,
 				stopsJobs:   true,
-				"fetch_url": true,
+				"page_open": true,
 			},
 		},
 		{

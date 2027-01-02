@@ -4,6 +4,7 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -26,6 +27,14 @@ func skillTestReader(t *testing.T, host HostFacts, turn TurnProjection) Reader {
 		turn.Declared = true
 	}
 	host.WebSearch = true
+	for _, relation := range recordrelations.All() {
+		if relation.Write == nil {
+			continue
+		}
+		for _, op := range relation.Write.Operations {
+			host.RecordServices = append(host.RecordServices, op.Service)
+		}
+	}
 	reader, err := NewReader(host, turn)
 	testutil.FailErr(t, "new reader", err)
 	return reader
@@ -142,7 +151,7 @@ func TestSkillVarsCoordinatorAddressableTools(t *testing.T) {
 	if vars["profile_has_command"] != true {
 		t.Fatalf("floor tool outside Offered must render as addressable: %v", vars["profile_has_command"])
 	}
-	if vars["profile_has_command_output"] != true {
-		t.Fatalf("loadable tool must render as addressable before request_tools: %v", vars["profile_has_command_output"])
+	if vars["profile_has_page_open"] != true {
+		t.Fatalf("loadable tool must render as addressable before request_tools: %v", vars["profile_has_page_open"])
 	}
 }
