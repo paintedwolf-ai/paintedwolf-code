@@ -393,7 +393,8 @@ func TestBlockedPartialAndContinuationRoundProjection(t *testing.T) {
 			t.Fatalf("unit status with CarriesOn = %q, want %q", carriesUnit.Status, api.LegStatusDispatched)
 		}
 
-		// Once round 2 itself finishes complete, the unit becomes complete.
+		// Release round 1's runtime so round 2 can be claimed, then complete round 2.
+		testutil.FailErr(t, "mark round 1 delivered", f.queue.MarkOutcomeDelivered(t.Context(), claimed1.ID))
 		f.claimAndComplete(t, api.WorkerResult{
 			Status:     string(api.WorkerSummaryStatusComplete),
 			Provenance: api.WorkerResultProvenanceCompleteLeg,
