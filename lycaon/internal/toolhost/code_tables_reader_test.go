@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -137,7 +136,7 @@ func TestCodeTablesShareFileReaderWithCat(t *testing.T) {
 		}
 		return nil
 	}
-	revisions := native.ExecutionRevisions{Boundary: f.Runtime.Boundary, Memory: toolcontract.NewProgramMemory(0)}
+	revisions := native.ExecutionRevisions{Boundary: f.Runtime.Boundary}
 	openText := databaseOpenText(revisions, tc)
 
 	_, ok, _, err := openText(t.Context(), secretPath, "guarded.txt", true)
