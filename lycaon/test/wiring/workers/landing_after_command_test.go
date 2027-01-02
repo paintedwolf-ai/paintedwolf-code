@@ -18,10 +18,10 @@ import (
 // notice; reading it in the next call sees the landed file without warning.
 func TestLandingRunsAfterCommandAndSaysWhenSameCallReadsIt(t *testing.T) {
 	for _, tc := range []struct {
-		name         string
-		initial      string
-		landed       string
-		hasInitial   bool
+		name       string
+		initial    string
+		landed     string
+		hasInitial bool
 	}{
 		{
 			name:       "new file read in same call and next call",
