@@ -59,7 +59,7 @@ func newWiredSkillHost(t *testing.T) (*toolhost.Runtime, string) {
 	mgr.Catalog.SetCatalogViewCache(catalogview.NewCache(root, slog.Default()))
 	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create probe session", err)
-	wireSessionToolSources(mgr, rt, nil)
+	WireSessionToolSources(mgr, rt, nil)
 	return rt, sess.ID
 }
 

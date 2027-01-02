@@ -3,6 +3,8 @@ package promptrender
 import (
 	"context"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -133,8 +136,8 @@ func TestPreloadedSkillMatchesTurnReaderThroughPreparation(t *testing.T) {
 			agents := orchestration.NewMemoryAgentRegistry()
 			testutil.FailErr(t, "load agent registry", orchestration.LoadRequiredAgentRegistry(t.Context(), agents))
 			mgr.Profiles.SetAgentRegistry(agents)
-
-			sessions.WireSkillServices(mgr, rt.Skills)
+			mgr.Coordinator.Guards.SetToolMetadata(rt.Executor.Metadata)
+			sessions.WireSessionToolSources(mgr, rt, nil)
 			mgr.Coordinator.Loading.SetLedger(turnload.NewLedger())
 			mgr.Coordinator.Loading.SetSkillBodyRenderer(rt.Skills.RenderSkillBody)
 			mgr.Coordinator.Loading.SetDecider(preloadCellDecider{skill: cell.skill, loadTools: cell.loadTools})
@@ -142,9 +145,18 @@ func TestPreloadedSkillMatchesTurnReaderThroughPreparation(t *testing.T) {
 				return "Perform the requested task with the offered tools.", true, nil
 			})
 
+			repoDir := t.TempDir()
+			testutil.FailErr(t, "create .git dir", os.MkdirAll(filepath.Join(repoDir, ".git"), 0o755))
+			projects := project.NewSQLRegistry(st.DB())
+			createdProject, err := projects.Create(t.Context(), project.CreateParams{
+				Roots: []project.AttachRootParams{{Path: repoDir}},
+			})
+			testutil.FailErr(t, "create test project", err)
+			mgr.SetProjectRegistry(projects)
+
 			parent, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{
 				Posture: api.SessionPostureBuild,
-			}, testdbseed.DefaultProjectID)
+			}, createdProject.ID)
 			testutil.FailErr(t, "create parent session", err)
 			sess := parent
 			in := promptinput.Input{

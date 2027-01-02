@@ -216,7 +216,7 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 		mgr.Catalog.SetCatalogViewCache(deps.Catalog.ViewCache)
 	}
 
-	wireSessionToolSources(mgr, deps.Execution.Host, deps.Settings.HostResources)
+	WireSessionToolSources(mgr, deps.Execution.Host, deps.Settings.HostResources)
 
 	if err := deps.Security.BuildAuthorization(deps.Catalog.ModuleRoot, deps.Agents.ToolProfiles, deps.Settings.Service.Approvals, deps.Execution.Host.Authority.ApprovalGate, deps.Execution.Host.Registry.List, mgr.Profiles.ResolveToolAccess); err != nil {
 		return nil, err
@@ -237,7 +237,9 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 	}, nil
 }
 
-func wireSessionToolSources(mgr *session.Host, host *toolhost.Runtime, hostResources *hostresources.Service) {
+// WireSessionToolSources binds profile, tool metadata, approval, and skill
+// sources between mgr and host.
+func WireSessionToolSources(mgr *session.Host, host *toolhost.Runtime, hostResources *hostresources.Service) {
 	if host != nil && host.Boundary != nil {
 		host.Boundary.SetProfileSource(func(ctx context.Context, sessionID string) []sandbox.ToolProfile {
 			view := mgr.Catalog.ViewForSessionID(ctx, sessionID)
