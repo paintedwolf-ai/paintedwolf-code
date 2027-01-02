@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -300,20 +301,39 @@ func (r *openedRepo) hasObject(ctx context.Context, store *RetainedObjectStore, 
 	return false, nil
 }
 
-// requireObject refuses an object that neither the store nor the repository
-// holds. A canceled search says nothing about the repository.
-func (r *openedRepo) requireObject(ctx context.Context, store *RetainedObjectStore, oid, what string) error {
-	if len(oid) != 40 || !isHexString(oid) || storeHasObjectOnDisk(store, oid) {
-		return nil
+// requireObjects refuses an object that neither the store, the project nor the repository holds. A
+// canceled search says nothing about the repository.
+func (r *openedRepo) requireObjects(ctx context.Context, store *RetainedObjectStore, project []authorizedObjectDir, oids []string) error {
+	missing := slices.DeleteFunc(slices.Clone(oids), func(oid string) bool {
+		return len(oid) != 40 || !isHexString(oid) || storeHasObjectOnDisk(store, oid)
+	})
+	if dirs := presentObjectDirs(project); len(missing) > 0 && len(dirs) > 0 {
+		present, err := presentObjects(ctx, store, dirs, missing)
+		if err != nil {
+			return fmt.Errorf("%w: look for objects in the project: %w", layeredfs.ErrGitPending, err)
+		}
+		missing = slices.DeleteFunc(missing, func(oid string) bool { return present[oid] })
 	}
-	held, err := r.hasObject(ctx, store, oid)
-	if err != nil {
-		return fmt.Errorf("%w: look for %s %s: %w", layeredfs.ErrGitPending, what, oid, err)
-	}
-	if !held {
-		return fmt.Errorf("%w: %w: %s %s missing from retained and private object stores", layeredfs.ErrGitPending, ErrCorruptObjectStore, what, oid)
+	for _, oid := range missing {
+		held, err := r.hasObject(ctx, store, oid)
+		if err != nil {
+			return fmt.Errorf("%w: look for object %s: %w", layeredfs.ErrGitPending, oid, err)
+		}
+		if !held {
+			return fmt.Errorf("%w: %w: object %s is missing", layeredfs.ErrGitPending, ErrCorruptObjectStore, oid)
+		}
 	}
 	return nil
+}
+
+// presentObjects gives those of oids that the store or dirs have.
+func presentObjects(ctx context.Context, store *RetainedObjectStore, dirs, oids []string) (map[string]bool, error) {
+	check, err := newCheckRepo(store.ObjectsDir(), dirs...)
+	if err != nil {
+		return nil, err
+	}
+	defer check.close()
+	return check.present(ctx, oids)
 }
 
 func verifyEstablishedPrivateRepo(
@@ -325,7 +345,7 @@ func verifyEstablishedPrivateRepo(
 	durable durableRepoRecord,
 	hasDurable bool,
 	fallbackGitDir string,
-) (string, string, string, error) {
+) (privateGitDir, lease, initialHead string, project []authorizedObjectDir, err error) {
 	repoRel = cleanSlashRel(repoRel)
 	gitDir := ""
 	leaseID := durable.LeaseID
@@ -348,62 +368,65 @@ func verifyEstablishedPrivateRepo(
 		gitDir = fallbackGitDir
 	}
 	if !isAllowedPrivateGitLocation(mgr, view, viewID, repoRel, gitDir) {
-		return "", "", "", fmt.Errorf("%w: %w: invalid established private repository path %q", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord, gitDir)
+		return "", "", "", nil, fmt.Errorf("%w: %w: invalid established private repository path %q", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord, gitDir)
 	}
 	if _, err := os.Stat(filepath.Join(gitDir, "HEAD")); err != nil {
-		return "", "", "", fmt.Errorf("%w: established private repository HEAD unavailable: %w", layeredfs.ErrGitPending, err)
+		return "", "", "", nil, fmt.Errorf("%w: established private repository HEAD unavailable: %w", layeredfs.ErrGitPending, err)
 	}
 	if mgr == nil || mgr.store == nil {
-		return "", "", "", fmt.Errorf("%w: %w: retained object store unavailable for established private repository", layeredfs.ErrGitPending, ErrCorruptObjectStore)
+		return "", "", "", nil, fmt.Errorf("%w: %w: retained object store unavailable for established private repository", layeredfs.ErrGitPending, ErrCorruptObjectStore)
 	}
 	opened, err := openViewRepo(mgr, view, gitDir)
 	if err != nil {
-		return "", "", "", fmt.Errorf("%w: %w: open established private repository: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, err)
+		return "", "", "", nil, fmt.Errorf("%w: %w: open established private repository: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, err)
 	}
 	defer opened.close()
+	if project, err = view.borrowProject(mgr, repoRel, opened); err != nil {
+		return "", "", "", nil, fmt.Errorf("%w: borrow the project's objects: %w", layeredfs.ErrGitPending, err)
+	}
 	holder := viewID + ":" + repoRel
 	if hasDurable && repo != nil && repo.leaseID != "" && durable.LeaseID != "" && durable.LeaseID != repo.leaseID {
-		return "", "", "", fmt.Errorf("%w: %w: durable lease_id %q does not match active lease %q", layeredfs.ErrGitPending, ErrCorruptObjectStore, durable.LeaseID, repo.leaseID)
+		return "", "", "", nil, fmt.Errorf("%w: %w: durable lease_id %q does not match active lease %q", layeredfs.ErrGitPending, ErrCorruptObjectStore, durable.LeaseID, repo.leaseID)
 	}
 	if !hasDurable && strings.TrimSpace(leaseID) == "" {
 		tipOIDs, _, err := opened.tips(ctx, mgr.store.ObjectsDir())
 		if err != nil || len(tipOIDs) == 0 {
-			return "", "", "", fmt.Errorf("%w: %w: recover private repository refs for %q: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, repoRel, err)
+			return "", "", "", nil, fmt.Errorf("%w: %w: recover private repository refs for %q: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, repoRel, err)
 		}
-		reachable, err := opened.retain(ctx, mgr.store, tipOIDs)
+		_, reachable, err := opened.retain(ctx, mgr.store, retainRequest{tips: tipOIDs, project: project})
 		if err != nil {
-			return "", "", "", fmt.Errorf("%w: %w: recover private repository objects for %q: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, repoRel, err)
+			return "", "", "", nil, fmt.Errorf("%w: %w: recover private repository objects for %q: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, repoRel, err)
 		}
 		leaseID, err = mgr.store.RetainForView(holder, reachable)
 		if err != nil {
-			return "", "", "", fmt.Errorf("%w: %w: reacquire private repository lease for %q: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, repoRel, err)
+			return "", "", "", nil, fmt.Errorf("%w: %w: reacquire private repository lease for %q: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, repoRel, err)
 		}
 	} else if repo == nil || repo.leaseID == "" {
 		if err := reacquirePersistedStoreLease(mgr.store, holder, leaseID); err != nil {
-			return "", "", "", fmt.Errorf("%w: %w: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, err)
+			return "", "", "", nil, fmt.Errorf("%w: %w: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, err)
 		}
 	}
-	// A repository made without any ref holds a lease on nothing. Its later tips are checked below.
-	emptyStart := hasDurable && durable.InitialHeadOID == "" && durable.InitialRefs != nil && len(durable.InitialRefs) == 0
-	if !emptyStart && !storeLeaseBoundAndIntactOnDisk(mgr.store, holder, leaseID) {
-		return "", "", "", fmt.Errorf("%w: %w: retained object store lease %q unavailable for established private repository", layeredfs.ErrGitPending, ErrCorruptObjectStore, leaseID)
+	if !storeLeaseBoundAndIntactOnDisk(mgr.store, holder, leaseID) {
+		return "", "", "", nil, fmt.Errorf("%w: %w: retained object store lease %q unavailable for established private repository", layeredfs.ErrGitPending, ErrCorruptObjectStore, leaseID)
 	}
 	if headOID == "" {
 		if head, hErr := opened.head(); hErr == nil {
 			headOID = head.oid
 		}
 	}
-	if err := opened.requireObject(ctx, mgr.store, headOID, "initial HEAD object"); err != nil {
-		return "", "", "", err
+	named, rErr := opened.namedObjects()
+	var tipOIDs []string
+	if rErr == nil {
+		tipOIDs, rErr = named.beyond(durable.InitialRefs).tips(ctx, mgr.store.ObjectsDir())
 	}
-	tipOIDs, _, rErr := opened.tips(ctx, mgr.store.ObjectsDir())
 	if rErr != nil {
-		return "", "", "", fmt.Errorf("%w: %w: inspect established private repository refs/index: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, rErr)
+		return "", "", "", nil, fmt.Errorf("%w: %w: inspect established private repository refs/index: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, rErr)
 	}
-	for _, refOID := range tipOIDs {
-		if err := opened.requireObject(ctx, mgr.store, refOID, "ref object"); err != nil {
-			return "", "", "", err
-		}
+	if headOID != "" {
+		tipOIDs = append(tipOIDs, headOID)
 	}
-	return gitDir, leaseID, headOID, nil
+	if err := opened.requireObjects(ctx, mgr.store, project, tipOIDs); err != nil {
+		return "", "", "", nil, err
+	}
+	return gitDir, leaseID, headOID, project, nil
 }

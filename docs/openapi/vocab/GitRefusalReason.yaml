@@ -42,6 +42,10 @@ values:
     comment: is an ignored file in the way that the history cannot keep.
   - id: ignored_files_not_kept
     comment: is an ignored file in the way that can hold credentials.
+  - id: folder_holds_repository
+    comment: is a folder in a file's place that holds a Git repository of its own.
+  - id: folder_holds_many_files
+    comment: is a folder in a file's place that holds more files than one restore may remove.
   - id: repository_changed
     comment: is a repository that is not as it was reviewed.
   - id: index_entry_invalid

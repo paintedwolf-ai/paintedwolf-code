@@ -1175,6 +1175,12 @@
       "emit": "guard:command_git_remote",
       "summary": "The Git remote's host was not authorized."
     },
+    "GIT_REPOSITORY_IN_USE": {
+      "branch_instruction": "If it has to go, tell the person{% if paintedwolf.worker_leg %} through your coordinator{% endif %} that {{ paintedwolf.repository_user }} depends on it.",
+      "category": "recoverable",
+      "emit": "guard:git",
+      "summary": "{{ paintedwolf.path }} was not removed."
+    },
     "GIT_REPO_CONFIG_UNSAFE": {
       "branch_instruction": "Report the refusal to the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %}; do not retry the git tool for this repository",
       "category": "recoverable",
@@ -2401,6 +2407,16 @@
       "emit": "guard:sandbox_loopback_connect",
       "summary": "The local service connection request was invalid."
     },
+    "SANDBOX_ONE_USE_TEMP_PATH": {
+      "category": "recoverable",
+      "emit": "guard:sandbox_capability",
+      "summary": "The requested path `{{ paintedwolf.path }}` is a per-run generated temporary path."
+    },
+    "SANDBOX_ONE_USE_TEMP_PATH_REFUSED": {
+      "category": "recoverable",
+      "emit": "guard:sandbox",
+      "summary": "In `{{ tool }}`, the sandbox refused access to one-use temporary paths {{ paintedwolf.refused_one_use_temp_paths }}."
+    },
     "SANDBOX_PATH_RULE_REFUSED": {
       "branch_instruction": "Do not retry with another program, spelling, link or copy",
       "category": "control-plane",
@@ -2839,6 +2855,11 @@
       "category": "recoverable",
       "emit": "guard:command",
       "summary": "The expected snapshot{% if paintedwolf.path %} at {{ paintedwolf.path }}{% endif %} was unavailable after the command completed."
+    },
+    "SNAPSHOT_NOT_CAPTURED": {
+      "category": "informational",
+      "emit": "guard:snapshot_not_captured",
+      "summary": "{% if paintedwolf.snapshot_interrupted %}The snapshot run was interrupted before producing a picture, so no snapshot is attached.{% else %}The snapshot command ended with a nonzero status, so no snapshot is attached.{% endif %}"
     },
     "SNAPSHOT_PROGRAM_RUNNING": {
       "category": "informational",

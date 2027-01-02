@@ -216,6 +216,7 @@ var (
 	GitRemoteChanged                            = Code{"GIT_REMOTE_CHANGED", api.ToolResultUiVisibilityBenign}
 	GitRemoteHostDenied                         = Code{"GIT_REMOTE_HOST_DENIED", api.ToolResultUiVisibilityBenign}
 	GitRepoConfigUnsafe                         = Code{"GIT_REPO_CONFIG_UNSAFE", api.ToolResultUiVisibilityBenign}
+	GitRepositoryInUse                          = Code{"GIT_REPOSITORY_IN_USE", api.ToolResultUiVisibilityBenign}
 	GitRestoreBulkDenied                        = Code{"GIT_RESTORE_BULK_DENIED", api.ToolResultUiVisibilityBenign}
 	GitRestorePathDenied                        = Code{"GIT_RESTORE_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	GitSigningUnsupported                       = Code{"GIT_SIGNING_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
@@ -425,6 +426,8 @@ var (
 	SandboxLocalNetworkDenied                   = Code{"SANDBOX_LOCAL_NETWORK_DENIED", api.ToolResultUiVisibilityBenign}
 	SandboxLoopbackConnectDenied                = Code{"SANDBOX_LOOPBACK_CONNECT_DENIED", api.ToolResultUiVisibilityBenign}
 	SandboxLoopbackConnectRequestInvalid        = Code{"SANDBOX_LOOPBACK_CONNECT_REQUEST_INVALID", api.ToolResultUiVisibilityBenign}
+	SandboxOneUseTempPath                       = Code{"SANDBOX_ONE_USE_TEMP_PATH", api.ToolResultUiVisibilityBenign}
+	SandboxOneUseTempPathRefused                = Code{"SANDBOX_ONE_USE_TEMP_PATH_REFUSED", api.ToolResultUiVisibilityBenign}
 	SandboxPathRuleRefused                      = Code{"SANDBOX_PATH_RULE_REFUSED", api.ToolResultUiVisibilityBenign}
 	SandboxPathTooLong                          = Code{"SANDBOX_PATH_TOO_LONG", api.ToolResultUiVisibilityBenign}
 	SandboxProjectFolderRefused                 = Code{"SANDBOX_PROJECT_FOLDER_REFUSED", api.ToolResultUiVisibilityBenign}
@@ -502,6 +505,7 @@ var (
 	SkillTemplateInvalid                        = Code{"SKILL_TEMPLATE_INVALID", api.ToolResultUiVisibilityBenign}
 	SkillUnknown                                = Code{"SKILL_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	SnapshotFileNotProduced                     = Code{"SNAPSHOT_FILE_NOT_PRODUCED", api.ToolResultUiVisibilityBenign}
+	SnapshotNotCaptured                         = Code{"SNAPSHOT_NOT_CAPTURED", api.ToolResultUiVisibilityBenign}
 	SnapshotProgramRunning                      = Code{"SNAPSHOT_PROGRAM_RUNNING", api.ToolResultUiVisibilityBenign}
 	SourceEvidenceUnmetBeforeCloseout           = Code{"SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	SourceRecoveryApprovalUnavailable           = Code{"SOURCE_RECOVERY_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}

@@ -120,11 +120,12 @@ func AuditMidTurnNote(in MidTurnNoteInput) MidTurnNoteAudit {
 		return audit.withhold(policycode.MidTurnNoteUngrounded.String(), midTurnHandleData(map[string]any{}, in.RecentHandles))
 	}
 	content := strings.TrimSpace(PresentCloseoutMarkdown(draft, resolved))
-	if content == "" && len(draft.ArtifactIDs) == 0 {
+	_, _, acceptedArtifacts := AcceptedDraftReferences(draft, resolved)
+	if content == "" && len(acceptedArtifacts) == 0 {
 		audit.Outcome = MidTurnSilent
 		return audit
 	}
-	audit.Outcome, audit.Content, audit.ArtifactIDs = MidTurnPublish, content, draft.ArtifactIDs
+	audit.Outcome, audit.Content, audit.ArtifactIDs = MidTurnPublish, content, acceptedArtifacts
 	if cited {
 		audit.Grounding = BuildCloseoutCitationGrounding(in.Roots, in.SurfaceID, CoordinatorCompletionReport{
 			Synthesis: content, CitedEvidence: draft.CitedEvidence, CitedURLs: draft.CitedURLs,

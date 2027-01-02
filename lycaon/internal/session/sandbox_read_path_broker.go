@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 
@@ -35,10 +36,17 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		return unusable, nil
 	}
 	proposed := pathSubject.Path
+	if confine.IsOneUseTempPath(proposed) {
+		return command.SandboxReadPathResult{
+			Denied:           true,
+			DenialCause:      isolation.PathDenialOneUseTempPath,
+			ProposedReadPath: proposed,
+		}, nil
+	}
 	if confine.ControlPlanePathDenied(proposed, false, in.SessionScratchRoot, in.SessionOutputRoot) {
-		if !in.AfterRefusal && in.ToolCallID != "" {
+		if !in.AfterRefusal && in.ToolCallID != "" && (!in.NativeRead || !protectedpath.IsCredentialFile(proposed)) {
 			binding, err := confine.CaptureControlPlaneAccess(proposed, confine.AccessRead, in.ControlPlaneScope)
-			if err == nil {
+			if err == nil && (!in.NativeRead || !protectedpath.IsCredentialFile(binding.ResolvedPath)) {
 				return b.authorizeControlPlaneRead(ctx, in, binding, review)
 			}
 		}

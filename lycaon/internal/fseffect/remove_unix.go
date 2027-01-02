@@ -178,7 +178,7 @@ func unusedRemoveName(parent *openedParent) (string, error) {
 		if _, err := rand.Read(nonce[:]); err != nil {
 			return "", fmt.Errorf("randomize removal: %w", err)
 		}
-		name := ".paintedwolf-remove-" + hex.EncodeToString(nonce[:])
+		name := RemovalNamePrefix + hex.EncodeToString(nonce[:])
 		var st unix.Stat_t
 		err := unix.Fstatat(parent.fd, name, &st, unix.AT_SYMLINK_NOFOLLOW)
 		if errors.Is(err, unix.ENOENT) {

@@ -243,6 +243,8 @@ type ProgramServices struct {
 	ExternalHidden bool
 	// Clock times program waits; nil is the system clock.
 	Clock commandprogram.Clock
+	// EndedJob reads what the host reported of a job's end.
+	EndedJob func(ctx context.Context, sessionID, handle string) (command.EndedJobReport, error)
 	// Owed lists the finished work that a read of its rows settles.
 	Owed OwedEnds
 	// GitStartSSH starts the managed Git SSH service; nil uses gitexec.StartAgentSSH.
@@ -271,7 +273,7 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 	programs.UnreadMessages, programs.RecordSources = services.UnreadMessages, services.RecordSources
 	programs.Recorder, programs.Blobs, programs.Projector = services.Recorder, services.Blobs, services.Projector
 	programs.Progress, programs.Sessions, programs.SourceRuns = services.Progress, services.Sessions, services.SourceRuns
-	programs.Supervisor.Interrupter = services.Recorder
+	programs.Supervisor.Interrupter, programs.Supervisor.EndedJob = services.Recorder, services.EndedJob
 	if r.checkObserver != nil && services.Recorder != nil {
 		r.checkObserver.ChildReceipt = services.Recorder.VerificationReceipts().ReadChild
 	}

@@ -193,8 +193,7 @@ func TestRestoreRefusesToLoseAnIgnoredFile(t *testing.T) {
 		tracked bool
 	}{
 		"folder": {reason: git.RefusedIgnoredFilesNotShown, place: func(t *testing.T, path string) {
-			testutil.FailErr(t, "folder", os.MkdirAll(path, 0o755))
-			testutil.FailErr(t, "write", os.WriteFile(filepath.Join(path, "private"), []byte("typed\n"), 0o600))
+			testutil.FailErr(t, "folder", os.MkdirAll(filepath.Join(path, "inner", ".git"), 0o755))
 		}},
 		"too large": {reason: git.RefusedIgnoredFilesTooLarge, place: func(t *testing.T, path string) {
 			testutil.FailErr(t, "write", os.WriteFile(path, make([]byte, sourceblob.MaxRevisionContentBytes+1), 0o600))

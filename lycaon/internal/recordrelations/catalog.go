@@ -284,7 +284,19 @@ type Catalog struct {
 	ResultWorker          ResultWorkerText `yaml:"result_worker"`
 	// DatabaseLabels name the steps that no single relation can name.
 	DatabaseLabels map[Database]DatabaseLabels `yaml:"database_labels"`
-	Relations      map[Name]Entry              `yaml:"relations"`
+	// RetiredNoEffect names released tools whose feature is gone or that
+	// performed no state change, so a saved denial or grant translates to nothing.
+	RetiredNoEffect []string       `yaml:"retired_no_effect,omitempty"`
+	Relations       map[Name]Entry `yaml:"relations"`
+}
+
+// retiredNoEffect is populated by relations.generated.go.
+var retiredNoEffect map[string]bool
+
+// RetiredNoEffect reports whether a released tool is explicitly declared as
+// having no successor effect (its denial and grant translate to nothing).
+func RetiredNoEffect(tool string) bool {
+	return retiredNoEffect[strings.TrimSpace(tool)]
 }
 
 // Load reads and validates the platform relation catalog.

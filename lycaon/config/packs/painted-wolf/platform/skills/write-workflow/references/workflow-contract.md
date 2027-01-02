@@ -47,7 +47,7 @@ An explicitly authored bundled-only predicate such as `plan_stub_valid` produces
 
 ## Leaveability (host facts)
 
-The coordinator leaves a phase, gives a verdict, asks the user and plans workers with rows in the session records, which it writes through `command`. Declare `coordinator_surface: [command]` on every phase where the coordinator decides about the advance, that binds a user decision, that has a `review_loop:` block, or whose surface lists `restore_version`.
+The coordinator leaves a phase, gives a verdict, asks the user and plans workers with rows in the session records, which it writes through `command`. Declare `coordinator_surface: [command]` on every phase where the coordinator decides about the advance, binds a user decision, or has a `review_loop:` block.
 
 A `review_loop` whose `verdict_schema` has a `claims` member declares `claim_statuses`, mapping each status word to `held`, `failed`, or `open`; add `brief_label` to list the review as a check in the report. A report workflow may declare `controls.report.brief`: the rating question, the facts each rated finding answers, and the levels those answers decide, the last level without conditions.
 

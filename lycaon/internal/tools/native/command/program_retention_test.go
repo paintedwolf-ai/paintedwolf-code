@@ -10,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -267,8 +266,8 @@ func TestShellJoinPreservesDeliveryUntilWaitSucceeds(t *testing.T) {
 	checkPending := func() {
 		t.Helper()
 		pending := jobs.UnjoinedFromCall(ctx)
-		if len(pending) != 1 || pending[0] != handle || !numbered() || len(out.ShownEnds) != 0 {
-			t.Fatalf("premature join: pending=%v numbered=%t shown=%v", pending, numbered(), out.ShownEnds)
+		if len(pending) != 1 || pending[0] != handle || !numbered() || len(out.Command.EndedJobs) != 0 {
+			t.Fatalf("premature join: pending=%v numbered=%t ended=%v", pending, numbered(), out.Command.EndedJobs)
 		}
 	}
 	cancelled, cancel := context.WithCancel(ctx)
@@ -281,10 +280,10 @@ func TestShellJoinPreservesDeliveryUntilWaitSucceeds(t *testing.T) {
 	for _, ref := range []string{"%1", handle} {
 		result, err := jobs.Wait(ctx, ref, nil, "wait")
 		testutil.FailErr(t, "join retained job", err)
-		shown := out.ShownEnds
+		ended := out.Command.EndedJobs
 		if result.Status != 23 || numbered() || len(jobs.UnjoinedFromCall(ctx)) != 0 ||
-			len(shown) != 1 || shown[0] != owedresults.KindProcess.End(handle) {
-			t.Fatalf("join %s: status=%d numbered=%t pending=%v shown=%v", ref, result.Status, numbered(), jobs.UnjoinedFromCall(ctx), shown)
+			len(ended) != 1 || ended[0] != handle {
+			t.Fatalf("join %s: status=%d numbered=%t pending=%v ended=%v", ref, result.Status, numbered(), jobs.UnjoinedFromCall(ctx), ended)
 		}
 	}
 }
@@ -308,10 +307,10 @@ func TestContinuedJobKeepsItsStatusWhenJoined(t *testing.T) {
 		ctx, err := jobs.BeginProgram(t.Context(), origin)
 		testutil.FailErr(t, "begin wait", err)
 		result, err := jobs.Wait(ctx, handle, nil, "wait")
-		shown := out.ShownEnds
+		ended := out.Command.EndedJobs
 		testutil.FailErr(t, call, err)
-		if result.Status != 23 || len(shown) != 1 || shown[0] != owedresults.KindProcess.End(handle) {
-			t.Fatalf("%s: result=%+v shown=%v", call, result, shown)
+		if result.Status != 23 || len(ended) != 1 || ended[0] != handle {
+			t.Fatalf("%s: result=%+v ended=%v", call, result, ended)
 		}
 	}
 }

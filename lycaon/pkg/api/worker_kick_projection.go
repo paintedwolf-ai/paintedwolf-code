@@ -118,10 +118,12 @@ func projectHistoricalHostSignals(messages []Message) []Message {
 	return out
 }
 
-// LiveHostSignalTailMessages extracts live, unconsumed one-turn host wake and
-// kick instruction authority for the decision tail. It preserves distinct wake
-// and kick consumption boundaries (including a kick immediately before a
-// triggering user intent) and never elevates worker data to instructions.
+// LiveHostSignalTailMessages extracts live, unconsumed one-turn host kick
+// instruction authority for the decision tail. Wait/run/worker/watch wakes
+// (MessageKindHostLoopWake) stay once in projected history so an end is never
+// delivered twice in one request. It preserves kick consumption boundaries
+// (including a kick immediately before a triggering user intent) and never
+// elevates worker data to instructions.
 func LiveHostSignalTailMessages(messages []Message) []Message {
 	base := DropDerivedMidTurnNotes(FilterPromptHistory(messages))
 	if len(base) == 0 {
@@ -138,24 +140,8 @@ func LiveHostSignalTailMessages(messages []Message) []Message {
 			continue
 		}
 		if msg.Kind == MessageKindHostLoopWake {
-			if isProjectedHistoricalWaitEvent(msg.ContentParts) {
-				continue
-			}
-			content := strings.TrimSpace(msg.Content)
-			if content == "" {
-				continue
-			}
-			out = append(out, Message{
-				ID:           liveHostSignalTailID(msg.ID, i),
-				Role:         MessageRoleUser,
-				Origin:       MessageOriginHost,
-				Authority:    ContentAuthoritySystem,
-				TrustTier:    ContentTrustTierTrusted,
-				Kind:         MessageKindHostLoopWake,
-				HostSignalID: msg.HostSignalID,
-				Visibility:   MessageVisibilityInternal,
-				Content:      content,
-			})
+			// Projected history already carries the wake once; emitting a
+			// second copy in the decision tail would tell the same end twice.
 			continue
 		}
 		if msg.Kind != MessageKindHostKick || len(msg.ContentParts) == 0 {

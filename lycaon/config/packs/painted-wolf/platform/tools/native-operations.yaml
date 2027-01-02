@@ -431,6 +431,10 @@ command_activity:
         owner: survey
         entries:
           - {when: always, group: "Mapping codebase", headline_tier: 2, label: "Map repository", phase: inspect, subject: bundle}
+      summarize:
+        owner: survey
+        entries:
+          - {when: always, group: "Summarizing source", headline_tier: 2, label: "Summarize source", phase: inspect, subject: focus}
     commands:
       jq-edit:
         - {when: mutation, group: "Editing files", headline_tier: 1, label: "Update data file", phase: mutate}

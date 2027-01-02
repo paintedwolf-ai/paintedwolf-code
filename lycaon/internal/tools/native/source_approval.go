@@ -41,7 +41,7 @@ func reviewAgentMutation(ctx context.Context, tc tools.ToolContext, m agentMutat
 
 // fileChange is the mutation as a person reviews it.
 func (m agentMutation) fileChange(preview api.ApprovalFileChange, metadata bool) tools.FileChange {
-	change := tools.FileChange{Preview: preview, Path: m.AbsPath, FromPath: m.FromAbsPath, RecoveryLoss: m.Unrecoverable, Removes: m.Op == api.SourceChangeOpDelete, Folder: m.IsDir}
+	change := tools.FileChange{Preview: preview, Path: m.AbsPath, FromPath: m.FromAbsPath, RecoveryLoss: m.Unrecoverable, Repositories: m.Repositories, Removes: m.Op == api.SourceChangeOpDelete, Folder: m.IsDir}
 	switch {
 	case m.Op == api.SourceChangeOpDelete:
 		change.Kind = hitl.FileRemoval

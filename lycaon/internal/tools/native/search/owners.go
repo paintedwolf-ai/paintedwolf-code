@@ -34,6 +34,8 @@ type PinRecorder interface {
 // directory, and never follows a final link.
 type Remover interface {
 	RemoveRecoverable(ctx context.Context, tc tools.ToolContext, target projectpaths.BoundPath) error
+	// RemoveTree removes one folder with everything in it as one change.
+	RemoveTree(ctx context.Context, tc tools.ToolContext, folder string) error
 }
 
 // DeleteRemover is the production Remover: the shared delete operation rm and
@@ -43,6 +45,12 @@ type DeleteRemover struct{ Delete *native.DeleteTool }
 
 func (d DeleteRemover) RemoveRecoverable(ctx context.Context, tc tools.ToolContext, target projectpaths.BoundPath) error {
 	_, err := d.Delete.Delete(ctx, native.DeleteInput{Paths: []string{target.Resolved.Abs}}, tc)
+	return err
+}
+
+// RemoveTree is the removal of rm -r.
+func (d DeleteRemover) RemoveTree(ctx context.Context, tc tools.ToolContext, folder string) error {
+	_, err := d.Delete.Delete(ctx, native.DeleteInput{Paths: []string{folder}, Recursive: true, SaveDraftsAfterReview: true}, tc)
 	return err
 }
 

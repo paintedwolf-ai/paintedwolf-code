@@ -59,16 +59,16 @@ func (l *Waits) loopDeps() WaitsDeps {
 	return l.deps
 }
 
-// InterruptSleep ends the session's wait for a turn that supersedes it. A
-// parked program stops at its waiting statement, and the turn receives its
-// result.
+// InterruptSleep ends the session's wait for a user message that supersedes it.
+// A parked program keeps running in the background and the turn opens with its
+// handle and output so far.
 func (l *Waits) InterruptSleep(ctx context.Context, sessionID string) {
 	l.setExplicitlyStopped(sessionID, false)
-	l.interruptSleep(ctx, sessionID, "user prompt", api.WakeReasonPromptInterrupted, true)
+	l.interruptSleep(ctx, sessionID, "user prompt", api.WakeReasonPromptInterrupted, true, true)
 }
 func (l *Waits) StopSleep(ctx context.Context, sessionID string) {
 	l.setExplicitlyStopped(sessionID, true)
-	l.interruptSleep(ctx, sessionID, "session stop", api.WakeReasonUserStopped, true)
+	l.interruptSleep(ctx, sessionID, "session stop", api.WakeReasonUserStopped, true, false)
 }
 
 // RewindSleep drops the waits a rewind removed from the chat. Their calls are
@@ -76,7 +76,7 @@ func (l *Waits) StopSleep(ctx context.Context, sessionID string) {
 // the store.
 func (l *Waits) RewindSleep(ctx context.Context, sessionID string) {
 	l.setExplicitlyStopped(sessionID, false)
-	l.interruptSleep(ctx, sessionID, "session rewind", api.WakeReasonRewound, false)
+	l.interruptSleep(ctx, sessionID, "session rewind", api.WakeReasonRewound, false, false)
 	l.Deliveries.forgetEndedWaits(sessionID)
 }
 
@@ -89,11 +89,15 @@ func (l *Waits) setExplicitlyStopped(sessionID string, stopped bool) {
 	st.explicitlyStopped = stopped
 	st.mu.Unlock()
 }
-func (l *Waits) interruptSleep(ctx context.Context, sessionID, cause string, wakeReason api.WakeReason, deliver bool) {
+func (l *Waits) interruptSleep(ctx context.Context, sessionID, cause string, wakeReason api.WakeReason, deliver, detachProgram bool) {
 	if cr := l.cacheRefreshManager(); cr != nil {
 		cr.CancelSession(strings.TrimSpace(sessionID))
 	}
-	l.Subscriptions.interruptParkedProgram(ctx, sessionID, deliver)
+	if detachProgram {
+		l.Subscriptions.detachParkedProgram(ctx, sessionID, deliver)
+	} else {
+		l.Subscriptions.interruptParkedProgram(ctx, sessionID, deliver)
+	}
 	l.Subscriptions.retireWaits(ctx, sessionID, "interrupted", cause)
 	if deliver {
 		l.Deliveries.stopWinner(ctx, strings.TrimSpace(sessionID), wakeReason)

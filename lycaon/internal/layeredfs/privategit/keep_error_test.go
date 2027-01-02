@@ -94,18 +94,14 @@ func TestARepositoryNotCarriedOverIsNotKept(t *testing.T) {
 // A repository whose refs and index name what the store already keeps is not checked again.
 func TestAnUnchangedRepositoryIsNotCheckedAgain(t *testing.T) {
 	h := newHostileRepo(t)
-	view, err := getManagedView(h.mgr, h.viewID)
-	testutil.FailErr(t, "find view", err)
-	lease := func() string {
+	checked := func() int64 {
 		t.Helper()
 		testutil.FailErr(t, "operation", h.operation(gitexec.AgentEntry(t.Context())))
-		view.mu.Lock()
-		defer view.mu.Unlock()
-		return view.repos["."].leaseID
+		return storeTraffic(h.mgr)
 	}
-	first := lease()
-	if again := lease(); again != first {
-		t.Fatalf("checked again without a change: %s after %s", again, first)
+	first := checked()
+	if again := checked(); again != first {
+		t.Fatalf("checked again without a change: %d objects after %d", again, first)
 	}
 	stagedFile := filepath.Join(t.TempDir(), "staged")
 	testutil.FailErr(t, "write staged", os.WriteFile(stagedFile, []byte("staged\n"), 0o644))
@@ -115,9 +111,9 @@ func TestAnUnchangedRepositoryIsNotCheckedAgain(t *testing.T) {
 		"a new ref":     func() { h.run("update-ref", "refs/tags/tree", h.run("rev-parse", "HEAD^{tree}")) },
 		"a staged file": func() { h.run("update-index", "--add", "--cacheinfo", "100644,"+blob+",staged") },
 	} {
-		before := lease()
+		before := checked()
 		change()
-		if after := lease(); after == before {
+		if after := checked(); after == before {
 			t.Errorf("%s was not kept", name)
 		}
 	}

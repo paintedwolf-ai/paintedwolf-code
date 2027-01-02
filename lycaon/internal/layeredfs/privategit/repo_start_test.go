@@ -61,6 +61,39 @@ func TestFolderRequestsDoNotRepeatAFailedStart(t *testing.T) {
 	testutil.FailErr(t, "request afterwards", err)
 }
 
+// Once the host starts again, the last failure says nothing about the repository any more.
+func TestFolderIsAnsweredWhileTheHostStartsAgain(t *testing.T) {
+	t.Parallel()
+	again, resume := make(chan struct{}), make(chan struct{})
+	var starts atomic.Int64
+	mgr, core := startFixture(t, ManagerConfig{FailObjectImportHook: func(string, string) error {
+		if starts.Add(1) == 1 {
+			return errors.New("injected")
+		}
+		close(again)
+		<-resume
+		return nil
+	}})
+	if _, err := core.Stat(inFolder(".git/HEAD")); !errors.Is(err, layeredfs.ErrGitPending) {
+		t.Fatalf("request of a repository that could not be made: %v", err)
+	}
+	made := make(chan error, 1)
+	go func() {
+		_, err := mgr.InitRepo(t.Context(), "start", ".")
+		made <- err
+	}()
+	<-again
+	_, lookErr := core.LstatAttrs(inFolder(".git"))
+	_, err := mgr.InterceptGitAccess("start", inFolder(".git/HEAD"), false)
+	close(resume)
+	testutil.FailErr(t, "look at .git", lookErr)
+	var preparing *layeredfs.GitPreparingError
+	if !errors.As(err, &preparing) {
+		t.Fatalf("request while the host starts again: %v", err)
+	}
+	testutil.FailErr(t, "the host's start", <-made)
+}
+
 // A caller that gives up ends the work only for itself.
 func TestStartGoesOnForTheOthersWhoWait(t *testing.T) {
 	t.Parallel()
