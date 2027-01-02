@@ -14,6 +14,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	ts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars"
+
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/hardening"
@@ -35,8 +38,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
 	"github.com/lycaon/lycaon/pkg/api"
-	ts "github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 type databaseRegistry struct{ workspace.Inventory }
