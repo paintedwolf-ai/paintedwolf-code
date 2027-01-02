@@ -197,12 +197,12 @@ func TestSnapshotCaptureNeverParksWithUntilComplete(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newSnapshotFixture(t)
-			f.Runtime.InlineWait = 150 * time.Millisecond
 			tool := &command.CommandTool{Runner: hostcmd.NewRunner(), Programs: f.Runtime, Boundary: f.Boundary, Background: f.Background}
 			out, err := f.Invoke(t, t.Context(), "command", map[string]any{
 				"command":          tc.source,
 				"snapshot_capture": map[string]any{},
 				"until_complete":   true,
+				"wait_ms":          500.0,
 			}, tool.Run)
 			testutil.FailErr(t, "snapshot_capture with until_complete", err)
 			var running struct {
