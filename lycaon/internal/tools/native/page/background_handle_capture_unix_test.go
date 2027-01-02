@@ -293,7 +293,7 @@ func TestPageToolsVerifyRealLineageListenersLive(t *testing.T) {
 		if reusePort {
 			reuseLine = "s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1); "
 		}
-		pyCode := fmt.Sprintf("import socket; s=socket.socket(socket.AF_INET, socket.SOCK_STREAM); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); %ss.bind(('127.0.0.1', %d)); s.listen(5)\nwhile True:\n c,_=s.accept(); c.sendall(b'ours\\n'); c.close()", reuseLine, port)
+		pyCode := fmt.Sprintf("import socket; s=socket.socket(socket.AF_INET, socket.SOCK_STREAM); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); %ss.bind(('127.0.0.1', %d)); s.listen(5); [c.sendall(b'ours') or c.close() for c,_ in iter(s.accept, None)]", reuseLine, port)
 		handle := startBackgroundCommand(t, f, fmt.Sprintf("external -- %s -c %q &", python, pyCode), port)
 
 		addr := fmt.Sprintf("127.0.0.1:%d", port)
@@ -306,7 +306,7 @@ func TestPageToolsVerifyRealLineageListenersLive(t *testing.T) {
 				buf := make([]byte, 16)
 				n, _ := conn.Read(buf)
 				_ = conn.Close()
-				if string(buf[:n]) == "ours\n" {
+				if string(buf[:n]) == "ours" {
 					reachedOurs = true
 					break
 				}
