@@ -1082,6 +1082,12 @@ host_facts:
  - name: paintedwolf.database_values_given
    type: int
    diagnostic: true
+ - name: paintedwolf.database_value_pairs
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_values_from_select
+   type: bool
+   diagnostic: true
  - name: paintedwolf.database_calls_needed
    type: int
    diagnostic: true

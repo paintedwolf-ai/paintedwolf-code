@@ -68,6 +68,12 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	if count, ok := shell.RowCounts(err); ok {
 		data["database_columns_named"] = count.Columns
 		data["database_values_given"] = count.Values
+		if count.Pairs != "" {
+			data["database_value_pairs"] = count.Pairs
+		}
+		if count.FromSelect {
+			data["database_values_from_select"] = true
+		}
 	}
 	sqlFaultFacts(data, err)
 	if reason == shell.Filling {
