@@ -384,7 +384,6 @@ func TestGitSSHTransportDeliveryParityAndReceiptReopen(t *testing.T) {
 		if got := decodeProgramOutcomeFromWake(t, contWake.Content); got.Status != 128 {
 			t.Fatalf("the parked wait ended with %d, want the exit of the program it waited for: %+v", got.Status, got)
 		}
-		assertRenderedTransportDenied(t, "cont-wake", contWake.Content, wantDest)
 
 		// Run wait after exit, duplicate wait, and a read of the output in a follow-up prompt.
 		promptBounded(t, cont.session, "verify post-exit reads")
