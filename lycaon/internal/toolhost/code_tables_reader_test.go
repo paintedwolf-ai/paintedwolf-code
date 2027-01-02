@@ -23,7 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/internal/gate"
 )
 
 // Reading text through lines, definitions.body, and files.content goes through
@@ -357,13 +356,13 @@ func (g *codeTablesReadGate) ReadHolds(context.Context, hitl.ProposedAction) *hi
 }
 
 func (g *codeTablesReadGate) Evaluate(_ context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
-	if slices.ContainsFunc(action.Invocation.Files, func(f hitl.ApprovalFile) bool { return f.Path == g.guarded }) {
+	if slices.Contains(action.Invocation.Files, g.guarded) {
 		*g.asked++
 		if !*g.approved {
-			return &hitl.ApprovalResult{Decision: &gate.Decision{Action: gate.ActionDeny}}, nil
+			return &hitl.ApprovalResult{Denied: true, DenyCode: policycode.ApprovalDenied}, nil
 		}
 	}
-	return &hitl.ApprovalResult{Decision: &gate.Decision{Action: gate.ActionAllow}}, nil
+	return &hitl.ApprovalResult{}, nil
 }
 
 // definitions.body works accurately on an unsaved editor draft whose bytes
