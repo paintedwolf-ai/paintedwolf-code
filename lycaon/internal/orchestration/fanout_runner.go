@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/pkg/api"
 )
