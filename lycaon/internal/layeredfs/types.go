@@ -233,7 +233,11 @@ type Config struct {
 	// MaxGitWaiters bounds the operations that wait for a private repository that is being prepared,
 	// for a server whose requests share its places. Any further one, and every write, returns
 	// GitPreparingError, for the server to have asked again. Zero is no bound.
-	MaxGitWaiters       int64
+	MaxGitWaiters int64
+	// GitWait is how long one operation waits for such a repository before it returns
+	// GitPreparingError, for a server whose client gives up on a request without an answer. Zero is no
+	// bound. The preparation goes on.
+	GitWait             time.Duration
 	GitAllowPassthrough bool
 	ObservationSink     ObservationSink
 	MaxCaptureRetries   int
