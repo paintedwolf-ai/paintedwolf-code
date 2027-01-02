@@ -995,6 +995,7 @@ var (
 	KeySelectorEmpty                            = NewFactKey[bool]("paintedwolf.selector_empty", oarcore.TypeBool)
 	KeySessionMode                              = NewFactKey[string]("paintedwolf.session_mode", oarcore.TypeString)
 	KeySessionPosture                           = NewFactKey[string]("paintedwolf.session_posture", oarcore.TypeString)
+	KeySessionRecords                           = NewFactKey[string]("paintedwolf.session_records", oarcore.TypeString)
 	KeySessionRole                              = NewFactKey[string]("paintedwolf.session_role", oarcore.TypeString)
 	KeySettledAtEnd                             = NewFactKey[bool]("paintedwolf.settled_at_end", oarcore.TypeBool)
 	KeySettledAtStop                            = NewFactKey[bool]("paintedwolf.settled_at_stop", oarcore.TypeBool)

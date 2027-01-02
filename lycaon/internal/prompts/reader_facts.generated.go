@@ -83,6 +83,7 @@ var declaredReaderFactScalarNames = []string{
 	"surface_card_rule",
 	"surface_id",
 	"surface_publishes_text",
+	"token_await_host_condition",
 	"token_session_owned_process_control",
 	"tool_profile",
 	"visual_review_cadence",
@@ -124,7 +125,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"execution_mode":                      {Name: "execution_mode", Type: "string", States: "Active coordinator execution mode family."},
 	"finding_body_bytes":                  {Name: "finding_body_bytes", Type: "int", States: "Most bytes in the body of a finding shared with other workers."},
 	"finding_summary_characters":          {Name: "finding_summary_characters", Type: "int", States: "Most characters in the summary of a finding shared with other workers."},
-	"folder_databases":                    {Name: "folder_databases", Type: "string", States: "Backticked sqlite3 operand(s) of the attached folder databases (e.g. `\"$db/<folder>.db\"`, comma-separated when several) when this reader can query folder tables; empty otherwise."},
+	"folder_databases":                    {Name: "folder_databases", Type: "string", States: "Backticked sqlite3 operand(s) of the attached folder databases (comma-separated when several) when this reader can query folder tables; empty otherwise."},
 	"has_any_git_root":                    {Name: "has_any_git_root", Type: "bool", States: "At least one attached workspace root is a Git repository."},
 	"has_file_tools":                      {Name: "has_file_tools", Type: "bool", States: "Workspace roots are attached and at least one project-file tool or command is offered."},
 	"has_git":                             {Name: "has_git", Type: "bool", States: "The primary workspace root is a Git repository."},
@@ -176,6 +177,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"surface_card_rule":                   {Name: "surface_card_rule", Type: "string", States: "Operating rule summary for the active coordinator surface card."},
 	"surface_id":                          {Name: "surface_id", Type: "string", States: "Active coordinator surface identifier."},
 	"surface_publishes_text":              {Name: "surface_publishes_text", Type: "bool", States: "The active coordinator surface publishes direct assistant text."},
+	"token_await_host_condition":          {Name: "token_await_host_condition", Type: "bool", States: "The executor admits command programs that wait for a job, watch, or host condition."},
 	"token_session_owned_process_control": {Name: "token_session_owned_process_control", Type: "bool", States: "The executor admits command programs that stop the session's own jobs and processes."},
 	"tool_profile":                        {Name: "tool_profile", Type: "string", States: "Active tool profile identifier."},
 	"visual_review_cadence":               {Name: "visual_review_cadence", Type: "string", States: "Visual review cadence for this reader's offered capture and edit tools."},
@@ -303,6 +305,7 @@ var (
 	ReaderFactSurfaceCardRule                 = ReaderScalarKey[string]{Name: "surface_card_rule", Type: "string"}
 	ReaderFactSurfaceID                       = ReaderScalarKey[string]{Name: "surface_id", Type: "string"}
 	ReaderFactSurfacePublishesText            = ReaderScalarKey[bool]{Name: "surface_publishes_text", Type: "bool"}
+	ReaderFactTokenAwaitHostCondition         = ReaderScalarKey[bool]{Name: "token_await_host_condition", Type: "bool"}
 	ReaderFactTokenSessionOwnedProcessControl = ReaderScalarKey[bool]{Name: "token_session_owned_process_control", Type: "bool"}
 	ReaderFactToolProfile                     = ReaderScalarKey[string]{Name: "tool_profile", Type: "string"}
 	ReaderFactVisualReviewCadence             = ReaderScalarKey[string]{Name: "visual_review_cadence", Type: "string"}
