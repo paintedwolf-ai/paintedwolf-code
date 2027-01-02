@@ -93,7 +93,7 @@ func Materialize(ctx context.Context, baselinePath, overlayPath string, blobs *s
 			}
 			report.Files++
 		default:
-			if f.Opaque {
+			if !f.HasContent() {
 				src := ""
 				if current != nil {
 					src = current(projectroot.BaselineDisplayPath(roots, e.RootID, e.ScopeRel))

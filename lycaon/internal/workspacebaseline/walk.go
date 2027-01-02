@@ -20,22 +20,23 @@ func Branch(roots []projectroot.RootRef, branch string) Walk {
 		if err := validateRoots(roots); err != nil {
 			return err
 		}
-		qualifyRoot := func(id string) func(CaptureFile) error {
+		qualifyRoot := func(root projectroot.RootRef) func(CaptureFile) error {
 			return func(file CaptureFile) error {
-				file.RootID = id
-				file.Path = projectroot.BaselineDisplayPath(roots, id, file.ScopeRel)
+				file.RootID = root.ID
+				file.RootPath = root.Path
+				file.Path = projectroot.BaselineDisplayPath(roots, root.ID, file.ScopeRel)
 				return visit(file)
 			}
 		}
 		if len(roots) == 1 {
-			return walkRoot(ctx, branch, "", false, qualifyRoot(roots[0].ID))
+			return walkRoot(ctx, branch, "", false, qualifyRoot(roots[0]))
 		}
 		for _, root := range roots {
 			dir, err := projectroot.BranchDirForID(root.ID)
 			if err != nil {
 				return err
 			}
-			if err := walkRoot(ctx, branch, dir, false, qualifyRoot(root.ID)); err != nil {
+			if err := walkRoot(ctx, branch, dir, false, qualifyRoot(root)); err != nil {
 				return err
 			}
 		}

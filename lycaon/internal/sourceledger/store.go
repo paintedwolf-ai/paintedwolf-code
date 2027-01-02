@@ -68,6 +68,7 @@ func New(sqlDB db.Handle, contentDir string, timing Timing) *Store {
 	queries := db.New(sqlDB)
 	baselines := workspacebaseline.New(sqlDB, blobs, filepath.Join(filepath.Dir(contentDir), enginepaths.WorkerBaselinesDirName))
 	snapshots := sourcesnapshot.New(sqlDB, blobs, filepath.Join(filepath.Dir(contentDir), enginepaths.SourceObservationsDBName), backgroundwork.Process())
+	baselines.SetObservations(snapshots.Observations())
 	s := &Store{sqlDB: sqlDB, queries: queries, people: peoplestore.New(sqlDB), Content: blobs, Baselines: baselines, Snapshots: snapshots}
 	s.Inventory = &Inventory{inventoryNow: time.Now, queries: queries, recordMu: &s.recordMu, snapshots: snapshots, sqlDB: sqlDB, writer: s}
 	s.Commands = &Commands{openWindows: make(map[string][]*openCommandWindow), now: time.Now, queries: queries, recordMu: &s.recordMu, retention: &startRetention{objects: blobs, queries: queries, sqlDB: sqlDB, snapshots: snapshots, files: windowRetainFiles, bytes: windowRetainBytes}, outsideSnapshots: snapshots, sqlDB: sqlDB, startQuietWait: sourcesnapshot.QuietWait, windowSettle: func() <-chan time.Time { return timing.After(commandWindowSettle) }}

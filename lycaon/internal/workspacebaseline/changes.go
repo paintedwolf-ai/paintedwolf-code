@@ -144,10 +144,12 @@ func statChange(current branchEntry, before File) (ChangeKind, os.FileMode, erro
 		if target != before.LinkTarget {
 			return ChangeModified, mode, nil
 		}
-	} else if before.Opaque || before.SHA256 == "" {
+	} else if !before.HasDigest() {
 		if after.ModTime().UnixNano() != before.MtimeNano {
 			return ChangeModified, mode, nil
 		}
+	} else if !before.HasContent() && after.ModTime().UnixNano() == before.MtimeNano {
+		return "", 0, nil
 	} else {
 		equal, err := matchesBody(current, before)
 		if err != nil {
@@ -224,7 +226,7 @@ func (r *Reader) baselineText(ctx context.Context, path string, before File, inB
 	if !inBaseline {
 		return "", true
 	}
-	if before.Opaque || before.SHA256 == "" {
+	if !before.HasContent() {
 		return "", false
 	}
 	text, err := r.text(ctx, path, before)
@@ -291,7 +293,7 @@ func matchesBody(current branchEntry, before File) (bool, error) {
 	if current.info == nil || !current.info.Mode().IsRegular() {
 		return false, nil
 	}
-	if before.Opaque || before.SHA256 == "" {
+	if !before.HasDigest() {
 		return false, nil
 	}
 	file, err := current.open()

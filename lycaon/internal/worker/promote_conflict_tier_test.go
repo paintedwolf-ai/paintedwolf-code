@@ -254,8 +254,8 @@ func TestWhoChangedAFileDecidesWhetherItConflicts(t *testing.T) {
 							t.Errorf("%s: %+v, want nothing to do", state, got.conflict)
 						}
 						continue
-					case pinned && project == base:
-					case pinned && worker == base:
+					case project == base:
+					case worker == base:
 						lands = project
 					default:
 						if !got.isConflict || got.landed.SHA256 != "" {
@@ -268,16 +268,12 @@ func TestWhoChangedAFileDecidesWhetherItConflicts(t *testing.T) {
 						switch {
 						case base == "":
 							want.Cause = checkpoint.CauseBothAdded
-						case !pinned && worker == "":
-							want = conflictWhy{Cause: CauseBaseTooLarge, Side: sideWorker}
-						case !pinned && project == "":
-							want = conflictWhy{Cause: CauseBaseTooLarge, Side: sideProject}
-						case !pinned:
-							want.Cause = CauseBaseTooLarge
 						case worker == "":
 							want.Cause = checkpoint.CauseWorkerDeleted
 						case project == "":
 							want.Cause = checkpoint.CauseProjectDeleted
+						case !pinned:
+							want.Cause = CauseBaseTooLarge
 						case kind == "text", kind == "text with a mark":
 							want.Cause = checkpoint.CauseEditsOverlap
 						default:

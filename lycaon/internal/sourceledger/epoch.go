@@ -323,7 +323,7 @@ func (s *History) IsVersionVisibleOnBranch(
 		if lookupErr != nil {
 			return false, fmt.Errorf("look up baseline file: %w", lookupErr)
 		}
-		if !exists || entry.Deleted || entry.Opaque || entry.SHA256 == "" {
+		if !exists || !entry.HasDigest() {
 			return false, nil
 		}
 		a, anchored, anchorErr := reader.LookupSourceVersion(ctx, rootID, relPath)

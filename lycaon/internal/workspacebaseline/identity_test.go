@@ -204,7 +204,7 @@ func writeLegacyManifest(t *testing.T, legacyPath string, rows []workspacebaseli
 	testutil.FailErr(t, "create legacy fixture", err)
 	for _, entry := range rows {
 		_, err := database.ExecContext(t.Context(), "INSERT INTO files(path,size,mtime_ns,sha256,opaque,mode,link_target,deleted) VALUES (?,?,?,?,?,?,?,?)",
-			entry.Path, entry.File.Size, entry.File.MtimeNano, entry.File.SHA256, entry.File.Opaque, entry.File.Mode, entry.File.LinkTarget, entry.File.Deleted)
+			entry.Path, entry.File.Size, entry.File.MtimeNano, entry.File.SHA256, !entry.File.HasContent(), entry.File.Mode, entry.File.LinkTarget, entry.File.Deleted)
 		testutil.FailErr(t, "write legacy entry", err)
 	}
 	testutil.FailErr(t, "close legacy fixture", database.Close())

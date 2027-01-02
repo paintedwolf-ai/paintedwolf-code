@@ -115,7 +115,7 @@ func TestLegacyReplacementDoesNotRestoreHiddenBodies(t *testing.T) {
 	target := t.TempDir()
 	control := filepath.Join(target, "child")
 	writeFile(t, control, []byte("outside"), 0600)
-	link := workspacebaseline.Entry{Path: "item", File: workspacebaseline.File{Opaque: true, Mode: uint32(os.ModeSymlink | 0777), LinkTarget: target}}
+	link := workspacebaseline.Entry{Path: "item", File: workspacebaseline.File{Mode: uint32(os.ModeSymlink | 0777), LinkTarget: target}}
 	hidden := workspacebaseline.Entry{Path: "item/child", File: rows[1].File}
 	gone := workspacebaseline.Entry{Path: hidden.Path, File: workspacebaseline.File{Deleted: true}}
 	for name, overlay := range map[string][]workspacebaseline.Entry{"unchanged": {link}, "added first": {hidden, link}, "added last": {link, hidden}, "deleted": {link, gone}} {

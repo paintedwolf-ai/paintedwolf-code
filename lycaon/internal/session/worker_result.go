@@ -184,7 +184,7 @@ func (r *WorkerResult) PublishedContent(ctx context.Context, rootID, rel string)
 	if change.Final.Deleted {
 		return checkpoint.Content{}, false, nil
 	}
-	if change.Final.Opaque || change.Final.SHA256 == "" {
+	if !change.Final.HasContent() {
 		return checkpoint.Content{}, false, fmt.Errorf("no captured regular file for %q", rel)
 	}
 	blobs := workspacebaseline.ContentStore(r.task.WorkspaceBaselinePath)

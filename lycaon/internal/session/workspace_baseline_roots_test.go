@@ -69,7 +69,7 @@ func TestInspectOverlayChangesReadsLegacyManifests(t *testing.T) {
 	testutil.FailErr(t, "create legacy fixture", err)
 	err = current.EachIdentity(t.Context(), roots, func(entry workspacebaseline.Entry) error {
 		_, err := database.ExecContext(t.Context(), "INSERT INTO files(path,size,mtime_ns,sha256,opaque,mode,link_target,deleted) VALUES (?,?,?,?,?,?,?,?)",
-			entry.Path, entry.File.Size, entry.File.MtimeNano, entry.File.SHA256, entry.File.Opaque, entry.File.Mode, entry.File.LinkTarget, entry.File.Deleted)
+			entry.Path, entry.File.Size, entry.File.MtimeNano, entry.File.SHA256, !entry.File.HasContent(), entry.File.Mode, entry.File.LinkTarget, entry.File.Deleted)
 		return err
 	})
 	testutil.FailErr(t, "fill legacy fixture", err)

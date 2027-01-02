@@ -275,7 +275,7 @@ func baseDigest(ctx context.Context, branch *api.WorkerTask) (string, error) {
 	}
 	defer func() { _ = baseline.Close() }()
 	err = baseline.Each(ctx, func(path string, file workspacebaseline.File) error {
-		_, err := fmt.Fprintf(digest, "%q %d %q %t\n", path, file.Size, file.SHA256, file.Opaque)
+		_, err := fmt.Fprintf(digest, "%q %d %q %t\n", path, file.Size, file.SHA256, !file.HasContent())
 		return err
 	})
 	return hex.EncodeToString(digest.Sum(nil)), err

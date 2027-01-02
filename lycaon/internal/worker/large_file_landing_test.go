@@ -9,6 +9,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/testbaseline"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -69,7 +71,9 @@ func TestLargeFileLandingDecidesByDigest(t *testing.T) {
 		if !found {
 			t.Fatal("stored task missing")
 		}
-		assessment, err := AssessPromotePaths3Way(t.Context(), f.merge, ChatResults{SessionID: f.parent}, stored, []string{"large.bin", "note.txt"})
+		liveTask := *stored
+		liveTask.WorkspaceOverlayPath = ""
+		assessment, err := AssessPromotePaths3Way(t.Context(), f.merge, ChatResults{SessionID: f.parent}, &liveTask, []string{"large.bin", "note.txt"})
 		testutil.FailErr(t, "assess", err)
 		if len(assessment.Conflicts) != 0 {
 			t.Fatalf("conflicts = %+v, want none when only project changed large.bin", assessment.Conflicts)
@@ -144,10 +148,52 @@ func TestLargeFileLandingDecidesByDigest(t *testing.T) {
 			"large.bin": baseBytes,
 			"note.txt":  []byte("start\n"),
 		})
-		branch, _ := f.seedPendingWorker(t, "job-mode-only", []string{"."}, nil, nil)
+		ctx := t.Context()
+		var rootID string
+		testutil.FailErr(t, "lookup project root id", f.sqlDB.QueryRowContext(
+			ctx, `SELECT id FROM project_roots WHERE project_id = ? AND path = ? LIMIT 1`,
+			testdbseed.DefaultProjectID, f.primary,
+		).Scan(&rootID))
+		_, err := f.svcs.Queue.Enqueue(ctx, api.WorkerTask{
+			ID:              "job-mode-only",
+			ParentSessionID: f.parent,
+			ProjectID:       testdbseed.DefaultProjectID,
+			WorkspacePath:   f.primary,
+			WorkspaceRootID: rootID,
+			AgentType:       "implementer",
+			Prompt:          "chmod large.bin",
+			Brief:           "chmod large.bin",
+			Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
+		})
+		testutil.FailErr(t, "enqueue", err)
+		_, err = f.svcs.Queue.ClaimNext(ctx, ClaimRequest{
+			ProjectID:       testdbseed.DefaultProjectID,
+			ClaimedBy:       "overlay-poller",
+			ExecutionTarget: api.ExecutionTargetLocal,
+		})
+		testutil.FailErr(t, "claim", err)
+		branch := filepath.Join(f.dataDir, "worker-branches", "job-mode-only")
+		overlayCopyDirFiles(t, f.primary, branch)
+		baselinePath := testbaseline.Durable(t, rootID, f.sqlDB, "job-mode-only", f.primary)
+		testbaseline.RecordBranch(t, rootID, f.primary, branch)
+		bound, err := f.svcs.Queue.store.SetWorkerWorkspace(ctx, "job-mode-only", branch, baselinePath)
+		testutil.FailErr(t, "bind workspace", err)
+		if !bound {
+			t.Fatal("SetWorkerWorkspace returned false")
+		}
 		testutil.FailErr(t, "worker chmod", os.Chmod(filepath.Join(branch, "large.bin"), 0o755))
+		claimed := readBoundWorker(t, f.svcs.Queue.reads, "job-mode-only")
+		won, err := f.svcs.Queue.Complete(ctx, claimed, api.WorkerResult{Status: "complete", Summary: "chmod done"})
+		testutil.FailErr(t, "complete", err)
+		if !won {
+			t.Fatal("Complete did not commit")
+		}
+		// Live mode-only landing through PromoteOverlay (keeps WorkspaceOverlayPath empty
+		// so observeLiveLanding merges mode bits on the live branch).
+		_, err = f.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET workspace_overlay_path = '' WHERE id = 'job-mode-only'`)
+		testutil.FailErr(t, "clear overlay for live mode landing", err)
 
-		res, err := f.merge.PromoteOverlay(t.Context(), f.parent, "job-mode-only", api.PromoteOverlayInput{})
+		res, err := f.merge.PromoteOverlay(ctx, f.parent, "job-mode-only", api.PromoteOverlayInput{})
 		testutil.FailErr(t, "promote", err)
 		if res.Status != api.WorkerMergeStatusMerged || len(res.Conflicts) != 0 {
 			t.Fatalf("promote = %+v, want clean mode landing", res)

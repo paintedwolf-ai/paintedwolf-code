@@ -561,7 +561,7 @@ func (s *MergeService) holdBranch(ctx context.Context, chat ChatResults, task *a
 		if err != nil {
 			return nil, err
 		}
-		if err := publishHeldOverlayCapture(ctx, chat, task, s.Workspace); err != nil {
+		if err := publishHeldOverlayCapture(ctx, chat, task, s.Workspace); err != nil && !errors.Is(err, workspace.ErrUnpinnedSealedBase) {
 			release()
 			return nil, err
 		}

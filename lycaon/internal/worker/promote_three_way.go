@@ -115,7 +115,7 @@ func assessPromotePath3Way(ctx context.Context, promote *PromoteResult, rel stri
 }
 
 func snapshotMatchesBaseline(base workspacebaseline.File, basePresent bool, content checkpoint.Content, mode os.FileMode, hasMode bool) bool {
-	if !basePresent || base.Opaque || !os.FileMode(base.Mode).IsRegular() {
+	if !basePresent || !base.HasDigest() {
 		return false
 	}
 	if hasMode && mode.Perm() != os.FileMode(base.Mode).Perm() {
@@ -203,18 +203,23 @@ func recordedVersion(ctx context.Context, baseline *workspacebaseline.Reader, re
 		return sideVersion{read: true}
 	case !os.FileMode(file.Mode).IsRegular():
 		return sideVersion{}
-	case file.Opaque:
+	case !file.HasContent():
 		return sideVersion{exists: true, dropped: true}
 	}
 	body, err := baseline.Body(ctx, rel, file)
 	return sideVersion{body: body, exists: true, read: err == nil}
 }
 
-// sinceBase is the cause of a conflict over a file that was there at the start. A recorded version
-// without content does not tell who changed the file, only which side no longer has it.
+// sinceBase is the cause of a conflict over a file that was there at the start.
+// When the baseline kept a digest without content, a delete/modify conflict
+// already knows which side changed the file; base_too_large stays for two
+// edits without a start body to merge, or for older baselines sealed without a
+// digest.
 func sinceBase(base workspacebaseline.File, cause checkpoint.ConflictCause, gone conflictSide) conflictWhy {
-	if base.Opaque && os.FileMode(base.Mode).IsRegular() {
-		return conflictWhy{Cause: CauseBaseTooLarge, Side: gone}
+	if os.FileMode(base.Mode).IsRegular() && !base.HasContent() {
+		if !base.HasDigest() || gone == "" {
+			return conflictWhy{Cause: CauseBaseTooLarge, Side: gone}
+		}
 	}
 	return conflictWhy{Cause: cause}
 }

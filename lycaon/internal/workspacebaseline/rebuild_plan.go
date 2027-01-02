@@ -100,7 +100,7 @@ func resolveEntries(ctx context.Context, roots []projectroot.RootRef, changes []
 			if parent.base != nil && !os.FileMode(parent.base.Mode).IsDir() {
 				return fmt.Errorf("invalid baseline parent %q", parent.rel)
 			}
-			parent.base = &File{Mode: uint32(os.ModeDir), Opaque: true}
+			parent.base = &File{Mode: uint32(os.ModeDir), opaque: true}
 			for p, rel := filepath.Dir(row.rel), path.Dir(e.ScopeRel); p != parent.rel; p, rel = filepath.Dir(p), path.Dir(rel) {
 				if plan[p] != nil {
 					continue
@@ -144,7 +144,7 @@ func validateResult(row restoreEntry, overlay bool) error {
 			return nil
 		}
 	case 0:
-		if f.Deleted && overlay || !f.Deleted && f.LinkTarget == "" && (f.SHA256 != "" && !f.Opaque || !overlay && f.Opaque) {
+		if f.Deleted && overlay || !f.Deleted && f.LinkTarget == "" && (f.HasContent() || !overlay && f.opaque) {
 			return nil
 		}
 	default:

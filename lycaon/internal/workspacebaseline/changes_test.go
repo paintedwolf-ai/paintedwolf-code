@@ -207,7 +207,7 @@ func TestMoveUnchangedComparesBaselineContentWithTheLiveFile(t *testing.T) {
 	}{
 		{"a/same.go", "b/same.go", true},
 		{"a/edit.go", "b/edit.go", false},
-		{"a/big.bin", "b/big.bin", false},
+		{"a/big.bin", "b/big.bin", true},
 		{"a/never.go", "b/new.go", false},
 		{"a/same.go", "b/gone.go", false},
 		{"a/same.go", "b/new.go", false},

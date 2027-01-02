@@ -17,15 +17,18 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/sourceobservation"
 	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
 type Store struct {
-	prune   pruneCursor
-	db      db.Handle
-	queries *db.Queries
-	blobs   *sourceblob.Store
-	root    string
+	prune        pruneCursor
+	db           db.Handle
+	queries      *db.Queries
+	blobs        *sourceblob.Store
+	observations *sourceobservation.Store
+	onStreamHash func(string)
+	root         string
 }
 
 // New shares the ledger's object store and reference lease. A nil database is
@@ -34,9 +37,18 @@ func New(database db.Handle, blobs *sourceblob.Store, root string) *Store {
 	return &Store{db: database, queries: db.New(database), blobs: blobs, root: root}
 }
 
+// SetObservations shares the rebuildable stat-to-digest cache so unchanged
+// large files reuse verified digests without re-reading them.
+func (s *Store) SetObservations(obs *sourceobservation.Store) {
+	if s != nil {
+		s.observations = obs
+	}
+}
+
 type CaptureFile struct {
 	// RootID and ScopeRel identify the file; Path is its display spelling.
 	RootID   string
+	RootPath string
 	ScopeRel string
 	Path     string
 	Abs      string
@@ -73,19 +85,26 @@ func (s *Store) Capture(ctx context.Context, jobID string, walk Walk) (path stri
 // shared history remains withheld.
 func (s *Store) CaptureWithSnapshot(ctx context.Context, jobID string, walk Walk, snap *SourceSnapshot) (path string, err error) {
 	return s.seal(ctx, jobID, func(ctx context.Context, w *manifestWriter) error {
+		var obsReader *sourceobservation.Reader
+		if s.observations != nil {
+			if reader, err := s.observations.Reader(ctx); err == nil {
+				obsReader = reader
+				defer func() { _ = obsReader.Close() }()
+			}
+		}
 		return walk(ctx, func(file CaptureFile) error {
 			rootID, scopeRel, display, err := captureIdentity(file)
 			if err != nil {
 				return err
 			}
-			f, err := s.captureFile(ctx, w.pins, file, false)
+			f, err := s.captureFile(ctx, w.pins, obsReader, file, false)
 			if err != nil {
 				return err
 			}
 			if err := w.insert(ctx, rootID, scopeRel, display, f); err != nil {
 				return err
 			}
-			if snap != nil && !f.Deleted && !f.Opaque && f.SHA256 != "" {
+			if snap != nil && f.HasDigest() {
 				if anchor, ok := snap.Lookup(rootID, scopeRel); ok && strings.EqualFold(anchor.SHA256, f.SHA256) {
 					if err := w.insertSourceVersion(ctx, rootID, scopeRel, anchor); err != nil {
 						return err
@@ -222,7 +241,7 @@ func (s *Store) captureOneFile(ctx context.Context, roots []projectroot.RootRef,
 	f := File{
 		Size:      info.Size(),
 		MtimeNano: info.ModTime().UnixNano(),
-		Opaque:    true,
+		opaque:    true,
 		Mode:      uint32(mode),
 	}
 	if mode&os.ModeSymlink != 0 {
@@ -245,7 +264,7 @@ func (s *Store) captureOneFile(ctx context.Context, roots []projectroot.RootRef,
 		return captureItem{err: fmt.Errorf("capture baseline %s: %w", display, sourceblob.ErrFileChanged)}
 	}
 	f.SHA256 = captured.SHA256
-	f.Opaque = false
+	f.opaque = false
 	return captureItem{
 		rootID:   rootID,
 		scopeRel: scopeRel,
@@ -362,7 +381,7 @@ type manifestWriter struct {
 }
 
 func (w *manifestWriter) insert(ctx context.Context, rootID, scopeRel, display string, f File) error {
-	_, err := w.stmt.ExecContext(ctx, rootID, scopeRel, display, f.Size, f.MtimeNano, f.SHA256, f.Opaque, f.Mode, f.LinkTarget, f.Deleted)
+	_, err := w.stmt.ExecContext(ctx, rootID, scopeRel, display, f.Size, f.MtimeNano, f.SHA256, f.opaque, f.Mode, f.LinkTarget, f.Deleted)
 	return err
 }
 
@@ -467,12 +486,13 @@ func createManifest(ctx context.Context, path string) (*sql.DB, error) {
 }
 
 // captureFile records one entry. Bodies are pinned for regular files within
-// MaxContentBytes, or of any size when unbounded; symlinks keep their target.
-func (s *Store) captureFile(ctx context.Context, pins *baselinePins, file CaptureFile, unbounded bool) (File, error) {
+// MaxContentBytes, or of any size when unbounded; larger regular files keep
+// their SHA-256 without pinning their bodies; symlinks keep their target.
+func (s *Store) captureFile(ctx context.Context, pins *baselinePins, obsReader *sourceobservation.Reader, file CaptureFile, unbounded bool) (File, error) {
 	if err := ctx.Err(); err != nil {
 		return File{}, err
 	}
-	f := File{Size: file.Info.Size(), MtimeNano: file.Info.ModTime().UnixNano(), Opaque: true, Mode: uint32(file.Info.Mode())}
+	f := File{Size: file.Info.Size(), MtimeNano: file.Info.ModTime().UnixNano(), opaque: true, Mode: uint32(file.Info.Mode())}
 	if file.Info.Mode()&os.ModeSymlink != 0 {
 		target, err := os.Readlink(file.Abs)
 		if err != nil {
@@ -481,7 +501,15 @@ func (s *Store) captureFile(ctx context.Context, pins *baselinePins, file Captur
 		f.LinkTarget = target
 		return f, nil
 	}
-	if !file.Info.Mode().IsRegular() || (!unbounded && file.Info.Size() > MaxContentBytes) {
+	if !file.Info.Mode().IsRegular() {
+		return f, nil
+	}
+	if !unbounded && file.Info.Size() > MaxContentBytes {
+		sha, err := resolveLargeFileSHA256(ctx, obsReader, file, s.onStreamHash)
+		if err != nil {
+			return File{}, fmt.Errorf("capture baseline %s: %w", file.Path, err)
+		}
+		f.SHA256 = sha
 		return f, nil
 	}
 	captured, err := s.blobs.PutFile(ctx, file.Abs)
@@ -493,7 +521,7 @@ func (s *Store) captureFile(ctx context.Context, pins *baselinePins, file Captur
 	}
 	f.SHA256 = captured.SHA256
 	// Text decoding is deferred until a path needs merging.
-	f.Opaque = false
+	f.opaque = false
 	if s.db == nil {
 		return f, nil
 	}

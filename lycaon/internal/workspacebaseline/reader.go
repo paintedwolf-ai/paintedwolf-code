@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -29,14 +30,27 @@ type File struct {
 	Size      int64
 	MtimeNano int64
 	SHA256    string
-	// Opaque bodies are not pinned: folders, symlinks, and baseline files over MaxContentBytes.
-	Opaque bool
+	// opaque marks entries whose bytes were not pinned in the blob store:
+	// folders, symlinks, and baseline files over MaxContentBytes.
+	opaque bool
 	// Mode is the permission bits and file type as os.FileMode.
 	Mode uint32
 	// LinkTarget is the symlink destination when the entry is a symlink.
 	LinkTarget string
 	// Deleted marks a path the worker removed. Overlay manifests only.
 	Deleted bool
+}
+
+// HasContent reports whether the manifest pinned this regular file's bytes in
+// the blob store.
+func (f File) HasContent() bool {
+	return !f.Deleted && !f.opaque && f.SHA256 != "" && os.FileMode(f.Mode).IsRegular()
+}
+
+// HasDigest reports whether the manifest recorded this regular file's SHA-256
+// digest, whether or not its bytes were pinned in the blob store.
+func (f File) HasDigest() bool {
+	return !f.Deleted && f.SHA256 != "" && os.FileMode(f.Mode).IsRegular()
 }
 
 // Entry is one manifest row with its structured identity. RootID and ScopeRel
@@ -116,7 +130,7 @@ const legacyKeyColumns = "path"
 const identityKeyColumns = "root_id, scope_rel, path"
 
 func scanFile(scan func(dest ...any) error, f *File) error {
-	return scan(&f.Size, &f.MtimeNano, &f.SHA256, &f.Opaque, &f.Mode, &f.LinkTarget, &f.Deleted)
+	return scan(&f.Size, &f.MtimeNano, &f.SHA256, &f.opaque, &f.Mode, &f.LinkTarget, &f.Deleted)
 }
 
 func (r *Reader) Lookup(ctx context.Context, path string) (File, bool, error) {
@@ -243,7 +257,7 @@ func (r *Reader) Each(ctx context.Context, visit func(string, File) error) error
 	for rows.Next() {
 		var path string
 		var f File
-		if err := rows.Scan(&path, &f.Size, &f.MtimeNano, &f.SHA256, &f.Opaque, &f.Mode, &f.LinkTarget, &f.Deleted); err != nil {
+		if err := rows.Scan(&path, &f.Size, &f.MtimeNano, &f.SHA256, &f.opaque, &f.Mode, &f.LinkTarget, &f.Deleted); err != nil {
 			return err
 		}
 		if err := visit(path, f); err != nil {
@@ -264,7 +278,7 @@ func (r *Reader) EachIdentity(ctx context.Context, roots []projectroot.RootRef, 
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var entry Entry
-			if err := rows.Scan(&entry.RootID, &entry.ScopeRel, &entry.Path, &entry.File.Size, &entry.File.MtimeNano, &entry.File.SHA256, &entry.File.Opaque, &entry.File.Mode, &entry.File.LinkTarget, &entry.File.Deleted); err != nil {
+			if err := rows.Scan(&entry.RootID, &entry.ScopeRel, &entry.Path, &entry.File.Size, &entry.File.MtimeNano, &entry.File.SHA256, &entry.File.opaque, &entry.File.Mode, &entry.File.LinkTarget, &entry.File.Deleted); err != nil {
 				return err
 			}
 			if err := validateIdentity(entry.RootID, entry.ScopeRel); err != nil {
@@ -304,9 +318,9 @@ func (r *Reader) text(ctx context.Context, path string, f File) (string, error) 
 	return text, err
 }
 
-// Body reads the recorded bytes of a file, text or not. An opaque one has none.
+// Body reads the recorded bytes of a file, text or not. An unpinned entry has none.
 func (r *Reader) Body(ctx context.Context, path string, f File) ([]byte, error) {
-	if f.Opaque || f.SHA256 == "" {
+	if !f.HasContent() {
 		return nil, fmt.Errorf("workspace baseline holds no content of %s", path)
 	}
 	var body boundedBody

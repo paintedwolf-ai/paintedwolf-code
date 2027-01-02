@@ -14,6 +14,10 @@ import (
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
 
+// ErrUnpinnedSealedBase reports that a sealed overlay changed a file whose
+// baseline did not pin its bytes, so it cannot be published as a checkpoint.
+var ErrUnpinnedSealedBase = errors.New("sealed overlay base was not pinned")
+
 // SealedOverlay names a finished materialized worker's immutable result.
 type SealedOverlay struct {
 	JobID        string
@@ -115,8 +119,8 @@ func sealedManifestEntry(store *checkpoint.Store, change workspacebaseline.Overl
 		}
 		entry.Base.LinkTarget = change.Base.LinkTarget
 		if entry.Base.Kind == layeredfs.EntryRegular {
-			if change.Base.Opaque {
-				return entry, fmt.Errorf("sealed overlay base of %q was not pinned", change.Rel)
+			if !change.Base.HasContent() {
+				return entry, fmt.Errorf("%w: %q", ErrUnpinnedSealedBase, change.Rel)
 			}
 			body, err := change.Body(change.Base.SHA256)
 			if err != nil {

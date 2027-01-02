@@ -106,6 +106,14 @@ func (s *Store) SetScopes(scopes ScopeProvider) {
 	s.mu.Unlock()
 }
 
+// Observations returns the rebuildable stat-to-digest cache owned by this store.
+func (s *Store) Observations() *sourceobservation.Store {
+	if s == nil {
+		return nil
+	}
+	return s.observations
+}
+
 // defaultScopes is the bundled scope with no floor and no project
 // declarations, which is what a store has before the host wires one.
 func defaultScopes() ScopeProvider {
