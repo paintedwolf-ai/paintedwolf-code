@@ -1485,7 +1485,7 @@ func TestLateReadableOriginsPropagateThroughExitedPipelineStages(t *testing.T) {
 	if !run.provenance.directExternalOutput || !slices.Contains(run.provenance.externalURLs, lateURL) {
 		t.Fatalf("top-level external output = (%v, %v), want late URL %q", run.provenance.directExternalOutput, run.provenance.externalURLs, lateURL)
 	}
-	redirOrigin := run.provenance.origins.of(redirFile, nil)
+	redirOrigin := run.provenance.origins.of(redirFile, store.origins)
 	if !redirOrigin.Held || !slices.Contains(redirOrigin.URLs, lateURL) {
 		t.Fatalf("published redirect origin = %+v, want late URL %q", redirOrigin, lateURL)
 	}
