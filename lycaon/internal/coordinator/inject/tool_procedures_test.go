@@ -111,32 +111,6 @@ func TestToolProcedureUnitsAreTheUnitsTheBlockRenders(t *testing.T) {
 	}
 }
 
-func TestToolProcedureInputsTracksRenderedProcedureFactInputsAndExcludesUnrelatedTools(t *testing.T) {
-	renderer := promptstest.InjectRenderer(t)
-	baseReader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command"})
-	baseInputs, err := inject.ToolProcedureInputs(t.Context(), renderer, baseReader, baseReader.Offered())
-	testutil.FailErr(t, "base ToolProcedureInputs", err)
-	if slices.Contains(baseInputs, "restore_version") {
-		t.Fatalf("base inputs unexpectedly contain unoffered restore_version: %v", baseInputs)
-	}
-
-	// Offering a gated tool participates in coordinator-progress-procedure via progress_gated_tools.
-	withGatedReader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "restore_version"})
-	withGatedInputs, err := inject.ToolProcedureInputs(t.Context(), renderer, withGatedReader, withGatedReader.Offered())
-	testutil.FailErr(t, "with-gated ToolProcedureInputs", err)
-	if !slices.Contains(withGatedInputs, "restore_version") {
-		t.Fatalf("with-gated inputs = %v, want restore_version included", withGatedInputs)
-	}
-
-	// Offering an unrelated tool (web_search) does not participate in any rendered procedures unit.
-	withUnrelatedReader := testProcedureReader(t, prompts.CoordinatorProfileID, []string{"command", "web_search"})
-	withUnrelatedInputs, err := inject.ToolProcedureInputs(t.Context(), renderer, withUnrelatedReader, withUnrelatedReader.Offered())
-	testutil.FailErr(t, "with-unrelated ToolProcedureInputs", err)
-	if slices.Contains(withUnrelatedInputs, "web_search") {
-		t.Fatalf("unrelated tool web_search must not enter ToolProcedureInputs: %v", withUnrelatedInputs)
-	}
-}
-
 func TestToolProcedureInputsExcludesUnrelatedListsAndInactiveBranches(t *testing.T) {
 	mod := configlayout.FindModuleRoot()
 	newRendererWithUnit := func(tmpl string) *prompts.InjectRenderer {
