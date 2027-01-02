@@ -256,10 +256,10 @@ func workerCycleQuiescent(
 	if parentSessionID == "" {
 		return true
 	}
-	idle, err := workeroutcomes.ParentSessionWorkerCycleIdle(
-		ctx, h.Workers.Tasks, projectID, parentSessionID, "",
+	occupied, err := workeroutcomes.ParentSessionRuntimeOccupied(
+		ctx, h.Workers.Tasks, projectID, parentSessionID,
 	)
-	return err == nil && idle
+	return err == nil && !occupied
 }
 
 // FailOnEndedWorker fails t when a worker job in the project ended without completing, so a

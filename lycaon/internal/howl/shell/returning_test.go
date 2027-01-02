@@ -168,6 +168,8 @@ func (p productInsert) statement() string {
 			value = "'" + spec.Values[0] + "'"
 		case spec.Shape == recordrelations.ShapeInteger:
 			value = "1"
+		case spec.Shape == recordrelations.ShapeJSON:
+			value = "'{}'"
 		}
 		columns, values = append(columns, col), append(values, value)
 	}
@@ -193,6 +195,22 @@ func (p productInsert) host(t *testing.T) *writableRecordsHost {
 		r.ResultAcknowledgements = func(context.Context, recordrelations.Request) ([]recordrelations.ResultAcknowledgementsRow, []recordrelations.Incomplete, error) {
 			return nil, nil, nil
 		}
+		r.Landings = func(context.Context, recordrelations.Request) ([]recordrelations.LandingsRow, []recordrelations.Incomplete, error) {
+			return nil, nil, nil
+		}
+		r.Rejections = func(context.Context, recordrelations.Request) ([]recordrelations.RejectionsRow, []recordrelations.Incomplete, error) {
+			return nil, nil, nil
+		}
+		r.Shelvings = func(context.Context, recordrelations.Request) ([]recordrelations.ShelvingsRow, []recordrelations.Incomplete, error) {
+			return nil, nil, nil
+		}
+		r.StandingWatches = func(context.Context, recordrelations.Request) ([]recordrelations.StandingWatchesRow, []recordrelations.Incomplete, error) {
+			return nil, nil, nil
+		}
+		r.WorkerRounds = func(context.Context, recordrelations.Request) ([]recordrelations.WorkerRoundsRow, []recordrelations.Incomplete, error) {
+			overlay := "text"
+			return []recordrelations.WorkerRoundsRow{{WorkerId: ownWorker, OverlayId: &overlay}}, nil, nil
+		}
 		r.DecisionRequests = func(context.Context, recordrelations.Request) ([]recordrelations.DecisionRequestsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.DecisionRequestsRow{{RequestId: "text"}}, nil, nil
 		}
@@ -200,7 +218,8 @@ func (p productInsert) host(t *testing.T) *writableRecordsHost {
 			return []recordrelations.UserQuestionsRow{{QuestionId: "text"}}, nil, nil
 		}
 		r.Tasks = func(context.Context, recordrelations.Request) ([]recordrelations.TasksRow, []recordrelations.Incomplete, error) {
-			return []recordrelations.TasksRow{{Id: readableTask}}, nil, nil
+			ref := readableTask
+			return []recordrelations.TasksRow{{Id: readableTask, ResultRef: &ref}}, nil, nil
 		}
 	}
 	return h

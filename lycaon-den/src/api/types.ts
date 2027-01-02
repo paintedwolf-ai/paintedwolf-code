@@ -9580,7 +9580,7 @@ export interface components {
         /** @enum {string} */
         WorkerSummaryStatus: "complete" | "partial" | "failed" | "canceled" | "held" | "open" | "needs_decision";
         /**
-         * @description Machine class on a worker's question — never inferred from stderr prose
+         * @description Machine class on a worker's question, never inferred from stderr prose.
          * @enum {string}
          */
         WorkerBlockerClass: "decision" | "checkpoint" | "sandbox";
@@ -13350,10 +13350,16 @@ export interface components {
             kind: components["schemas"]["TurnEffectKind"];
             /** @description Declared record operation that wrote the row. */
             operation: string;
-            /** @description ID of the row. */
+            /**
+             * Format: uuid
+             * @description ID of the row.
+             */
             row_id?: string;
-            /** @description Worker job whose round the row ended or parked. Absent for the coordinator's own turn. */
-            job_id?: string;
+            /**
+             * Format: uuid
+             * @description Worker whose round the row ended or parked. Absent for the coordinator's own turn.
+             */
+            worker_id?: string;
         };
         /** @description Registered Git checkout that holds an edit outside the attached folders, with the attached folder that checkout mirrors and the file's path within it. */
         FileEditCheckout: {
@@ -30981,6 +30987,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Conflict"];
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
@@ -31058,6 +31065,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
@@ -31330,6 +31338,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Conflict"];
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
@@ -31739,6 +31748,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Conflict"];
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
@@ -31791,6 +31801,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Conflict"];
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
@@ -31938,6 +31949,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Conflict"];
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
@@ -31991,6 +32003,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];
@@ -32072,6 +32085,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Conflict"];
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             429: components["responses"]["TooManyRequests"];

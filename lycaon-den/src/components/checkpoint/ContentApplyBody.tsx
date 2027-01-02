@@ -132,14 +132,20 @@ export function ContentApplyBody(props: ApprovalCardProps) {
             </span>
           </Show>
         </div>
-        <Show when={payload()?.uncompared}>{(change) => (
-          <p class="den-settings-hint" data-testid="content-apply-uncompared">
-            {copy.uncompared[change().reason]} {copy.sizeChange(
-              change().before_bytes === undefined ? undefined : fileSize(change().before_bytes!),
+        <Show when={payload()?.uncompared}>{(change) => {
+          const sizeText = () => {
+            const before = change().before_bytes;
+            return copy.sizeChange(
+              before === undefined ? undefined : fileSize(before),
               fileSize(change().after_bytes),
-            )}
-          </p>
-        )}</Show>
+            );
+          };
+          return (
+            <p class="den-settings-hint" data-testid="content-apply-uncompared">
+              {copy.uncompared[change().reason]} {sizeText()}
+            </p>
+          );
+        }}</Show>
         <Show when={hasHunks()}>
           <ul class="den-checkpoint-card-hunks" data-testid="content-apply-hunks">
             <For each={hunks()}>{(hunk, index) => (

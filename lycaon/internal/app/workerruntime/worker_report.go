@@ -52,7 +52,7 @@ func (r *Runtime) CheckDelivery(ctx context.Context, args map[string]any, tctx t
 }
 
 func (r *Runtime) workerReportInput(ctx context.Context, task *wire.WorkerTask, tctx tools.ToolContext, report workercompletion.WorkerCompletionReport) (workercompletion.WorkerSummaryEvalInput, error) {
-	if r.deps.Storage.Sessions == nil || r.deps.Sessions == nil || r.deps.Sessions.Manager == nil {
+	if r.deps.Storage == nil || r.deps.Storage.Sessions == nil || r.deps.Sessions == nil || r.deps.Sessions.Manager == nil {
 		return workercompletion.WorkerSummaryEvalInput{}, fmt.Errorf("worker report services unavailable")
 	}
 	child, err := r.deps.Storage.Sessions.Sessions.Get(ctx, tctx.Identity.SessionID)

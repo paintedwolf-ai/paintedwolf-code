@@ -4,12 +4,13 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/paintedwolf-ai/snib"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/test/contract/invariants"
-	"github.com/paintedwolf-ai/snib"
 )
 
 func policyCatalog(r *invariants.Run) (hintregistry.SelectorCatalog, error) {
@@ -37,7 +38,9 @@ func (p *selectorProof) check(catalog hintregistry.SelectorCatalog, file string,
 		p.checked++
 		names := slices.Sorted(slices.Values(clause.Values))
 		for i, name := range names {
-			if _, ok := catalog.Schemas[name]; !ok {
+			// A class also selects the row operations that the manifest puts in it.
+			_, tool := catalog.Schemas[name]
+			if _, operation := catalog.Manifest.RowOperationClasses[name]; !tool && !operation {
 				p.issues = append(p.issues, setIssue{snib.InputSite{File: file, Line: line, Key: file + ":" + name}, fmt.Sprintf("selector refers to unknown tool %q", name)})
 			}
 			if i > 0 && names[i-1] == name {

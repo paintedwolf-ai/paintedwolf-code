@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordcommitstest"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type writableRecordsHost struct {
@@ -703,7 +704,7 @@ func TestRecordsTransactionAuthorizesEachRow(t *testing.T) {
 // database, and the row stands unless a second one of its kind is sent.
 func TestNothingRunsAfterTheRowThatDecidesTheTurn(t *testing.T) {
 	relations := recordcommitstest.Relations(func(specs map[recordrelations.Name]*recordrelations.WriteSpec) {
-		specs[recordrelations.HostResources].Operations[0].Turn = recordrelations.TurnParks
+		specs[recordrelations.HostResources].Operations[0].Turn = api.TurnEffectKindParks
 	})
 	const row = "INSERT INTO host_resources(name) VALUES ('asked')"
 	for _, c := range []struct {

@@ -258,6 +258,12 @@ func (r *ProgramRuntime) run(ctx context.Context, tool string, args map[string]a
 	tc.Host.OutputReleased = r.sessionResources(tc.Identity.SessionID).outputReleased
 	marks := commandprogram.NewSecretMarks()
 	tc.Effects.DerivedTexts = marks.Derived
+	// What a wait shows and what rows do belong to the program's result, which
+	// may come after its call's.
+	programOut := &tools.ToolInvocationOut{}
+	if into := tc.Host.RecordRequestsInto; into != nil {
+		tc.Host.RecordRequests = into(programOut)
+	}
 	run := &programRun{tool: tool, marks: marks, launch: programLaunch{boundary: r.Boundary}, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
 	paths, err := r.bindProgramFrame(ctx, run, args, snapshot.Plan.CatalogDigest)
 	if err != nil {
@@ -278,9 +284,7 @@ func (r *ProgramRuntime) run(ctx context.Context, tool string, args map[string]a
 	}
 	outputs, scope, screening := run.capture.Outputs, run.capture.Scope, run.capture.Screening
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
-	// What a wait shows belongs to the program's result, which may come after its
-	// call's.
-	programOut, resultTC := &tools.ToolInvocationOut{}, tc
+	resultTC := tc
 	resultTC.Effects.Out = programOut
 	ctx, err = jobs.BeginProgram(ctx, ProgramJobOrigin{
 		Tool: run.tool, ToolCallID: tc.Identity.ToolCallID, RootSessionID: tc.ChatSessionID(),

@@ -23,7 +23,7 @@ func StagedOnly(ctx context.Context, dir string, paths []string) ([]StagedText, 
 	if err != nil {
 		return nil, err
 	}
-	uncommitted := []string{"ls-files", "--cached", "-z"}
+	uncommitted := cachedFiles()
 	if head != "" {
 		uncommitted = []string{"--no-optional-locks", "diff", "--cached", "--name-only", "--no-renames", "--relative", "-z", head, "--"}
 	}

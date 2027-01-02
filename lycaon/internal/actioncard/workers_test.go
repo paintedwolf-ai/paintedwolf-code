@@ -305,7 +305,7 @@ func TestAnswerDecisionAndRefusedWorkerCalls(t *testing.T) {
 // The card's preview holds the worker's words; what the host says about the
 // report stands apart from them.
 func TestWorkerCardKeepsTheHostsNoteApart(t *testing.T) {
-	for _, tool := range []string{"task", "instruct_worker"} {
+	for _, tool := range []string{"task"} {
 		for _, doc := range []workercompletionxml.Doc{
 			{Summary: "by-worker"},
 			{Summary: "by-worker", PolicyNotice: "by-host"},

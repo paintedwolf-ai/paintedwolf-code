@@ -409,6 +409,25 @@ func (o *OpenCommandWindow) ChangedFiles(ctx context.Context) (changed bool, err
 	return changed, err
 }
 
+// ScratchChanged reports whether the source history holds a change below dir, the
+// scratch folder of sessionID. Program temporary files never enter the history.
+func (s *Commands) ScratchChanged(ctx context.Context, sessionID, dir string) (changed bool, err error) {
+	rel, ok := projectroot.OutsideRel(fspath.CanonicalPath(dir))
+	if !ok {
+		return false, fmt.Errorf("scratch folder of session %s has no recorded place", sessionID)
+	}
+	// A worker's outside files are listed with its chat.
+	chat, err := s.queries.GetRootSessionID(ctx, sessionID)
+	if err != nil {
+		return false, err
+	}
+	err = s.sqlDB.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM source_chat_files c JOIN source_effects e ON e.file_id = c.file_id
+		WHERE c.session_id = ?1 AND c.changed = 1 AND substr(e.path, 1, length(?2) + 1) = ?2 || '/'
+	)`, chat, rel).Scan(&changed)
+	return changed, err
+}
+
 // PrepareReceipt reports whether the terminal coverage can be embedded directly.
 // An unresolved ID is kept through settlement until recovery checks the transcript.
 func (o *OpenCommandWindow) PrepareReceipt() bool {

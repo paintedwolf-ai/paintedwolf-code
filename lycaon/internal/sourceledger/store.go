@@ -25,26 +25,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const (
-	CauseOverlayPromote     = "overlay_promote"
-	CauseVersionRestore     = "version_restore"
-	CauseVersionRestoreBase = "version_restore_base"
-	CauseCommitRestore      = "git_commit_restore"
-	// CauseFilesystemReconcile marks drift observed outside a command window.
-	CauseFilesystemReconcile = "filesystem_reconcile"
-	// CauseUnclaimedCommand marks drift observed while commands ran and nothing
-	// said whether one of them made it.
-	CauseUnclaimedCommand = "unclaimed_command"
-	// CauseCommandWindow attributes observed drift to a command window.
-	CauseCommandWindow = "command_window"
-	// CauseGitOperation records paths changed by a managed Git invocation.
-	CauseGitOperation = "git_operation"
-	// CauseAgentReplacement marks a file that an agent's command wrote whole.
-	CauseAgentReplacement = "agent_replacement"
-	// CauseAgentEditHeld marks accepted agent text that has not reached disk.
-	CauseAgentEditHeld = "agent_edit_held"
-)
-
 // Store records exact effects in the durable source history transaction.
 type Store struct {
 	sqlDB          db.Handle
@@ -90,7 +70,7 @@ func New(sqlDB db.Handle, contentDir string, timing Timing) *Store {
 	snapshots := sourcesnapshot.New(sqlDB, blobs, filepath.Join(filepath.Dir(contentDir), enginepaths.SourceObservationsDBName), backgroundwork.Process())
 	s := &Store{sqlDB: sqlDB, queries: queries, people: peoplestore.New(sqlDB), Content: blobs, Baselines: baselines, Snapshots: snapshots}
 	s.Inventory = &Inventory{inventoryNow: time.Now, queries: queries, recordMu: &s.recordMu, snapshots: snapshots, sqlDB: sqlDB, writer: s}
-	s.Commands = &Commands{openWindows: make(map[string][]*openCommandWindow), now: time.Now, queries: queries, recordMu: &s.recordMu, retention: &startRetention{objects: blobs, queries: queries, snapshots: snapshots, files: windowRetainFiles, bytes: windowRetainBytes}, outsideSnapshots: snapshots, sqlDB: sqlDB, startQuietWait: sourcesnapshot.QuietWait, windowSettle: func() <-chan time.Time { return timing.After(commandWindowSettle) }}
+	s.Commands = &Commands{openWindows: make(map[string][]*openCommandWindow), now: time.Now, queries: queries, recordMu: &s.recordMu, retention: &startRetention{objects: blobs, queries: queries, sqlDB: sqlDB, snapshots: snapshots, files: windowRetainFiles, bytes: windowRetainBytes}, outsideSnapshots: snapshots, sqlDB: sqlDB, startQuietWait: sourcesnapshot.QuietWait, windowSettle: func() <-chan time.Time { return timing.After(commandWindowSettle) }}
 	s.Git = &Git{queries: queries, recordMu: &s.recordMu, sqlDB: sqlDB, withheld: s.contentWithheld}
 	s.History = &History{queries: queries, sqlDB: sqlDB}
 	s.Walk = &Walk{queries: queries, reads: sqlDB}
@@ -328,7 +308,7 @@ func (s *Store) trackFileTx(ctx context.Context, q *db.Queries, in preparedTrack
 				ProjectID:      in.ProjectID, BranchID: in.BranchID, FileID: head.FileID,
 				Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginExternal,
 				AfterSHA256: in.SHA256, After: in.Content, AfterSize: in.Size,
-				Cause: "open_observation", CaptureQuality: "observed", TS: in.TS})
+				Cause: CauseOpenObservation, CaptureQuality: "observed", TS: in.TS})
 			if err != nil {
 				return TrackedFile{}, err
 			}

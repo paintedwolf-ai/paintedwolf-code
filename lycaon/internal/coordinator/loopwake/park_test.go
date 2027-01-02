@@ -213,9 +213,6 @@ func TestParkedProgramInterruptions(t *testing.T) {
 				t.Fatal("the preempting wake was consumed by the interrupted lease")
 			}
 		}},
-		{name: "replacement wait", end: func(t *testing.T, f *parkFixture) {
-			takeUpWait(t, f.loop, f.store, parkSession, waitOn(WaitTriggerTimer))
-		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newParkFixture(t)

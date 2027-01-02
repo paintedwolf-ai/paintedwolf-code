@@ -291,8 +291,6 @@ func (m *Asks) AnnouncePendingAsk(ctx context.Context, sessionID string) {
 	m.Cards.AppendAnnouncement(ctx, sessionID, card)
 }
 
-var askUserPurposes = []string{"clarify", "review", "compare"}
-
 // attachedArtifacts are the resolved ids of one ask and the workspace copies
 // it stored for them.
 type attachedArtifacts struct {

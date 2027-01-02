@@ -204,13 +204,18 @@ type columnType struct {
 	allowed    []string
 }
 
-// cyclePackages lists vocabulary packages that transitively import
-// internal/recordrelations and therefore cannot be imported by it.
+// cyclePackages lists vocabulary packages that are internal/recordrelations or
+// transitively import it and therefore cannot be imported by it.
 // capabilitygrants -> hitl -> eventoutbox -> events -> actioncard -> toolreach -> recordrelations.
 // progress -> coordinator/surfacecatalog -> sandbox -> extpacks -> capabilitygrants.
+// workflow and workflow/runstate -> conditions -> recordrelations.
 var cyclePackages = map[string]bool{
-	"lycaon/internal/capabilitygrants": true,
-	"lycaon/internal/progress":         true,
+	"lycaon/internal/capabilitygrants":  true,
+	"lycaon/internal/progress":          true,
+	"lycaon/internal/recordrelations":   true,
+	"lycaon/internal/scan/requests":     true,
+	"lycaon/internal/workflow":          true,
+	"lycaon/internal/workflow/runstate": true,
 }
 
 // columnTypes gives every column whose CHECK lists a vocabulary its allowed
@@ -314,6 +319,7 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 	fmt.Fprintf(&b, "const OutcomeNoticesUnknown = %q\n\n", catalog.OutcomeNoticesUnknown)
 	fmt.Fprintf(&b, "// RowCounts is what a result says of the rows that a call wrote.\nvar RowCounts = RowCountText{Changed: %q, Same: %q}\n\n", catalog.RowCounts.Changed, catalog.RowCounts.Same)
 	fmt.Fprintf(&b, "// UnmatchedRows is what a result says of a statement that wrote no row.\nvar UnmatchedRows = UnmatchedText{Change: %q, Add: %q, Rows: %q}\n\n", catalog.Unmatched.Change, catalog.Unmatched.Add, catalog.Unmatched.Rows)
+	fmt.Fprintf(&b, "// ResultWorker is what a result says of the worker that a row started or whose result it took.\nvar ResultWorker = ResultWorkerText{Stopped: %q, Unread: %q, Scratch: %q}\n\n", catalog.ResultWorker.Stopped, catalog.ResultWorker.Unread, catalog.ResultWorker.Scratch)
 	b.WriteString("var databaseLabels = map[Database]DatabaseLabels{\n")
 	for _, database := range slices.Sorted(maps.Keys(catalog.DatabaseLabels)) {
 		labels := catalog.DatabaseLabels[database]
