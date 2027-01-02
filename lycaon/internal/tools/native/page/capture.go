@@ -328,6 +328,9 @@ func requireCaptureProcessWith(
 		if len(check.OwnedAddresses) > 0 {
 			data["owned_addresses"] = strings.Join(check.OwnedAddresses, ", ")
 		}
+		if len(check.AnswerAddresses) > 0 {
+			data["answer_addresses"] = strings.Join(check.AnswerAddresses, ", ")
+		}
 		return &toolrejection.ToolReject{Code: policycode.CaptureProcessPortConflict, Data: data}
 	case hostprocess.ListenerNotListening:
 		data := map[string]any{
@@ -335,7 +338,10 @@ func requireCaptureProcessWith(
 			"port":           strconv.Itoa(int(port)),
 			"navigation_url": urlStr,
 		}
-		if len(check.OwnedAddresses) > 0 {
+		switch {
+		case len(check.AnswerAddresses) > 0:
+			data["owned_addresses"] = strings.Join(check.AnswerAddresses, ", ")
+		case len(check.OwnedAddresses) > 0:
 			data["owned_addresses"] = strings.Join(check.OwnedAddresses, ", ")
 		}
 		return &toolrejection.ToolReject{Code: policycode.CaptureProcessNotListening, Data: data}

@@ -3,35 +3,44 @@ id: CAPTURE_PROCESS_PORT_CONFLICT
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.handle, paintedwolf.holder_other_session, paintedwolf.holder_unreadable, paintedwolf.owned_addresses, paintedwolf.port, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.answer_addresses, paintedwolf.handle, paintedwolf.holder_other_session, paintedwolf.holder_unreadable, paintedwolf.owned_addresses, paintedwolf.port, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "CAPTURE_PROCESS_PORT_CONFLICT"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
 message: Port {{ paintedwolf.port }} is held by another process
 what: >-
-  Port {{ paintedwolf.port }} is already answered by {% if paintedwolf.holder_other_session %}another process in this session{% else %}{% if paintedwolf.holder_unreadable %}another process whose holder could not be read{% else %}another program outside this session{% endif %}{% endif %}{% if paintedwolf.owned_addresses %} (process_handle {{ paintedwolf.handle }} listens on {{ paintedwolf.owned_addresses }}){% endif %}.
-cause: Another listener is bound on an address reachable by this URL on port {{ paintedwolf.port }}, so opening it could reach that program instead of process_handle {{ paintedwolf.handle }}.
-why: When process_handle is supplied, the browser must reach a listener owned by that process or one of its children, not another program sharing the port on the same or another address family.
-fix: Stop the server started under {{ paintedwolf.handle }} and restart it on a different free port, then call {{ tool }} with the new URL and handle.
-instead: Do not capture from a port answered by another process or stop that other process
+  Port {{ paintedwolf.port }} is already answered by {% if paintedwolf.holder_other_session %}another process in this session{% else %}{% if paintedwolf.holder_unreadable %}another process whose holder could not be read{% else %}another program outside this session{% endif %}{% endif %}{% if paintedwolf.owned_addresses %} (process_handle {{ paintedwolf.handle }} listens on {{ paintedwolf.owned_addresses }}){% else %}, and process_handle {{ paintedwolf.handle }} is not listening on port {{ paintedwolf.port }}{% endif %}.
+cause: >-
+  {% if paintedwolf.owned_addresses %}Another listener is bound on an address reachable by this URL on port {{ paintedwolf.port }}, so opening it could reach that program instead of process_handle {{ paintedwolf.handle }}.{% else %}Either process_handle {{ paintedwolf.handle }} could not bind port {{ paintedwolf.port }} (check its output), or another service opens and serves port {{ paintedwolf.port }} on its behalf.{% endif %}
+why: When process_handle is supplied, the browser must reach a listener owned by that process or one of its children, not another program answering the port.
+fix: >-
+  {% if paintedwolf.answer_addresses %}Call {{ tool }} with the literal address where {{ paintedwolf.handle }} answers ({{ paintedwolf.answer_addresses }} on port {{ paintedwolf.port }}), or stop {{ paintedwolf.handle }} and restart it on a different free port and call {{ tool }} with the new URL and handle.{% else %}{% if paintedwolf.owned_addresses %}Stop the server started under {{ paintedwolf.handle }} and restart it on a different free port, then call {{ tool }} with the new URL and handle.{% else %}Inspect the output of {{ paintedwolf.handle }}: if it failed to take port {{ paintedwolf.port }}, stop it and restart it on a different free port; if another service serves port {{ paintedwolf.port }} for it, call {{ tool }} with the URL and without process_handle, which the host allows.{% endif %}{% endif %}
+instead: >-
+  {% if paintedwolf.answer_addresses %}Use the literal address where the process answers, or move it to a free port{% else %}{% if paintedwolf.owned_addresses %}Do not capture from a port answered by another process or stop that other process{% else %}Check the process output, or omit process_handle when another service serves the port{% endif %}{% endif %}
 x-paintedwolf-scenarios:
-  - id: foreign_holder
+  - id: foreign_holder_answer_address
     vars:
       tool: capture_page
       handle: proc-1
       port: "8090"
       owned_addresses: "[::1]"
-  - id: other_session_holder
+      answer_addresses: "[::1]"
+  - id: other_session_holder_not_listening
     vars:
       tool: page_open
       handle: proc-2
       port: "8090"
       holder_other_session: true
-  - id: unreadable_holder
+  - id: foreign_holder_not_listening
+    vars:
+      tool: capture_page
+      handle: proc-4
+      port: "8090"
+  - id: unreadable_holder_same_address
     vars:
       tool: measure_page
       handle: proc-3
       port: "8090"
       holder_unreadable: true
-      owned_addresses: "[::1]"
+      owned_addresses: "127.0.0.1"

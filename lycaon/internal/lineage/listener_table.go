@@ -43,6 +43,7 @@ type Listener struct {
 	Addr     netip.AddrPort
 	UID      uint32
 	IPv6Only bool
+	Handle   uint64
 	Holders  []ProcessIdentity
 }
 
@@ -227,6 +228,7 @@ func resolveListeners(rows []kernelListener, pids []int, observe func(pid int) (
 			Addr:     row.Local,
 			UID:      row.UID,
 			IPv6Only: row.IPv6Only || ipv6Only[row.Handle],
+			Handle:   row.Handle,
 			Holders:  holders[row.Handle],
 		})
 	}

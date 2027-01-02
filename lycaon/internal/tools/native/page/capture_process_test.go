@@ -136,10 +136,97 @@ func TestPageToolsVerifyLineageListeners(t *testing.T) {
 				if rej.Data["port"] != "8090" || rej.Data["holder_kind"] != string(hostprocess.HolderForeignProcess) {
 					t.Fatalf("unexpected conflict data: %+v", rej.Data)
 				}
+				if rej.Data["answer_addresses"] != "[::1]" {
+					t.Fatalf("expected answer_addresses=[::1] for first way out, got %+v", rej.Data)
+				}
 				for k, v := range rej.Data {
 					if s, ok := v.(string); ok && (s == "secret-ssh-tunnel" || s == "2002") {
 						t.Fatalf("foreign process detail leaked in %s=%q", k, s)
 					}
+				}
+			})
+		}
+	})
+
+	t.Run("external service holds port while ours listens nowhere omits owned_addresses", func(t *testing.T) {
+		defaultPortInventory = func() hostprocess.PortInventory {
+			return stubPortInventory{table: hostprocess.PortHolderTable{
+				Complete: true,
+				Holders: []hostprocess.PortHolder{
+					{Socket: hostprocess.ListeningSocket{Protocol: lineage.ProtocolTCP, Address: netip.MustParseAddr("127.0.0.1"), Port: 8090}, Process: foreign},
+				},
+			}}
+		}
+		for _, tool := range toolCases {
+			t.Run(tool.name, func(t *testing.T) {
+				tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess"}}
+				tc.Local.LoopbackConnectGranted, tc.Local.LoopbackConnectPorts = true, []uint16{8090}
+				_, err := tool.handler(t.Context(), tool.args("http://127.0.0.1:8090/"), tc)
+				var rej *toolrejection.ToolReject
+				if !errors.As(err, &rej) || rej.Code != policycode.CaptureProcessPortConflict {
+					t.Fatalf("got %v, want %s", err, policycode.CaptureProcessPortConflict)
+				}
+				if _, hasOwned := rej.Data["owned_addresses"]; hasOwned {
+					t.Fatalf("expected no owned_addresses when ours listens nowhere, got %+v", rej.Data)
+				}
+				if _, hasAnswer := rej.Data["answer_addresses"]; hasAnswer {
+					t.Fatalf("expected no answer_addresses when ours listens nowhere, got %+v", rej.Data)
+				}
+			})
+		}
+	})
+
+	t.Run("unreadable lower-specificity holder beside exact ours proceeds with notice", func(t *testing.T) {
+		defaultPortInventory = func() hostprocess.PortInventory {
+			return stubPortInventory{table: hostprocess.PortHolderTable{
+				Complete: true,
+				Holders: []hostprocess.PortHolder{
+					{Socket: hostprocess.ListeningSocket{Protocol: lineage.ProtocolTCP, Address: netip.MustParseAddr("0.0.0.0"), Port: 5000}, Process: nil},
+					{Socket: hostprocess.ListeningSocket{Protocol: lineage.ProtocolTCP, Address: netip.MustParseAddr("127.0.0.1"), Port: 5000}, Process: ours},
+				},
+			}}
+		}
+		for _, tool := range toolCases {
+			t.Run(tool.name, func(t *testing.T) {
+				out := &tools.ToolInvocationOut{}
+				tc := tools.ToolContext{
+					Identity: tools.InvocationIdentity{SessionID: "sess"},
+					Effects:  tools.InvocationEffects{Out: out},
+				}
+				tc.Local.LoopbackConnectGranted, tc.Local.LoopbackConnectPorts = true, []uint16{5000}
+				_, err := tool.handler(t.Context(), tool.args("http://127.0.0.1:5000/"), tc)
+				var rej *toolrejection.ToolReject
+				if !errors.As(err, &rej) || rej.Code != policycode.BrowserUnavailable {
+					t.Fatalf("got %v, want %s (proceeding past shadowed unreadable holder)", err, policycode.BrowserUnavailable)
+				}
+				if !out.Facts.HasCode(policycode.CaptureListenerUnreadable) {
+					t.Fatalf("expected %s notice on ToolInvocationOut, got %+v", policycode.CaptureListenerUnreadable, out.Facts.Codes)
+				}
+			})
+		}
+	})
+
+	t.Run("unreadable higher-specificity holder beside ours refuses", func(t *testing.T) {
+		defaultPortInventory = func() hostprocess.PortInventory {
+			return stubPortInventory{table: hostprocess.PortHolderTable{
+				Complete: true,
+				Holders: []hostprocess.PortHolder{
+					{Socket: hostprocess.ListeningSocket{Protocol: lineage.ProtocolTCP, Address: netip.MustParseAddr("127.0.0.1"), Port: 5000}, Process: nil},
+					{Socket: hostprocess.ListeningSocket{Protocol: lineage.ProtocolTCP, Address: netip.MustParseAddr("0.0.0.0"), Port: 5000}, Process: ours},
+				},
+			}}
+		}
+		for _, tool := range toolCases {
+			t.Run(tool.name, func(t *testing.T) {
+				tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess"}}
+				tc.Local.LoopbackConnectGranted, tc.Local.LoopbackConnectPorts = true, []uint16{5000}
+				_, err := tool.handler(t.Context(), tool.args("http://127.0.0.1:5000/"), tc)
+				var rej *toolrejection.ToolReject
+				if !errors.As(err, &rej) || rej.Code != policycode.CaptureProcessPortConflict {
+					t.Fatalf("got %v, want %s", err, policycode.CaptureProcessPortConflict)
+				}
+				if rej.Data["holder_unreadable"] != true {
+					t.Fatalf("expected holder_unreadable=true, got %+v", rej.Data)
 				}
 			})
 		}

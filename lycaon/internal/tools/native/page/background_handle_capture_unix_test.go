@@ -10,9 +10,13 @@ import (
 	"net"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
@@ -249,5 +253,70 @@ func TestPageToolsVerifyRealLineageListenersLive(t *testing.T) {
 		assertRefusesConflict(t, fmt.Sprintf("http://127.0.0.1:%d/", port), handle, port)
 		// Explicit [::1] reaches only our IPv6 listener -> allowed!
 		assertPassesListenerCheck(t, fmt.Sprintf("http://[::1]:%d/", port), handle, port)
+	})
+
+	t.Run("exact ipv4 ours passes beside foreign wildcard ipv4 listener", func(t *testing.T) {
+		reusePort := runtime.GOOS == "linux"
+		lc := net.ListenConfig{
+			Control: func(_, _ string, c syscall.RawConn) error {
+				var ctrlErr error
+				if err := c.Control(func(fd uintptr) {
+					if err := unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEADDR, 1); err != nil {
+						ctrlErr = err
+						return
+					}
+					if reusePort {
+						ctrlErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEPORT, 1)
+					}
+				}); err != nil {
+					return err
+				}
+				return ctrlErr
+			},
+		}
+		foreignWild, err := lc.Listen(t.Context(), "tcp4", "0.0.0.0:0")
+		testutil.FailErr(t, "listen foreign 0.0.0.0", err)
+		t.Cleanup(func() { _ = foreignWild.Close() })
+		port := uint16(foreignWild.Addr().(*net.TCPAddr).Port)
+
+		reuseLine := ""
+		if reusePort {
+			reuseLine = "s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1); "
+		}
+		pyCode := fmt.Sprintf("import socket, time; s=socket.socket(socket.AF_INET, socket.SOCK_STREAM); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); %ss.bind(('127.0.0.1', %d)); s.listen(5); time.sleep(30)", reuseLine, port)
+		handle := startBackgroundCommand(t, f, fmt.Sprintf("external -- %s -c %q &", python, pyCode), port)
+		waitForTCPListener(t, fmt.Sprintf("127.0.0.1:%d", port))
+
+		// http://127.0.0.1:port reaches our exact listener over the foreign wildcard -> allowed!
+		assertPassesListenerCheck(t, fmt.Sprintf("http://127.0.0.1:%d/", port), handle, port)
+	})
+
+	t.Run("external service holds port while ours listens nowhere", func(t *testing.T) {
+		foreignLn, err := net.Listen("tcp4", "127.0.0.1:0")
+		testutil.FailErr(t, "listen foreign service", err)
+		t.Cleanup(func() { _ = foreignLn.Close() })
+		port := uint16(foreignLn.Addr().(*net.TCPAddr).Port)
+
+		// Running background handle that does not bind the port itself (like a wrapper
+		// whose port is served by another service).
+		handle := startBackgroundCommand(t, f, "external -- /bin/sh -c 'sleep 30' &")
+		urlStr := fmt.Sprintf("http://127.0.0.1:%d/", port)
+
+		tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: f.Session}}
+		tctx.Local.LoopbackConnectGranted, tctx.Local.LoopbackConnectPorts = true, []uint16{port}
+		_, err = captureHandler(t.Context(), map[string]any{"url": urlStr, "process_handle": handle}, tctx)
+		var rej *toolrejection.ToolReject
+		if !errors.As(err, &rej) || rej.Code != policycode.CaptureProcessPortConflict {
+			t.Fatalf("capture_page with external service = %v, want %s", err, policycode.CaptureProcessPortConflict)
+		}
+		if _, hasOwned := rej.Data["owned_addresses"]; hasOwned {
+			t.Fatalf("expected no owned_addresses when ours listens nowhere, got %+v", rej.Data)
+		}
+		// Calling without process_handle is allowed by the host.
+		_, err = captureHandler(t.Context(), map[string]any{"url": urlStr}, tctx)
+		rej = nil
+		if !errors.As(err, &rej) || rej.Code != policycode.BrowserUnavailable {
+			t.Fatalf("capture_page without process_handle = %v, want %s", err, policycode.BrowserUnavailable)
+		}
 	})
 }

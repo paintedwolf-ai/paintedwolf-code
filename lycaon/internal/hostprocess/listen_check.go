@@ -58,11 +58,16 @@ type ListenerCheckResult struct {
 	Status     ListenerCheckStatus
 	Port       uint16
 	HolderKind HolderKind
-	// OwnedAddresses lists TCP addresses where the named process was observed
-	// listening on this port (for example, on the other address family).
+	// OwnedAddresses lists TCP bind addresses where the named process was
+	// observed listening on this port.
 	OwnedAddresses []string
+	// AnswerAddresses lists literal loopback addresses (such as 127.0.0.1 or
+	// [::1]) on this port where the named process is the sole most-exact
+	// listener and therefore answers connections unambiguously.
+	AnswerAddresses []string
 	// UnreadableReason is set when Status is ListenerUnreadable or when Status
-	// is ListenerOwned but the host withheld some sockets.
+	// is ListenerOwned but the host withheld some sockets or an unreadable
+	// listener was shadowed by ours.
 	UnreadableReason string
 }
 
@@ -75,9 +80,16 @@ type PortConflict struct {
 var ipv4Loopback = netip.AddrFrom4([4]byte{127, 0, 0, 1})
 
 // CheckProcessListener verifies that the process identified by ownership (or one
-// of its descendants) listens on a TCP address reachable by (target, port) and
-// that no other program answers there. An invalid target denotes a loopback
-// hostname (localhost) that may resolve to either IPv4 or IPv6 loopback.
+// of its descendants) is the listener reached by (target, port) and that no
+// other program answers there. An invalid target denotes a loopback hostname
+// (localhost) that may resolve to either IPv4 or IPv6 loopback.
+//
+// Each concrete address the target can stand for is judged independently using
+// kernel socket-specificity precedence: exact address > unspecified of the same
+// family > dual-stack [::] (for IPv4 targets). Only the most exact listeners at
+// an address count; two equally exact sockets of different holders conflict. A
+// single kernel socket held by multiple processes is ours when one of ours is
+// among its holders.
 func CheckProcessListener(
 	ctx context.Context,
 	inv PortInventory,
@@ -101,63 +113,49 @@ func CheckProcessListener(
 		}
 	}
 
+	sockets, allOwnedAddresses := groupPortHolders(table.Holders, port, ownership)
+	answerAddrs := answerableLoopbackAddresses(sockets, target)
+
 	var (
-		oursCount         int
-		otherSessionCount int
-		foreignCount      int
-		unreadableCount   int
-		allOwnedAddresses []string
+		conflictKind    HolderKind
+		unreadableAtHit bool
+		oursWonAny      bool
+		lowerUnreadable bool
 	)
-	for _, holder := range table.Holders {
-		if holder.Socket.Protocol != lineage.ProtocolTCP || holder.Socket.Port != int(port) {
-			continue
+	for _, addr := range targetAddresses(target) {
+		out := evaluateAddress(sockets, addr)
+		switch out.state {
+		case addrConflict:
+			if holderPriority(out.holderKind) > holderPriority(conflictKind) {
+				conflictKind = out.holderKind
+			}
+		case addrUnreadable:
+			unreadableAtHit = true
+		case addrOurs:
+			oursWonAny = true
+			if out.hasLowerUnreadable {
+				lowerUnreadable = true
+			}
 		}
-		owned := ownedByProcess(holder.Process, ownership)
-		if owned && holder.Socket.Address.IsValid() {
-			allOwnedAddresses = append(allOwnedAddresses, formatSocketHost(holder.Socket.Address.Unmap()))
-		}
-		if !socketMatchesTarget(holder.Socket, target) {
-			continue
-		}
-		switch {
-		case owned:
-			oursCount++
-		case holder.Process != nil && holder.Process.Owned:
-			otherSessionCount++
-		case holder.Process != nil:
-			foreignCount++
-		default:
-			unreadableCount++
-		}
-	}
-	if len(allOwnedAddresses) > 0 {
-		slices.Sort(allOwnedAddresses)
-		allOwnedAddresses = slices.Compact(allOwnedAddresses)
 	}
 
-	if foreignCount > 0 {
+	if conflictKind != HolderNone {
 		return ListenerCheckResult{
-			Status:         ListenerConflict,
-			Port:           port,
-			HolderKind:     HolderForeignProcess,
-			OwnedAddresses: allOwnedAddresses,
+			Status:          ListenerConflict,
+			Port:            port,
+			HolderKind:      conflictKind,
+			OwnedAddresses:  allOwnedAddresses,
+			AnswerAddresses: answerAddrs,
 		}
 	}
-	if otherSessionCount > 0 {
-		return ListenerCheckResult{
-			Status:         ListenerConflict,
-			Port:           port,
-			HolderKind:     HolderOtherSessionProcess,
-			OwnedAddresses: allOwnedAddresses,
-		}
-	}
-	if unreadableCount > 0 {
-		if oursCount > 0 || len(allOwnedAddresses) > 0 {
+	if unreadableAtHit {
+		if len(allOwnedAddresses) > 0 {
 			return ListenerCheckResult{
-				Status:         ListenerConflict,
-				Port:           port,
-				HolderKind:     HolderUnreadableProcess,
-				OwnedAddresses: allOwnedAddresses,
+				Status:          ListenerConflict,
+				Port:            port,
+				HolderKind:      HolderUnreadableProcess,
+				OwnedAddresses:  allOwnedAddresses,
+				AnswerAddresses: answerAddrs,
 			}
 		}
 		return ListenerCheckResult{
@@ -166,13 +164,16 @@ func CheckProcessListener(
 			UnreadableReason: "holder_unreadable",
 		}
 	}
-	if oursCount > 0 {
+	if oursWonAny {
 		res := ListenerCheckResult{
-			Status:         ListenerOwned,
-			Port:           port,
-			OwnedAddresses: allOwnedAddresses,
+			Status:          ListenerOwned,
+			Port:            port,
+			OwnedAddresses:  allOwnedAddresses,
+			AnswerAddresses: answerAddrs,
 		}
-		if !table.Complete {
+		if lowerUnreadable {
+			res.UnreadableReason = "holder_unreadable"
+		} else if !table.Complete {
 			res.UnreadableReason = "table_incomplete"
 		}
 		return res
@@ -182,10 +183,203 @@ func CheckProcessListener(
 	// owned or unreadable listener still proves the named process does not
 	// listen on a reachable address.
 	return ListenerCheckResult{
-		Status:         ListenerNotListening,
-		Port:           port,
-		OwnedAddresses: allOwnedAddresses,
+		Status:          ListenerNotListening,
+		Port:            port,
+		OwnedAddresses:  allOwnedAddresses,
+		AnswerAddresses: answerAddrs,
 	}
+}
+
+type groupedSocket struct {
+	socket     ListeningSocket
+	isOurs     bool
+	holderKind HolderKind
+}
+
+func groupPortHolders(holders []PortHolder, port uint16, ownership ProcessOwnership) ([]groupedSocket, []string) {
+	byHandle := make(map[uint64]int, len(holders))
+	var sockets []groupedSocket
+	for _, holder := range holders {
+		if holder.Socket.Protocol != lineage.ProtocolTCP || holder.Socket.Port != int(port) {
+			continue
+		}
+		idx := -1
+		if holder.SocketHandle != 0 {
+			if existing, ok := byHandle[holder.SocketHandle]; ok {
+				idx = existing
+			}
+		}
+		if idx < 0 {
+			idx = len(sockets)
+			sockets = append(sockets, groupedSocket{socket: holder.Socket})
+			if holder.SocketHandle != 0 {
+				byHandle[holder.SocketHandle] = idx
+			}
+		}
+		g := &sockets[idx]
+		if ownedByProcess(holder.Process, ownership) {
+			g.isOurs = true
+			continue
+		}
+		var kind HolderKind
+		switch {
+		case holder.Process != nil && holder.Process.Owned:
+			kind = HolderOtherSessionProcess
+		case holder.Process != nil:
+			kind = HolderForeignProcess
+		default:
+			kind = HolderUnreadableProcess
+		}
+		if holderPriority(kind) > holderPriority(g.holderKind) {
+			g.holderKind = kind
+		}
+	}
+
+	var allOwnedAddresses []string
+	for _, g := range sockets {
+		if g.isOurs && g.socket.Address.IsValid() {
+			allOwnedAddresses = append(allOwnedAddresses, formatSocketHost(g.socket.Address.Unmap()))
+		}
+	}
+	if len(allOwnedAddresses) > 0 {
+		slices.Sort(allOwnedAddresses)
+		allOwnedAddresses = slices.Compact(allOwnedAddresses)
+	}
+	return sockets, allOwnedAddresses
+}
+
+type addrState int
+
+const (
+	addrNone addrState = iota
+	addrOurs
+	addrUnreadable
+	addrConflict
+)
+
+type addrOutcome struct {
+	state              addrState
+	holderKind         HolderKind
+	hasLowerUnreadable bool
+}
+
+func evaluateAddress(sockets []groupedSocket, addr netip.Addr) addrOutcome {
+	bestSpec := 0
+	anyUnreadableMatched := false
+	for _, g := range sockets {
+		spec := socketSpecificity(g.socket, addr)
+		if spec == 0 {
+			continue
+		}
+		if !g.isOurs && g.holderKind == HolderUnreadableProcess {
+			anyUnreadableMatched = true
+		}
+		if spec > bestSpec {
+			bestSpec = spec
+		}
+	}
+	if bestSpec == 0 {
+		return addrOutcome{state: addrNone}
+	}
+
+	var (
+		oursCount       int
+		conflictKind    HolderKind
+		unreadableCount int
+	)
+	for _, g := range sockets {
+		if socketSpecificity(g.socket, addr) != bestSpec {
+			continue
+		}
+		if g.isOurs {
+			oursCount++
+			continue
+		}
+		switch g.holderKind {
+		case HolderForeignProcess, HolderOtherSessionProcess:
+			if holderPriority(g.holderKind) > holderPriority(conflictKind) {
+				conflictKind = g.holderKind
+			}
+		default:
+			unreadableCount++
+		}
+	}
+	if conflictKind != HolderNone {
+		return addrOutcome{state: addrConflict, holderKind: conflictKind}
+	}
+	if unreadableCount > 0 {
+		return addrOutcome{state: addrUnreadable}
+	}
+	if oursCount > 0 {
+		return addrOutcome{state: addrOurs, hasLowerUnreadable: anyUnreadableMatched}
+	}
+	return addrOutcome{state: addrNone}
+}
+
+func targetAddresses(target netip.Addr) []netip.Addr {
+	if !target.IsValid() {
+		return []netip.Addr{ipv4Loopback, netip.IPv6Loopback()}
+	}
+	unmapped := target.Unmap()
+	if unmapped.Is4() && unmapped.IsUnspecified() {
+		return []netip.Addr{ipv4Loopback}
+	}
+	if unmapped.Is6() && unmapped.IsUnspecified() {
+		return []netip.Addr{netip.IPv6Loopback()}
+	}
+	return []netip.Addr{unmapped}
+}
+
+func answerableLoopbackAddresses(sockets []groupedSocket, target netip.Addr) []string {
+	candidates := []netip.Addr{ipv4Loopback, netip.IPv6Loopback()}
+	if target.IsValid() {
+		u := target.Unmap()
+		if !u.IsUnspecified() && !slices.Contains(candidates, u) {
+			candidates = append(candidates, u)
+		}
+	}
+	var out []string
+	for _, addr := range candidates {
+		if evaluateAddress(sockets, addr).state == addrOurs {
+			out = append(out, formatSocketHost(addr))
+		}
+	}
+	return out
+}
+
+// socketSpecificity ranks how specifically sock matches a concrete target
+// address addr, following Linux and macOS kernel TCP routing precedence:
+// 3 = exact address match, 2 = same-family unspecified wildcard, 1 = dual-stack
+// IPv6 wildcard matching an IPv4 target, 0 = does not match.
+func socketSpecificity(sock ListeningSocket, addr netip.Addr) int {
+	sockAddr := sock.Address.Unmap()
+	if !sockAddr.IsValid() || !addr.IsValid() {
+		return 0
+	}
+	if addr.Is4() {
+		if sockAddr.Is4() {
+			if sockAddr == addr {
+				return 3
+			}
+			if sockAddr.IsUnspecified() {
+				return 2
+			}
+			return 0
+		}
+		if sockAddr.Is6() && sockAddr.IsUnspecified() && !sock.IPv6Only {
+			return 1
+		}
+		return 0
+	}
+	if addr.Is6() && sockAddr.Is6() {
+		if sockAddr == addr {
+			return 3
+		}
+		if sockAddr.IsUnspecified() {
+			return 2
+		}
+	}
+	return 0
 }
 
 // CheckLocalListenPorts reports which of ports already have a TCP listener
@@ -268,29 +462,6 @@ func ownedByProcess(proc *CapturedProcess, ownership ProcessOwnership) bool {
 		return true
 	}
 	return proc.PID > 0 && slices.Contains(ownership.PIDs, proc.PID)
-}
-
-func socketMatchesTarget(sock ListeningSocket, target netip.Addr) bool {
-	sockAddr := sock.Address.Unmap()
-	if !sockAddr.IsValid() {
-		return false
-	}
-	if target.IsValid() {
-		target = target.Unmap()
-		if target.Is4() {
-			if sockAddr.Is4() {
-				return sockAddr == target || sockAddr.IsUnspecified() || (target.IsUnspecified() && sockAddr.IsLoopback())
-			}
-			return sockAddr.Is6() && sockAddr.IsUnspecified() && !sock.IPv6Only
-		}
-		if target.Is6() {
-			return sockAddr.Is6() && (sockAddr == target || sockAddr.IsUnspecified() || (target.IsUnspecified() && sockAddr.IsLoopback()))
-		}
-		return false
-	}
-	// An invalid target denotes a loopback hostname (localhost / *.localhost),
-	// which can resolve to either IPv4 or IPv6 loopback.
-	return sockAddr == ipv4Loopback || sockAddr == netip.IPv6Loopback() || sockAddr.IsUnspecified()
 }
 
 func formatSocketHost(addr netip.Addr) string {

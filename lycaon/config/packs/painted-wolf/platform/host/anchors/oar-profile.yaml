@@ -2857,6 +2857,10 @@ host_facts:
    type: string
    observation: Loopback addresses where the named process was observed listening on the target port.
    diagnostic: true
+ - name: paintedwolf.answer_addresses
+   type: string
+   observation: Literal loopback addresses on the target port where the named process answers connections.
+   diagnostic: true
  - name: paintedwolf.paths
    type: list<string>
    diagnostic: true

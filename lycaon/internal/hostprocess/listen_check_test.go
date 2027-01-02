@@ -21,7 +21,7 @@ func (s stubPortInventory) PortHolders(context.Context, string, lineage.Listener
 	return s.table, s.err
 }
 
-func tcpHolder(addr string, port int, ipv6Only bool, proc *hostprocess.CapturedProcess) hostprocess.PortHolder {
+func tcpHolderWithHandle(addr string, port int, ipv6Only bool, handle uint64, proc *hostprocess.CapturedProcess) hostprocess.PortHolder {
 	return hostprocess.PortHolder{
 		Socket: hostprocess.ListeningSocket{
 			Protocol: lineage.ProtocolTCP,
@@ -29,8 +29,13 @@ func tcpHolder(addr string, port int, ipv6Only bool, proc *hostprocess.CapturedP
 			Port:     port,
 			IPv6Only: ipv6Only,
 		},
-		Process: proc,
+		Process:      proc,
+		SocketHandle: handle,
 	}
+}
+
+func tcpHolder(addr string, port int, ipv6Only bool, proc *hostprocess.CapturedProcess) hostprocess.PortHolder {
+	return tcpHolderWithHandle(addr, port, ipv6Only, 0, proc)
 }
 
 func ownedProc(pid int, launch lineage.ID) *hostprocess.CapturedProcess {
@@ -54,38 +59,168 @@ func TestCheckProcessListener_AddressFamiliesAndHolders(t *testing.T) {
 	foreign := foreignProc(301)
 
 	cases := []struct {
-		name           string
-		host           string
-		port           uint16
-		inv            stubPortInventory
-		wantStatus     hostprocess.ListenerCheckStatus
-		wantHolderKind hostprocess.HolderKind
-		wantOwnedAddrs []string
-		wantUnreadable string
+		name            string
+		host            string
+		port            uint16
+		inv             stubPortInventory
+		wantStatus      hostprocess.ListenerCheckStatus
+		wantHolderKind  hostprocess.HolderKind
+		wantOwnedAddrs  []string
+		wantAnswerAddrs []string
+		wantUnreadable  string
 	}{
 		{
 			name: "held only by ours on ipv4",
 			host: "127.0.0.1", port: 8090,
-			inv:        stubPortInventory{table: hostprocess.PortHolderTable{Complete: true, Holders: []hostprocess.PortHolder{tcpHolder("127.0.0.1", 8090, false, ours)}}},
-			wantStatus: hostprocess.ListenerOwned, wantOwnedAddrs: []string{"127.0.0.1"},
+			inv:             stubPortInventory{table: hostprocess.PortHolderTable{Complete: true, Holders: []hostprocess.PortHolder{tcpHolder("127.0.0.1", 8090, false, ours)}}},
+			wantStatus:      hostprocess.ListenerOwned,
+			wantOwnedAddrs:  []string{"127.0.0.1"},
+			wantAnswerAddrs: []string{"127.0.0.1"},
 		},
 		{
 			name: "held by child of our lineage on localhost",
 			host: "localhost", port: 8090,
-			inv:        stubPortInventory{table: hostprocess.PortHolderTable{Complete: true, Holders: []hostprocess.PortHolder{tcpHolder("::1", 8090, true, child)}}},
-			wantStatus: hostprocess.ListenerOwned, wantOwnedAddrs: []string{"[::1]"},
+			inv:             stubPortInventory{table: hostprocess.PortHolderTable{Complete: true, Holders: []hostprocess.PortHolder{tcpHolder("::1", 8090, true, child)}}},
+			wantStatus:      hostprocess.ListenerOwned,
+			wantOwnedAddrs:  []string{"[::1]"},
+			wantAnswerAddrs: []string{"[::1]"},
 		},
 		{
 			name: "dual-stack wildcard ours answers ipv4",
 			host: "127.0.0.1", port: 8090,
-			inv:        stubPortInventory{table: hostprocess.PortHolderTable{Complete: true, Holders: []hostprocess.PortHolder{tcpHolder("::", 8090, false, ours)}}},
-			wantStatus: hostprocess.ListenerOwned, wantOwnedAddrs: []string{"[::]"},
+			inv:             stubPortInventory{table: hostprocess.PortHolderTable{Complete: true, Holders: []hostprocess.PortHolder{tcpHolder("::", 8090, false, ours)}}},
+			wantStatus:      hostprocess.ListenerOwned,
+			wantOwnedAddrs:  []string{"[::]"},
+			wantAnswerAddrs: []string{"127.0.0.1", "[::1]"},
 		},
 		{
 			name: "ipv6-only wildcard ours does not answer ipv4",
 			host: "127.0.0.1", port: 8090,
-			inv:        stubPortInventory{table: hostprocess.PortHolderTable{Complete: true, Holders: []hostprocess.PortHolder{tcpHolder("::", 8090, true, ours)}}},
-			wantStatus: hostprocess.ListenerNotListening, wantOwnedAddrs: []string{"[::]"},
+			inv:             stubPortInventory{table: hostprocess.PortHolderTable{Complete: true, Holders: []hostprocess.PortHolder{tcpHolder("::", 8090, true, ours)}}},
+			wantStatus:      hostprocess.ListenerNotListening,
+			wantOwnedAddrs:  []string{"[::]"},
+			wantAnswerAddrs: []string{"[::1]"},
+		},
+		{
+			name: "exact ipv4 ours beats foreign wildcard ipv4 (AirPlay pattern)",
+			host: "127.0.0.1", port: 5000,
+			inv: stubPortInventory{table: hostprocess.PortHolderTable{Complete: true, Holders: []hostprocess.PortHolder{
+				tcpHolder("0.0.0.0", 5000, false, foreign),
+				tcpHolder("::", 5000, true, foreign),
+				tcpHolder("127.0.0.1", 5000, false, ours),
+			}}},
+			wantStatus:      hostprocess.ListenerOwned,
+			wantOwnedAddrs:  []string{"127.0.0.1"},
+			wantAnswerAddrs: []string{"127.0.0.1"},
+		},
+		{
+			name: "exact ipv4 ours beats foreign dual-stack wildcard",
+			host: "127.0.0.1", port: 5000,
+			inv: stubPortInventory{table: hostprocess.PortHolderTable{Complete: true, Holders: []hostprocess.PortHolder{
+				tcpHolder("::", 5000, false, foreign),
+				tcpHolder("127.0.0.1", 5000, false, ours),
+			}}},
+			wantStatus:      hostprocess.ListenerOwned,
+			wantOwnedAddrs:  []string{"127.0.0.1"},
+			wantAnswerAddrs: []string{"127.0.0.1"},
+		},
+		{
+			name: "ipv4 wildcard ours beats foreign dual-stack wildcard for 127.0.0.1",
+			host: "127.0.0.1", port: 5000,
+			inv: stubPortInventory{table: hostprocess.PortHolderTable{Complete: true, Holders: []hostprocess.PortHolder{
+				tcpHolder("::", 5000, false, foreign),
+				tcpHolder("0.0.0.0", 5000, false, ours),
+			}}},
+			wantStatus:      hostprocess.ListenerOwned,
+			wantOwnedAddrs:  []string{"0.0.0.0"},
+			wantAnswerAddrs: []string{"127.0.0.1"},
+		},
+		{
+			name: "exact ipv6 ours beats foreign ipv6 wildcard",
+			host: "::1", port: 5000,
+			inv: stubPortInventory{table: hostprocess.PortHolderTable{Complete: true, Holders: []hostprocess.PortHolder{
+				tcpHolder("::", 5000, true, foreign),
+				tcpHolder("::1", 5000, true, ours),
+			}}},
+			wantStatus:      hostprocess.ListenerOwned,
+			wantOwnedAddrs:  []string{"[::1]"},
+			wantAnswerAddrs: []string{"[::1]"},
+		},
+		{
+			name: "foreign exact ipv4 beats ours wildcard ipv4",
+			host: "127.0.0.1", port: 5000,
+			inv: stubPortInventory{table: hostprocess.PortHolderTable{Complete: true, Holders: []hostprocess.PortHolder{
+				tcpHolder("127.0.0.1", 5000, false, foreign),
+				tcpHolder("0.0.0.0", 5000, false, ours),
+			}}},
+			wantStatus:     hostprocess.ListenerConflict,
+			wantHolderKind: hostprocess.HolderForeignProcess,
+			wantOwnedAddrs: []string{"0.0.0.0"},
+		},
+		{
+			name: "localhost with ours exact ipv4 and foreign wildcards still conflicts with 127.0.0.1 as answer",
+			host: "localhost", port: 5000,
+			inv: stubPortInventory{table: hostprocess.PortHolderTable{Complete: true, Holders: []hostprocess.PortHolder{
+				tcpHolder("0.0.0.0", 5000, false, foreign),
+				tcpHolder("::", 5000, true, foreign),
+				tcpHolder("127.0.0.1", 5000, false, ours),
+			}}},
+			wantStatus:      hostprocess.ListenerConflict,
+			wantHolderKind:  hostprocess.HolderForeignProcess,
+			wantOwnedAddrs:  []string{"127.0.0.1"},
+			wantAnswerAddrs: []string{"127.0.0.1"},
+		},
+		{
+			name: "two equally exact sockets of different holders conflict with no answer address",
+			host: "127.0.0.1", port: 8090,
+			inv: stubPortInventory{table: hostprocess.PortHolderTable{Complete: true, Holders: []hostprocess.PortHolder{
+				tcpHolderWithHandle("127.0.0.1", 8090, false, 1001, ours),
+				tcpHolderWithHandle("127.0.0.1", 8090, false, 1002, foreign),
+			}}},
+			wantStatus:     hostprocess.ListenerConflict,
+			wantHolderKind: hostprocess.HolderForeignProcess,
+			wantOwnedAddrs: []string{"127.0.0.1"},
+		},
+		{
+			name: "single socket held by multiple processes is ours when one of ours is among them",
+			host: "127.0.0.1", port: 8090,
+			inv: stubPortInventory{table: hostprocess.PortHolderTable{Complete: true, Holders: []hostprocess.PortHolder{
+				tcpHolderWithHandle("127.0.0.1", 8090, false, 777, foreign),
+				tcpHolderWithHandle("127.0.0.1", 8090, false, 777, ours),
+			}}},
+			wantStatus:      hostprocess.ListenerOwned,
+			wantOwnedAddrs:  []string{"127.0.0.1"},
+			wantAnswerAddrs: []string{"127.0.0.1"},
+		},
+		{
+			name: "unreadable lower-specificity holder beside exact ours proceeds with notice",
+			host: "127.0.0.1", port: 5000,
+			inv: stubPortInventory{table: hostprocess.PortHolderTable{Complete: true, Holders: []hostprocess.PortHolder{
+				tcpHolder("0.0.0.0", 5000, false, nil),
+				tcpHolder("127.0.0.1", 5000, false, ours),
+			}}},
+			wantStatus:      hostprocess.ListenerOwned,
+			wantOwnedAddrs:  []string{"127.0.0.1"},
+			wantAnswerAddrs: []string{"127.0.0.1"},
+			wantUnreadable:  "holder_unreadable",
+		},
+		{
+			name: "unreadable higher-specificity holder beside ours refuses",
+			host: "127.0.0.1", port: 5000,
+			inv: stubPortInventory{table: hostprocess.PortHolderTable{Complete: true, Holders: []hostprocess.PortHolder{
+				tcpHolder("127.0.0.1", 5000, false, nil),
+				tcpHolder("0.0.0.0", 5000, false, ours),
+			}}},
+			wantStatus:     hostprocess.ListenerConflict,
+			wantHolderKind: hostprocess.HolderUnreadableProcess,
+			wantOwnedAddrs: []string{"0.0.0.0"},
+		},
+		{
+			name: "external service holds port while ours listens nowhere",
+			host: "127.0.0.1", port: 8090,
+			inv:            stubPortInventory{table: hostprocess.PortHolderTable{Complete: true, Holders: []hostprocess.PortHolder{tcpHolder("127.0.0.1", 8090, false, foreign)}}},
+			wantStatus:     hostprocess.ListenerConflict,
+			wantHolderKind: hostprocess.HolderForeignProcess,
 		},
 		{
 			name: "foreign on ipv4 ours on ipv6 conflicts for localhost",
@@ -94,7 +229,10 @@ func TestCheckProcessListener_AddressFamiliesAndHolders(t *testing.T) {
 				tcpHolder("127.0.0.1", 8090, false, foreign),
 				tcpHolder("::1", 8090, true, ours),
 			}}},
-			wantStatus: hostprocess.ListenerConflict, wantHolderKind: hostprocess.HolderForeignProcess, wantOwnedAddrs: []string{"[::1]"},
+			wantStatus:      hostprocess.ListenerConflict,
+			wantHolderKind:  hostprocess.HolderForeignProcess,
+			wantOwnedAddrs:  []string{"[::1]"},
+			wantAnswerAddrs: []string{"[::1]"},
 		},
 		{
 			name: "foreign on ipv4 ours on ipv6 conflicts for 127.0.0.1",
@@ -103,7 +241,10 @@ func TestCheckProcessListener_AddressFamiliesAndHolders(t *testing.T) {
 				tcpHolder("127.0.0.1", 8090, false, foreign),
 				tcpHolder("::1", 8090, true, ours),
 			}}},
-			wantStatus: hostprocess.ListenerConflict, wantHolderKind: hostprocess.HolderForeignProcess, wantOwnedAddrs: []string{"[::1]"},
+			wantStatus:      hostprocess.ListenerConflict,
+			wantHolderKind:  hostprocess.HolderForeignProcess,
+			wantOwnedAddrs:  []string{"[::1]"},
+			wantAnswerAddrs: []string{"[::1]"},
 		},
 		{
 			name: "foreign on ipv4 ours on ipv6 allows explicit ipv6 target",
@@ -112,7 +253,9 @@ func TestCheckProcessListener_AddressFamiliesAndHolders(t *testing.T) {
 				tcpHolder("127.0.0.1", 8090, false, foreign),
 				tcpHolder("::1", 8090, true, ours),
 			}}},
-			wantStatus: hostprocess.ListenerOwned, wantOwnedAddrs: []string{"[::1]"},
+			wantStatus:      hostprocess.ListenerOwned,
+			wantOwnedAddrs:  []string{"[::1]"},
+			wantAnswerAddrs: []string{"[::1]"},
 		},
 		{
 			name: "foreign on ipv6 ours on ipv4 conflicts for localhost",
@@ -121,13 +264,17 @@ func TestCheckProcessListener_AddressFamiliesAndHolders(t *testing.T) {
 				tcpHolder("127.0.0.1", 8090, false, ours),
 				tcpHolder("::1", 8090, true, foreign),
 			}}},
-			wantStatus: hostprocess.ListenerConflict, wantHolderKind: hostprocess.HolderForeignProcess, wantOwnedAddrs: []string{"127.0.0.1"},
+			wantStatus:      hostprocess.ListenerConflict,
+			wantHolderKind:  hostprocess.HolderForeignProcess,
+			wantOwnedAddrs:  []string{"127.0.0.1"},
+			wantAnswerAddrs: []string{"127.0.0.1"},
 		},
 		{
 			name: "other session process conflicts",
 			host: "127.0.0.1", port: 8090,
-			inv:        stubPortInventory{table: hostprocess.PortHolderTable{Complete: true, Holders: []hostprocess.PortHolder{tcpHolder("127.0.0.1", 8090, false, otherSess)}}},
-			wantStatus: hostprocess.ListenerConflict, wantHolderKind: hostprocess.HolderOtherSessionProcess,
+			inv:            stubPortInventory{table: hostprocess.PortHolderTable{Complete: true, Holders: []hostprocess.PortHolder{tcpHolder("127.0.0.1", 8090, false, otherSess)}}},
+			wantStatus:     hostprocess.ListenerConflict,
+			wantHolderKind: hostprocess.HolderOtherSessionProcess,
 		},
 		{
 			name: "unreadable holder beside ours on other family conflicts",
@@ -136,7 +283,10 @@ func TestCheckProcessListener_AddressFamiliesAndHolders(t *testing.T) {
 				tcpHolder("127.0.0.1", 8090, false, nil),
 				tcpHolder("::1", 8090, true, ours),
 			}}},
-			wantStatus: hostprocess.ListenerConflict, wantHolderKind: hostprocess.HolderUnreadableProcess, wantOwnedAddrs: []string{"[::1]"},
+			wantStatus:      hostprocess.ListenerConflict,
+			wantHolderKind:  hostprocess.HolderUnreadableProcess,
+			wantOwnedAddrs:  []string{"[::1]"},
+			wantAnswerAddrs: []string{"[::1]"},
 		},
 		{
 			name: "unreadable holder alone does not refuse",
@@ -161,10 +311,11 @@ func TestCheckProcessListener_AddressFamiliesAndHolders(t *testing.T) {
 		{
 			name: "incomplete table with ours proceeds with notice",
 			host: "127.0.0.1", port: 8090,
-			inv:            stubPortInventory{table: hostprocess.PortHolderTable{Complete: false, Holders: []hostprocess.PortHolder{tcpHolder("127.0.0.1", 8090, false, ours)}}},
-			wantStatus:     hostprocess.ListenerOwned,
-			wantOwnedAddrs: []string{"127.0.0.1"},
-			wantUnreadable: "table_incomplete",
+			inv:             stubPortInventory{table: hostprocess.PortHolderTable{Complete: false, Holders: []hostprocess.PortHolder{tcpHolder("127.0.0.1", 8090, false, ours)}}},
+			wantStatus:      hostprocess.ListenerOwned,
+			wantOwnedAddrs:  []string{"127.0.0.1"},
+			wantAnswerAddrs: []string{"127.0.0.1"},
+			wantUnreadable:  "table_incomplete",
 		},
 		{
 			name: "complete empty table reports not listening",
@@ -189,6 +340,9 @@ func TestCheckProcessListener_AddressFamiliesAndHolders(t *testing.T) {
 			}
 			if !slices.Equal(got.OwnedAddresses, tc.wantOwnedAddrs) {
 				t.Fatalf("owned_addresses = %v, want %v", got.OwnedAddresses, tc.wantOwnedAddrs)
+			}
+			if !slices.Equal(got.AnswerAddresses, tc.wantAnswerAddrs) {
+				t.Fatalf("answer_addresses = %v, want %v", got.AnswerAddresses, tc.wantAnswerAddrs)
 			}
 			if got.UnreadableReason != tc.wantUnreadable {
 				t.Fatalf("unreadable_reason = %q, want %q", got.UnreadableReason, tc.wantUnreadable)

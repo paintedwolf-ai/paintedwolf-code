@@ -205,13 +205,17 @@ func (o observed) sorted() []CapturedProcess {
 // whose number was reused since is unknown, never the process now there.
 func (o observed) holders(table lineage.ListenerTable) []PortHolder {
 	var out []PortHolder
-	for _, listener := range table.Listeners {
+	for i, listener := range table.Listeners {
 		socket := ListeningSocket{
 			Protocol: listener.Protocol,
 			Address:  listener.Addr.Addr().Unmap(),
 			Port:     int(listener.Addr.Port()),
 			UID:      listener.UID,
 			IPv6Only: listener.IPv6Only,
+		}
+		socketHandle := listener.Handle
+		if socketHandle == 0 {
+			socketHandle = ^uint64(i)
 		}
 		known := false
 		for _, holder := range listener.Holders {
@@ -220,10 +224,10 @@ func (o observed) holders(table lineage.ListenerTable) []PortHolder {
 				continue
 			}
 			known = true
-			out = append(out, PortHolder{Socket: socket, Process: process})
+			out = append(out, PortHolder{Socket: socket, Process: process, SocketHandle: socketHandle})
 		}
 		if !known {
-			out = append(out, PortHolder{Socket: socket})
+			out = append(out, PortHolder{Socket: socket, SocketHandle: socketHandle})
 		}
 	}
 	slices.SortStableFunc(out, func(a, b PortHolder) int {
