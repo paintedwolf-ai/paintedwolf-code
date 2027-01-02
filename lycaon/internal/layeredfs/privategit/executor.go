@@ -110,7 +110,7 @@ func (e *GitExecutor) RestoreRefs(
 type stagedViewRepo struct {
 	targetWT       string
 	privGitDir     string
-	opened         *openedViewRepo
+	opened         *openedRepo
 	hostObjDir     string
 	hostAlternates []string
 }
