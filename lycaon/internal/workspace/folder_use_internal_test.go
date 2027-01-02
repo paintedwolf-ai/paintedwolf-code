@@ -152,8 +152,9 @@ func TestRemovalAndEvictionRefuseWhileFolderGateIsHeld(t *testing.T) {
 		if _, err := os.Stat(root); err != nil {
 			t.Fatalf("folder disappeared while gate was held: %v", err)
 		}
-		view.close(t.Context(), &err)
-		testutil.FailErr(t, "close the view", err)
+		var closeErr error
+		view.close(t.Context(), &closeErr)
+		testutil.FailErr(t, "close the view", closeErr)
 	})
 
 	t.Run("evict checkpoint branch", func(t *testing.T) {
@@ -162,14 +163,16 @@ func TestRemovalAndEvictionRefuseWhileFolderGateIsHeld(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("open the folder: %t, %v", ok, err)
 		}
-		if err := m.EvictWorkerBranch(t.Context(), root, nil); !errors.Is(err, ErrBranchRetained) {
-			t.Fatalf("EvictWorkerBranch while folder gate held = %v, want ErrBranchRetained", err)
+		if err := m.EvictWorkerBranch(t.Context(), root, nil); !errors.Is(err, ErrBranchRetained) || !errors.Is(err, ErrBranchInUse) {
+			t.Fatalf("EvictWorkerBranch while folder gate held = %v, want ErrBranchRetained wrapping ErrBranchInUse", err)
 		}
 		if _, err := os.Stat(root); err != nil {
 			t.Fatalf("folder disappeared while gate was held: %v", err)
 		}
-		view.close(t.Context(), &err)
-		testutil.FailErr(t, "close the view", err)
+		var closeErr error
+		view.close(t.Context(), &closeErr)
+		testutil.FailErr(t, "close the view", closeErr)
+		testutil.FailErr(t, "settle view before eviction", m.settleMaterializedRuntime(t.Context(), root))
 		testutil.FailErr(t, "evict once folder gate is free", m.EvictWorkerBranch(t.Context(), root, nil))
 	})
 
@@ -190,7 +193,8 @@ func TestRemovalAndEvictionRefuseWhileFolderGateIsHeld(t *testing.T) {
 		if _, err := os.Stat(root); err != nil {
 			t.Fatalf("folder disappeared while gate was held: %v", err)
 		}
-		view.close(t.Context(), &err)
-		testutil.FailErr(t, "close the view", err)
+		var closeErr error
+		view.close(t.Context(), &closeErr)
+		testutil.FailErr(t, "close the view", closeErr)
 	})
 }
