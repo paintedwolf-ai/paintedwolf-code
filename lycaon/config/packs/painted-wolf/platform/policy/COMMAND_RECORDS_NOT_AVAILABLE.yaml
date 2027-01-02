@@ -11,6 +11,7 @@ when: paintedwolf.rejection_code == "COMMAND_RECORDS_NOT_AVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: outside
 message: Requested host records are not available in this session
 what: >-
   {% if paintedwolf.records_command_refused %}{% if paintedwolf.command %}Command `{{ paintedwolf.command }}`{% else %}This command{% endif %} is not available in a records-only session and did not run.{% else %}{% if paintedwolf.records_command_form_refused %}This form of {% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}this command{% endif %} is not available in a records-only session and did not run.{% else %}{% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }},{% endif %}{% else %}The statement{% endif %} requested {% if paintedwolf.records_scope %}scope {{ paintedwolf.records_scope }} on {% endif %}{% if paintedwolf.database_relation %}{{ paintedwolf.database_relation }}{% else %}host records{% endif %}{% if paintedwolf.records_kind %} ({{ paintedwolf.records_kind }} records){% endif %} and did not run.{% endif %}{% endif %}

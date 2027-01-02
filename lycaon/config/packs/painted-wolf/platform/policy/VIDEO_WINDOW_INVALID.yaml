@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "VIDEO_WINDOW_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:view_video
+x-paintedwolf-decided-by: host
 message: view_video window or crop is outside the video
 what: '{{ tool }} was asked for a part of {% if paintedwolf.path %}{{ paintedwolf.path }}{% else %}the video{% endif %} that it does not have.'
 cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }} {% endif %}A crop must lie inside the video{% if paintedwolf.width %}''s {{ paintedwolf.width }}x{{ paintedwolf.height }} pixels{% endif %}, and start_ms must come before the end of the video.'

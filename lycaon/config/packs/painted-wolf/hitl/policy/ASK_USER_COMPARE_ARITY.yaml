@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "ASK_USER_COMPARE_ARITY"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: compare requires 2 to 4 artifacts
 what: The comparison includes {{ paintedwolf.ask_artifact_count }} distinct artifacts; the allowed range is 2 to {{ paintedwolf.ask_artifact_limit }}.
 cause: The cleaned artifact list is outside the decision card’s 2-to-{{ paintedwolf.ask_artifact_limit }} comparison range.

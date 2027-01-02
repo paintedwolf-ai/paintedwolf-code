@@ -11,6 +11,7 @@ when: paintedwolf.rejection_code == "COMMAND_DATABASE_STOPPED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: outside
 message: Session database operation stopped
 what: >-
   The session database operation stopped{% if paintedwolf.database_line %} at line {{ paintedwolf.database_line }} of its SQL{% if paintedwolf.database_text %}, {{ paintedwolf.database_text }}{% endif %}{% endif %}.
@@ -308,9 +309,12 @@ x-paintedwolf-scenarios:
       database_line: 1
       database_missing_table: '`source_files`'
       database_table_in_folder: true
+      database_visible: ['"$db/coropa.db"']
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
+    expect_contains:
+      - '"$db/coropa.db"'
   - id: table-of-the-records
     vars:
       tool: command

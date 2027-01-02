@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "DECISION_NOT_SHOWN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: 'You have not been shown worker {{ paintedwolf.worker }}''s current question yet'
 what: 'You have not been shown worker {{ paintedwolf.worker }}''s current question yet.'
 cause: 'This answer was written before the question reached you, or the question was already answered.'

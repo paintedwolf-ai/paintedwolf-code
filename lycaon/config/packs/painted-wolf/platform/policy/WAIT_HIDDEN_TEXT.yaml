@@ -9,6 +9,7 @@ when: paintedwolf.parks_on_host_condition && paintedwolf.unpublished_tool_text_p
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: Unpublished update before wait
 what: '{% if paintedwolf.wait_reached %}The wait did not begin, and nothing after it ran. What ran before it stays done. Your{% else %}Nothing of this call ran. It would wait, and your{% endif %} latest update is an unpublished draft the user has not received'
 cause: '{% if paintedwolf.mid_turn_evidence_unreadable %}The host could not read the evidence for this request, so the update was never checked. Nothing in it is at fault{% else %}{% if paintedwolf.mid_turn_citation_attempted %}It was refused as written, and the notice about it says why{% else %}{% if paintedwolf.mid_turn_citations_required %}It cites nothing{% else %}It was not published{% endif %}{% endif %}{% endif %}'

@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "CAPTURE_ACTION_FAILED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_capture
+x-paintedwolf-decided-by: outside
 message: A capture_page drive action failed
 what: '{% if paintedwolf.type %}actions[{{ paintedwolf.index }}] ({{ paintedwolf.type }}){% else %}An actions[] step{% endif %} failed{% if paintedwolf.error %} — {{ paintedwolf.error }}{% endif %}.{% if paintedwolf.step_deadline_expired %} The step gave up after {{ paintedwolf.elapsed_ms }} ms, at its {{ paintedwolf.step_timeout_ms }} ms limit.{% endif %}'
 cause: '{% if paintedwolf.locators %}The step targeting {{ paintedwolf.locators }} could not complete.{% else %}The browser action could not complete.{% endif %} {% if paintedwolf.navigation_pending %}The page was still loading its next document, and it cannot be read until that request ends. {% endif %}{% if paintedwolf.interactive %}Visible interactive: {{ paintedwolf.interactive }}.{% endif %}'

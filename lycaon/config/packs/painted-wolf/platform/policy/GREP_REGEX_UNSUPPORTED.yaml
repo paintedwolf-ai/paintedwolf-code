@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "GREP_REGEX_UNSUPPORTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:grep
+x-paintedwolf-decided-by: host
 message: search pattern construct is outside the declared dialect
 what: The search pattern uses a construct outside its declared regex dialect.
 cause: Each search dialect accepts only its declared grammar; -P is the bounded pcre-common-v1 subset, and constructs outside it are refused rather than reinterpreted.

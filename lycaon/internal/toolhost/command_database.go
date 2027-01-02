@@ -373,9 +373,10 @@ func databaseStopForError(
 	// earlier committed write: either the stop kind's recovery is safe
 	// after commits, or the invocation is standalone, complete, and has
 	// no commits.
-	if fault, ok := shell.SQLFault(err); ok && fault.HeldBy == recordrelations.RootDatabase {
+	fault, hasFault := shell.SQLFault(err)
+	if hasFault && fault.HeldBy == recordrelations.RootDatabase {
 		cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, nil, "")
-	} else if relation, ok := shell.RecoveryTarget(reason, err); ok && (reason.IsRecoverySafe() || (standalone && !result.Partial() && result.Confirmed() == 0)) {
+	} else if relation, ok := shell.RecoveryTarget(reason, err); ok && (reason.IsRecoverySafe() || (hasFault && fault.HeldBy == recordrelations.RecordsDatabase) || (standalone && !result.Partial() && result.Confirmed() == 0)) {
 		if targetEntry, known := recoveryEntryForError(frame, opened, err); known {
 			cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, targetEntry, relation)
 		}

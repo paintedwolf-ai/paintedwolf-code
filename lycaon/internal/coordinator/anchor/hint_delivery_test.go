@@ -141,7 +141,7 @@ injects:
 	}
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1},
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, SessionMode: "agent"},
 		prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, SurfaceID: "implement_investigate", Declared: true})
 	testutil.FailErr(t, "make a validated reader", err)
 	text, lease, ok, err := kicks.RenderPendingNudge(t.Context(), "sess-override", kick.CoordinatorKickRenderContext{Reader: reader})

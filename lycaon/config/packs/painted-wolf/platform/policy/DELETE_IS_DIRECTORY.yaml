@@ -8,6 +8,7 @@ when: paintedwolf.operation == "delete" && paintedwolf.rejection_code == "DELETE
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:delete
+x-paintedwolf-decided-by: outside
 message: A directory needs its own removal
 what: This removal covers files only, and the path is a directory.
 cause: Without a flag for directories, a removal leaves every directory in place.

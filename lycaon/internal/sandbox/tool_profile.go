@@ -29,6 +29,9 @@ type ToolProfile struct {
 	// HeldByPosture holds the effect classes that the session's posture took
 	// out of CommandEffects.
 	HeldByPosture toolcontract.CommandEffects
+	// HeldByAskMode holds the effect classes that Ask mode took out of
+	// CommandEffects after posture restriction.
+	HeldByAskMode toolcontract.CommandEffects
 	// MergeReconcileWrites lets the profile write the paths an overlay
 	// promotion registered as conflicts for its session, outside WriteGlobs.
 	MergeReconcileWrites bool

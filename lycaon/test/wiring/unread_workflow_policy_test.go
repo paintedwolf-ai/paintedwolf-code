@@ -108,7 +108,7 @@ func TestUnreadWorkflowPolicyHoldsWhatItGoverns(t *testing.T) {
 	}
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, Declared: true})
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, SessionMode: "agent"}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, Declared: true})
 	testutil.FailErr(t, "build coordinator reader", err)
 	places := map[string]struct {
 		reads []string

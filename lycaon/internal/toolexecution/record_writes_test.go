@@ -38,35 +38,53 @@ func recordCall(writes RecordWrites) (tools.ToolContext, *Records) {
 	}, records
 }
 
-// A call that changes the plan reports that work moved on, or that an item was
-// completed. Rows of other relations say nothing about the plan, whatever became
-// of them.
+// A call that changes the plan reports whether work moved on and whether an
+// item was completed. Plan-only additions, renames, removals, and unchanged
+// writes do not advance the work unless the call also did something else that
+// counts. Rows of other relations advance work and say nothing about the plan.
 func TestACommitTellsItsCallWhatItDidToThePlan(t *testing.T) {
-	relations := []recordrelations.Name{recordrelations.Plan, recordrelations.ResultAcknowledgements, recordrelations.SharedFindings}
-	for outcome, want := range map[progress.WriteOutcome]struct{ advanced, completed bool }{
-		progress.WriteUnchanged:    {},
-		progress.WriteAdded:        {},
-		progress.WriteUpdated:      {},
-		progress.WriteStateChanged: {advanced: true},
-		progress.WriteAccounted:    {advanced: true},
-		progress.WriteCompleted:    {advanced: true, completed: true},
+	relations := []recordrelations.Name{recordrelations.Plan, recordrelations.PlanChecks, recordrelations.ResultAcknowledgements, recordrelations.SharedFindings}
+	for outcome, want := range map[progress.WriteOutcome]struct {
+		status              recordcommits.Status
+		advanced, completed bool
+	}{
+		progress.WriteUnchanged:    {status: recordcommits.StatusUnchanged},
+		progress.WriteAdded:        {status: recordcommits.StatusApplied},
+		progress.WriteUpdated:      {status: recordcommits.StatusApplied},
+		progress.WriteRemoved:      {status: recordcommits.StatusApplied},
+		progress.WriteStateChanged: {status: recordcommits.StatusApplied, advanced: true},
+		progress.WriteAccounted:    {status: recordcommits.StatusApplied, advanced: true},
+		progress.WriteCompleted:    {status: recordcommits.StatusApplied, advanced: true, completed: true},
 	} {
 		for _, relation := range relations {
 			tc, records := recordCall(RecordWrites{})
+			changed := outcome != progress.WriteUnchanged
 			records.requests(tc).Applied(recordcommits.Record{CommitOutcome: &recordcommits.Outcome{
-				Status: recordcommits.StatusApplied,
-				Rows:   []recordcommits.RowResult{{Relation: relation, Outcome: string(outcome)}},
+				Status: want.status,
+				Rows:   []recordcommits.RowResult{{Relation: relation, Changed: changed, Outcome: string(outcome)}},
 			}})
-			expected := want
+			wantPlanAdvanced := want.advanced
+			wantCompleted := want.completed
+			wantAdvancesWork := want.advanced
 			if relation == recordrelations.SharedFindings {
-				expected.advanced, expected.completed = false, false
+				wantPlanAdvanced, wantCompleted = false, false
+				wantAdvancesWork = true
 			}
 			advanced := tc.Effects.Out.Facts.WorkflowAdvanced
-			if got := advanced != nil && *advanced; got != expected.advanced {
-				t.Errorf("%s %s: advanced = %t", relation, outcome, got)
+			if got := advanced != nil && *advanced; got != wantPlanAdvanced {
+				t.Errorf("%s %s: WorkflowAdvanced = %t, want %t", relation, outcome, got, wantPlanAdvanced)
 			}
-			if got := tc.Effects.Out.PlanItemCompleted(); got != expected.completed {
-				t.Errorf("%s %s: completed = %t", relation, outcome, got)
+			if got := tc.Effects.Out.AdvancesWork(); got != wantAdvancesWork {
+				t.Errorf("%s %s: AdvancesWork() = %t, want %t", relation, outcome, got, wantAdvancesWork)
+			}
+			if got := tc.Effects.Out.PlanItemCompleted(); got != wantCompleted {
+				t.Errorf("%s %s: completed = %t, want %t", relation, outcome, got, wantCompleted)
+			}
+			if !wantAdvancesWork {
+				tc.Effects.Out.NoteFilesChanged()
+				if !tc.Effects.Out.AdvancesWork() {
+					t.Errorf("%s %s with file change: AdvancesWork() = false, want true", relation, outcome)
+				}
 			}
 		}
 	}

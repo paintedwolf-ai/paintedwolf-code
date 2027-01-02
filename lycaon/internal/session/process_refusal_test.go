@@ -876,7 +876,7 @@ func TestRefusalWhileFirstIsStagedIsImmediatelyOfferedOnAck(t *testing.T) {
 	}
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, Declared: true})
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, SessionMode: "agent"}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, Declared: true})
 	testutil.FailErr(t, "NewReader", err)
 	rendered, kickLease, ok, err := kicks.RenderPendingNudge(ctx, sess.ID, kick.CoordinatorKickRenderContext{Reader: reader})
 	testutil.FailErr(t, "RenderPendingNudge", err)

@@ -13,6 +13,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [isolation]
 message: the sandbox withheld a listener or direct connection this invocation needed
 what: 'In `{{ tool }}`, the sandbox withheld{% if paintedwolf.refused_listen_ports %}{% if paintedwolf.refused_listen_any_port %} listeners on port {{ paintedwolf.refused_listen_ports }} and on any free port{% else %} a listener on port {{ paintedwolf.refused_listen_ports }}{% endif %}{% else %}{% if paintedwolf.refused_listen_any_port %} a listener on any free port{% endif %}{% endif %}{% if paintedwolf.refused_connect_ports %}{% if paintedwolf.refused_listen_ports %} and{% else %}{% if paintedwolf.refused_listen_any_port %} and{% endif %}{% endif %} a direct connection to port {{ paintedwolf.refused_connect_ports }}{% endif %}.'

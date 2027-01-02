@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SANDBOX_SOCKET_PATH_CHANGED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox_socket
+x-paintedwolf-decided-by: outside
 x-paintedwolf-families: [isolation]
 message: socket grant changed before use
 what: The approval for the socket at {{ paintedwolf.path }} does not hold for this call.

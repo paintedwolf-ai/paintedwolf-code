@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "RESULT_CHANGES_NOT_ADMITTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
+x-paintedwolf-decided-by: host
 message: The result does not take this now.
 what: 'Result `{{ paintedwolf.overlay_id }}` of worker {{ paintedwolf.worker }} (changes {{ paintedwolf.result_change }}, worker {{ paintedwolf.state }}) does not take this now.'
 cause: '{% if paintedwolf.promotion_in_flight %}Changes that this result shares are landing right now.{% else %}{% if paintedwolf.later_round_unsettled %}A later round of the worker builds on these changes and has not ended, so they are not rejected or shelved before the worker is stopped.{% else %}Changes that are open or shelved can be looked at, landed or rejected, and open ones can be shelved. Nothing more is decided about changes that landed or were rejected.{% endif %}{% endif %}'

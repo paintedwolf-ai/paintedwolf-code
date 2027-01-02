@@ -8,6 +8,7 @@ when: paintedwolf.operation == "chown" && paintedwolf.rejection_code == "CHOWN_U
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:chown
+x-paintedwolf-decided-by: outside
 message: chown:chown not supported on this platform
 what: This host does not implement ownership changes.
 cause: The current platform has no supported native ownership operation.

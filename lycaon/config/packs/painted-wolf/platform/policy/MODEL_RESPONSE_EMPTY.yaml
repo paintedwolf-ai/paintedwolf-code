@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "terminal_empty_response"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: outside
 message: A terminal response contained no usable output
 what: The response ended without an answer or a tool call.
 cause: The host received no usable output from this attempt.

@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "WORKFLOW_ONE_STEP_PER_COMMIT"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-decided-by: host
 message: 'One transaction can take only one step of a workflow.'
 what: 'One transaction can take only one step of a workflow.'
 cause: 'The transaction has more than one of these: a plan of workers, an exit, a verdict.'

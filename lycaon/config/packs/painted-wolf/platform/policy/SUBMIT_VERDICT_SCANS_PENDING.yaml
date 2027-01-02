@@ -9,6 +9,7 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-review-identity: [unaccounted_examples, unaccounted_omitted]
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-decided-by: outside
 message: The review is waiting for bound scans.
 what: The run's scanner inventory is still being collected.
 cause: One or more bound scans have not settled.

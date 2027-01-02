@@ -98,6 +98,21 @@ func (p *ProfilePolicyEngine) EffectsHeldByPosture(ctx context.Context, profileI
 	return source.EffectsHeldByPosture(ctx, profileID)
 }
 
+// EffectsHeldByAskMode are the profile's command effects that Ask mode
+// withholds after posture restriction.
+func (p *ProfilePolicyEngine) EffectsHeldByAskMode(ctx context.Context, profileID string) toolcontract.CommandEffects {
+	if p == nil {
+		return 0
+	}
+	source, ok := p.boundary.(interface {
+		EffectsHeldByAskMode(context.Context, string) toolcontract.CommandEffects
+	})
+	if !ok {
+		return 0
+	}
+	return source.EffectsHeldByAskMode(ctx, profileID)
+}
+
 // CommandOperationAllowed retains host and profile exclusions for a native
 // binding while its standalone structured schema may be absent.
 func (p *ProfilePolicyEngine) CommandOperationAllowed(ctx context.Context, profileID, identity, command string) (bool, error) {

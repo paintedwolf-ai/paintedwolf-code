@@ -117,15 +117,15 @@ func TestProcListenersJoinsTablesWithHolders(t *testing.T) {
 		want  []Listener
 	}{
 		{name: "tcp port", query: ListenerQuery{Protocols: []Protocol{ProtocolTCP}, Port: 5432},
-			want: []Listener{{Protocol: ProtocolTCP, Addr: ap("127.0.0.1:5432"), UID: 70, Holders: holders(300)}}},
+			want: []Listener{{Protocol: ProtocolTCP, Addr: ap("127.0.0.1:5432"), UID: 70, Handle: 100, Holders: holders(300)}}},
 		{name: "shared socket on both families", query: ListenerQuery{Port: 8080}, want: []Listener{
-			{Protocol: ProtocolTCP, Addr: ap("0.0.0.0:8080"), UID: 1000, Holders: holders(400, 401)},
-			{Protocol: ProtocolTCP, Addr: ap("[::]:8080"), UID: 1000, Holders: holders(400)},
+			{Protocol: ProtocolTCP, Addr: ap("0.0.0.0:8080"), UID: 1000, Handle: 102, Holders: holders(400, 401)},
+			{Protocol: ProtocolTCP, Addr: ap("[::]:8080"), UID: 1000, Handle: 104, Holders: holders(400)},
 		}},
 		{name: "unreadable holder keeps the port", query: ListenerQuery{Port: 9000},
-			want: []Listener{{Protocol: ProtocolTCP, Addr: ap("0.0.0.0:9000"), UID: 0}}},
+			want: []Listener{{Protocol: ProtocolTCP, Addr: ap("0.0.0.0:9000"), UID: 0, Handle: 103}}},
 		{name: "unconnected udp", query: ListenerQuery{Protocols: []Protocol{ProtocolUDP}, Port: 5353},
-			want: []Listener{{Protocol: ProtocolUDP, Addr: ap("0.0.0.0:5353"), UID: 1000, Holders: holders(500)}}},
+			want: []Listener{{Protocol: ProtocolUDP, Addr: ap("0.0.0.0:5353"), UID: 1000, Handle: 105, Holders: holders(500)}}},
 		{name: "udp query skips tcp", query: ListenerQuery{Protocols: []Protocol{ProtocolUDP}, Port: 5432}},
 		{name: "connected sockets do not listen", query: ListenerQuery{Port: 41001}},
 	} {
@@ -151,8 +151,8 @@ func TestProcListenersJoinsTablesWithHolders(t *testing.T) {
 	v6OnlyGot, err := fixtureFS(root).listeners(ListenerQuery{Port: 8080})
 	testutil.FailErr(t, "listeners with bindv6only=1", err)
 	wantV6Only := []Listener{
-		{Protocol: ProtocolTCP, Addr: ap("0.0.0.0:8080"), UID: 1000, Holders: holders(400, 401)},
-		{Protocol: ProtocolTCP, Addr: ap("[::]:8080"), UID: 1000, IPv6Only: true, Holders: holders(400)},
+		{Protocol: ProtocolTCP, Addr: ap("0.0.0.0:8080"), UID: 1000, Handle: 102, Holders: holders(400, 401)},
+		{Protocol: ProtocolTCP, Addr: ap("[::]:8080"), UID: 1000, IPv6Only: true, Handle: 104, Holders: holders(400)},
 	}
 	if !reflect.DeepEqual(v6OnlyGot, wantV6Only) {
 		t.Fatalf("listeners with bindv6only=1 = %+v, want %+v", v6OnlyGot, wantV6Only)
@@ -209,8 +209,8 @@ func TestResolveListenersSkipsUnreadableAndInvalidProcesses(t *testing.T) {
 		return out, nil
 	})
 	want := []Listener{
-		{Protocol: ProtocolTCP, Addr: rows[0].Local, UID: 501, Holders: holders(10, 11)},
-		{Protocol: ProtocolUDP, Addr: rows[1].Local, UID: 0},
+		{Protocol: ProtocolTCP, Addr: rows[0].Local, UID: 501, Handle: 7, Holders: holders(10, 11)},
+		{Protocol: ProtocolUDP, Addr: rows[1].Local, UID: 0, Handle: 9},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("resolveListeners = %+v, want %+v", got, want)

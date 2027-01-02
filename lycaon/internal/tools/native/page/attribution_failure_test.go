@@ -165,7 +165,7 @@ func TestVideoArtifactCannotBeProjectedThroughImageTool(t *testing.T) {
 }
 
 func TestCaptureProcessHandleRequiresURL(t *testing.T) {
-	err := requireCaptureProcess(nil, "session", "", "process")
+	err := requireCaptureProcess(t.Context(), nil, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session"}}, "", "process")
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.CaptureTargetInvalid || reject.Data["reason"] != "process_handle_without_url" {
 		t.Fatalf("unbound process capture refusal=%v", err)

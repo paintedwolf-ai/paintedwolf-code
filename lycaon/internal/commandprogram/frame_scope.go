@@ -54,6 +54,13 @@ func (s frameScope) VariableElements(name string) ([]string, bool) {
 	return s.frame.state.vars.VariableElements(name)
 }
 
+func (s frameScope) VariableElementKeys(name string) []int64 {
+	if _, ok := s.frame.prefix[name]; ok {
+		return nil
+	}
+	return s.frame.state.vars.VariableElementKeys(name)
+}
+
 func (s frameScope) MissingFolder(name string, index int64) string {
 	if entry, ok := s.frame.prefix[name]; ok {
 		if index == 0 {

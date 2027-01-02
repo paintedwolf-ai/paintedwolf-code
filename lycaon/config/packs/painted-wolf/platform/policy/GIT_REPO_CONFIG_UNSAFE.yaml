@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "GIT_REPO_CONFIG_UNSAFE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:git_repo_config
+x-paintedwolf-decided-by: outside
 message: repository git config declares unrunnable commands
 what: Cannot run git here — this repository's own config declares commands the app will not run ({{ paintedwolf.keys }}).
 cause: Repository config can name a content filter, merge driver, or proxy program, and git would execute it on ordinary staging, checkout and diff.

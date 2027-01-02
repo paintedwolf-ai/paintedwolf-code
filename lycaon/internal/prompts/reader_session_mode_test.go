@@ -7,7 +7,7 @@ import (
 )
 
 // For every session mode, unset and an undeclared one: a declared mode keeps
-// its value, unset is agent, and an undeclared mode is refused.
+// its value, unset and undeclared modes are refused at the source.
 func TestReaderSessionModeFollowsVocabulary(t *testing.T) {
 	for _, mode := range api.AllSessionModeValues() {
 		got, err := readerSessionMode(" " + string(mode) + " ")
@@ -15,8 +15,8 @@ func TestReaderSessionModeFollowsVocabulary(t *testing.T) {
 			t.Fatalf("%q: got %q, %v", mode, got, err)
 		}
 	}
-	if got, err := readerSessionMode(""); err != nil || got != api.SessionModeAgent {
-		t.Fatalf("unset: got %q, %v", got, err)
+	if got, err := readerSessionMode(""); err == nil {
+		t.Fatalf("unset: got %q, want error", got)
 	}
 	for _, unknown := range []string{"undeclared", "ASK"} {
 		if _, err := readerSessionMode(unknown); err == nil {

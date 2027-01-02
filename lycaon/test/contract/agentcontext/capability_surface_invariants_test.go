@@ -51,6 +51,7 @@ func TestI14ExcludedDisclosuresMatchPolicyProjection(t *testing.T) {
 					RootCount:      rootCount,
 					WebSearch:      true,
 					SpawnAllowlist: allowed,
+					SessionMode:    "agent",
 				}, prompts.TurnProjection{
 					ProfileID: prompts.CoordinatorProfileID,
 					SurfaceID: surfaceID,

@@ -102,6 +102,7 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 				ReviewsConfinedWrites: tc.posture.ReviewsConfinedWrites(),
 				CommandExternalHidden: tc.externalHidden,
 				SessionScratchDir:     "/scratch/sess-1",
+				SessionMode:           "agent",
 			}
 			turn := prompts.TurnProjection{ProfileID: tc.scopeID, Declared: true}
 			if tc.isCoordinator {
@@ -164,7 +165,7 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 		}
 		profiles, err := sandbox.LoadToolProfiles()
 		contractcheck.FailErr(t, "load tool profiles", err)
-		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, WebSearch: true}, prompts.TurnProjection{
+		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, WebSearch: true, SessionMode: "agent"}, prompts.TurnProjection{
 			ProfileID: prompts.CoordinatorProfileID,
 			SurfaceID: "implement_investigate",
 			Plan:      noFolderPlan,
@@ -228,8 +229,9 @@ func TestCommandVisualGuidanceUsesOfferedCaptureRoutes(t *testing.T) {
 					Tools:          tools,
 					CommandEffects: toolcontract.AllCommandEffects(),
 				}},
-				RootCount: 1,
-				WebSearch: true,
+				RootCount:   1,
+				WebSearch:   true,
+				SessionMode: "agent",
 			}, prompts.TurnProjection{
 				ProfileID: "worker",
 				Plan:      toolsurface.Compile(tc.tools, nil),
