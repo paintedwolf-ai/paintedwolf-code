@@ -61,9 +61,16 @@ type removalChat struct {
 	scratch       string
 }
 
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve temporary folder", err)
+	return dir
+}
+
 func newRemovalChat(t *testing.T, host *programHost) removalChat {
 	t.Helper()
-	c := removalChat{project: testutil.CanonicalTempDir(t), main: filepath.Join(testutil.CanonicalTempDir(t), "main")}
+	c := removalChat{project: realTempDir(t), main: filepath.Join(realTempDir(t), "main")}
 	testutil.FailErr(t, "seed project", os.WriteFile(filepath.Join(c.project, "README.md"), []byte("seed\n"), 0o644))
 	gittest.InitCommit(t, c.project, "seed")
 	seedRepository(t, c.main)
