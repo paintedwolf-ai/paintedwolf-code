@@ -243,7 +243,7 @@ func (r *ruledReview) show(ctx context.Context, from, to string, info os.FileInf
 // isSteering reports whether a moved file steers agents where it lies or will lie.
 func (r *ruledReview) isSteering(from, to string) bool {
 	if r.steersAgents == nil {
-		r.steersAgents = hitl.AgentPolicyTargetClassifier(tools.HostWriteRoot(r.tc), tools.ConfineRootsForAction(r.tc)...)
+		r.steersAgents = hitl.AgentPolicyTargetClassifier(tools.ProjectWriteRoot(r.tc), tools.ConfineRootsForAction(r.tc)...)
 	}
 	_, steers := r.steersAgents(from)
 	if !steers {

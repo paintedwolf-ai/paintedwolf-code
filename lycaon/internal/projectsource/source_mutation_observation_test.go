@@ -171,7 +171,7 @@ func TestRecoveryKeepsAdmissionIdentityAndRefusesDivergedBytes(t *testing.T) {
 			if diverged {
 				testutil.FailErr(t, "replace pending bytes", os.WriteFile(row.Plan.AbsPath, []byte("later outside edit"), 0o600))
 			}
-			restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+			restarted := restartSourceMutations(t, service)
 			ctx := people.WithCaller(t.Context(), people.Person{ID: uuid.NewString(), Role: api.PersonRoleOwner})
 			testutil.FailErr(t, "recover with different caller", restarted.Recover(ctx))
 			loaded, found, err := restarted.Journal.load(t.Context(), row.ID)

@@ -28,7 +28,7 @@ func TestOutputCapabilityGrantsReadWithoutWriteAuthority(t *testing.T) {
 	if !rules.Verdict(confine.AccessRead, path).Allowed || rules.Verdict(confine.AccessWrite, path).Allowed {
 		t.Fatalf("read/write verdict=%+v/%+v", rules.Verdict(confine.AccessRead, path), rules.Verdict(confine.AccessWrite, path))
 	}
-	if refused, code := confine.GrantedWriteRootRefused(output); !refused || code != confine.WriteRootCodeControlPlane {
+	if refused, code := confine.GrantedWriteRootRefused(output, ""); !refused || code != confine.WriteRootCodeControlPlane {
 		t.Fatalf("output write grant=%v/%s", refused, code)
 	}
 }

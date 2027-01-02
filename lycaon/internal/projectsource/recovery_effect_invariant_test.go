@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/desktoptrash"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
-	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -58,7 +57,7 @@ func TestRecoveryClassifiesExecutedEffectsAcrossOperationKinds(t *testing.T) {
 					}
 					testutil.FailErr(t, "persist selected interruption point", service.Journal.update(t.Context(), row))
 				}
-				restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+				restarted := restartSourceMutations(t, service)
 				installTestTrash(t, restarted)
 				testutil.FailErr(t, "recover executed effects", restarted.Recover(t.Context()))
 				recovered, found, err := restarted.Journal.load(t.Context(), id)
@@ -160,7 +159,7 @@ func TestRecoveryRefusesUnacknowledgedNativeMoves(t *testing.T) {
 				}()
 				_ = service.Delete(t.Context(), id, p, SourceDeleteRequest{RootID: p.Roots[0].ID, Path: "source"})
 			}()
-			restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+			restarted := restartSourceMutations(t, service)
 			testutil.FailErr(t, "classify unacknowledged move", restarted.Recover(t.Context()))
 			row, found, err := restarted.Journal.load(t.Context(), id)
 			testutil.FailErr(t, "read native recovery classification", err)
