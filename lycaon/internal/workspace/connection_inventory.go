@@ -315,10 +315,11 @@ func releasedWithoutRebuildMarker(coord *recovery.Coordinator, jobID string, met
 	if viewID == "" {
 		viewID = jobID
 	}
-	if j.WorkerID != jobID || j.ViewID != viewID || j.State != recovery.StateCommitted {
+	if j.WorkerID != jobID || j.ViewID != viewID || j.ActivePhase != "" || len(j.Transitions) == 0 {
 		return false, nil
 	}
-	return j.Phase == recovery.PhaseRelease || j.Phase == recovery.PhaseRecover, nil
+	last := j.Transitions[len(j.Transitions)-1]
+	return last.ViewID == viewID && last.Phase == recovery.PhaseRelease && last.State == recovery.StateCommitted, nil
 }
 
 func (c *startupConnections) discover(ctx context.Context, branchRoot string, coord *recovery.Coordinator, journals []string) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {
