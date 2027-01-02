@@ -192,7 +192,7 @@ resources:
 			mgr.Profiles.SetHostResources(hr)
 			sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create session", err)
-			wireSessionToolSources(mgr, rt, hr)
+			WireSessionToolSources(mgr, rt, hr)
 
 			repoDir := gitRepoDir(t)
 			makeRunnerCtx := func(commandSchema map[string]any) tools.ToolContext {
