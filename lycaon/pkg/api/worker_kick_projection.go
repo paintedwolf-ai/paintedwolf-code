@@ -138,24 +138,8 @@ func LiveHostSignalTailMessages(messages []Message) []Message {
 			continue
 		}
 		if msg.Kind == MessageKindHostLoopWake {
-			if isProjectedHistoricalWaitEvent(msg.ContentParts) {
-				continue
-			}
-			content := strings.TrimSpace(msg.Content)
-			if content == "" {
-				continue
-			}
-			out = append(out, Message{
-				ID:           liveHostSignalTailID(msg.ID, i),
-				Role:         MessageRoleUser,
-				Origin:       MessageOriginHost,
-				Authority:    ContentAuthoritySystem,
-				TrustTier:    ContentTrustTierTrusted,
-				Kind:         MessageKindHostLoopWake,
-				HostSignalID: msg.HostSignalID,
-				Visibility:   MessageVisibilityInternal,
-				Content:      content,
-			})
+			// Loop-wake events stay once in prompt history (as historical_wait_event)
+			// so the same wait end is never emitted a second time in the decision tail.
 			continue
 		}
 		if msg.Kind != MessageKindHostKick || len(msg.ContentParts) == 0 {

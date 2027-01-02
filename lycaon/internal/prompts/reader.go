@@ -598,6 +598,15 @@ func (r Reader) CanChangeRecord(id string) bool {
 	return slices.Contains(r.view.RecordOperations, id)
 }
 
+// RecordAdmission returns the record reach and turn write policy that this
+// reader's statements meet.
+func (r Reader) RecordAdmission() (recordrelations.Reach, recordrelations.WriteMode, func(string) bool) {
+	services := r.view.RecordServices
+	return r.view.RecordReach, recordWriteMode(r.origin.host), func(service string) bool {
+		return slices.Contains(services, service)
+	}
+}
+
 func recordWriteMode(host HostFacts) recordrelations.WriteMode {
 	return recordrelations.WriteModeFor(host.SessionMode == string(api.SessionModeAsk))
 }

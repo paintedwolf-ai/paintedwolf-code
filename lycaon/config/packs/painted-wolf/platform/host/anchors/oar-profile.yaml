@@ -1050,6 +1050,9 @@ host_facts:
  - name: paintedwolf.database_fault_text
    type: string
    diagnostic: true
+ - name: paintedwolf.database_refused_function
+   type: string
+   diagnostic: true
  - name: paintedwolf.database_missing_column
    type: string
    diagnostic: true

@@ -14,11 +14,13 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/workflow"
 	"github.com/lycaon/lycaon/internal/workflow/runrows"
 )
@@ -139,11 +141,11 @@ func RequireRefusal(t *testing.T, err error, code policycode.Code) *toolrejectio
 	return reject
 }
 
-// Refusal is the refusal of a row, or nil.
+// Refusal is the refusal of a row through the product's database stop path, or nil.
 func Refusal(err error) *toolrejection.ToolReject {
 	var refused *recordrelations.RequestRefusedError
 	if !errors.As(err, &refused) {
 		return nil
 	}
-	return &toolrejection.ToolReject{Code: refused.Code, Data: refused.Data, ReviewDetails: refused.Review}
+	return projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{Status: 1})
 }

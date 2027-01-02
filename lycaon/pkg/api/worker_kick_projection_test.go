@@ -462,14 +462,8 @@ func TestWakeHistoryStableAcrossFirstExposureRetryRestartAndExpiration(t *testin
 		hist1[3].ContentParts[0].Source != ContentSourceWorkerResultData {
 		t.Fatalf("legacy worker kick history = %+v, want none-authority worker_result_data", hist1[3])
 	}
-	if len(tail1) != 1 || len(tailRetry) != 1 ||
-		tail1[0].ID != LiveHostSignalTailIDPrefix+"wake-live" ||
-		tail1[0].Authority != ContentAuthoritySystem ||
-		tail1[0].Content != wake.Content ||
-		tailRetry[0].ID != LiveHostSignalTailIDPrefix+"wake-live" ||
-		tailRetry[0].Authority != ContentAuthoritySystem ||
-		tailRetry[0].Content != wake.Content {
-		t.Fatalf("live tail = %+v / retry = %+v, want only wake-live with preserved identity, authority, and content", tail1, tailRetry)
+	if len(tail1) != 0 || len(tailRetry) != 0 {
+		t.Fatalf("live tail = %+v / retry = %+v, want empty so loop wake is delivered once in history", tail1, tailRetry)
 	}
 
 	// After assistant replies, wake history row is byte-for-byte identical while live tail expires.

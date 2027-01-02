@@ -6,7 +6,7 @@ selector:
   x-paintedwolf-tools:
     - {class: program_execution}
     - {class: python_execution}
-requires_facts: [paintedwolf.database_bracket_column, paintedwolf.database_bracket_line, paintedwolf.database_calls_limit, paintedwolf.database_calls_needed, paintedwolf.database_columns, paintedwolf.database_columns_more, paintedwolf.database_columns_named, paintedwolf.database_commits, paintedwolf.database_conflict, paintedwolf.database_discarded, paintedwolf.database_discovery, paintedwolf.database_fault_before, paintedwolf.database_fault_column, paintedwolf.database_fault_ended, paintedwolf.database_fault_function, paintedwolf.database_fault_line, paintedwolf.database_fault_name, paintedwolf.database_fault_quote, paintedwolf.database_fault_text, paintedwolf.database_files_read, paintedwolf.database_files_total, paintedwolf.database_generation, paintedwolf.database_limit_analysis, paintedwolf.database_limit_database_mib, paintedwolf.database_limit_databases, paintedwolf.database_limit_filters, paintedwolf.database_limit_instructions, paintedwolf.database_limit_links, paintedwolf.database_limit_memory_mib, paintedwolf.database_limit_name_bytes, paintedwolf.database_limit_objects, paintedwolf.database_limit_output_kib, paintedwolf.database_limit_relation, paintedwolf.database_limit_rows, paintedwolf.database_limit_script_kib, paintedwolf.database_limit_seconds, paintedwolf.database_limit_session_mib, paintedwolf.database_limit_statement_kib, paintedwolf.database_limit_statements, paintedwolf.database_limit_value_kib, paintedwolf.database_limited_files, paintedwolf.database_limited_prefix, paintedwolf.database_line, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_missing_column, paintedwolf.database_missing_table, paintedwolf.database_narrower_path, paintedwolf.database_parameter_missing, paintedwolf.database_parameter_other_form, paintedwolf.database_parameter_unsupported, paintedwolf.database_parameter_values, paintedwolf.database_parameters, paintedwolf.database_parameters_differ, paintedwolf.database_partial, paintedwolf.database_reason, paintedwolf.database_relation, paintedwolf.database_resume, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_table_in_folder, paintedwolf.database_table_in_records, paintedwolf.database_text, paintedwolf.database_unresolved_calls, paintedwolf.database_values_given, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_bracket_column, paintedwolf.database_bracket_line, paintedwolf.database_calls_limit, paintedwolf.database_calls_needed, paintedwolf.database_columns, paintedwolf.database_columns_more, paintedwolf.database_columns_named, paintedwolf.database_commits, paintedwolf.database_conflict, paintedwolf.database_discarded, paintedwolf.database_discovery, paintedwolf.database_fault_before, paintedwolf.database_fault_column, paintedwolf.database_fault_ended, paintedwolf.database_fault_function, paintedwolf.database_fault_line, paintedwolf.database_fault_name, paintedwolf.database_fault_quote, paintedwolf.database_fault_text, paintedwolf.database_files_read, paintedwolf.database_files_total, paintedwolf.database_generation, paintedwolf.database_limit_analysis, paintedwolf.database_limit_database_mib, paintedwolf.database_limit_databases, paintedwolf.database_limit_filters, paintedwolf.database_limit_instructions, paintedwolf.database_limit_links, paintedwolf.database_limit_memory_mib, paintedwolf.database_limit_name_bytes, paintedwolf.database_limit_objects, paintedwolf.database_limit_output_kib, paintedwolf.database_limit_relation, paintedwolf.database_limit_rows, paintedwolf.database_limit_script_kib, paintedwolf.database_limit_seconds, paintedwolf.database_limit_session_mib, paintedwolf.database_limit_statement_kib, paintedwolf.database_limit_statements, paintedwolf.database_limit_value_kib, paintedwolf.database_limited_files, paintedwolf.database_limited_prefix, paintedwolf.database_line, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_missing_column, paintedwolf.database_missing_table, paintedwolf.database_narrower_path, paintedwolf.database_parameter_missing, paintedwolf.database_parameter_other_form, paintedwolf.database_parameter_unsupported, paintedwolf.database_parameter_values, paintedwolf.database_parameters, paintedwolf.database_parameters_differ, paintedwolf.database_partial, paintedwolf.database_reason, paintedwolf.database_refused_function, paintedwolf.database_relation, paintedwolf.database_resume, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.database_table_in_folder, paintedwolf.database_table_in_records, paintedwolf.database_text, paintedwolf.database_unresolved_calls, paintedwolf.database_values_given, paintedwolf.database_visible, paintedwolf.database_visible_more, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.reason_cause, paintedwolf.reason_fix, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_DATABASE_STOPPED"
 effect: block
 x-paintedwolf-category: recoverable
@@ -47,8 +47,8 @@ x-paintedwolf-reasons:
       cause: ATTACH accepts only another listed session database, by its address.
       fix: "Report the failed step and any confirmed effects.{% if paintedwolf.database_visible %} Session databases: {{ paintedwolf.database_visible }}{% if paintedwolf.database_visible_more %} and {{ paintedwolf.database_visible_more }} more{% endif %}.{% endif %}"
     admission:
-      cause: This session's access did not allow the requested attachment, write or metadata read.
-      fix: Report the failed step and any confirmed effects.
+      cause: "{% if paintedwolf.database_refused_function %}The SQL function {{ paintedwolf.database_refused_function }} is not available here.{% else %}This session's access did not allow the requested attachment, write or metadata read.{% endif %}"
+      fix: "{% if paintedwolf.database_refused_function %}Rewrite the statement without {{ paintedwolf.database_refused_function }}.{% else %}Report the failed step and any confirmed effects.{% endif %}"
     execution:
       cause: A statement failed while it ran.
       fix: Report the failed step and any confirmed effects.
@@ -114,6 +114,17 @@ x-paintedwolf-scenarios:
     expect_contains:
       - '"$db/app.db"'
       - '"$db/lib.db"'
+  - id: function-refused
+    vars:
+      tool: command
+      database_reason: admission
+      database_refused_function: '`load_extension`'
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+    expect_contains:
+      - '`load_extension`'
+      - not available here
   - id: list-relations
     vars:
       tool: command

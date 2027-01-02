@@ -382,7 +382,15 @@ func TestPhaseVerdictSchemaFollowsThePhaseDeclaration(t *testing.T) {
 
 func TestPhaseVerdictOutlineNamesMembersAndTerminalValue(t *testing.T) {
 	outline := verdictcall.Outline(verdictMember(offeredVerdictSchema(t, reviewLoopFixtures[1]), "verdict"))
-	for _, want := range []string{"coverage: {assessments: [", "revision}", "set_asides: [", "threat_model", "verdict: CLAIMED}"} {
+	for _, want := range []string{
+		"coverage: {assessments: [",
+		"revision}",
+		"set_asides: [",
+		"need scan_group_ids, or scanner and paths",
+		"status?: claimed",
+		"threat_model",
+		"verdict: CLAIMED}",
+	} {
 		if !strings.Contains(outline, want) {
 			t.Fatalf("outline %q lacks %q", outline, want)
 		}

@@ -245,6 +245,10 @@ type parkedEvent struct {
 	winner    awaitstore.Condition
 	interrupt bool
 	deliver   bool
+	// endedByAdvance ends a parked wait because the workflow advanced to the
+	// next phase, so an interrupted wait receipt is reported as satisfied rather
+	// than TOOL_OWNER_INTERRUPTED.
+	endedByAdvance bool
 	// resume stops the program for the agent it belongs to, which goes on with
 	// the program's partial result.
 	resume bool
@@ -345,6 +349,10 @@ func (p *parkedProgram) finish(ctx context.Context, event parkedEvent) bool {
 	ending := &waitEnding{lease: lease, status: "resolved", winner: event.winner}
 	if event.resume || event.interrupt {
 		ending.winner = receiptWinner(ctx, p.programID, p.interrupt(ctx))
+	}
+	if event.endedByAdvance && ending.winner.Outcome == awaitstore.OutcomeInterrupted {
+		ending.winner.Outcome = awaitstore.OutcomeSatisfied
+		ending.winner.Code = ""
 	}
 	if event.interrupt {
 		ending.status = "interrupted"
@@ -493,8 +501,26 @@ func (l *WaitSubscriptions) interruptParkedProgramForLease(ctx context.Context, 
 	return l.interruptParked(ctx, value.(*parkedProgram), true)
 }
 
+// endParkedProgramForAdvance ends the session's parked program because the
+// workflow advanced to the next phase, reporting the wait as satisfied rather
+// than interrupted by the tool owner.
+func (l *WaitSubscriptions) endParkedProgramForAdvance(ctx context.Context, sessionID string) parkAnswer {
+	if l == nil {
+		return parkIgnored
+	}
+	value, ok := l.parkedPrograms.Load(strings.TrimSpace(sessionID))
+	if !ok {
+		return parkIgnored
+	}
+	return l.interruptParkedWith(ctx, value.(*parkedProgram), parkedEvent{interrupt: true, deliver: true, endedByAdvance: true})
+}
+
 func (l *WaitSubscriptions) interruptParked(ctx context.Context, parked *parkedProgram, deliver bool) parkAnswer {
-	if answer := parked.acceptEvent(context.WithoutCancel(ctx), parkedEvent{interrupt: true, deliver: deliver}); answer != parkIgnored {
+	return l.interruptParkedWith(ctx, parked, parkedEvent{interrupt: true, deliver: deliver})
+}
+
+func (l *WaitSubscriptions) interruptParkedWith(ctx context.Context, parked *parkedProgram, event parkedEvent) parkAnswer {
+	if answer := parked.acceptEvent(context.WithoutCancel(ctx), event); answer != parkIgnored {
 		return answer
 	}
 	leaseID := parked.LeaseID()
@@ -502,7 +528,7 @@ func (l *WaitSubscriptions) interruptParked(ctx context.Context, parked *parkedP
 	if !held {
 		return parkIgnored
 	}
-	if deliver {
+	if event.deliver {
 		l.Deliveries.rememberEndedWait(parked.sessionID, EndedWait{MessageID: leaseID, Condition: winner})
 	} else {
 		l.Deliveries.WaitTold(leaseID)
