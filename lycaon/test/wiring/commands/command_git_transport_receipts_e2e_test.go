@@ -384,6 +384,7 @@ func TestGitSSHTransportDeliveryParityAndReceiptReopen(t *testing.T) {
 		if got := decodeProgramOutcomeFromWake(t, contWake.Content); got.Status != 128 {
 			t.Fatalf("the parked wait ended with %d, want the exit of the program it waited for: %+v", got.Status, got)
 		}
+		assertRenderedTransportDenied(t, "cont-wake", contWake.Content, wantDest)
 
 		// Run wait after exit, duplicate wait, and a read of the output in a follow-up prompt.
 		promptBounded(t, cont.session, "verify post-exit reads")
@@ -394,7 +395,13 @@ func TestGitSSHTransportDeliveryParityAndReceiptReopen(t *testing.T) {
 				t.Fatalf("%s ended with %d, want the exit of the program it waited for: %+v", callID, got.Status, got)
 			}
 		}
-		assertRenderedTransportDenied(t, "output", rawToolResult(t, h, cont.session, "output-after"), wantDest)
+		outputAfter := rawToolResult(t, h, cont.session, "output-after")
+		if !strings.Contains(outputAfter, "egress to SSH host is not allowed") {
+			t.Fatalf("output missing SSH proxy denial message in:\n%s", outputAfter)
+		}
+		if strings.Contains(outputAfter, "SSH_AUTH_SOCK") {
+			t.Fatalf("output speculated about SSH_AUTH_SOCK on pre-auth transport refusal:\n%s", outputAfter)
+		}
 
 		// Assert exactly one terminal wake delivery for the continued handle.
 		msgs, err := h.Store.Transcript.GetMessages(t.Context(), cont.session)
