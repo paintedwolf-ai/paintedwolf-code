@@ -498,8 +498,18 @@ func TestSavedChatDisclosuresApplyOnlyForUnsetFoldersAndNeverOverwriteUserClose(
 	view.navigation.pendingSavedDisclosures = pending
 	testutil.FailErr(t, "apply initial disclosures", view.navigation.tree.Disclose(t.Context(), nil, treeDisclosures(known)...))
 
+	isOpen := func(wsKey string) bool {
+		want := sourcetree.Address{WorkspaceKey: wsKey, Root: wsKey, Path: "."}
+		for _, entry := range view.navigation.tree.Intent() {
+			if entry.Address == want {
+				return entry.Disclosure.Open
+			}
+		}
+		return false
+	}
+
 	// wsKey1 is open from creation.
-	if !view.navigation.tree.Rules().At(sourcetree.Address{WorkspaceKey: wsKey1, Root: wsKey1, Path: "."}).Open {
+	if !isOpen(wsKey1) {
 		t.Fatal("expected wsKey1 to be open from initial disclosures")
 	}
 
@@ -526,11 +536,10 @@ func TestSavedChatDisclosuresApplyOnlyForUnsetFoldersAndNeverOverwriteUserClose(
 	}
 	testutil.FailErr(t, "install updated workers", view.installTreeChat(t.Context(), chatID, chatLocationProjection{}, workers2, nil))
 
-	rules := view.navigation.tree.Rules()
-	if rules.At(sourcetree.Address{WorkspaceKey: wsKey1, Root: wsKey1, Path: "."}).Open {
+	if isOpen(wsKey1) {
 		t.Fatal("user-closed wsKey1 was reopened")
 	}
-	if !rules.At(sourcetree.Address{WorkspaceKey: wsKey2, Root: wsKey2, Path: "."}).Open {
+	if !isOpen(wsKey2) {
 		t.Fatal("newly listed wsKey2 did not receive its pending saved open disclosure")
 	}
 
@@ -539,7 +548,7 @@ func TestSavedChatDisclosuresApplyOnlyForUnsetFoldersAndNeverOverwriteUserClose(
 		Address:    sourcetree.Address{WorkspaceKey: wsKey1, Root: wsKey1, Path: "."},
 		Disclosure: sourcetree.Disclosure{Open: true},
 	}))
-	if view.navigation.tree.Rules().At(sourcetree.Address{WorkspaceKey: wsKey1, Root: wsKey1, Path: "."}).Open {
+	if isOpen(wsKey1) {
 		t.Fatal("DiscloseIfUnset overwrote an explicit user close")
 	}
 }
