@@ -202,7 +202,7 @@ var gitChanges = []invariants.Invariant{{
 		{Call: "check", Finding: "violation", Key: "internal/git/operation.go:(*preparedOperation).validateOutsideApply", Reason: "validates repository state before apply; apply makes the change"},
 		{Call: "check", Finding: "violation", Key: "internal/git:prepareRestoreReview", Reason: "reads and prepares files beside the checkout; Restore makes the change"},
 		{Call: "check", Finding: "violation", Key: "internal/git:restoreReview.restoreScope", Reason: "reads the source commit into a private index; Restore makes the change"},
-		{Call: "check", Finding: "violation", Key: "internal/git:restoreReview.checkoutSource", Reason: "writes the source files to a private temporary directory; Restore makes the change"},
+		{Call: "check", Finding: "violation", Key: "internal/git:restoreReview.prepareFiles", Reason: "rehearses the restored files in private copies; Restore makes the change"},
 		{Call: "check", Finding: "violation", Key: "internal/git:prepareOperation", Reason: "rehearses in a private copy of the repository"},
 		{Call: "check", Finding: "violation", Key: "internal/git:gitBranchManager.PushRef", Reason: "a push changes nothing here and stops with the request"},
 		{Call: "check", Finding: "violation", Key: "internal/git:Manager.FetchPull", Reason: "a fetch stops with the request; Operate takes what it brought"},
