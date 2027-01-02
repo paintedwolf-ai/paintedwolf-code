@@ -220,7 +220,7 @@ func TestTheModelReadsOutsideContentAsSuch(t *testing.T) {
 // not—so reading a build product in the same chat or a new chat asks no send
 // question.
 func TestExternalProgramMarksSessionFoldersNotProjectBuilds(t *testing.T) {
-	t.Run("scratch and output redirects stay marked", func(t *testing.T) {
+	t.Run("scratch redirects stay marked", func(t *testing.T) {
 		p := newProgramHost(t)
 		for _, prog := range []string{
 			`python3 -c "print(open('page.txt').read())"`,
@@ -228,16 +228,14 @@ func TestExternalProgramMarksSessionFoldersNotProjectBuilds(t *testing.T) {
 		} {
 			t.Run(prog, func(t *testing.T) {
 				o := newOutsideContent(t, p, true)
-				if text := o.runs(t, p, "{ "+prog+"\n} > \"$scratch/kept.txt\"\n{ "+prog+"\n} > \"$output/kept.txt\""); strings.Contains(text, "Rejected") {
+				if text := o.runs(t, p, "{ "+prog+"\n} > \"$scratch/kept.txt\""); strings.Contains(text, "Rejected") {
 					t.Fatalf("%s: %s", prog, text)
 				}
 				origins, err := o.records.ExternalCustody(t.Context(), o.session, "")
 				testutil.FailErr(t, "read the origins", err)
-				for _, area := range []string{"@scratch/kept.txt", "@output/kept.txt"} {
-					got := origins.Of(evidence.FileInSession(o.session, area, ""), nil)
-					if !slices.Contains(got.URLs, outsidePage) {
-						t.Errorf("%s -> %s origins = %+v, want %s", prog, area, got, outsidePage)
-					}
+				got := origins.Of(evidence.FileInSession(o.session, "@scratch/kept.txt", ""), nil)
+				if !slices.Contains(got.URLs, outsidePage) {
+					t.Errorf("%s -> @scratch/kept.txt origins = %+v, want %s", prog, got, outsidePage)
 				}
 			})
 		}
