@@ -628,7 +628,6 @@ var (
 	WorkerCompletionReportMissing               = Code{"WORKER_COMPLETION_REPORT_MISSING", api.ToolResultUiVisibilityBenign}
 	WorkerEvidenceHandleUnknown                 = Code{"WORKER_EVIDENCE_HANDLE_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	WorkerExcerptHandleMismatch                 = Code{"WORKER_EXCERPT_HANDLE_MISMATCH", api.ToolResultUiVisibilityBenign}
-	WorkerImplementNoArtifact                   = Code{"WORKER_IMPLEMENT_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}
 	WorkerLaneWorkspaceMismatch                 = Code{"WORKER_LANE_WORKSPACE_MISMATCH", api.ToolResultUiVisibilityBenign}
 	WorkerMessageTooLarge                       = Code{"WORKER_MESSAGE_TOO_LARGE", api.ToolResultUiVisibilityBenign}
 	WorkerNameUnknown                           = Code{"WORKER_NAME_UNKNOWN", api.ToolResultUiVisibilityBenign}
