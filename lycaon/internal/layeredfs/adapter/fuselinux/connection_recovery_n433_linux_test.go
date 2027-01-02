@@ -50,9 +50,6 @@ func TestSettleRecordedConnectionOwnProcessMountGoneAndReleasedRecord(t *testing
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(trunk, "f.txt"), []byte("x\n"), 0o644))
 
 	adp := New(Config{})
-	if _, err := adp.Probe(ctx, adapter.ProbeConfig{}); err != nil {
-		t.Skipf("FUSE unavailable on this host: %v", err)
-	}
 
 	// Case 1: Mount goes away underneath the running app (external fusermount3 -u).
 	runtimeDir := filepath.Join(tmp, "runtime")
