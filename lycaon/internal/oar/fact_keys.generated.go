@@ -334,6 +334,7 @@ var (
 	KeyDatabaseQuery                            = NewFactKey[bool]("paintedwolf.database_query", oarcore.TypeBool)
 	KeyDatabaseRawRead                          = NewFactKey[bool]("paintedwolf.database_raw_read", oarcore.TypeBool)
 	KeyDatabaseReason                           = NewFactKey[string]("paintedwolf.database_reason", oarcore.TypeString)
+	KeyDatabaseRefusedFunction                  = NewFactKey[string]("paintedwolf.database_refused_function", oarcore.TypeString)
 	KeyDatabaseRelation                         = NewFactKey[string]("paintedwolf.database_relation", oarcore.TypeString)
 	KeyDatabaseResolve                          = NewFactKey[bool]("paintedwolf.database_resolve", oarcore.TypeBool)
 	KeyDatabaseResume                           = NewFactKey[string]("paintedwolf.database_resume", oarcore.TypeString)
