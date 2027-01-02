@@ -177,7 +177,7 @@ export function EditReviewSettingsPanel(props: Props) {
       if (!current()) return;
       const review = scope.store.state.review;
       if (review?.skips.some((skip) => skip.id === id)) {
-        scope.store.actions.setReview({ ...review, skips: review.skips.filter((skip) => skip.id !== id) }, scope.projectId);
+        scope.store.capture().setReview({ ...review, skips: review.skips.filter((skip) => skip.id !== id) }, scope.projectId);
       }
     } catch (err) {
       if (current()) scope.store.actions.setError(err instanceof Error ? err.message : String(err));
