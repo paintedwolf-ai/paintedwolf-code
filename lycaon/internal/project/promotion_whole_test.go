@@ -1,7 +1,6 @@
 package project
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -85,7 +84,7 @@ func TestPromotionLongDestinationFolderName(t *testing.T) {
 	t.Run("save", func(t *testing.T) {
 		ctx := t.Context()
 		t.Setenv(configdir.EnvConfigDir, t.TempDir())
-		reg := newTestRegistry(t)
+		reg := newProjectRegistry(t)
 		draft, err := reg.Create(ctx, CreateParams{Draft: true})
 		testutil.FailErr(t, "create draft", err)
 		testutil.FailErr(t, "seed draft", os.WriteFile(filepath.Join(draft.Roots[0].Path, "hello.txt"), []byte("hello"), 0o600))
@@ -115,7 +114,7 @@ func TestPromotionLongDestinationFolderName(t *testing.T) {
 	t.Run("cancel", func(t *testing.T) {
 		ctx := t.Context()
 		t.Setenv(configdir.EnvConfigDir, t.TempDir())
-		reg := newTestRegistry(t)
+		reg := newProjectRegistry(t)
 		draft, err := reg.Create(ctx, CreateParams{Draft: true})
 		testutil.FailErr(t, "create draft", err)
 		testutil.FailErr(t, "seed draft", os.WriteFile(filepath.Join(draft.Roots[0].Path, "hello.txt"), []byte("hello"), 0o600))
@@ -140,7 +139,7 @@ func TestConcurrentPromotionsToSameEmptyFolder(t *testing.T) {
 	t.Run("two concurrent saves", func(t *testing.T) {
 		ctx := t.Context()
 		t.Setenv(configdir.EnvConfigDir, t.TempDir())
-		reg := newTestRegistry(t)
+		reg := newProjectRegistry(t)
 		dest := t.TempDir()
 
 		draftA, err := reg.Create(ctx, CreateParams{Draft: true})
@@ -218,7 +217,7 @@ func TestConcurrentPromotionsToSameEmptyFolder(t *testing.T) {
 	t.Run("empty winner changes destination identity before loser installs", func(t *testing.T) {
 		ctx := t.Context()
 		t.Setenv(configdir.EnvConfigDir, t.TempDir())
-		reg := newTestRegistry(t)
+		reg := newProjectRegistry(t)
 		dest := t.TempDir()
 
 		// Empty draft A and non-empty draft B both target dest.

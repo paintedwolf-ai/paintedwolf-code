@@ -54,11 +54,12 @@ func TestCopyTreeExactPreservesExtendedAttributes(t *testing.T) {
 	nested := filepath.Join(source, "nested")
 	testutil.FailErr(t, "mkdir nested", os.Mkdir(nested, 0o750))
 	filePath := filepath.Join(nested, "tagged.txt")
-	testutil.FailErr(t, "write file", os.WriteFile(filePath, []byte("hello"), 0o444))
+	testutil.FailErr(t, "write file", os.WriteFile(filePath, []byte("hello"), 0o600))
 
 	testutil.FailErr(t, "set root xattr", unix.Lsetxattr(source, "user.pw_root", []byte("root-tag"), 0))
 	testutil.FailErr(t, "set dir xattr", unix.Lsetxattr(nested, "user.pw_dir", []byte("dir-tag"), 0))
 	testutil.FailErr(t, "set file xattr", unix.Lsetxattr(filePath, "user.pw_file", []byte("file-tag"), 0))
+	testutil.FailErr(t, "chmod file read-only", os.Chmod(filePath, 0o444))
 
 	plan, rootMode, planDigest, err := PlanTreeExact(ctx, source)
 	testutil.FailErr(t, "plan exact tree", err)
