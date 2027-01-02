@@ -211,7 +211,7 @@ func TestRenderSkillPreloadUsesLiveCoordinatorSurfaceAndPackConfig(t *testing.T)
 		sessID, surfaceID, want string
 	}{
 		{"s", "implement_routing", "req:yes cfg:bounded"},
-		{"s2", "implement_dispatch", "req:yes cfg:bounded"},
+		{"s2", "implement_dispatch", "req:no cfg:bounded"},
 		{"s3", "workflow_compose", "req:no cfg:bounded"},
 	} {
 		decision := &Decision{reader: surfaceReaderForTest(t, tc.surfaceID), skill: sk, skillScore: 3.6}

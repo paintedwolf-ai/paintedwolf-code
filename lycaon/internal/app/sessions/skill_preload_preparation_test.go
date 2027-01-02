@@ -56,8 +56,9 @@ func (d targetSkillDecider) Decide(_ context.Context, _ decide.Head, _ any, ques
 
 func (d targetSkillDecider) Rank(_ context.Context, _ decide.Head, _ string, candidates []string) ([]float64, decide.Engine, error) {
 	scores := make([]float64, len(candidates))
+	prefix := "Skill: " + d.targetSkill
 	for i, c := range candidates {
-		if c == d.targetSkill || strings.HasPrefix(c, d.targetSkill+":") || strings.HasPrefix(c, d.targetSkill+"\n") || strings.HasPrefix(c, d.targetSkill+" ") {
+		if c == prefix || strings.HasPrefix(c, prefix+"\n") {
 			scores[i] = 5.0
 		}
 	}
