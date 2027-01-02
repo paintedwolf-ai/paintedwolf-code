@@ -30,6 +30,16 @@ func (m *Module) EvidenceDigest(alias, name string, cols map[string]bool) (strin
 			return "", err
 		}
 	}
+	if scan.streaming {
+		for _, v := range []string{m.aliases[alias].id, scan.explicitPath} {
+			if err := d.Scan(v); err != nil {
+				return "", err
+			}
+		}
+		scan.digest = hex.EncodeToString(d.Sum(nil))
+		scan.projection = projection
+		return scan.digest, nil
+	}
 	indexes := []int{}
 	for i, column := range m.objects[name].Columns {
 		if cols[column.Name] || name == "snapshot" {

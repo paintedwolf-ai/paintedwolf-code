@@ -1,12 +1,16 @@
 package graphsql
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
+	"io"
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"modernc.org/sqlite/vtab"
 )
 
@@ -19,6 +23,9 @@ type table struct {
 }
 
 func (t *table) BestIndex(info *vtab.IndexInfo) error {
+	if t.key.name == "lines" {
+		return linesBestIndex(info)
+	}
 	info.EstimatedRows = 50000
 	info.EstimatedCost = 50000
 	for _, name := range indexedColumns {
@@ -44,6 +51,9 @@ func (t *table) Open() (vtab.Cursor, error) {
 	if s == nil || t.m.statement == nil {
 		return nil, errors.New("graph read was not prepared")
 	}
+	if s.streaming && t.key.name == "lines" {
+		return &linesCursor{m: t.m, key: t.key, ts: s.textSource, ctx: t.m.statement}, nil
+	}
 	s.lease.retain()
 	return &cursor{t: t, s: s, lease: s.lease, ctx: t.m.statement}, nil
 }
@@ -51,13 +61,17 @@ func (t *table) Disconnect() error { return nil }
 func (t *table) Destroy() error    { return nil }
 
 type cursor struct {
-	t       *table
-	s       *scan
-	lease   *imageLease
-	ctx     context.Context
-	subset  []int32
-	indexed bool
-	offset  int
+	t        *table
+	s        *scan
+	lease    *imageLease
+	ctx      context.Context
+	subset   []int32
+	indexed  bool
+	offset   int
+	lazyPath string
+	lazyText string
+	lazyPin  toolcontract.SourcePin
+	lazyOK   bool
 }
 
 func (c *cursor) Filter(n int, _ string, args []vtab.Value) error {
@@ -166,7 +180,98 @@ func (c *cursor) Column(col int) (vtab.Value, error) {
 	if col < 0 || col >= len(row) {
 		return nil, errors.New("invalid graph column")
 	}
+	if row[col] == nil && c.s.textSource != nil {
+		switch {
+		case c.t.key.name == "files" && col == 3:
+			path, _ := row[0].(string)
+			return c.lazyFileContent(path)
+		case c.t.key.name == "definitions" && col == 8:
+			id, _ := row[0].(string)
+			return c.lazyDefinitionBody(id)
+		}
+	}
 	return row[col], nil
+}
+
+func (c *cursor) loadLazyFile(path string) (string, toolcontract.SourcePin, bool, error) {
+	if c.lazyPath == path {
+		return c.lazyText, c.lazyPin, c.lazyOK, nil
+	}
+	c.lazyPath = path
+	c.lazyText = ""
+	c.lazyPin = toolcontract.SourcePin{}
+	c.lazyOK = false
+	explicit := c.indexed || (c.s.explicitPath != "" && c.s.explicitPath == path)
+	tf, ok, omitted, err := c.s.textSource.OpenText(c.ctx, path, explicit)
+	if omitted {
+		c.t.m.linesPartial = true
+	}
+	if err != nil {
+		c.t.m.recordFailure(err)
+		return "", toolcontract.SourcePin{}, false, err
+	}
+	if !ok || tf.Reader == nil {
+		return "", toolcontract.SourcePin{}, false, nil
+	}
+	data, readErr := io.ReadAll(tf.Reader)
+	closeErr := tf.Reader.Close()
+	if readErr != nil {
+		c.t.m.recordFailure(readErr)
+		return "", toolcontract.SourcePin{}, false, readErr
+	}
+	if closeErr != nil {
+		c.t.m.recordFailure(closeErr)
+		return "", toolcontract.SourcePin{}, false, closeErr
+	}
+	if bytes.IndexByte(data, 0) >= 0 {
+		return "", toolcontract.SourcePin{}, false, nil
+	}
+	c.lazyText = string(data)
+	c.lazyPin = tf.Pin
+	c.lazyOK = true
+	return c.lazyText, c.lazyPin, true, nil
+}
+
+func (c *cursor) lazyFileContent(path string) (vtab.Value, error) {
+	if path == "" {
+		return nil, nil
+	}
+	text, pin, ok, err := c.loadLazyFile(path)
+	if err != nil || !ok {
+		return nil, err
+	}
+	c.t.m.setLastSpan(c.t.key, relation.TextSpan{
+		Source:    pin,
+		StartByte: 0,
+		EndByte:   int64(len(text)),
+		Text:      text,
+	})
+	return text, nil
+}
+
+func (c *cursor) lazyDefinitionBody(id string) (vtab.Value, error) {
+	if id == "" || c.s.defSpans == nil {
+		return nil, nil
+	}
+	span, ok := c.s.defSpans[id]
+	if !ok || span.Path == "" {
+		return nil, nil
+	}
+	text, pin, loaded, err := c.loadLazyFile(span.Path)
+	if err != nil || !loaded {
+		return nil, err
+	}
+	if span.StartByte < 0 || span.EndByte < span.StartByte || span.EndByte > len(text) {
+		return nil, nil
+	}
+	body := text[span.StartByte:span.EndByte]
+	c.t.m.setLastSpan(c.t.key, relation.TextSpan{
+		Source:    pin,
+		StartByte: int64(span.StartByte),
+		EndByte:   int64(span.EndByte),
+		Text:      body,
+	})
+	return body, nil
 }
 func (c *cursor) Rowid() (int64, error) {
 	i, err := c.row()
@@ -178,5 +283,9 @@ func (c *cursor) Close() error {
 	c.ctx = nil
 	c.s = nil
 	c.subset = nil
+	c.lazyPath = ""
+	c.lazyText = ""
+	c.lazyPin = toolcontract.SourcePin{}
+	c.lazyOK = false
 	return nil
 }

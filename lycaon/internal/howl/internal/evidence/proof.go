@@ -346,6 +346,9 @@ func Reason(s relation.Snapshot, name string, cols map[string]bool, scope Scope)
 	switch name {
 	case "snapshot", "capabilities":
 		return ""
+	case "lines":
+		// Streaming lines coverage is checked after execution via module.LinesPartial().
+		return ""
 	case "coverage", "diagnostics":
 		if complete(s, "files") {
 			return ""

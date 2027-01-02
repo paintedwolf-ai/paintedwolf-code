@@ -21,11 +21,14 @@ import (
 
 // Module and its cursors run on one pinned SQLite connection.
 type Module struct {
-	objects   map[string]schema.Object
-	aliases   map[string]*scope
-	statement context.Context
-	scans     map[tableKey]*scan
-	work      Work
+	objects      map[string]schema.Object
+	aliases      map[string]*scope
+	statement    context.Context
+	scans        map[tableKey]*scan
+	work         Work
+	failure      error
+	linesPartial bool
+	lastSpans    map[tableKey]relation.TextSpan
 }
 type scope struct {
 	budget relation.Budget
@@ -40,6 +43,10 @@ type scan struct {
 	rows               [][]any
 	indexes            map[int][]int32
 	lease              *imageLease
+	textSource         relation.TextSource
+	defSpans           map[string]relation.DefinitionSpan
+	streaming          bool
+	explicitPath       string
 }
 
 func Register(d *sqlite.Driver) (*Module, error) {
@@ -76,15 +83,52 @@ func (m *Module) Begin(ctx context.Context) {
 	m.statement = ctx
 	m.scans = make(map[tableKey]*scan)
 	m.work = Work{}
+	m.failure = nil
+	m.linesPartial = false
+	m.lastSpans = nil
 }
 func (m *Module) End() {
 	m.statement = nil
 	m.scans = nil
+	m.lastSpans = nil
 	for _, root := range m.aliases {
 		if root.cache.snapshot.Ephemeral {
 			root.clear()
 		}
 	}
+}
+
+// Failure returns the first typed error raised by a virtual table cursor
+// during the current statement (such as a path-rule approval refusal).
+func (m *Module) Failure() error { return m.failure }
+
+// LinesPartial reports whether a streaming lines scan omitted any files.
+func (m *Module) LinesPartial() bool { return m.linesPartial }
+
+// LastTextSpan returns the source span of the most recently read text cell
+// for (alias, table).
+func (m *Module) LastTextSpan(alias, name string) (relation.TextSpan, bool) {
+	if m.lastSpans == nil {
+		return relation.TextSpan{}, false
+	}
+	span, ok := m.lastSpans[tableKey{alias, name}]
+	return span, ok
+}
+
+func (m *Module) recordFailure(err error) {
+	if err != nil && m.failure == nil {
+		m.failure = err
+	}
+}
+
+func (m *Module) setLastSpan(key tableKey, span relation.TextSpan) {
+	if span.Source.SourceID == "" {
+		return
+	}
+	if m.lastSpans == nil {
+		m.lastSpans = make(map[tableKey]relation.TextSpan)
+	}
+	m.lastSpans[key] = span
 }
 
 // Load validates an entire relation before publishing even its first row.
@@ -110,6 +154,27 @@ func (m *Module) Load(ctx context.Context, alias string, names []string, scope e
 			return relation.Snapshot{}, errors.New("duplicate graph preparation")
 		}
 	}
+	ts, hasText := root.source.(relation.TextSource)
+	wantLines := slices.Contains(names, "lines")
+	if wantLines {
+		if !hasText {
+			return relation.Snapshot{}, errors.New("lines requires a text source")
+		}
+		names = slices.DeleteFunc(names, func(n string) bool { return n == "lines" })
+	}
+	if len(names) == 0 && wantLines {
+		snapID := ts.SnapshotID()
+		if snapID == "" || (root.id != "" && root.id != snapID) {
+			return relation.Snapshot{}, ErrGeneration
+		}
+		root.id = snapID
+		m.scans[tableKey{alias, "lines"}] = &scan{
+			streaming:    true,
+			textSource:   ts,
+			explicitPath: scope.Path,
+		}
+		return relation.Snapshot{ID: snapID, Tables: map[string][][]any{}}, nil
+	}
 	key := strings.Join(names, "/")
 	load := root.source.Load
 	if len(names) == 1 && alias == "main" {
@@ -134,7 +199,15 @@ func (m *Module) Load(ctx context.Context, alias string, names []string, scope e
 	}
 	if root.cache.names == key && root.cache.scans != nil {
 		for name, scan := range root.cache.scans {
+			scan.explicitPath = scope.Path
 			m.scans[tableKey{alias, name}] = scan
+		}
+		if wantLines {
+			m.scans[tableKey{alias, "lines"}] = &scan{
+				streaming:    true,
+				textSource:   ts,
+				explicitPath: scope.Path,
+			}
 		}
 		m.work.Hits++
 		return root.cache.snapshot, nil
@@ -212,9 +285,22 @@ func (m *Module) Load(ctx context.Context, alias string, names []string, scope e
 	root.id = snapshot.ID
 	root.cache = cached{names: key, lease: lease, scans: map[string]*scan{}, snapshot: snapshot}
 	for _, name := range names {
-		entry := &scan{rows: snapshot.Tables[name], lease: lease}
+		entry := &scan{
+			rows:         snapshot.Tables[name],
+			lease:        lease,
+			textSource:   ts,
+			defSpans:     snapshot.DefinitionSpans,
+			explicitPath: scope.Path,
+		}
 		m.scans[tableKey{alias, name}] = entry
 		root.cache.scans[name] = entry
+	}
+	if wantLines {
+		m.scans[tableKey{alias, "lines"}] = &scan{
+			streaming:    true,
+			textSource:   ts,
+			explicitPath: scope.Path,
+		}
 	}
 	return snapshot, nil
 }

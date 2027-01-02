@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -42,30 +43,71 @@ type sourceMappingRecorder interface {
 // rowPlans holds what one statement's rows carry. Evidence and message reads
 // are planned apart, so a join of both costs neither its credit.
 type rowPlans struct {
-	credit rowCreditPlan
-	reads  rowCreditPlan
+	credit   rowCreditPlan
+	reads    rowCreditPlan
+	codeText codeTextPlan
 	// endColumns name finished work, and ends is what the delivered rows named.
 	endColumns []endColumn
 	ends       []recordrelations.End
 }
 
+type codeTextPlan struct {
+	active bool
+	db     string
+	table  string
+	column int
+	spans  func(alias, table string) (relation.TextSpan, bool)
+}
+
 // planRows also records in statement, when there is one, what p reads.
-func planRows(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name string) []string, statement *api.CommandDatabaseStatement) rowPlans {
+func planRows(p *admit.Plan, policy admit.Policy, cols []sqlite.ColumnInfo, servedBy func(name string) []string, spans func(alias, table string) (relation.TextSpan, bool), statement *api.CommandDatabaseStatement) rowPlans {
 	if p == nil || p.Explain != 0 {
 		return rowPlans{}
 	}
 	shape := admit.ClassifySelect(p)
 	relations := readRelations(p, shape, servedBy, statement)
 	return rowPlans{
-		credit: planRowCredit(p, shape, relations, cols, servedBy, evidenceColumns),
-		reads:  planRowCredit(p, shape, relations, cols, servedBy, readColumns),
-
+		credit:     planRowCredit(p, shape, relations, cols, servedBy, evidenceColumns),
+		reads:      planRowCredit(p, shape, relations, cols, servedBy, readColumns),
+		codeText:   planCodeText(p, policy, shape, cols, spans),
 		endColumns: planEnds(cols, servedBy),
 	}
 }
 
+func planCodeText(p *admit.Plan, policy admit.Policy, shape admit.SelectShape, cols []sqlite.ColumnInfo, spans func(alias, table string) (relation.TextSpan, bool)) codeTextPlan {
+	if spans == nil || !shape.PlainSelect {
+		return codeTextPlan{}
+	}
+	var found codeTextPlan
+	for i, col := range cols {
+		db := schema.Fold(col.DatabaseName)
+		table := schema.Fold(col.TableName)
+		origin := schema.Fold(col.OriginName)
+		if table == "" || origin == "" {
+			continue
+		}
+		isCodeText := (table == "lines" && origin == "text") ||
+			(table == "files" && origin == "content") ||
+			(table == "definitions" && origin == "body")
+		if !isCodeText || policy.Object(db, table).Kind != schema.Graph {
+			continue
+		}
+		ref, ok := shape.Tables[table]
+		count, nullable := ref.CountForSchema(db, p.Unqualified(table) == db)
+		throughView := p.ThroughView[admit.Object{DB: db, Name: table}]
+		if !ok || count != 1 || nullable || throughView {
+			continue
+		}
+		if found.active {
+			return codeTextPlan{}
+		}
+		found = codeTextPlan{active: true, db: db, table: table, column: i, spans: spans}
+	}
+	return found
+}
+
 func (r *rowPlans) active() bool {
-	return r != nil && (r.credit.active() || r.reads.active())
+	return r != nil && (r.credit.active() || r.reads.active() || r.codeText.active)
 }
 
 // rowColumns selects the catalog columns a plan needs from a relation; no

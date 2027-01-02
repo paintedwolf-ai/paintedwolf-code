@@ -10,10 +10,16 @@ type bodySpans struct {
 }
 
 func (r *rowPlans) body() *bodySpans {
-	if r == nil || !r.reads.active() || len(r.reads.contentCols) != 1 {
+	if r == nil {
 		return nil
 	}
-	return &bodySpans{column: r.reads.contentCols[0]}
+	if r.reads.active() && len(r.reads.contentCols) == 1 {
+		return &bodySpans{column: r.reads.contentCols[0]}
+	}
+	if r.codeText.active {
+		return &bodySpans{column: r.codeText.column}
+	}
+	return nil
 }
 
 func (b *bodySpans) add(column, start, end int) {
@@ -34,6 +40,9 @@ func (r *rowPlans) mappings(mode string, values []any, output []byte, start int,
 	}
 	if body == nil || body.column >= len(values) || values[body.column] == nil {
 		return out
+	}
+	if r.codeText.active && body.column == r.codeText.column && !r.reads.active() {
+		return append(out, r.codeTextMappings(mode, values, output, body)...)
 	}
 	var data []byte
 	for _, span := range body.parts {
@@ -57,6 +66,63 @@ func (r *rowPlans) mappings(mode string, values []any, output []byte, start int,
 		end := source + int64(span[1]-span[0])
 		out = append(out, toolcontract.StreamSourceMapping{Source: pin, SourceStartByte: source, SourceEndByte: end, OutputStartByte: int64(span[0]), OutputEndByte: int64(span[1])})
 		source = end
+	}
+	return out
+}
+
+func (r *rowPlans) codeTextMappings(mode string, values []any, output []byte, body *bodySpans) []toolcontract.StreamSourceMapping {
+	span, ok := r.codeText.spans(r.codeText.db, r.codeText.table)
+	if !ok || span.Source.SourceID == "" {
+		return nil
+	}
+	original, ok := values[body.column].(string)
+	if !ok || original != span.Text {
+		return nil
+	}
+	var data []byte
+	for _, part := range body.parts {
+		if part[1] > len(output) {
+			return nil
+		}
+		data = append(data, output[part[0]:part[1]]...)
+	}
+	if string(data) != original {
+		return nil
+	}
+	if len(body.parts) == 1 {
+		outStart, outEnd := int64(body.parts[0][0]), int64(body.parts[0][1])
+		srcStart, srcEnd := span.StartByte, span.EndByte
+		if mode == "list" && span.HasLF && outEnd < int64(len(output)) && output[outEnd] == '\n' {
+			outEnd++
+			srcEnd++
+		}
+		if outEnd <= outStart || outEnd-outStart != srcEnd-srcStart {
+			return nil
+		}
+		return []toolcontract.StreamSourceMapping{{
+			Source:          span.Source,
+			SourceStartByte: srcStart,
+			SourceEndByte:   srcEnd,
+			OutputStartByte: outStart,
+			OutputEndByte:   outEnd,
+			PrintedLine:     span.Line,
+		}}
+	}
+	var out []toolcontract.StreamSourceMapping
+	src := span.StartByte
+	for _, part := range body.parts {
+		end := src + int64(part[1]-part[0])
+		if end > span.EndByte {
+			return nil
+		}
+		out = append(out, toolcontract.StreamSourceMapping{
+			Source:          span.Source,
+			SourceStartByte: src,
+			SourceEndByte:   end,
+			OutputStartByte: int64(part[0]),
+			OutputEndByte:   int64(part[1]),
+		})
+		src = end
 	}
 	return out
 }

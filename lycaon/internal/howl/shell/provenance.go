@@ -196,7 +196,7 @@ func (s *workspaceStore) userObjects(ctx context.Context, db string) (result map
 		if err := rows.Scan(&name, &kind); err != nil {
 			return nil, err
 		}
-		if !s.policy.Reserved(name) {
+		if !s.policy.ReservedIn(db, name) {
 			objects[name] = kind
 		} else if db == "temp" && name != "howl_objects" && name != "howl_metadata" && name != "sqlite_sequence" {
 			return nil, errors.New("reserved TEMP declaration")
@@ -217,7 +217,7 @@ func (s *workspaceStore) record(ctx context.Context, p *admit.Plan, deps proof) 
 	for _, db := range []string{"main", "temp"} {
 		written := map[string]bool{}
 		for o := range p.Writes {
-			if o.DB == db && !s.policy.Reserved(o.Name) {
+			if o.DB == db && !s.policy.ReservedIn(db, o.Name) {
 				written[o.Name] = true
 			}
 		}
@@ -229,6 +229,22 @@ func (s *workspaceStore) record(ctx context.Context, p *admit.Plan, deps proof) 
 			return err
 		}
 		if p.DDL {
+			if db == "main" {
+				for obj := range s.policy.SavedOverrides {
+					if obj.DB == "main" {
+						stillExists := false
+						for existing := range objects {
+							if admit.Fold(existing) == obj.Name {
+								stillExists = true
+								break
+							}
+						}
+						if !stillExists {
+							delete(s.policy.SavedOverrides, obj)
+						}
+					}
+				}
+			}
 			if db == "main" && s.isStaged() {
 				if err := s.recordDroppedTables(ctx); err != nil {
 					return err

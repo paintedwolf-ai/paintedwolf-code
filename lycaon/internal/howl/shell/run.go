@@ -360,11 +360,17 @@ func (s *session) executeReporting(ctx context.Context, p *admit.Plan, deps proo
 		s.copyState.MarkUntrusted()
 	}
 	if err != nil {
+		if cause := s.module.Failure(); cause != nil {
+			return errors.Join(cause, err)
+		}
 		if cause := s.records.Failure(); cause != nil {
 			cause = s.wrapFailedDatabase(cause, s.records.FailureAlias())
 			return errors.Join(cause, err)
 		}
 		return err
+	}
+	if s.module.LinesPartial() {
+		deps.add(Source{Root: s.leaseRoot("main"), Relation: "lines", Reason: "incomplete lines"})
 	}
 	for _, cov := range s.records.StatementCoverage() {
 		deps.add(Source{Root: cov.RootID, Snapshot: cov.Snapshot, Relation: string(cov.Entry.Relation), Reason: string(cov.Entry.Reason)})
@@ -493,7 +499,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof, read *
 	if s.reader != nil {
 		return returnsRows, s.reader.consume(ctx, rows, deps)
 	}
-	plans := planRows(p, colInfo, s.records.BoundTableAliases, read)
+	plans := planRows(p, s.store.policy, colInfo, s.records.BoundTableAliases, s.module.LastTextSpan, read)
 	credit := &plans.credit
 	root := s.leaseRoot(credit.servedBy)
 	delivery := rowDelivery{emit: func(b []byte, mappings []toolcontract.StreamSourceMapping) error {
@@ -604,7 +610,7 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, sources rowSou
 	}
 	if recorder, ok := s.store.in.Stdout.(sourceMappingRecorder); ok {
 		for _, m := range sources.mappings {
-			if m.Source.SourceID != "" {
+			if m.Source.SourceID != "" && strings.HasPrefix(m.Source.SourceID, "record:") {
 				s.result.RecordPins = append(s.result.RecordPins, RecordPin{Source: m.Source, Root: sources.root})
 			}
 			m.OutputStartByte += chunkBase
