@@ -2,6 +2,8 @@ package project
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -35,8 +37,7 @@ type promotionFiles interface {
 	FlushTree(ctx context.Context, path string) error
 	// FlushFolder makes the names in one folder stable.
 	FlushFolder(path string) error
-	Rename(from, to string) error
-	MoveDraft(from, to, identity string) error
+	RenameGuarded(from, to, identity string) error
 }
 
 type diskPromotionFiles struct{}
@@ -53,9 +54,7 @@ func (diskPromotionFiles) FlushFolder(path string) error {
 	return errors.Join(fseffect.SyncDirectory(root, "."), root.Close())
 }
 
-func (diskPromotionFiles) Rename(from, to string) error { return os.Rename(from, to) }
-
-func (diskPromotionFiles) MoveDraft(from, to, identity string) error {
+func (diskPromotionFiles) RenameGuarded(from, to, identity string) error {
 	return fseffect.RenameGuarded(filepath.Dir(from), filepath.Base(from), filepath.Base(to), identity)
 }
 
@@ -294,7 +293,7 @@ func (e *PromotionEngine) Cancel(ctx context.Context, projectID string) (*Projec
 	}
 	switch promotion.Phase {
 	case PromotionQueued:
-		err = e.restoreDestinationAfterInterruptedStage(promotion)
+		err = e.restoreDestinationAfterInterruptedStage(ctx, promotion)
 		if err == nil {
 			err = e.removePreparedCopy(ctx, promotion)
 		}
@@ -320,7 +319,7 @@ func (e *PromotionEngine) Cancel(ctx context.Context, projectID string) (*Projec
 }
 
 func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error {
-	if err := e.restoreDestinationAfterInterruptedStage(promotion); err != nil {
+	if err := e.restoreDestinationAfterInterruptedStage(ctx, promotion); err != nil {
 		return err
 	}
 	source, err := inspectPromotionTree(ctx, promotion.SourcePath)
@@ -370,6 +369,11 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 }
 
 func (e *PromotionEngine) install(ctx context.Context, promotion *Promotion) error {
+	unlock, err := LockAttachmentPaths(ctx, promotion.DestinationPath)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	stageExists, err := promotionPathExists(promotion.StagePath)
 	if err != nil {
 		return err
@@ -384,6 +388,10 @@ func (e *PromotionEngine) install(ctx context.Context, promotion *Promotion) err
 	}
 	switch {
 	case stageExists && !reservationExists && destinationExists:
+		stageIdentity, err := fspath.EntryIdentity(promotion.StagePath)
+		if err != nil {
+			return fmt.Errorf("identify staged workspace: %w", err)
+		}
 		digest, err := workspace.TreeSHA256(ctx, promotion.StagePath)
 		if err != nil {
 			return err
@@ -395,14 +403,31 @@ func (e *PromotionEngine) install(ctx context.Context, promotion *Promotion) err
 		if _, err := resolvePromotionDestination(promotion.DestinationPath); err != nil {
 			return err
 		}
-		if err := e.files.Rename(promotion.DestinationPath, promotion.ReservationPath); err != nil {
+		if promotion.DestinationIdentity == "" {
+			return fmt.Errorf("chosen folder %s cannot be verified without stored destination identity; its contents were preserved", promotion.DestinationPath)
+		}
+		destIdentity, err := fspath.EntryIdentity(promotion.DestinationPath)
+		if err != nil {
+			return fmt.Errorf("identify chosen folder %s: %w", promotion.DestinationPath, err)
+		}
+		if !fspath.SameEntryAcrossRestart(promotion.DestinationIdentity, destIdentity) {
+			return fmt.Errorf("chosen folder %s changed before install; its contents were preserved", promotion.DestinationPath)
+		}
+		if err := e.files.RenameGuarded(promotion.DestinationPath, promotion.ReservationPath, promotion.DestinationIdentity); err != nil {
 			return fmt.Errorf("reserve destination: %w", err)
 		}
-		if err := e.files.Rename(promotion.StagePath, promotion.DestinationPath); err != nil {
-			_ = e.files.Rename(promotion.ReservationPath, promotion.DestinationPath)
+		if err := e.files.RenameGuarded(promotion.StagePath, promotion.DestinationPath, stageIdentity); err != nil {
+			_ = e.files.RenameGuarded(promotion.ReservationPath, promotion.DestinationPath, promotion.DestinationIdentity)
 			return fmt.Errorf("install staged workspace: %w", err)
 		}
 	case stageExists && reservationExists && !destinationExists:
+		if err := verifyReservedDestinationIdentity(promotion); err != nil {
+			return err
+		}
+		stageIdentity, err := fspath.EntryIdentity(promotion.StagePath)
+		if err != nil {
+			return fmt.Errorf("identify staged workspace: %w", err)
+		}
 		digest, err := workspace.TreeSHA256(ctx, promotion.StagePath)
 		if err != nil {
 			return err
@@ -411,11 +436,14 @@ func (e *PromotionEngine) install(ctx context.Context, promotion *Promotion) err
 			markStageRemovalRefused(promotion, e.stageHooks)
 			return fmt.Errorf("staged workspace changed before install")
 		}
-		if err := e.files.Rename(promotion.StagePath, promotion.DestinationPath); err != nil {
+		if err := e.files.RenameGuarded(promotion.StagePath, promotion.DestinationPath, stageIdentity); err != nil {
 			return fmt.Errorf("finish staged workspace install: %w", err)
 		}
 	case !stageExists && reservationExists && destinationExists:
 		// The two renames completed before the durable phase advanced.
+		if err := verifyReservedDestinationIdentity(promotion); err != nil {
+			return err
+		}
 	case stageExists && reservationExists && destinationExists:
 		return fmt.Errorf("promotion stage, reservation, and destination all exist")
 	default:
@@ -474,9 +502,9 @@ func (e *PromotionEngine) cleanup(ctx context.Context, promotion *Promotion) (*P
 		return nil, err
 	}
 	if gone, err := removeIfEmpty(promotion.ReservationPath); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: remove reservation folder %s: %w", ErrPromotionCleanupFailed, promotion.ReservationPath, err)
 	} else if !gone {
-		return nil, fmt.Errorf("%w: %s", ErrPromotionDestinationNotEmpty, promotion.ReservationPath)
+		return nil, fmt.Errorf("%w: reservation folder %s is not empty", ErrPromotionCleanupFailed, promotion.ReservationPath)
 	}
 	p.Promotion = nil
 	if p.LeftoverDraft, err = leftoverDraft(ctx, p); err != nil {
@@ -513,7 +541,7 @@ func (e *PromotionEngine) removePromotedDraft(ctx context.Context, promotion *Pr
 	if err != nil || identity == "" {
 		return err
 	}
-	if err := e.files.MoveDraft(promotion.SourcePath, moved, identity); err != nil {
+	if err := e.files.RenameGuarded(promotion.SourcePath, moved, identity); err != nil {
 		if errors.Is(err, fseffect.ErrUnsupported) {
 			return nil
 		}
@@ -521,13 +549,16 @@ func (e *PromotionEngine) removePromotedDraft(ctx context.Context, promotion *Pr
 	}
 	_, err = e.removeUnchangedDraft(ctx, promotion, moved)
 	if err != nil {
-		restore := e.files.MoveDraft(moved, promotion.SourcePath, identity)
+		restore := e.files.RenameGuarded(moved, promotion.SourcePath, identity)
 		return errors.Join(err, restore)
 	}
 	return nil
 }
 
 func (e *PromotionEngine) removeUnchangedDraft(ctx context.Context, promotion *Promotion, path string) (bool, error) {
+	if promotion.ManifestSHA256 == "" {
+		return false, fmt.Errorf("%w: missing recorded manifest digest", ErrPromotionCleanupFailed)
+	}
 	dataDir := filepath.Dir(filepath.Dir(promotion.SourcePath))
 	folders := bloblifecycle.Folders(dataDir)
 	folders.Lock()
@@ -543,10 +574,15 @@ func (e *PromotionEngine) removeUnchangedDraft(ctx context.Context, promotion *P
 	if tree.digest != promotion.SourceSHA256 {
 		return false, nil
 	}
-	if err := e.remove(tree, survivingFolder{promotion.DestinationPath, promotion.DestinationIdentity}, ""); err != nil {
+	other := survivingFolder{
+		path:           promotion.DestinationPath,
+		identity:       promotion.DestinationIdentity,
+		manifestSHA256: promotion.ManifestSHA256,
+	}
+	if err := e.remove(ctx, tree, other, ""); err != nil {
 		// A refusal alone leaves the draft in place. A joined restore or
 		// rescue error also tells the user where their changes ended up.
-		for _, refusal := range []error{fseffect.ErrPostcondition, fseffect.ErrUnsupported} {
+		for _, refusal := range []error{fseffect.ErrPostcondition, fseffect.ErrUnsupported, errSurvivingManifestMismatch} {
 			if errorTreeAll(err, nil, func(leaf error) bool { return errors.Is(leaf, refusal) }) {
 				return false, nil
 			}
@@ -604,6 +640,16 @@ func verifyDraftAt(ctx context.Context, promotion *Promotion, path string) error
 
 func promotionPaths(projectID, destination string) (string, string) {
 	id := strings.TrimSpace(projectID)
+	cleanDest := filepath.Clean(destination)
+	sum := sha256.Sum256([]byte(id + "\x00" + filepath.Base(cleanDest)))
+	token := hex.EncodeToString(sum[:16])
+	parent := filepath.Dir(cleanDest)
+	return filepath.Join(parent, ".paintedwolf-promote-"+token+".stage"),
+		filepath.Join(parent, ".paintedwolf-promote-"+token+".reservation")
+}
+
+func legacyPromotionPaths(projectID, destination string) (string, string) {
+	id := strings.TrimSpace(projectID)
 	return destination + ".paintedwolf-promote-" + id + ".stage",
 		destination + ".paintedwolf-promote-" + id + ".reservation"
 }
@@ -612,15 +658,25 @@ func validatePromotionPaths(promotion *Promotion) error {
 	if promotion == nil || strings.TrimSpace(promotion.ProjectID) == "" {
 		return fmt.Errorf("%w: promotion identity is required", ErrPromotionInvalidPath)
 	}
+	gotStage := filepath.Clean(promotion.StagePath)
+	gotReservation := filepath.Clean(promotion.ReservationPath)
 	wantStage, wantReservation := promotionPaths(promotion.ProjectID, promotion.DestinationPath)
-	if filepath.Clean(promotion.StagePath) != filepath.Clean(wantStage) ||
-		filepath.Clean(promotion.ReservationPath) != filepath.Clean(wantReservation) {
-		return ErrPromotionInvalidPath
+	if gotStage == filepath.Clean(wantStage) && gotReservation == filepath.Clean(wantReservation) {
+		return nil
 	}
-	return nil
+	oldStage, oldReservation := legacyPromotionPaths(promotion.ProjectID, promotion.DestinationPath)
+	if gotStage == filepath.Clean(oldStage) && gotReservation == filepath.Clean(oldReservation) {
+		return nil
+	}
+	return ErrPromotionInvalidPath
 }
 
-func (e *PromotionEngine) restoreDestinationAfterInterruptedStage(promotion *Promotion) error {
+func (e *PromotionEngine) restoreDestinationAfterInterruptedStage(ctx context.Context, promotion *Promotion) error {
+	unlock, err := LockAttachmentPaths(context.WithoutCancel(ctx), promotion.DestinationPath)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	reservationExists, err := promotionPathExists(promotion.ReservationPath)
 	if err != nil {
 		return err
@@ -638,7 +694,7 @@ func (e *PromotionEngine) restoreDestinationAfterInterruptedStage(promotion *Pro
 	if err := verifyReservedDestinationIdentity(promotion); err != nil {
 		return err
 	}
-	if err := e.files.Rename(promotion.ReservationPath, promotion.DestinationPath); err != nil {
+	if err := e.files.RenameGuarded(promotion.ReservationPath, promotion.DestinationPath, promotion.DestinationIdentity); err != nil {
 		return fmt.Errorf("restore promotion destination: %w", err)
 	}
 	if err := e.files.FlushFolder(filepath.Dir(promotion.DestinationPath)); err != nil {
@@ -652,6 +708,11 @@ func (e *PromotionEngine) restoreDestinationAfterInterruptedStage(promotion *Pro
 // in the prepared copy that the host did not write are kept and named, and do
 // not block putting the chosen folder back.
 func (e *PromotionEngine) rollbackInstall(ctx context.Context, promotion *Promotion) error {
+	unlock, err := LockAttachmentPaths(context.WithoutCancel(ctx), promotion.DestinationPath)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	stageExists, err := promotionPathExists(promotion.StagePath)
 	if err != nil {
 		return err
@@ -673,15 +734,20 @@ func (e *PromotionEngine) rollbackInstall(ctx context.Context, promotion *Promot
 		if err := verifyReservedDestinationIdentity(promotion); err != nil {
 			return err
 		}
+		var destIdentity string
 		if destinationExists {
-			if err := e.files.Rename(promotion.DestinationPath, promotion.StagePath); err != nil {
+			destIdentity, err = fspath.EntryIdentity(promotion.DestinationPath)
+			if err != nil {
+				return fmt.Errorf("identify promoted workspace: %w", err)
+			}
+			if err := e.files.RenameGuarded(promotion.DestinationPath, promotion.StagePath, destIdentity); err != nil {
 				return fmt.Errorf("uninstall promoted workspace: %w", err)
 			}
 			stageExists = true
 		}
-		if err := e.files.Rename(promotion.ReservationPath, promotion.DestinationPath); err != nil {
+		if err := e.files.RenameGuarded(promotion.ReservationPath, promotion.DestinationPath, promotion.DestinationIdentity); err != nil {
 			if destinationExists {
-				return errors.Join(fmt.Errorf("restore chosen folder: %w", err), e.files.Rename(promotion.StagePath, promotion.DestinationPath))
+				return errors.Join(fmt.Errorf("restore chosen folder: %w", err), e.files.RenameGuarded(promotion.StagePath, promotion.DestinationPath, destIdentity))
 			}
 			return fmt.Errorf("restore chosen folder: %w", err)
 		}

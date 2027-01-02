@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 )
 
@@ -194,6 +195,12 @@ func (r *SQLRegistry) loadProjectRecord(ctx context.Context, q *db.Queries, id s
 	return p, nil
 }
 
+var promotionIDNamespace = uuid.MustParse("6a5c1d70-3b2a-4c8d-9e1f-2a4b6c8d0e1f")
+
+func promotionIDFor(projectID, createdAt string) string {
+	return uuid.NewSHA1(promotionIDNamespace, []byte(projectID+"\x00"+createdAt)).String()
+}
+
 // promotionFromRow returns the promotion also when it cannot read its dates.
 func promotionFromRow(row db.ProjectPromotions) (*Promotion, error) {
 	createdAt, createdErr := db.ParseTime(row.CreatedAt)
@@ -203,6 +210,7 @@ func promotionFromRow(row db.ProjectPromotions) (*Promotion, error) {
 		err = fmt.Errorf("stored promotion: %w", err)
 	}
 	return &Promotion{
+		ID:                  promotionIDFor(row.ProjectID, row.CreatedAt),
 		ProjectID:           row.ProjectID,
 		RootID:              row.RootID,
 		SourcePath:          row.SourcePath,
