@@ -544,7 +544,7 @@ CREATE TABLE overlay_paths(overlay_id TEXT NOT NULL, worker_id TEXT NOT NULL, ro
 ## records.result_changes
 
 ```sql
-CREATE TABLE result_changes(overlay_id TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL /* what landing would do with the path now; clean lands as it is */, reason TEXT, hunk_count INTEGER, conflict_tier TEXT, overlapping_results TEXT /* JSON array of the results that change it too */, worker_delta TEXT, project_delta TEXT, base TEXT, project TEXT, worker TEXT /* the three texts of a conflict */, resolution TEXT /* JSON, an element that landings.resolutions takes */, PRIMARY KEY(overlay_id,path));
+CREATE TABLE result_changes(overlay_id TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL /* what landing would do with the path now; clean lands as it is */, reason TEXT, hunk_count INTEGER, conflict_tier TEXT, overlapping_results TEXT /* JSON array of the results that change it too */, worker_delta TEXT /* the lines that the worker changed; NULL where there is no text to compare */, project_delta TEXT /* in a conflict, the lines that the project changed meanwhile */, base TEXT, project TEXT, worker TEXT /* the three texts of a conflict */, resolution TEXT /* JSON, an element that landings.resolutions takes */, PRIMARY KEY(overlay_id,path));
 ```
 
 ## records.landings
