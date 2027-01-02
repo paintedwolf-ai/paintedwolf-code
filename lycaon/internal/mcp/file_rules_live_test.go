@@ -83,6 +83,7 @@ func TestStdioMCPKeepsUserPathRules(t *testing.T) {
 	catBin, err := exec.LookPath("cat")
 	testutil.FailErr(t, "locate cat", err)
 	req := hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(tctx, nil))
+	req.Egress = confine.EgressDeny
 	box, ok := confine.DefaultConfinement(req)
 	if !ok || box == nil {
 		t.Fatal("expected confinement for control cat command")
