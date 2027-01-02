@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -67,15 +68,40 @@ var executableSubsectionFamilies = []executableSubsectionFamily{
 		Section:   "lfs",
 		Variables: []string{"path", "clean", "smudge"},
 	},
+	{
+		// Trailer commands execute arbitrary shell commands during commit/interpret-trailers.
+		Section:   "trailer",
+		Variables: []string{"cmd"},
+	},
 }
 
-// auditRepoConfig rejects executable settings from the discovered repository.
-func (e execution) auditRepoConfig(ctx context.Context, dir string) error {
-	repo, err := gitrepo.Discover(dir)
-	if errors.Is(err, gitrepo.ErrNotRepository) {
-		return nil
+// auditRepoConfig rejects executable settings from the discovered or explicitly targeted repository.
+func (e execution) auditRepoConfig(ctx context.Context, dir string, opts Opts) error {
+	var configFiles []string
+	var auditEnv []string
+	if opts.GitDir != "" || opts.CommonDir != "" {
+		commonDir := opts.CommonDir
+		if commonDir == "" {
+			commonDir = opts.GitDir
+		}
+		if commonDir != "" {
+			configFiles = append(configFiles, filepath.Join(commonDir, "config"))
+		}
+		if opts.GitDir != "" {
+			configFiles = append(configFiles, filepath.Join(opts.GitDir, "config.worktree"))
+			auditEnv = append(auditEnv, "GIT_DIR="+opts.GitDir)
+		}
+		if opts.CommonDir != "" {
+			auditEnv = append(auditEnv, "GIT_COMMON_DIR="+opts.CommonDir)
+		}
+	} else {
+		repo, err := gitrepo.Discover(dir)
+		if errors.Is(err, gitrepo.ErrNotRepository) {
+			return nil
+		}
+		configFiles = repo.LocalConfigFiles()
 	}
-	cacheKey, needsAudit := repoAuditCacheKey(repo)
+	cacheKey, needsAudit := repoAuditCacheKeyForFiles(configFiles)
 	if cacheKey != "" {
 		if cached, hit := repoAuditCache.Load(cacheKey); hit {
 			return unsafeRepoConfigResult(cached)
@@ -86,7 +112,7 @@ func (e execution) auditRepoConfig(ctx context.Context, dir string) error {
 			return nil
 		}
 	}
-	keys, err := e.unsafeRepoConfigKeys(ctx, dir)
+	keys, err := e.unsafeRepoConfigKeys(ctx, dir, auditEnv)
 	if err != nil {
 		// Failed audits are not cached.
 		return err
@@ -108,8 +134,7 @@ func unsafeRepoConfigResult(v any) error {
 }
 
 // Content and absence are part of the audit cache identity.
-func repoAuditCacheKey(repo gitrepo.Repo) (string, bool) {
-	files := repo.LocalConfigFiles()
+func repoAuditCacheKeyForFiles(files []string) (string, bool) {
 	if len(files) == 0 {
 		// Unresolved layouts are audited on every call.
 		return "", true
@@ -165,7 +190,7 @@ func mayContainUnsafeRepoConfig(raw []byte) bool {
 }
 
 // unsafeRepoConfigKeys reads repository-local key names.
-func (e execution) unsafeRepoConfigKeys(ctx context.Context, dir string) ([]string, error) {
+func (e execution) unsafeRepoConfigKeys(ctx context.Context, dir string, extraEnv []string) ([]string, error) {
 	bin, err := e.binaryPath()
 	if err != nil {
 		return nil, err
@@ -177,12 +202,14 @@ func (e execution) unsafeRepoConfigKeys(ctx context.Context, dir string) ([]stri
 	auditCtx, cancel := context.WithTimeout(ctx, repoConfigAuditTimeout)
 	defer cancel()
 
+	env := append(queryEnv(), toolchain...)
+	env = append(env, extraEnv...)
 	out, code, err := exec.Run(auditCtx, bin, repoConfigAuditArgv(), exec.ExecOpts{
 		Launch:         exec.HostLaunch("git_repo_config_audit"),
 		Dir:            dir,
 		Timeout:        repoConfigAuditTimeout,
 		MaxOutputBytes: 4 << 20,
-		AppendEnv:      append(queryEnv(), toolchain...),
+		AppendEnv:      env,
 	})
 	if err != nil {
 		return nil, err

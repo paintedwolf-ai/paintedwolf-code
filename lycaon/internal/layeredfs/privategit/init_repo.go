@@ -175,7 +175,13 @@ func initializePrivateRepo(
 	if !kernelMounted {
 		if _, sErr := os.Stat(filepath.Join(finalGitDir, "index")); sErr == nil {
 			uOut, uCode, uErr := gitexec.Run(ctx, targetWorktreeDir, []string{"update-index", "-q", "--refresh"}, gitexec.Opts{
-				Profile: gitexec.ProfileHermetic,
+				Profile:          gitexec.ProfileHermetic,
+				Offline:          true,
+				GitDir:           finalGitDir,
+				CommonDir:        finalGitDir,
+				WorkTree:         targetWorktreeDir,
+				DisableGrafts:    true,
+				NoReplaceObjects: true,
 			})
 			if (uErr != nil && uCode != 1) || uCode >= 128 || uCode < 0 {
 				return abortFinal(fmt.Errorf("%w: update-index refresh failed (exit %d): %w: %s", layeredfs.ErrGitPending, uCode, uErr, strings.TrimSpace(string(uOut))))
