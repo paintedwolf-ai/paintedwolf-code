@@ -1,7 +1,6 @@
 package promptloop
 
 import (
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -10,11 +9,7 @@ func (run completedToolRun) advancesRepetitionContext() bool {
 	if !run.contract.MutatesWorld() {
 		return false
 	}
-	facts := guidance.ToolResultFacts{}
-	if run.toolCtx.Effects.Out != nil {
-		facts = run.toolCtx.Effects.Out.Facts
-	}
-	return facts.WorkflowAdvanced == nil || *facts.WorkflowAdvanced
+	return run.toolCtx.Effects.Out.AdvancesWork()
 }
 
 type batchProgressOutcome struct{ Advanced, Blocked bool }

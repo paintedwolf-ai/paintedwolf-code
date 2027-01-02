@@ -251,6 +251,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.Facts.LeftOutMore = o.Facts.LeftOutMore || child.Facts.LeftOutMore
 		o.Facts = o.Facts.WithRowSecrets(child.Facts.RowSecrets)
 		o.Facts = o.Facts.WithRowWrites(child.Facts.RowWrites...)
+		o.Facts = o.Facts.WithWorkflowAdvanced(child.Facts.WorkflowAdvanced)
 		o.Facts = o.Facts.WithResultWorkers(child.Facts.ResultWorkers...).WithScratchWorkers(child.Facts.ScratchWorkers...)
 		o.Facts = o.Facts.WithReadBeforeLanding(child.Facts.ReadBeforeLanding...)
 		o.Facts = o.Facts.WithRecordOutcomeNotices(child.Facts.RecordOutcomeNotices...)
