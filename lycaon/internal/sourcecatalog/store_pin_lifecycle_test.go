@@ -19,6 +19,29 @@ func setupSeededRoot(t *testing.T, name string) Root {
 	return Root{ID: "root-" + name, Path: dir}
 }
 
+// awaitStoresIdle returns once no store of root has work that keeps it from
+// being evicted. A checkpoint can outlast the build that started it.
+func awaitStoresIdle(t *testing.T, c *Catalog, projectID string, root Root) {
+	t.Helper()
+	testutil.WaitFor(t, "stores of the root are idle", func() bool {
+		c.Trees.mu.Lock()
+		defer c.Trees.mu.Unlock()
+		for _, s := range c.Trees.trees {
+			core := s.core()
+			if core.projectID != projectID || core.root.Path != root.Path {
+				continue
+			}
+			core.mu.Lock()
+			idle := treeStoreEvictableLocked(s)
+			core.mu.Unlock()
+			if !idle {
+				return false
+			}
+		}
+		return true
+	})
+}
+
 func settleIndexRoot(t *testing.T, c *Catalog, projectID string, root Root) {
 	t.Helper()
 	reader, status, err := c.Trees.OpenIndex(t.Context(), projectID, root, 5*time.Second)
@@ -27,20 +50,7 @@ func settleIndexRoot(t *testing.T, c *Catalog, projectID string, root Root) {
 		t.Fatalf("expected settled ready index, got state=%q reader=%v", status.State, reader != nil)
 	}
 	testutil.FailErr(t, "close settled index reader", reader.Close())
-	testutil.WaitFor(t, "index background build idle", func() bool {
-		c.Trees.mu.Lock()
-		defer c.Trees.mu.Unlock()
-		for _, s := range c.Trees.trees {
-			core := s.core()
-			if core.projectID == projectID && core.root.Path == root.Path {
-				core.mu.Lock()
-				idle := !core.building
-				core.mu.Unlock()
-				return idle
-			}
-		}
-		return true
-	})
+	awaitStoresIdle(t, c, projectID, root)
 }
 
 func settleSummaryRoot(t *testing.T, c *Catalog, projectID string, root Root, scope TreeScope) {
@@ -51,20 +61,7 @@ func settleSummaryRoot(t *testing.T, c *Catalog, projectID string, root Root, sc
 		t.Fatalf("expected settled ready summary, got state=%q reader=%v", status.State, reader != nil)
 	}
 	testutil.FailErr(t, "close settled summary reader", reader.Close())
-	testutil.WaitFor(t, "summary background build idle", func() bool {
-		c.Trees.mu.Lock()
-		defer c.Trees.mu.Unlock()
-		for _, s := range c.Trees.trees {
-			core := s.core()
-			if core.projectID == projectID && core.root.Path == root.Path {
-				core.mu.Lock()
-				idle := !core.building
-				core.mu.Unlock()
-				return idle
-			}
-		}
-		return true
-	})
+	awaitStoresIdle(t, c, projectID, root)
 }
 
 func TestTreeStoresAtomicPinAndDeferredRetirement(t *testing.T) {
@@ -209,20 +206,7 @@ func testTreeStoresMRUNotEvictedWhenOthersHeld(t *testing.T) {
 			t.Fatalf("open %d rebuilt store B: instance=%d, want %d (1 build)", i+1, status.Instance, firstInstance)
 		}
 		testutil.FailErr(t, "close index B reader", reader.Close())
-		testutil.WaitFor(t, "index B background work idle", func() bool {
-			c.Trees.mu.Lock()
-			defer c.Trees.mu.Unlock()
-			for _, s := range c.Trees.trees {
-				core := s.core()
-				if core.projectID == "pB" && core.root.Path == rootB.Path {
-					core.mu.Lock()
-					idle := treeStoreEvictableLocked(s)
-					core.mu.Unlock()
-					return idle
-				}
-			}
-			return true
-		})
+		awaitStoresIdle(t, c, "pB", rootB)
 	}
 }
 
