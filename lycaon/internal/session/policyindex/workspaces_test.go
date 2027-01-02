@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -39,7 +40,9 @@ func TestPolicyUsesTheInvokedWorkerWorkspaceForEverySurface(t *testing.T) {
 	policyReject(t, check(t.Context(), []agentpolicy.Target{{RootID: root.ID, Path: filepath.Join(branch, "worker-only/new.go"), Mutation: true}}), "POLICY_CONTEXT_CHANGED")
 	chain, err := m.forPaths(t.Context(), sess, []string{"worker-only/new.go"})
 	testutil.FailErr(t, "worker path policy", err)
-	if len(chain) != 1 || !strings.Contains(chain[0].Content, "Worker nested policy") {
+	if !slices.ContainsFunc(chain, func(message api.Message) bool {
+		return strings.Contains(message.Content, "Worker nested policy")
+	}) {
 		t.Fatal("path policy lookup did not follow worker workspace")
 	}
 	bound[0].Path = root.Path

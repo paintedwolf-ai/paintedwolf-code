@@ -12,11 +12,35 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
+
+// everyKindWorkflow names no roster, so a chat in it may start every kind of worker.
+const everyKindWorkflow = `id: every-kind
+version: 1.0.0
+trigger: /every-kind
+request:
+  question: What should the workers look at?
+initial_posture: build
+phases:
+  - id: work
+    activity_label: Looking
+    intake: [change_size]
+    complete_when: gates_satisfied
+    gates: [user_decision_received:change_size]
+    next: done
+  - id: done
+    activity_label: Complete
+    terminal: true
+    complete_when: orchestration_complete
+controls:
+  phase_advance: host
+`
 
 // Whatever a start accepts in `files` and in its scope, the worker's first
 // request reaches the model, with the instructions of the project folders named.
@@ -27,8 +51,18 @@ func TestEveryAcceptedAddressGetsAWorkerToItsFirstRequest(t *testing.T) {
 	scripts := wiring.NewQueuedWorkerScripts()
 	model := llmtest.NewRecordingClient(scripts.Mock(&h))
 	h = wiring.BuildForTestAt(t, state, wiring.WithLLMClient(model), wiring.WithoutCoordinatorLoop())
-	f := workerFlowOn(t, h, "first-turn")
+	f := workerFlowOn(t, h, "first-turn", func(dir string) {
+		folder := filepath.Join(dir, settingsoverlay.DirName(), "workflows", "every-kind")
+		testutil.FailErr(t, "create workflow folder", os.MkdirAll(folder, 0o700))
+		testutil.FailErr(t, "write workflow", os.WriteFile(filepath.Join(folder, "workflow.yaml"), []byte(everyKindWorkflow), 0o600))
+	})
 	f.scripts = scripts
+	h.Sessions.Manager.Catalog.InvalidateEffectiveCatalog(f.sess.ProjectID)
+	_, err := h.Workflows.Manager.Starts.StartHuman(f.ctx, f.sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "every-kind", WorkflowVersion: "1.0.0", Request: "Look",
+	})
+	testutil.FailErr(t, "start workflow", err)
+	h.SeedProgress(t, f.ctx, f.sess.ID)
 
 	library, outside := t.TempDir(), t.TempDir()
 	testdbseed.InsertProjectRootWithID(t, h.DB, f.sess.ProjectID, "library", library)
