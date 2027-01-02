@@ -411,7 +411,7 @@ func TestFailedInvokeChildPublishesAndRecoversOnRetryAndRestart(t *testing.T) {
 
 	vars, err := wfStore.Runs.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "GetScaffoldVars", err)
-	vars = runstate.SatisfyGateInVars(vars, "human_approval")
+	vars = runstate.SetGateSatisfied(vars, "plan_stub_valid", true)
 	testutil.FailErr(t, "UpdateVars", wfStore.State.UpdateVars(ctx, run, sess.WorkspacePath, vars))
 
 	_, err = mgr.Phases.TryAutoAdvance(ctx, run.ID)
@@ -532,7 +532,7 @@ func TestFinishPhaseEntryThreadsUpdatedEntryIDAfterImmediateChild(t *testing.T) 
 		Version:  "1.0.0",
 		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
 		PhaseDefs: []workflowdef.PhaseDef{
-			{ID: "plan", CompleteWhen: vocabulary.CompleteWhenGatesSatisfied, Gates: []string{"human_approval"}, Next: "delegate"},
+			{ID: "plan", CompleteWhen: vocabulary.CompleteWhenGatesSatisfied, Gates: []string{"topology_report_delivered"}, Next: "delegate"},
 			{
 				ID:            "delegate",
 				InvokeTrigger: workflowdef.InvokeTriggerPhaseEnter,
@@ -612,7 +612,7 @@ func TestFinishPhaseEntryThreadsUpdatedEntryIDAfterImmediateChild(t *testing.T) 
 
 	vars, err := wfStore.Runs.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "GetScaffoldVars", err)
-	vars = runstate.SatisfyGateInVars(vars, "human_approval")
+	vars = runstate.SatisfyGateInVars(vars, "topology_report_delivered")
 	testutil.FailErr(t, "UpdateVars", wfStore.State.UpdateVars(ctx, run, sess.WorkspacePath, vars))
 
 	after, returnedEntryID, err := mgr.Phases.TryAutoAdvanceWithEntry(ctx, run.ID)
