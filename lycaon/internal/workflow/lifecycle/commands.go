@@ -365,6 +365,9 @@ func (m *Commands) cancelTree(ctx context.Context, target *api.WorkflowRun, expe
 	if err != nil {
 		return nil, err
 	}
+	if expectedRevision > 0 {
+		ctx = runstate.WithExpectedRevision(ctx, expectedRevision)
+	}
 	unlockSession := m.Vars.LockSessionOnce(target.SessionID)
 	// A stamp of the run's variables also advances its revision.
 	unlockRun := m.Vars.LockOnce(target.ID)
@@ -376,10 +379,6 @@ func (m *Commands) cancelTree(ctx context.Context, target *api.WorkflowRun, expe
 	if err != nil {
 		unlock()
 		return nil, err
-	}
-	if expectedRevision > 0 && fresh.Revision != expectedRevision {
-		unlock()
-		return nil, fmt.Errorf("%w: run %s expected revision %d, actual %d", runstate.ErrRevisionConflict, fresh.ID, expectedRevision, fresh.Revision)
 	}
 	if err := runstate.VerifyExpectedRevision(ctx, fresh); err != nil {
 		unlock()

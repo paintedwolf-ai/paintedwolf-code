@@ -2379,7 +2379,7 @@
       "summary": "{% if paintedwolf.path_problem %}An entry of `{{ paintedwolf.rejection_field }}` is not a usable path{% if paintedwolf.requested_path %}: `{{ paintedwolf.requested_path }}`{% endif %}.{% else %}The structured execution capability request was invalid{% if paintedwolf.rejection_reason %} — {{ paintedwolf.rejection_reason }}{% endif %}{% if paintedwolf.rejection_field %} (field {{ paintedwolf.rejection_field }}){% endif %}{% if paintedwolf.capability %} ({{ paintedwolf.capability }}){% endif %}.{% endif %}"
     },
     "SANDBOX_CONTROL_PLANE_DENIED": {
-      "branch_instruction": "Ask the person{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to export the needed content or change the app settings.",
+      "branch_instruction": "If the task cannot go on without it, tell the person{% if paintedwolf.worker_leg %} through your coordinator{% endif %} which path it needs and why.",
       "category": "control-plane",
       "emit": "guard:sandbox_control_plane",
       "summary": "This operation would reach the app's own state through {{ paintedwolf.path }}."

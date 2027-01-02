@@ -239,11 +239,11 @@ func prepareRequest(req Request) (preparedRequest, error) {
 		return preparedRequest{}, err
 	}
 	grantedWriteRoots := normalizePathList(req.GrantedWriteRoots)
-	if err := ValidateGrantedWriteRoots(grantedWriteRoots); err != nil {
+	if err := ValidateGrantedWriteRoots(grantedWriteRoots, req.SessionScratchRoot); err != nil {
 		return preparedRequest{}, err
 	}
 	grantedWriteFiles := normalizePathList(req.GrantedWriteFiles)
-	if err := ValidateGrantedWriteRoots(grantedWriteFiles); err != nil {
+	if err := ValidateGrantedWriteRoots(grantedWriteFiles, req.SessionScratchRoot); err != nil {
 		return preparedRequest{}, err
 	}
 	grantedReadRoots := normalizePathList(req.GrantedReadRoots)

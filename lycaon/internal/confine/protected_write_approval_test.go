@@ -218,7 +218,7 @@ func TestFloorsInsideWideGrants(t *testing.T) {
 				Roots:             liveBoundaryRoots(proj),
 				OverlayWriteRoots: tc.writes,
 			})
-			if err := confine.ValidateGrantedWriteRoots(req.GrantedWriteRoots); err != nil {
+			if err := confine.ValidateGrantedWriteRoots(req.GrantedWriteRoots, ""); err != nil {
 				t.Fatalf("ValidateGrantedWriteRoots(%v) failed: %v", req.GrantedWriteRoots, err)
 			}
 			c, ok := confine.ConfinementFor(req, "ua02-floors-wide")

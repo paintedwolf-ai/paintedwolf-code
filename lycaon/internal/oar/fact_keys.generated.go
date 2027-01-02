@@ -389,6 +389,7 @@ var (
 	KeyEnvVar                                   = NewFactKey[string]("paintedwolf.env_var", oarcore.TypeString)
 	KeyError                                    = NewFactKey[string]("paintedwolf.error", oarcore.TypeString)
 	KeyEscape                                   = NewFactKey[string]("paintedwolf.escape", oarcore.TypeString)
+	KeyExactReadAsks                            = NewFactKey[bool]("paintedwolf.exact_read_asks", oarcore.TypeBool)
 	KeyExecutionOutcome                         = NewFactKey[string]("paintedwolf.execution_outcome", oarcore.TypeString)
 	KeyExpectedForm                             = NewFactKey[string]("paintedwolf.expected_form", oarcore.TypeString)
 	KeyExpectedRevision                         = NewFactKey[string]("paintedwolf.expected_revision", oarcore.TypeString)

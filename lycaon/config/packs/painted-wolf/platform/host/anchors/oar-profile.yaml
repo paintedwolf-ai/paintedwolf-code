@@ -2793,6 +2793,10 @@ host_facts:
    type: bool
    observation: True when the refused path lies in what the app keeps for itself, which no approval opens.
    diagnostic: true
+ - name: paintedwolf.exact_read_asks
+   type: bool
+   observation: True when `cat` with exactly the refused path, as a whole command, asks a person to open it.
+   diagnostic: true
  - name: paintedwolf.outside_read_asks
    type: bool
    observation: True when a command that names the refused path as an operand asks a person to open it.

@@ -48,7 +48,7 @@ func (tc ToolContext) SourceLocation(path string) (projectroot.RootRef, string, 
 		return branchSourceLocation(tc.Source.Roots, rel)
 	}
 	abs, root, err := projectroot.ResolveAbs(tc.Source.Roots, tc.Source.ActiveRootID, path)
-	if err != nil || root.ID == "" {
+	if err != nil || root.ID == "" || root.External {
 		return projectroot.RootRef{}, "", false
 	}
 	return root, projectroot.ScopeRel(root, abs), true
@@ -99,7 +99,9 @@ func (tc ToolContext) contextUnrecordedRoots() []string {
 		roots = append(roots, enginepaths.ProgramTempUnder(tc.Host.SessionScratchDir))
 	}
 	for _, root := range tc.Source.Roots {
-		roots = append(roots, root.Path)
+		if !root.External {
+			roots = append(roots, root.Path)
+		}
 	}
 	return roots
 }
