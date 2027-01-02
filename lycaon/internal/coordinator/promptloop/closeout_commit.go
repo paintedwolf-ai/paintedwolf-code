@@ -150,6 +150,9 @@ func (l *turnCloseout) commitValidatedCloseoutReport(
 	var out closeoutCommitOutcome
 	presented := strings.TrimSpace(guidance.PresentCloseoutMarkdown(draft, observation.citations.Resolved))
 	report := draft.Report()
+	if _, _, acceptedArtifacts := guidance.AcceptedDraftReferences(draft, observation.citations.Resolved); len(acceptedArtifacts) > 0 {
+		report.ArtifactIDs = acceptedArtifacts
+	}
 	assistantMsg.Content = presented
 	assistantMsg.Grounding = observation.citations.Grounding
 	assistantMsg.Kind = api.MessageKindCompletionReport

@@ -251,3 +251,30 @@ func TestCommandResultProjectionPreservesChangedFilesMetadata(t *testing.T) {
 		}
 	}
 }
+
+// The model reads each ended job's report as text of its own, and its handle and
+// the call for its output among the facts.
+func TestCommandProjectionShowsEndedJobs(t *testing.T) {
+	message := commandResultMessage(t)
+	var body map[string]any
+	testutil.FailErr(t, "decode command fixture", json.Unmarshal([]byte(message.Content), &body))
+	body["ended_jobs"] = []map[string]any{{"handle": "job-1", "report": "first\nreport"}, {"handle": "job-2", "report": "second", "next_calls": []map[string]any{{"tool": "command", "args": map[string]any{"command": "read job-2"}}}}}
+	body["not_started"] = []map[string]any{{"program": "/tool", "unset_variables": []string{"gone"}}}
+	content, err := json.Marshal(body)
+	testutil.FailErr(t, "encode command fixture", err)
+	message.Content, message.ToolResult.Content = string(content), string(content)
+	plain := len(projectCommandResult(commandResultMessage(t), api.MessageTextParts(commandResultMessage(t))))
+	parts := projectCommandResult(message, api.MessageTextParts(message))
+	if len(parts) != plain+2 {
+		t.Fatalf("%d parts, want one for each ended job beside %d others", len(parts), plain)
+	}
+	facts := parts[1].Content
+	for _, want := range []string{`"job-1"`, `"job-2"`, `"read job-2"`, `"/tool"`, `"gone"`} {
+		if !strings.Contains(facts, want) {
+			t.Errorf("the facts lack %s: %s", want, facts)
+		}
+	}
+	if strings.Contains(facts, "second") || !strings.Contains(parts[2].Content, "first\nreport") || !strings.Contains(parts[3].Content, "second") {
+		t.Errorf("the reports are not text of their own: %+v", parts)
+	}
+}

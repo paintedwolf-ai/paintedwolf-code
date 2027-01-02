@@ -65,7 +65,7 @@ func TestRecordedLaneAfterRestart(t *testing.T) {
 	}
 	_, err = f.instruct(t, "next", workerops.Instruction{Worker: "surveyor", Instructions: "continue"}, f.enqueue("next"))
 	var refusal *toolrejection.ToolReject
-	err = worker.ToolRejectFromError("instructions.insert", "surveyor", "", err)
+	err = worker.ToolRejectFromError(t.Context(), "instructions.insert", "surveyor", "", err)
 	if !errors.As(err, &refusal) || refusal.Code != policycode.InstructWorkerRecovering || len(f.enqueued) != enqueued {
 		t.Fatalf("instruction after damage = %v, queued %v", err, f.enqueued)
 	}
@@ -82,7 +82,7 @@ func TestRecordedLaneAfterRestart(t *testing.T) {
 
 	f.jobs["first"].MergeStatus = api.WorkerMergeStatusRebasing
 	_, err = f.instruct(t, "during-landing", workerops.Instruction{Worker: "surveyor", Instructions: "continue"}, f.enqueue("next"))
-	err = worker.ToolRejectFromError("instructions.insert", "surveyor", "", err)
+	err = worker.ToolRejectFromError(t.Context(), "instructions.insert", "surveyor", "", err)
 	if !errors.As(err, &refusal) || refusal.Code != policycode.InstructWorkerRecovering || refusal.Data["worker_workspace_unreadable"] != false || len(f.enqueued) != enqueued {
 		t.Fatalf("instruction during landing = %v, queued %v", err, f.enqueued)
 	}

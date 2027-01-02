@@ -53,7 +53,24 @@ func (f File) step(reverse bool) step {
 	return step{file: f, before: f.Expected, after: f.Target}
 }
 
+// look counts the recorded folders at the file's name as the file's absence.
 func (s step) look() fseffect.StepView {
+	if len(s.file.Folders) > 0 && s.file.folderAt(s.after.Path) {
+		if s.before.State == api.SourceVersionStateAbsent {
+			return fseffect.StepView{State: fseffect.StepUntouched}
+		}
+		return fseffect.StepView{State: fseffect.StepDone}
+	}
+	if s.before.Path == s.after.Path && s.file.fileAbove(s.after.Path) != "" {
+		afterErr := s.file.check(s.after)
+		if afterErr == nil {
+			return fseffect.StepView{State: fseffect.StepDone}
+		}
+		if s.before.State == api.SourceVersionStateAbsent {
+			return fseffect.StepView{State: fseffect.StepUntouched}
+		}
+		return fseffect.StepView{Reason: afterErr}
+	}
 	return fseffect.LookAtStep(endpoint(s.file.RootPath, s.before), endpoint(s.file.RootPath, s.after))
 }
 

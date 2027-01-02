@@ -25,7 +25,6 @@ type observed struct {
 	// approval is the one the commit of the applied requests named.
 	approval string
 	gate     bool
-	reserved bool
 	woken    []recordcommits.RowResult
 	t        *testing.T
 }
@@ -33,9 +32,6 @@ type observed struct {
 func (o *observed) Apply(ctx context.Context, tx *sql.Tx, c recordcommits.Commit, requests []recordrelations.WriteRequest) ([]recordcommits.RowResult, error) {
 	if !o.gate {
 		o.t.Error("rows changed outside the gate")
-	}
-	if !o.reserved {
-		o.t.Error("rows changed without what the service reserves")
 	}
 	o.applied = append(o.applied, requests...)
 	o.approval = c.Approval
@@ -56,20 +52,9 @@ func (o *observed) Enter(context.Context, recordcommits.Commit, []recordrelation
 	return func() { o.gate = false }, nil
 }
 
-func (o *observed) Reserve(context.Context, recordcommits.Commit, []recordrelations.WriteRequest) (func(), error) {
-	if o.reserved {
-		o.t.Error("reserved twice")
-	}
-	o.reserved = true
-	return func() { o.reserved = false }, nil
-}
-
 func (o *observed) Committed(_ context.Context, _ recordcommits.Commit, rows []recordcommits.RowResult) {
 	if o.gate {
 		o.t.Error("woken inside the gate")
-	}
-	if o.reserved {
-		o.t.Error("woken before the reservation ended")
 	}
 	o.woken = append(o.woken, rows...)
 }

@@ -16,12 +16,17 @@ var (
 	handleWithPath = regexp.MustCompile(`^(` + hostmarker.EvidenceHandlePattern + `)/`)
 	// linesInWords spells a coordinate in words, so that it is checked as one.
 	linesInWords = regexp.MustCompile(`^(?i:line(s?))[ \t]+([0-9]+)(?:-([0-9]+))?(?:[ \t]+|$)`)
+	// moreLinesAfter catches a second line number joined to `line N` or `lines N`
+	// by a conjunction or range connector (e.g. `line 3 and 9`, `line 3 to 9`).
+	moreLinesAfter = regexp.MustCompile(`^(?i:(?:and|or|to|through|thru|&|-|–|—)[ \t]+[0-9])`)
 	// linesAmongWords is a coordinate that cannot be read for certain.
 	linesAmongWords = regexp.MustCompile(`(?i)\blines?[ \t]+[0-9]|(?:^|[ \t]):[0-9]`)
 	linesOnly       = regexp.MustCompile(`^([0-9]+)(?:-([0-9]+))?$`)
 	coordinateTail  = regexp.MustCompile(`:(?:line[ \t]*)?([0-9]+)(?:-(?:line[ \t]*)?([0-9]+))?$`)
 	folderVariable  = regexp.MustCompile(`^\$[A-Za-z_][A-Za-z0-9_]*/`)
 	artifactID      = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	artifactColonID = regexp.MustCompile(`(?i)^[0-9a-f][0-9a-f-]{0,35}$`)
+	artifactSpaceID = regexp.MustCompile(`(?i)^[0-9a-f][0-9a-f-]{3,35}$`)
 	repairTarget    = regexp.MustCompile(`^c[1-9][0-9]*$`)
 )
 
@@ -322,6 +327,13 @@ func (r *memberReader) member() (*Citation, IssueCode) {
 			if code := setLines(c, match[2], match[3]); code != "" {
 				return nil, code
 			}
+			if c.Line == 0 {
+				if matched, code := r.artifactAfterHandle(c); code != "" {
+					return nil, code
+				} else if matched {
+					return c, r.remark(c)
+				}
+			}
 			if r.gate != nil && !r.pathFollows() {
 				return c, r.remark(c)
 			}
@@ -371,6 +383,56 @@ func (r *memberReader) furtherLines(previous *Citation) (*Citation, IssueCode) {
 func terminalKind(handle string) string {
 	kind, _, _ := strings.Cut(handle, "#")
 	return kind[strings.LastIndexByte(kind, ':')+1:]
+}
+
+// artifactAfterHandle parses `artifact:<id>`, `artifact <id>`, or bare `artifact`
+// immediately following a call handle, as in `[command#31 artifact:ccf912b9]`.
+func (r *memberReader) artifactAfterHandle(c *Citation) (bool, IssueCode) {
+	saved := r.at
+	r.skipSpace()
+	if r.done() || r.body[r.at] == ',' || r.atQuote() {
+		r.at = saved
+		return false, ""
+	}
+	word := r.lexeme()
+	if len(word) >= len("artifact:") && strings.EqualFold(word[:len("artifact:")], "artifact:") {
+		rawID := word[len("artifact:"):]
+		id := strings.TrimRight(rawID, sentenceMarks)
+		if !artifactColonID.MatchString(id) {
+			return false, IssueMalformedCitation
+		}
+		r.at -= len(rawID) - len(id)
+		c.ArtifactRef = true
+		c.Artifact = id
+		return true, ""
+	}
+	trimmed := strings.TrimRight(word, sentenceMarks)
+	if strings.EqualFold(trimmed, "artifact") {
+		r.at -= len(word) - len(trimmed)
+		c.ArtifactRef = true
+		afterKeyword := r.at
+		r.skipSpace()
+		if !r.done() && r.body[r.at] != ',' && !r.atQuote() {
+			next := r.lexeme()
+			nextTrimmed := strings.TrimRight(next, sentenceMarks)
+			if isSpacedArtifactID(nextTrimmed) {
+				r.at -= len(next) - len(nextTrimmed)
+				c.Artifact = nextTrimmed
+				return true, ""
+			}
+		}
+		r.at = afterKeyword
+		return true, ""
+	}
+	r.at = saved
+	return false, ""
+}
+
+func isSpacedArtifactID(token string) bool {
+	if !artifactSpaceID.MatchString(token) {
+		return false
+	}
+	return strings.ContainsAny(token, "0123456789-") || len(token) >= 6
 }
 
 func (r *memberReader) afterHandle(c *Citation) (*Citation, IssueCode) {
@@ -439,10 +501,11 @@ func (r *memberReader) remark(c *Citation) IssueCode {
 	text = strings.TrimRight(text, " \t\r")
 	inWords := linesInWords.FindStringSubmatch(text)
 	if inWords != nil && c.Line == 0 {
-		// `lines 3 and 9` and `line 3 9` name more lines than were read.
+		// `lines 3 and 9`, `line 3 and 9`, and `line 3 9` name more lines than were read.
 		text = text[len(inWords[0]):]
 		unended := inWords[1] != "" && inWords[3] == ""
-		if more := strings.IndexFunc(text, unicode.IsNumber); more == 0 || more > 0 && unended {
+		more := strings.IndexFunc(text, unicode.IsNumber)
+		if more == 0 || (more > 0 && unended) || (inWords[3] == "" && moreLinesAfter.MatchString(text)) {
 			return IssueMalformedCitation
 		}
 		if code := setLines(c, inWords[2], inWords[3]); code != "" {

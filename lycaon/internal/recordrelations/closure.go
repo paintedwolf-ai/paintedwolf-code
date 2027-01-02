@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // Column is one DDL column of a record relation.
@@ -139,9 +141,11 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 	errs = append(errs, validateCrossRelationWriteShapes(out, tables)...)
 	errs = append(errs, validateUniqueWriteOperationIDs(out)...)
 	errs = append(errs, validateDatabaseLabels(c.DatabaseLabels)...)
-	if _, err := ResolveReleasedToolOperations(out, nil, nil); err != nil {
+	toolToOps, err := ResolveReleasedToolOperations(out, nil, nil)
+	if err != nil {
 		errs = append(errs, err)
 	}
+	errs = append(errs, validateRetiredNoEffect(c.RetiredNoEffect, out, toolToOps)...)
 	for _, r := range out {
 		if r.Write != nil {
 			errs = append(errs, validateReferences(r, tables)...)
@@ -309,4 +313,38 @@ func Verify(tables map[Name]Table) error {
 		}
 	}
 	return nil
+}
+
+func validateRetiredNoEffect(names []string, relations []Relation, toolToOps map[string][]string) []error {
+	if len(names) == 0 {
+		return nil
+	}
+	inventory := toolcontract.ReleasedV102ToolInventory()
+	inInventory := make(map[string]bool, len(inventory))
+	for _, tool := range inventory {
+		inInventory[tool] = true
+	}
+	readTools := map[string]bool{}
+	for _, rel := range relations {
+		for tool := range rel.ReleasedReads {
+			readTools[tool] = true
+		}
+	}
+	seen := map[string]bool{}
+	var errs []error
+	for _, raw := range names {
+		tool := strings.TrimSpace(raw)
+		switch {
+		case tool == "" || !inInventory[tool]:
+			errs = append(errs, fmt.Errorf("record relations: retired_no_effect entry %q is not in the frozen released tool inventory", raw))
+		case seen[tool]:
+			errs = append(errs, fmt.Errorf("record relations: duplicate retired_no_effect entry %q", tool))
+		case len(toolToOps[tool]) > 0:
+			errs = append(errs, fmt.Errorf("record relations: retired_no_effect entry %q conflicts with write operations %v", tool, toolToOps[tool]))
+		case readTools[tool]:
+			errs = append(errs, fmt.Errorf("record relations: retired_no_effect entry %q conflicts with released_reads", tool))
+		}
+		seen[tool] = true
+	}
+	return errs
 }

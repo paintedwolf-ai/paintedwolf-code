@@ -2,10 +2,12 @@ package worker
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerlane"
@@ -60,7 +62,7 @@ var agentChangeCodes = map[workerstate.AgentChange]policycode.Code{
 
 // ToolRejectFromError maps operation errors to typed rejections. Unmapped errors
 // pass through unchanged.
-func ToolRejectFromError(tool, worker, agent string, err error, handle ...string) error {
+func ToolRejectFromError(ctx context.Context, tool, worker, agent string, err error, handle ...string) error {
 	var refusal *workerops.Refusal
 	var stale *workerops.StaleRoundError
 	var mismatch *workerlane.WorkspaceMismatchError
@@ -93,7 +95,14 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 	case errors.Is(err, workerrecords.ErrResultNotFound):
 		return &toolrejection.ToolReject{Code: policycode.ResultHandleUnknown, Data: map[string]any{"tool": tool, "overlay_id": firstOf(handle)}}
 	case errors.Is(err, workerops.ErrUnknownAgent):
-		return &toolrejection.ToolReject{Code: policycode.WorkerTypeUnavailable, Data: map[string]any{"agent_type": agent, "reason": "unknown_agent_type"}}
+		var allowed []string
+		if ctx != nil {
+			allowed = toolpolicy.StartableAgents(ctx)
+		}
+		return &toolrejection.ToolReject{
+			Code: policycode.WorkerTypeUnavailable,
+			Data: map[string]any{"agent_type": agent, "reason": "unknown_agent_type", "workflow_allowed_agents": allowed},
+		}
 	case errors.Is(err, workerops.ErrNoChanges):
 		return &toolrejection.ToolReject{Code: policycode.ShelveOverlayNoChanges, Data: map[string]any{"overlay_id": firstOf(handle)}}
 	case errors.As(err, &refusal):

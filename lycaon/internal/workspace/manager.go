@@ -179,7 +179,7 @@ type Binding struct {
 	Preparation Preparation
 	// ReleaseReference commits a bound job's release after its runtime
 	// has settled. Only the last holder can remove the folder.
-	ReleaseReference func(*recovery.WorkingProof) (bool, error)
+	ReleaseReference func(HeldFolder, *recovery.WorkingProof) (bool, error)
 	// SkipMaterializedSettle allows a closed-worker release to retain an
 	// unreadable materialized copy inside ReleaseReference under exclusive lock
 	// without failing settlement on unreadable files first. Mounted views still

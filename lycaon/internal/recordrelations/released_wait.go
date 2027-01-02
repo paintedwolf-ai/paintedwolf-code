@@ -35,8 +35,10 @@ func CommandForms(tool string) ([]string, bool) {
 	switch tool {
 	case releasedWait:
 		return []string{"wait", "sleep"}, true
-	case releasedOutput:
+	case releasedOutput, "held_result":
 		return []string{"sqlite3", "tail"}, true
+	case "held_stop":
+		return []string{"kill", "pkill"}, true
 	}
 	return nil, false
 }

@@ -139,7 +139,7 @@ func TestRemovalObservesChangesDuringArchiveRead(t *testing.T) {
 			f, draft := newCommittedSave(t, true)
 			reg := f.reopen(t)
 			engine := NewPromotionEngine(reg, nil)
-			lock := bloblifecycle.ForDevice(filepath.Dir(filepath.Dir(draft)))
+			lock := bloblifecycle.Folders(filepath.Dir(filepath.Dir(draft)))
 			done := make(chan error, 1)
 			late := filepath.Join(draft, "idea.txt")
 			func() {

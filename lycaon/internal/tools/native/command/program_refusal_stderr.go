@@ -51,8 +51,11 @@ func writeShellRefusal(w io.Writer, command, subject, code string, policyCopy ma
 // read enough is no failure. A wait that ran out inside a running program is one.
 // A command told to be quiet about its failure stays quiet.
 func writeUncodedFailure(ctx context.Context, w io.Writer, command, subject string, cause error) {
+	var executor commandprogram.ExecutorClosure
 	if w == nil || cause == nil || ctx.Err() != nil ||
-		errors.Is(cause, commandprogram.ErrConsumerClosed) || errors.Is(cause, commandprogram.ErrStageIncomplete) {
+		errors.Is(cause, commandprogram.ErrConsumerClosed) ||
+		(errors.As(cause, &executor) && executor.ExpectedConsumerClosure()) ||
+		errors.Is(cause, commandprogram.ErrStageIncomplete) {
 		return
 	}
 	if errornode.Direct[*commandprogram.QuietFailure](cause) != nil {

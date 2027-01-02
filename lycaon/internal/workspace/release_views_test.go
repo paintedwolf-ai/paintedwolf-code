@@ -54,7 +54,7 @@ func TestDestroyRetainsWriteLossAcrossSiblingReleaseFailure(t *testing.T) {
 	}
 	mgr.recordBranchViews(root, WorkspaceStrategySelection{Adapter: mount, AdapterID: mount.ID(), Facts: mount.Facts()}, views...)
 	references := 0
-	binding := &Binding{Root: root, Adapter: mount, View: views[0], ReleaseReference: func(proof *recovery.WorkingProof) (bool, error) {
+	binding := &Binding{Root: root, Adapter: mount, View: views[0], ReleaseReference: func(_ HeldFolder, proof *recovery.WorkingProof) (bool, error) {
 		if proof == nil {
 			return false, errors.New("no storage proof")
 		}

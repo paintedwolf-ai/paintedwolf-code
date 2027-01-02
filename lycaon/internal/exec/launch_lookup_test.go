@@ -8,6 +8,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -84,10 +85,18 @@ func TestLaunchLookupSelectsTheLaunchProgram(t *testing.T) {
 		}
 	}
 	var missing *confine.CommandNotFoundError
-	for _, name := range []string{"plain", "absent"} {
-		if _, err := LaunchLookup(name, base); !errors.As(err, &missing) {
-			t.Fatalf("%s: err = %v, want command not found", name, err)
-		}
+	if _, err := LaunchLookup("absent", base); !errors.As(err, &missing) {
+		t.Fatalf("absent: err = %v, want command not found", err)
+	}
+	// A shell tries the file that PATH holds although it is not executable, and
+	// passes over a folder of that name.
+	path, reason, refused := confine.StartRefusal(errorOf(LaunchLookup("plain", base)))
+	if !refused || path != filepath.Join(first, "plain") || reason != syscall.EACCES {
+		t.Fatalf("plain: %q, %v, %t; want the file without execute permission", path, reason, refused)
+	}
+	testutil.FailErr(t, "make a folder on PATH", os.Mkdir(filepath.Join(first, "folder"), 0o755))
+	if _, err := LaunchLookup("folder", base); !errors.As(err, &missing) {
+		t.Fatalf("folder: err = %v, want command not found", err)
 	}
 	reserved := base
 	reserved.InlineEnv = map[string]string{"PATH": first}
@@ -100,3 +109,5 @@ func TestLaunchLookupSelectsTheLaunchProgram(t *testing.T) {
 		t.Fatal("lookup without an absolute launch directory accepted")
 	}
 }
+
+func errorOf(_ string, err error) error { return err }

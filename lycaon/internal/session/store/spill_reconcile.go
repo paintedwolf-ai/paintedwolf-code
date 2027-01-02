@@ -128,11 +128,11 @@ func reconcileProjectSpills(ctx context.Context, s *sqlCore, projectID string) {
 }
 
 func pruneProjectSpillBatch(ctx context.Context, s *sqlCore, projectID string, state *spillReconcileState) (bool, error) {
-	lifecycle := bloblifecycle.ForDevice(s.dataDir)
-	if !lifecycle.TryLock() {
+	release, ok := bloblifecycle.TryReclaim(s.dataDir)
+	if !ok {
 		return false, nil
 	}
-	defer lifecycle.Unlock()
+	defer release()
 	hostDataDir := project.HostDataDir(s.dataDir, projectID)
 	spillDir := filepath.Join(hostDataDir, tooloutput.ToolOutputSpillDir)
 	if state.dir == nil {

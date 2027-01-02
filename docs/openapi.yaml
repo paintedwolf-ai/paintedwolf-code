@@ -34042,7 +34042,6 @@ components:
         - display_name
         - run_disposition
         - execution_state
-        - source_match
         - coverage
       description: One host-observed verification attempt or check observation.
       properties:

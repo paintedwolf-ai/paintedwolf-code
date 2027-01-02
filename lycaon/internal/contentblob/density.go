@@ -3,10 +3,11 @@ package contentblob
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/timelayout"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/blobstore"
@@ -45,11 +46,11 @@ func RunDensity(ctx context.Context, deps DensityDeps, cfg DensityConfig) error 
 
 // RunDensityPass recompresses bounded batches for idle hot projects.
 func RunDensityPass(ctx context.Context, deps DensityDeps, cfg DensityConfig) error {
-	lifecycle := bloblifecycle.ForDevice(deps.DataDir)
-	if !lifecycle.TryLock() {
+	release, ok := bloblifecycle.TryReclaim(deps.DataDir)
+	if !ok {
 		return nil
 	}
-	defer lifecycle.Unlock()
+	defer release()
 	cutoff := timelayout.Format(time.Now().UTC().Add(-cfg.IdleThreshold()))
 	projectIDs, err := deps.Queries.ListIdleHotProjects(ctx, db.ListIdleHotProjectsParams{
 		LastOpenedAt: cutoff, Limit: int64(cfg.ProjectsPerTick()),

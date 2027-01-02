@@ -154,7 +154,7 @@ func runP35ResultChangesNotAdmittedMatrix(
 							ResultFacts:   rf,
 						}
 						var reject *toolrejection.ToolReject
-						if !errors.As(worker.ToolRejectFromError("command", "parser-fix", "", ref, "result-p35"), &reject) {
+						if !errors.As(worker.ToolRejectFromError(context.Background(), "command", "parser-fix", "", ref, "result-p35"), &reject) {
 							continue
 						}
 						obs := harness.ObserveRejectedTool(ctx, cell, "command", nil, reject)

@@ -34,6 +34,8 @@ const FileChangeTargetIndex = "index"
 type FileChange struct {
 	// RecoveryLoss requires consent for a removal the host cannot undo.
 	RecoveryLoss bool
+	// Repositories counts Git repositories that go with a folder and need consent.
+	Repositories int
 	// Removes marks a change that only takes an entry away.
 	Removes  bool
 	Preview  api.ApprovalFileChange
@@ -74,13 +76,13 @@ func (c FileChange) Target(path string) hitl.NativePathTarget {
 	}
 	if c.Announced {
 		// The command works the result out after the answer, as a shown command does.
-		return hitl.NativePathTarget{Path: path, Write: true, Change: hitl.FileContent, RecoveryLoss: c.RecoveryLoss, FoundName: c.FoundName}
+		return hitl.NativePathTarget{Path: path, Write: true, Change: hitl.FileContent, RecoveryLoss: c.RecoveryLoss, Repositories: c.Repositories, FoundName: c.FoundName}
 	}
 	result := c.Preview.Operation + ":" + c.Preview.AfterSHA256 + ":" + c.Preview.PreviewNote
 	if c.FromPath != "" {
 		result += ":" + c.FromPath + ":" + c.Path
 	}
-	return hitl.NativePathTarget{Path: path, Write: true, Change: kind, Result: result, RecoveryLoss: c.RecoveryLoss, FoundName: c.FoundName}
+	return hitl.NativePathTarget{Path: path, Write: true, Change: kind, Result: result, RecoveryLoss: c.RecoveryLoss, Repositories: c.Repositories, FoundName: c.FoundName}
 }
 
 // Matches reports whether c and other describe the exact same file change
@@ -248,7 +250,7 @@ func reviewFileChanges(ctx context.Context, tc ToolContext, changes []FileChange
 		return ctx.Err()
 	}
 	for _, change := range changes {
-		if change.RecoveryLoss {
+		if change.RecoveryLoss || change.Repositories > 0 {
 			return &toolrejection.ToolReject{Code: policycode.SourceRecoveryApprovalUnavailable, Data: map[string]any{"path": change.Path}}
 		}
 		if change.Preview.Target == FileChangeTargetIndex {

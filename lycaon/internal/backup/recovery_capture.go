@@ -19,7 +19,7 @@ import (
 
 func captureRecoveryDirectory(ctx context.Context, opts CreateOpts, destination string) (Manifest, RecoveryCaptureUsage, error) {
 	var usage RecoveryCaptureUsage
-	release := retainCaptureBodies(opts.ConfigDir)
+	release := retainCapture(opts.ConfigDir)
 	defer release()
 	if err := os.Mkdir(destination, 0o700); err != nil {
 		return Manifest{}, usage, err

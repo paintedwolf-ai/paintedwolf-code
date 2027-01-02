@@ -81,3 +81,59 @@ func TestUserTurnOpensWithTheInterruptedParkedProgram(t *testing.T) {
 		return nil
 	}))
 }
+
+// User input while a parked command supports detach lets the program keep
+// running and opens the user's turn with its handle and output so far.
+func TestUserTurnOpensWithTheDetachedParkedProgram(t *testing.T) {
+	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
+	registry := toolstest.NewRegistry()
+	mgr := NewHost(sessionStore, Models{Client: llm.NewMockProvider(testMockConfig(t)), Limits: settings.DefaultSessionLimits()}, registry)
+	oartest.InstallCloseoutPolicy(t, mgr)
+	mgr.Coordinator.Guards.SetToolMetadata(testtool.RegistryInvoker{Registry: registry})
+	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	database := testdbfixture.Open(t, "waits.db")
+	testdbseed.InsertSession(t, database, sess.ID, testdbseed.DefaultProjectID)
+	loop := mgr.Coordinator.Runtime.CoordinatorLoop()
+	loop.Subscriptions.SetWaitStore(&awaitstore.Store{DB: database})
+	t.Cleanup(func() { loop.ForgetSession(context.Background(), sess.ID) })
+
+	const running = `{"program_id":"program-2","state":"running","handle":"job-42","stdout":"listening\n"}`
+	interrupted := false
+	parked, err := loopwake.ProgramParking{Subscriptions: loop.Subscriptions}.ParkProgram(t.Context(),
+		tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-2"}},
+		tools.ProgramPark{
+			ProgramID: "program-2", Reason: "sleep 600", Claim: func() bool { return true },
+			Detach: func(context.Context) (tools.PromotedProgram, error) {
+				return tools.PromotedProgram{Handle: "job-42", Result: running}, nil
+			},
+			Interrupt: func(context.Context) tools.ProgramReceipt {
+				interrupted = true
+				return tools.ProgramReceipt{State: api.CommandProgramStateInterrupted}
+			},
+		})
+	testutil.FailErr(t, "park program", err)
+
+	_, err = mgr.Submissions.Prompt(t.Context(), sess.ID, "continue while it runs")
+	testutil.FailErr(t, "run user turn", err)
+	if interrupted {
+		t.Fatal("user message interrupted parked program instead of detaching it")
+	}
+	msgs, err := mgr.Runner.Transcript.GetMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "read transcript", err)
+	ended, user, delivered := -1, -1, 0
+	for i, msg := range msgs {
+		switch {
+		case msg.Kind == api.MessageKindHostLoopWake && msg.Content == "Wait ended before program_done (running)\n\n"+running:
+			ended, delivered = i, delivered+1
+		case msg.Origin == api.MessageOriginUser && msg.Content == "continue while it runs":
+			user = i
+		}
+	}
+	if delivered != 1 || msgs[ended].ID != parked.LeaseID() {
+		t.Fatalf("the detached program was delivered %d times: %+v", delivered, msgs)
+	}
+	if ended < 0 || user < 0 || ended > user || msgs[ended].Visibility != api.MessageVisibilityInternal {
+		t.Fatalf("detached program at %d, user message at %d: %+v", ended, user, msgs)
+	}
+}

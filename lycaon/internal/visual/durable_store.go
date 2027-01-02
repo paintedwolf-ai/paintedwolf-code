@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/storageusage"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -41,7 +40,7 @@ type durableState struct {
 
 // DurableStore combines a hot cache, records, and project blob storage.
 type DurableStore struct {
-	lifecycle    *bloblifecycle.Lifecycle
+	dataDir      string
 	hot          *MemoryStore
 	artifactsDir ArtifactsDirFunc
 	lookup       SessionProjectLookup
@@ -69,7 +68,7 @@ func NewDurableStore(cfg DurableConfig) *DurableStore {
 	}
 	records.r = records
 	s := &DurableStore{
-		lifecycle:    bloblifecycle.ForDevice(cfg.DataDir),
+		dataDir:      cfg.DataDir,
 		hot:          hot,
 		artifactsDir: cfg.ArtifactsDir,
 		lookup:       cfg.Lookup,

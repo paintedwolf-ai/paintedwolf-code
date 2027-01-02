@@ -344,7 +344,7 @@ const maxReportedCommandBytes = 1024
 
 func CommandCompletionDigest(completion bgprocess.Completion) string {
 	const (
-		maxTailBytes    = 4096
+		maxTailBytes    = bgprocess.ReportedOutputBytes
 		maxCommandBytes = maxReportedCommandBytes
 	)
 	tail := truncateUTF8Tail(strings.TrimSpace(completion.Tail), maxTailBytes)

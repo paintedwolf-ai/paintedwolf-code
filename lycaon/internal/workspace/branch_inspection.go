@@ -65,6 +65,49 @@ func (changes BranchChanges) Paths() []string {
 // InspectBranch compares the current tree with its own base. A published
 // result answers review, but cannot by itself prove the tree disposable.
 func InspectBranch(ctx context.Context, root string, use BranchUse, evidence BranchEvidence) (BranchChanges, error) {
+	return inspectBranchWith(ctx, root, use, evidence, func() ([]layeredfs.PathChange, bool, error) {
+		return viewChanges(ctx, root, use, evidence)
+	}, func(checkRefs bool) (bool, error) {
+		// A view reopened only for browsing cannot publish private repositories.
+		rec, leave, err := enterFolder(ctx, root, sharedUse)
+		if err != nil {
+			return false, err
+		}
+		defer leave()
+		return branchRefsChanged(ctx, root, rec, evidence, checkRefs)
+	})
+}
+
+// InspectHeldBranch is InspectBranch for a caller that already holds the folder gate.
+func InspectHeldBranch(ctx context.Context, held HeldFolder, use BranchUse, evidence BranchEvidence) (BranchChanges, error) {
+	if held.root == "" {
+		return BranchChanges{}, ErrBranchRetained
+	}
+	return inspectBranchWith(ctx, held.root, use, evidence, func() ([]layeredfs.PathChange, bool, error) {
+		return heldViewChanges(ctx, held, use, evidence)
+	}, func(checkRefs bool) (bool, error) {
+		return branchRefsChanged(ctx, held.root, recordedFolder(held.root), evidence, checkRefs)
+	})
+}
+
+func branchRefsChanged(ctx context.Context, root string, rec branchClaimRecord, evidence BranchEvidence, checkRefs bool) (bool, error) {
+	if rec.layered == nil {
+		return false, fmt.Errorf("branch %s has no checkpoint publisher", root)
+	}
+	if !checkRefs {
+		return false, nil
+	}
+	return rec.layered.refsChanged(ctx, root, evidence)
+}
+
+func inspectBranchWith(
+	ctx context.Context,
+	root string,
+	use BranchUse,
+	evidence BranchEvidence,
+	readView func() ([]layeredfs.PathChange, bool, error),
+	readRefs func(checkRefs bool) (bool, error),
+) (BranchChanges, error) {
 	if err := ctx.Err(); err != nil {
 		return BranchChanges{}, err
 	}
@@ -116,7 +159,7 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 		}
 		roots = layout.Roots
 	}
-	qualified, layered, err := viewChanges(ctx, root, use, evidence)
+	qualified, layered, err := readView()
 	if err != nil {
 		return BranchChanges{}, err
 	}
@@ -142,21 +185,9 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 		}
 	}
 	if layered && use == SettleBranch {
-		// A view reopened only for browsing cannot publish private repositories.
-		rec, leave, err := enterFolder(ctx, root, sharedUse)
+		changes.RefsChanged, err = readRefs(len(changes.Entries) == 0)
 		if err != nil {
 			return BranchChanges{}, err
-		}
-		defer leave()
-		view := rec.layered
-		if view == nil {
-			return BranchChanges{}, fmt.Errorf("branch %s has no checkpoint publisher", root)
-		}
-		if len(changes.Entries) == 0 {
-			changes.RefsChanged, err = view.refsChanged(ctx, root, evidence)
-			if err != nil {
-				return BranchChanges{}, err
-			}
 		}
 	}
 	if use == ReleaseEmptyBranch {
@@ -222,6 +253,18 @@ func viewChanges(ctx context.Context, root string, use BranchUse, evidence Branc
 		return paths, true, err
 	}
 	return materializedChanges(ctx, evidence.StateRoot, root, use, evidence.Storage)
+}
+
+func heldViewChanges(ctx context.Context, held HeldFolder, use BranchUse, evidence BranchEvidence) ([]layeredfs.PathChange, bool, error) {
+	if start := evidence.StartCheckpointID; start != "" {
+		paths, err := changesSincePublicationIn(ctx, evidence.StateRoot, held, start)
+		return paths, true, err
+	}
+	if eng, ok := consumer.LookupBranchEngine(held.root); ok && eng != nil {
+		paths, err := eng.DivergenceChanges()
+		return paths, true, err
+	}
+	return materializedChangesIn(ctx, evidence.StateRoot, held, use, evidence.Storage)
 }
 
 func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidence BranchEvidence) (BranchChanges, error) {

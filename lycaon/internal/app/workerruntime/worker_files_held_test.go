@@ -512,11 +512,11 @@ type contestedWorkspaces struct {
 
 func (c *contestedWorkspaces) DestroyWorkerWorkspace(ctx context.Context, binding *workspace.Binding) error {
 	contested := *binding
-	contested.ReleaseReference = func(proof *recovery.WorkingProof) (bool, error) {
+	contested.ReleaseReference = func(held workspace.HeldFolder, proof *recovery.WorkingProof) (bool, error) {
 		if err := c.during(binding.Root); err != nil {
 			return false, err
 		}
-		return binding.ReleaseReference(proof)
+		return binding.ReleaseReference(held, proof)
 	}
 	if err := c.before(binding.Root); err != nil {
 		return err

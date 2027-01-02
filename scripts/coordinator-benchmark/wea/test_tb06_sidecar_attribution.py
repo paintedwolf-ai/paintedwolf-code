@@ -152,15 +152,17 @@ class TestTB06SidecarAttribution(unittest.TestCase):
                         primary(body["content"].encode(), origin="user")
                         return 200, {}
                     if route.endswith("/source/views") and method == "POST":
-                        self.assertEqual((body["session_id"], body["intent"]), ("session", {"include_workers": True}))
+                        self.assertEqual((body["workspace_id"], body["intent"]), ("ws-proj", {"chat_id": "session", "include_workers": True}))
                         if fault == "tree view refused":
                             return 400, {}
                         listed = [] if fault == "workspace not listed" else [
                             {"workspace_key": "ws", "binding_job_id": "job", "incarnation": "inc"}]
-                        return 200, {"id": "view", "worker_workspaces": listed}
+                        return 201, {"id": "view", "worker_workspaces": listed}
                     if method == "DELETE":
                         self.assertTrue(route.endswith("/source/views/view"))
                         return 204, {}
+                    if "workspace_key=" not in route:
+                        return 200, {"workspace_id": "ws-proj"}
                     self.assertIn("workspace_key=ws", route)
                     self.assertIn("expected_incarnation=inc", route)
                     self.assertNotIn("worker_id", route)

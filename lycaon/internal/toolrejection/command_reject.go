@@ -68,6 +68,9 @@ func ScopeObservation(profileID, turnSurfaceID, toolName, path string, err error
 	}
 	if code == policycode.CoordinatorReadOutsideScope {
 		data["patterns_list"] = PatternsList(scopeErr.Allowed)
+		if scopeErr.RecoveryData {
+			data["reason"] = "recovery_data"
+		}
 	}
 	if code == policycode.CoordinatorInvestigateDeniedPath {
 		for k, v := range coordinatorInvestigateDenyData(path) {

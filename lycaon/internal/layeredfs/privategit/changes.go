@@ -152,7 +152,7 @@ func establishedRefsChanged(m *Manager, view *managedView, repo initializedRepo,
 		if head.symbolic == "" {
 			detached = head.oid
 		}
-		return head.symbolic != base.Head || detached != base.Detached || !maps.Equal(refs, base.Refs), nil
+		return head.symbolic != base.Head || detached != base.Detached || !sameBeyond(refs, base.Refs, repo.initialRefs), nil
 	}
 	return tipsMoved(head.oid, refs, repo.initialHeadOID, repo.initialRefs), nil
 }

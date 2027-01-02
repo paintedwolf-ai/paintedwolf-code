@@ -529,9 +529,9 @@ func (e *PromotionEngine) removePromotedDraft(ctx context.Context, promotion *Pr
 
 func (e *PromotionEngine) removeUnchangedDraft(ctx context.Context, promotion *Promotion, path string) (bool, error) {
 	dataDir := filepath.Dir(filepath.Dir(promotion.SourcePath))
-	lock := bloblifecycle.ForDevice(dataDir)
-	lock.Lock()
-	defer lock.Unlock()
+	folders := bloblifecycle.Folders(dataDir)
+	folders.Lock()
+	defer folders.Unlock()
 
 	tree, err := inspectPromotionTree(ctx, path)
 	if errors.Is(err, errPreparedCopyChanged) {
