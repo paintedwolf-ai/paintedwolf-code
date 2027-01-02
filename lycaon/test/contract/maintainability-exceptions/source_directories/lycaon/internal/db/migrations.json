@@ -1,0 +1,6 @@
+{
+  "category": "source_directories",
+  "artifact": "lycaon/internal/db/migrations",
+  "cap": 77,
+  "reason": "One file for each schema migration step so schema history stays linear and each step remains self-contained."
+}
