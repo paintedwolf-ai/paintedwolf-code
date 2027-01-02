@@ -13,12 +13,18 @@ import (
 
 func TestActivitySummaryNamesAllFilesWrittenInLoop(t *testing.T) {
 	f := newProgramReceiptFixture(t)
-	contract, ok := toolcontract.Lookup("command")
+	contract, ok := toolcontract.Lookup("write")
 	if !ok {
-		t.Fatal("command contract missing")
+		t.Fatal("write contract missing")
 	}
-	definition, err := toolcontract.ToolOperation("write_redirect", json.RawMessage(`{"type":"object"}`), contract)
-	testutil.FailErr(t, "freeze redirect operation", err)
+	definition, err := toolcontract.ToolOperation("write", json.RawMessage(`{"type":"object"}`), contract)
+	testutil.FailErr(t, "freeze write operation", err)
+	command := definition.Facts().Commands[0]
+	for _, attached := range definition.Facts().Commands {
+		if attached.Name == "tee" {
+			command = attached
+		}
+	}
 
 	files := []string{"first.txt", "second.txt", "third.txt"}
 	for _, name := range files {
@@ -48,11 +54,11 @@ func TestActivitySummaryNamesAllFilesWrittenInLoop(t *testing.T) {
 			Definition:         definition,
 			ArgumentsReference: "output:expanded-" + name,
 			ExpandedInputs:     expanded,
-			Canonical:          "> " + name,
+			Canonical:          command.Name + " " + name,
 		})
 		release()
 		testutil.FailErr(t, "prepare loop write child", err)
-		bound, err := toolcontract.BindOperation(definition, in, ">", toolcontract.PublicationEffectMode, nil)
+		bound, err := toolcontract.BindOperation(definition, in, command.Name, command.Effects[0].Mode, nil)
 		testutil.FailErr(t, "bind loop write child", err)
 		f.startReviewed(t, bound, raw)
 		err = f.recorder.SettleChild(t.Context(), bound.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{

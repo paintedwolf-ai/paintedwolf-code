@@ -41,6 +41,10 @@ func (noopCommandWindowSource) OpenCommandWindow(context.Context, sourceledger.C
 	return nil, nil
 }
 
+func (noopCommandWindowSource) PlaceScratch(context.Context, string, string, string) error {
+	return nil
+}
+
 // A detached & job that starts an external process after foreground evaluation
 // ended runs unobserved; when supervision finishes the job, that observation
 // gap must still be recorded through ProgramEffectSink.
