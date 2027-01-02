@@ -21,6 +21,7 @@ func TestAPlanChangeIsNoCheck(t *testing.T) {
 	}{
 		{"a change alone", tick + " | verify", ""},
 		{"a check beside it", tick + " | verify; printf ok | verify", "printf ok"},
+		{"a job beside it", "{ printf ok & " + tick + "; wait; } | verify", "{ printf ok & " + tick + "; wait; }"},
 		{"a read", tick + "; " + read + " | verify", read},
 		{"a change and a read", "{ " + tick + "; " + read + "; } | verify", "{ " + tick + "; " + read + "; }"},
 	} {

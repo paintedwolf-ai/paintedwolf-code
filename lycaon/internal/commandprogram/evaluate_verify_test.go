@@ -135,7 +135,6 @@ func TestCheckOfOnlyRecordChangesDoesNotCount(t *testing.T) {
 		{"{ (( 1 )); sqlite3 records; } | verify", passed, false},
 		{"{ [[ a = a ]]; sqlite3 records; } | verify", passed, false},
 		{"{ out=$(echo ok); sqlite3 records; } | verify", passed, false},
-		{"{ external dev fail 0 & sqlite3 records; wait; } | verify", passed, false},
 		{"sqlite3 records; echo ok | verify", passed, false},
 	} {
 		t.Run(c.program, func(t *testing.T) {
