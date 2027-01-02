@@ -2,7 +2,6 @@ package sessions
 
 import (
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -23,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/skills"
-	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
@@ -129,12 +127,12 @@ func TestWiredSkillTemplateVarsRenderCallerShapeAndCaps(t *testing.T) {
 		t.Fatalf("coordinator surface render = %q, want %q", out, want)
 	}
 
-	// Unregistered readers use spawn policy caps.
+	// Unregistered readers fail instead of falling back to bare policy caps.
 	unknown := withRequestReader(t, tools.ToolContext{Identity: tools.InvocationIdentity{Agent: "mystery-agent", SessionID: sessionID}})
-	out, err = rt.Skills.RenderSkillBody(t.Context(), unknown, skills.Skill{Name: "caps-probe", Body: "in_flight:{{ max_in_flight }}"})
-	testutil.FailErr(t, "render fallback skill body", err)
-	if want := fmt.Sprintf("in_flight:%d", spawn.MaxInFlightTaskWorkers); out != want {
-		t.Fatalf("fallback render = %q, want %q", out, want)
+	_, err = rt.Skills.RenderSkillBody(t.Context(), unknown, skills.Skill{Name: "caps-probe", Body: "in_flight:{{ max_in_flight }}"})
+	var reject *toolrejection.ToolReject
+	if !errors.As(err, &reject) || reject.Code != policycode.SkillTemplateInvalid {
+		t.Fatalf("invalid reader render err = %v, want SKILL_TEMPLATE_INVALID", err)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/session"
@@ -115,6 +116,7 @@ func TestPreloadedSkillMatchesTurnReaderThroughPreparation(t *testing.T) {
 			mgr.Profiles.SetAgentRegistry(agents)
 
 			sessions.WireSkillServices(mgr, rt.Skills)
+			mgr.Coordinator.Loading.SetLedger(turnload.NewLedger())
 			mgr.Coordinator.Loading.SetSkillBodyRenderer(rt.Skills.RenderSkillBody)
 			mgr.Coordinator.Loading.SetDecider(preloadCellDecider{skill: cell.skill, loadTools: cell.loadTools})
 			mgr.Coordinator.Loading.SetWorkerBriefs(func(context.Context, string) (string, bool, error) {

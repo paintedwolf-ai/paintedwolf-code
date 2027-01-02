@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -85,6 +86,7 @@ func TestPreparationBuildPreloadsSkillWithReaderFacts(t *testing.T) {
 	testutil.FailErr(t, "load agent registry", orchestration.LoadRequiredAgentRegistry(t.Context(), agents))
 	mgr.Profiles.SetAgentRegistry(agents)
 	wireSessionToolSources(mgr, rt, nil)
+	mgr.Coordinator.Loading.SetLedger(turnload.NewLedger())
 	mgr.Coordinator.Loading.SetSkillBodyRenderer(rt.Skills.RenderSkillBody)
 	mgr.Coordinator.Loading.SetDecider(targetSkillDecider{targetSkill: "research-current-information"})
 	mgr.Coordinator.Loading.SetWorkerBriefs(func(context.Context, string) (string, bool, error) {

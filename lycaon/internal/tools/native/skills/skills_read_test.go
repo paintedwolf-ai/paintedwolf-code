@@ -456,9 +456,9 @@ func TestSkillsReadRendersPackBody(t *testing.T) {
 				Body:   "In flight: {{ max_in_flight }}. Hunt: {{ hunt_wave_workers }}.\n",
 				Dir:    "/pack/skills/orchestrate-a-large-task",
 				PackID: "painted-wolf/platform",
-			}}
+			}}, nil
 		},
-	}, nil
+	}
 	out := &tools.ToolInvocationOut{}
 	got, err := tool.Run(
 		context.Background(),
@@ -490,9 +490,9 @@ func TestSkillsReadProjectBodyStaysVerbatim(t *testing.T) {
 				Body:    body,
 				Dir:     "/proj/.paintedwolf/skills/project-skill",
 				Project: true,
-			}}
+			}}, nil
 		},
-	}, nil
+	}
 	out := &tools.ToolInvocationOut{}
 	got, err := tool.Run(
 		context.Background(),
@@ -517,9 +517,9 @@ func TestSkillsReadTemplateInvalid(t *testing.T) {
 				Name: "broken",
 				Body: "{% if true %}\n",
 				Dir:  "/pack/skills/broken",
-			}}
+			}}, nil
 		},
-	}, nil
+	}
 	_, err := tool.Run(context.Background(), map[string]any{"need": "broken"}, tools.ToolContext{})
 	var tr *toolrejection.ToolReject
 	if !errors.As(err, &tr) || tr.Code != policycode.SkillTemplateInvalid {
@@ -539,9 +539,9 @@ func TestSkillsReadTreatsSelfReferentialSkillMarkdownAsMainBody(t *testing.T) {
 				Name: "prepare-a-release",
 				Body: body,
 				Dir:  "/pack/skills/prepare-a-release",
-			}}
+			}}, nil
 		},
-	}, nil
+	}
 	for _, resource := range []string{
 		"SKILL.md",
 		"./SKILL.md",
