@@ -270,10 +270,7 @@ func TestOpenPersonQuestionApprovalAndGateProtectParkedProgram(t *testing.T) {
 		{
 			name: "open_human_approval",
 			wf: humanApprovalParkWF{
-				StubLoopWF: StubLoopWF{
-					run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning},
-				},
-				awaiting: true,
+				run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning},
 			},
 		},
 		{
