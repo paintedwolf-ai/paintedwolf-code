@@ -200,6 +200,9 @@ def _wait_tool_result(
                     if not choices:
                         raise RuntimeError(f"Tool approval checkpoint {cp['id']} offered no enabled {rung!r} option")
                     decision = approve_option(choices[0]["id"])
+                    path_subjects = (payload.get("plan") or {}).get("path_subjects") or []
+                    if path_subjects:
+                        decision["path_rungs"] = [0] * len(path_subjects)
                 app.request(f"/v1/sessions/{session_id}/checkpoints/{cp['id']}", decision)
         with contextlib.closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             row = db.execute(

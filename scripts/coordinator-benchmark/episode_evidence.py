@@ -246,8 +246,10 @@ def snapshot_evidence(row, roots, matches_delivered):
 
 def _read_snapshots(db, delivered, source):
     known_reasons, budgeted_reasons = _boundary_reasons(source)
+    cols = {r[1] for r in db.execute('PRAGMA table_info(source_snapshots)').fetchall()}
+    merkle_expr = 'merkle_sha256' if 'merkle_sha256' in cols else "'' AS merkle_sha256"
     snapshots = {}
-    for row in db.execute('SELECT id, roots_key, capture_quality FROM source_snapshots ORDER BY id'):
+    for row in db.execute(f'SELECT id, roots_key, capture_quality, {merkle_expr} FROM source_snapshots ORDER BY id'):
         sid = row['id']
         roots = [r['root_path'] for r in db.execute('SELECT root_path FROM source_snapshot_roots WHERE snapshot_id = ? ORDER BY ordinal', (sid,))]
         reasons = [b['reason'] for b in db.execute('SELECT reason FROM source_snapshot_boundaries WHERE snapshot_id = ?', (sid,))]
@@ -273,7 +275,11 @@ def _read_snapshots(db, delivered, source):
                     )
                     for e in entries
                 )
-        snapshots[sid] = snapshot_evidence(row, roots, matches)
+        ev = snapshot_evidence(row, roots, matches)
+        snapshots[sid] = ev
+        merkle = row['merkle_sha256']
+        if merkle and merkle not in snapshots:
+            snapshots[merkle] = ev
     return snapshots
 
 
