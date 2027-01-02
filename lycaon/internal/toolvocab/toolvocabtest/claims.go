@@ -91,7 +91,7 @@ func newClaimGrammar(cat *toolvocab.Catalog, idx *PrunableSchemaIndex, vocab *Ba
 
 func (g claimGrammar) evaluate(block ClaimBlock) []SubjectViolation {
 	if g.vocab != nil && g.vocab.IsAuthoringReferenceSource(block.Label) {
-		g.vocab = nil
+		return nil
 	}
 	var out []SubjectViolation
 	for _, pb := range parseClaimDocCached(g.cat, block.Text) {

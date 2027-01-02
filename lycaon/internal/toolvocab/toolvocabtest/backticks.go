@@ -584,7 +584,7 @@ func (v *BacktickVocab) classifyTable(s string) (BacktickKind, string, bool) {
 			return BacktickSchemaToken, "session database table-valued function", true
 		}
 	}
-	if strings.HasPrefix(strings.ToUpper(s), "SELECT ") {
+	if strings.HasPrefix(strings.ToUpper(strings.TrimLeft(s, "(")), "SELECT ") {
 		matches := sqlSelectFromRe.FindAllStringSubmatch(s, -1)
 		if len(matches) > 0 {
 			allKnown := true
