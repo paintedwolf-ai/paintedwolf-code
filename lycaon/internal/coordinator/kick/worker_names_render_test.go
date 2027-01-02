@@ -17,18 +17,20 @@ func TestWorkerKickCopyRendersEveryState(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
 	withRecords, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Declared:  true,
 	})
 	testutil.FailErr(t, "NewReader withRecords", err)
 	withoutRecords, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Offered:   []string{"skills_read"},

@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "BROWSER_ENGINE_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:visual_browser
+x-paintedwolf-decided-by: outside
 message: The installed browser is unavailable
 what: The host's bundled browser is unavailable for {{ tool }}.
 cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }}{% else %}Browser setup could not find a usable installed binary{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.{% endif %}'

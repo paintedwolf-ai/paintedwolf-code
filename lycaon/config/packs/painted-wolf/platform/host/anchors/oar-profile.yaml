@@ -498,10 +498,6 @@ host_facts:
    type: bool
  - name: paintedwolf.worker_summary_present
    type: bool
- - name: paintedwolf.worker_artifact_present
-   type: bool
- - name: paintedwolf.worker_artifact_measured
-   type: bool
  - name: paintedwolf.repeat_count
    type: int
  - name: paintedwolf.fruitless_search_run
@@ -530,6 +526,8 @@ host_facts:
    type: string
  - name: paintedwolf.profile_mutation_capable
    type: bool
+ - name: paintedwolf.roster_has_file_reader
+   type: bool
  - name: paintedwolf.base_overlay_id
    type: string
  - name: paintedwolf.base_overlay_resolves
@@ -557,8 +555,6 @@ host_facts:
  - name: paintedwolf.page_measure_ungrounded
    type: bool
  - name: paintedwolf.agent_is_scout
-   type: bool
- - name: paintedwolf.agent_is_implementer
    type: bool
  - name: paintedwolf.profile_surveys_project_tree
    type: bool
@@ -1096,6 +1092,12 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.database_values_given
    type: int
+   diagnostic: true
+ - name: paintedwolf.database_value_pairs
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_values_from_select
+   type: bool
    diagnostic: true
  - name: paintedwolf.database_calls_needed
    type: int
@@ -1860,6 +1862,12 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.git_nested_repository
    type: string
+   diagnostic: true
+ - name: paintedwolf.git_nested_repository_is_link
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_nested_repository_is_entry
+   type: bool
    diagnostic: true
  - name: paintedwolf.git_replaced_folder
    type: string
@@ -2848,6 +2856,22 @@ host_facts:
  - name: paintedwolf.port
    type: string
    diagnostic: true
+ - name: paintedwolf.holder_other_session
+   type: bool
+   observation: True when another process in this session holds the target port.
+   diagnostic: true
+ - name: paintedwolf.holder_unreadable
+   type: bool
+   observation: True when a process whose holder could not be read holds the target port.
+   diagnostic: true
+ - name: paintedwolf.owned_addresses
+   type: string
+   observation: Loopback addresses where the named process was observed listening on the target port.
+   diagnostic: true
+ - name: paintedwolf.answer_addresses
+   type: string
+   observation: Literal loopback addresses on the target port where the named process answers connections.
+   diagnostic: true
  - name: paintedwolf.paths
    type: list<string>
    diagnostic: true
@@ -3394,14 +3418,58 @@ host_facts:
  - name: paintedwolf.replacement_args_json
    type: string
    diagnostic: true
- - name: paintedwolf.denied_by_posture
+ - name: paintedwolf.refusal_cause
+   type: string
+   diagnostic: true
+   observation: Closed-list cause of the refusal (ask_mode, started_in_ask_mode, posture, step, or profile).
+ - name: paintedwolf.refusal_cause_ask_mode
    type: bool
    diagnostic: true
-   observation: Whether the session's posture withholds every refused effect class that the tool profile grants.
- - name: paintedwolf.denied_by_step
+   observation: Derived from paintedwolf.refusal_cause == "ask_mode".
+ - name: paintedwolf.refusal_cause_started_in_ask_mode
    type: bool
    diagnostic: true
-   observation: Whether the tool profile grants every refused effect class, and the current step withholds at least one that the posture leaves.
+   observation: Derived from paintedwolf.refusal_cause == "started_in_ask_mode".
+ - name: paintedwolf.refusal_cause_posture
+   type: bool
+   diagnostic: true
+   observation: Derived from paintedwolf.refusal_cause == "posture".
+ - name: paintedwolf.refusal_cause_step
+   type: bool
+   diagnostic: true
+   observation: Derived from paintedwolf.refusal_cause == "step".
+ - name: paintedwolf.refusal_cause_profile
+   type: bool
+   diagnostic: true
+   observation: Derived from paintedwolf.refusal_cause == "profile".
+ - name: paintedwolf.refusal_cause_mixed
+   type: bool
+   diagnostic: true
+   observation: Whether multiple refused effects were withheld by different causes.
+ - name: paintedwolf.denied_mutation_cause
+   type: string
+   diagnostic: true
+   observation: Closed-list cause withholding mutation when refusal_cause_mixed is true.
+ - name: paintedwolf.denied_external_exec_cause
+   type: string
+   diagnostic: true
+   observation: Closed-list cause withholding external_exec when refusal_cause_mixed is true.
+ - name: paintedwolf.denied_network_egress_cause
+   type: string
+   diagnostic: true
+   observation: Closed-list cause withholding network_egress when refusal_cause_mixed is true.
+ - name: paintedwolf.allowed_effects
+   type: string
+   diagnostic: true
+   observation: Comma-separated command effect classes admitted on this surface.
+ - name: paintedwolf.later_step_allows_effect
+   type: bool
+   diagnostic: true
+   observation: Whether a later step of the same workflow admits the refused effect under current posture and mode.
+ - name: paintedwolf.prior_statements_completed
+   type: bool
+   diagnostic: true
+   observation: Whether earlier statements in the same invocation completed before this refusal.
  - name: paintedwolf.denied_external_exec
    type: bool
    diagnostic: true

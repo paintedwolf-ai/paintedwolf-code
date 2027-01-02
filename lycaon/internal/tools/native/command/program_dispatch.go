@@ -24,7 +24,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // NativeOperation binds one catalog command to its existing typed owner under
@@ -392,17 +391,8 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		reject := tools.AskModeReject("command")
 		reject.Data["command"] = command
 		reject.Data["reason"] = "external_exec"
-		if d.run.sessions != nil {
-			sessionID := d.run.tc.ChatSessionID()
-			if sessionID == "" {
-				sessionID = d.run.tc.Identity.SessionID
-			}
-			if sess, err := d.run.sessions.Get(ctx, sessionID); err == nil && sess != nil && sess.Mode != "" {
-				reject.Data[commandsurface.RejectSessionMode] = string(sess.Mode)
-				if sess.Mode == api.SessionModeAgent {
-					reject.Data[commandsurface.RejectModeDenied] = true
-				}
-			}
+		if cause, err := tools.AskModeRefusalCause(ctx, d.run.tc, d.run.sessions); err == nil {
+			reject.Data[commandsurface.RejectRefusalCause] = string(cause)
 		}
 		if request.Gap != nil {
 			if forms := d.nativeForms(ctx, request.Gap); forms != "" {
@@ -494,7 +484,10 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 						reject := toolrejection.AsToolReject(argvRejection(spec, err))
 						return refusedResult(reject.Code), reject
 					}
-					return launchWithInput(ctx, execution, admitted, streams, ExternalStages{Boundary: d.run.launch.boundary, ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.launch.environment, ObserveStage: observe, DeclareLaunch: d.declareLaunch, NotStarted: func() { d.noteNotStarted(request) }, window: d.run.window})
+					opTrackerFromContext(ctx).addReadableOrigins(d.run.externalReadableOrigins(ctx, cwd.Abs))
+					result, err := launchWithInput(ctx, execution, admitted, streams, ExternalStages{Boundary: d.run.launch.boundary, ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.launch.environment, ObserveStage: observe, DeclareLaunch: d.declareLaunch, NotStarted: func() { d.noteNotStarted(request) }, window: d.run.window})
+					opTrackerFromContext(ctx).addReadableOrigins(d.run.externalReadableOrigins(context.WithoutCancel(ctx), cwd.Abs))
+					return result, err
 				})
 			}}, nil
 		},
@@ -777,11 +770,12 @@ func (d *ProgramDispatcher) refuseArgv(ctx context.Context, spec toolcontract.Co
 }
 
 type programChild struct {
-	id        string
-	reference string
-	bound     toolcontract.BoundOperation
-	review    toolcontract.ReviewedOperationInputs
-	release   func()
+	id             string
+	reference      string
+	bound          toolcontract.BoundOperation
+	review         toolcontract.ReviewedOperationInputs
+	release        func()
+	failureHandled bool
 }
 
 func (d *ProgramDispatcher) prepareChildFailure(streams commandprogram.Streams, command string, request commandprogram.OperationRequest, cause error) (toolcontract.ProducerResult, error) {
@@ -848,7 +842,9 @@ func (d *ProgramDispatcher) prepareDefinition(ctx context.Context, definition to
 	if err != nil {
 		return programChild{}, err
 	}
-	return d.prepareInvocation(ctx, definition, request.Invocation, display, inputs, request.Gap)
+	child, err := d.prepareInvocation(ctx, definition, request.Invocation, display, inputs, request.Gap)
+	child.failureHandled = request.FailureHandled
+	return child, err
 }
 
 func (d *ProgramDispatcher) prepareInvocation(ctx context.Context, definition toolcontract.OperationDefinition, invocation toolcontract.OperationInvocation, display string, inputs map[string]any, gap *toolcontract.NativeGap) (programChild, error) {
@@ -906,6 +902,7 @@ func (d *ProgramDispatcher) settleWith(ctx context.Context, child programChild, 
 	if settlement.Result.Evidence.Kind == toolcontract.AcceptedUnpublishedWrite {
 		settlement.AcceptedRevision = settlement.Result.Evidence.EvidenceRef
 	}
+	settlement.FailureHandled = settlement.FailureHandled || child.failureHandled
 	settlement.DetailReference = child.reference
 	if err := d.run.recorder.SettleChild(context.WithoutCancel(ctx), child.id, settlement); err != nil {
 		missing := &commandprogram.ResultNotRecorded{ExecutionID: child.id, Result: settlement.Result, Cause: err}

@@ -167,6 +167,24 @@ func (e *programEnding) content() (string, error) {
 	return e.encoded, e.encodeErr
 }
 
+func (e *programEnding) contentFor(ended api.CommandProgramState, reason tools.ProgramEndReason) (string, tools.ProgramEndReason, error) {
+	if reason != tools.ProgramEndPhaseAdvanced || ended != api.CommandProgramStateInterrupted {
+		content, err := e.content()
+		return content, "", err
+	}
+	if _, err := e.content(); err != nil {
+		return "", "", err
+	}
+	outcome := e.settlement.outcome
+	outcome.BackgroundJobs = e.jobs()
+	endReason := applyEndReason(&outcome, ended, reason)
+	out, err := literaljson.Marshal(outcome)
+	if err != nil {
+		return "", "", fmt.Errorf("command program encode: %w", err)
+	}
+	return string(out), endReason, nil
+}
+
 func (e *programEnding) releaseNotices() {
 	if release := e.settlement.releaseFeedback; release != nil {
 		release()
@@ -425,12 +443,16 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 // returns how it ended. A program that does not unwind within the grace is
 // reported from its receipts.
 func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, ending *programEnding) tools.ProgramReceipt {
+	reason := tools.ProgramEndReasonFromContext(ctx)
 	if interruptForeground(ctx, r.Supervisor, r.clock(), run.root.Identity.ProgramID, ending) {
 		r.recordDetachedSettlement(context.WithoutCancel(ctx), run, ending)
-		if content, err := ending.content(); err == nil {
+		state := foregroundEnd(ending.settlement.outcome.State, ending.settlement.foreground)
+		if content, endReason, err := ending.contentFor(state, reason); err == nil {
 			return tools.ProgramReceipt{
-				State:  foregroundEnd(ending.settlement.outcome.State, ending.settlement.foreground),
-				Result: r.renderParkedResult(context.WithoutCancel(ctx), run, content, raisedFacts(run), ending.feedback), Shown: ending.shownEnds(run),
+				State:     state,
+				EndReason: endReason,
+				Result:    r.renderParkedResult(context.WithoutCancel(ctx), run, content, raisedFacts(run), ending.feedback),
+				Shown:     ending.shownEnds(run),
 			}
 		}
 	}
@@ -440,7 +462,7 @@ func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, 
 		return tools.ProgramReceipt{}
 	}
 	outcome.BackgroundJobs = ending.jobs()
-	receipt, err := recordedReceipt(outcome, published, api.CommandProgramStateInterrupted)
+	receipt, err := recordedReceiptFor(outcome, published, api.CommandProgramStateInterrupted, reason)
 	if err != nil {
 		slog.WarnContext(ctx, "an interrupted program's result cannot be written", "program_id", run.root.Identity.ProgramID, "error", err)
 	}
@@ -571,15 +593,33 @@ func (r *ProgramRuntime) LostResult(ctx context.Context, sessionID, programID st
 // if the foreground ended, as stored or as seen by the host, and its output is
 // published.
 func recordedReceipt(outcome ProgramOutcome, published bool, seen api.CommandProgramState) (tools.ProgramReceipt, error) {
+	return recordedReceiptFor(outcome, published, seen, "")
+}
+
+func recordedReceiptFor(outcome ProgramOutcome, published bool, seen api.CommandProgramState, reason tools.ProgramEndReason) (tools.ProgramReceipt, error) {
 	ended := foregroundEnd(outcome.State, seen)
 	if ended.IsActive() || !published {
 		return tools.ProgramReceipt{State: ended}, nil
 	}
-	if outcome.StopCode == "" && ended == api.CommandProgramStateInterrupted {
+	endReason := applyEndReason(&outcome, ended, reason)
+	content, err := literaljson.Marshal(outcome)
+	return tools.ProgramReceipt{State: ended, EndReason: endReason, Result: string(content)}, err
+}
+
+func applyEndReason(outcome *ProgramOutcome, ended api.CommandProgramState, reason tools.ProgramEndReason) tools.ProgramEndReason {
+	if ended != api.CommandProgramStateInterrupted {
+		return ""
+	}
+	if reason == tools.ProgramEndPhaseAdvanced {
+		outcome.Outcome = string(tools.ProgramEndPhaseAdvanced)
+		outcome.StopCode = ""
+		outcome.Refusal = nil
+		return reason
+	}
+	if outcome.StopCode == "" {
 		outcome.StopCode = policycode.ToolOwnerInterrupted.String()
 	}
-	content, err := literaljson.Marshal(outcome)
-	return tools.ProgramReceipt{State: ended, Result: string(content)}, err
+	return ""
 }
 
 // recordedOutcome reads a program's outcome from its receipts, and whether the
@@ -643,7 +683,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	lifetime := &programLifetime{release: e.release}
 	defer lifetime.callerDone()
 	settler := objective.Settler{Recorder: r.Recorder, ProgressStore: r.ProgressStore}
-	delayed := newDelayedVerificationHook(run, e, settler, r.SourceRuns, r.Sessions)
+	delayed := newDelayedVerificationHook(run, e, settler, r.SourceRuns, r.Sessions, evaluated.HasUnrecordedLostFailure)
 	r.Supervisor.AfterJobs(run.root.Identity.ProgramID, func(stopped bool) {
 		checked(context.WithoutCancel(ctx))
 		settlement, err := settleProgram(ctx, r.Recorder, run, result, evaluated, stopped)
@@ -725,35 +765,39 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	}
 	// Settlement and bounded result projection survive cancellation; they cannot
 	// start another program operation.
-	outcome, hasAdmittedActivity, err := r.outcome(context.WithoutCancel(ctx), run, e.outputs, result, e.stdout, e.stderr, e.scope, facts)
+	outcome, outcomeFacts, err := r.outcome(context.WithoutCancel(ctx), run, e.outputs, result, e.stdout, e.stderr, e.scope, facts)
 	if err != nil {
 		abandonErr := abandonProgramPublication(context.WithoutCancel(ctx), r, run)
 		releaseFeedback()
 		return programSettlement{}, errors.Join(err, abandonErr)
 	}
+	outcomeFacts.hasLostFailure = outcomeFacts.hasLostFailure || evaluated.HasUnrecordedLostFailure()
 	if refusal != nil && outcome.State == api.CommandProgramStateRejected {
 		run.tc.Effects.Out.ProgramRefusal = &tools.ProgramRefusalVisibility{
 			Code:            refusal.Code,
-			BeforeAdmission: !hasAdmittedActivity && outcome.CompletedEffects == 0 && outcome.UncertainEffects == 0,
+			BeforeAdmission: !outcomeFacts.hasAdmittedActivity && outcome.CompletedEffects == 0 && outcome.UncertainEffects == 0,
 		}
 	}
 	comparison := completedComparison(result)
 	if settledNow {
 		recordProgramAttempt(r.FailureTracker, e.failureAttempt, ctx, outcome, comparison)
-		stampProgramRun(ctx, run.tc, run.source, e.paths, outcome, e.sources, e.checks)
-		decision, err := settler.SettleProgram(context.WithoutCancel(ctx), e.objectiveBinding, run.tc, e.checks.objectiveOutcome(outcome, hasAdmittedActivity))
+		stampProgramRun(ctx, run.tc, run.source, e.paths, outcome, outcomeFacts, e.sources, e.checks)
+		decision, err := settler.SettleProgram(context.WithoutCancel(ctx), e.objectiveBinding, run.tc, e.checks.objectiveOutcome(outcome, outcomeFacts.hasAdmittedActivity))
 		if err != nil {
 			releaseFeedback()
 			return programSettlement{}, err
 		}
 		if run.tc.Execution.VerificationCheck && run.tc.Effects.Out.SourceRun != nil {
 			outcome.Outcome = run.tc.Effects.Out.SourceRun.Verdict
+			if e.checks.stated.OnlyBookkeeping() {
+				outcome.Outcome = api.SourceVerdictUnverifiable
+			}
 			outcome.Verification = e.checks.verification(outcome.ProgramID, outcome.Outcome, decision)
 			_, _, outcome.Verification.SourceChanged = e.sources.version()
 			e.checks.stateRelated(run.tc.Effects.Out)
 		}
 	} else {
-		delayed.onOutcome(ctx, outcome, hasAdmittedActivity)
+		delayed.onOutcome(ctx, outcome, outcomeFacts)
 	}
 	settlement := programSettlement{
 		outcome: outcome, unstarted: unstarted, comparison: comparison,
@@ -824,6 +868,21 @@ func (l *programLifetime) settled() {
 	}
 }
 
+// programOutcomeVerdict settles a program's verdict from its structured exit
+// facts. A program whose final status is zero still failed when an unhandled
+// execution inside it failed and its status was lost (excluding handled
+// failures, catalog comparison/nothing-found exits, and consumer-closed pipes).
+// When the settled failure facts could not be read, the verdict is unverifiable.
+func programOutcomeVerdict(outcome ProgramOutcome, facts programOutcomeFacts) string {
+	if outcome.Status != 0 || facts.hasLostFailure {
+		return api.SourceVerdictFailed
+	}
+	if facts.verdictUnreadable {
+		return api.SourceVerdictUnverifiable
+	}
+	return api.SourceVerdictPassed
+}
+
 // stampProgramRun states the settled program's run for verification evidence.
 // The run is what the program's verify commands judged, or the whole program
 // when it has none. A verdict of checks that did not all run on one source
@@ -833,15 +892,12 @@ func (l *programLifetime) settled() {
 // Checks that judged only changes of the session's own records checked nothing,
 // so the run is no check.
 // A program whose & jobs outlive its call is stamped once they settle.
-func stampProgramRun(ctx context.Context, tc tools.ToolContext, source string, paths *projectpaths.ProgramPaths, outcome ProgramOutcome, sources *checkSources, checks *programChecks) {
+func stampProgramRun(ctx context.Context, tc tools.ToolContext, source string, paths *projectpaths.ProgramPaths, outcome ProgramOutcome, facts programOutcomeFacts, sources *checkSources, checks *programChecks) {
 	if tc.Effects.Out == nil {
 		return
 	}
-	command, status, verdict, cwd := source, outcome.Status, api.SourceVerdictPassed, paths.Cwd().DisplayPath
-	if status != 0 {
-		verdict = api.SourceVerdictFailed
-	}
-	stopped := outcome.Refusal != nil || outcome.State == api.CommandProgramStateInterrupted
+	command, status, verdict, cwd := source, outcome.Status, programOutcomeVerdict(outcome, facts), paths.Cwd().DisplayPath
+	stopped := outcome.State == api.CommandProgramStateInterrupted || (outcome.Refusal != nil && verdict != api.SourceVerdictFailed)
 	if checked := checks.verdict(); checked != nil {
 		command, status, verdict = checked.Text, checked.Status, checked.Verdict
 		if checked.Whole {
@@ -850,7 +906,7 @@ func stampProgramRun(ctx context.Context, tc tools.ToolContext, source string, p
 		if checked.Directory != "" {
 			cwd = checkDirectory(ctx, paths, checked.Directory)
 		}
-		stopped = stopped && verdict != api.SourceVerdictFailed
+		stopped = outcome.State == api.CommandProgramStateInterrupted || (outcome.Refusal != nil && verdict != api.SourceVerdictFailed)
 	}
 	isCheck := tc.Execution.VerificationCheck && !checks.stated.OnlyBookkeeping()
 	identity, start, changed := sources.version()
@@ -893,19 +949,20 @@ func toObjectiveOutcome(outcome ProgramOutcome, hasAdmittedActivity bool) object
 // delayedVerificationHook settles verification and objectives for a program
 // whose & jobs outlive its call, from the state settleProgram recorded.
 type delayedVerificationHook struct {
-	mu         sync.Mutex
-	run        *programRun
-	paths      *projectpaths.ProgramPaths
-	sources    *checkSources
-	checks     *programChecks
-	binding    *invocation.ProgramObjectiveBinding
-	settler    objective.Settler
-	sourceRuns SourceRunRecorder
-	sessions   SessionOwners
-	// hasAdmittedActivity belongs to outcome.
-	hasAdmittedActivity bool
-	outcome             *ProgramOutcome
-	settled             *toolcontract.ProgramSettlement
+	mu                    sync.Mutex
+	run                   *programRun
+	paths                 *projectpaths.ProgramPaths
+	sources               *checkSources
+	checks                *programChecks
+	binding               *invocation.ProgramObjectiveBinding
+	settler               objective.Settler
+	sourceRuns            SourceRunRecorder
+	sessions              SessionOwners
+	unrecordedLostFailure func() bool
+	// facts belongs to outcome.
+	facts   programOutcomeFacts
+	outcome *ProgramOutcome
+	settled *toolcontract.ProgramSettlement
 }
 
 func newDelayedVerificationHook(
@@ -914,16 +971,18 @@ func newDelayedVerificationHook(
 	settler objective.Settler,
 	sourceRuns SourceRunRecorder,
 	sessions SessionOwners,
+	unrecordedLostFailure func() bool,
 ) *delayedVerificationHook {
 	return &delayedVerificationHook{
-		run:        run,
-		paths:      eval.paths,
-		sources:    eval.sources,
-		checks:     eval.checks,
-		binding:    eval.objectiveBinding,
-		settler:    settler,
-		sourceRuns: sourceRuns,
-		sessions:   sessions,
+		run:                   run,
+		paths:                 eval.paths,
+		sources:               eval.sources,
+		checks:                eval.checks,
+		binding:               eval.objectiveBinding,
+		settler:               settler,
+		sourceRuns:            sourceRuns,
+		sessions:              sessions,
+		unrecordedLostFailure: unrecordedLostFailure,
 	}
 }
 
@@ -944,9 +1003,9 @@ func (h *delayedVerificationHook) onAfterJobs(ctx context.Context, settlement to
 	}
 }
 
-func (h *delayedVerificationHook) onOutcome(ctx context.Context, outcome ProgramOutcome, hasAdmittedActivity bool) {
+func (h *delayedVerificationHook) onOutcome(ctx context.Context, outcome ProgramOutcome, facts programOutcomeFacts) {
 	h.mu.Lock()
-	h.hasAdmittedActivity = hasAdmittedActivity
+	h.facts = facts
 	if settled := h.settled; settled != nil {
 		h.mu.Unlock()
 		h.settle(ctx, outcome, *settled)
@@ -964,9 +1023,22 @@ func (h *delayedVerificationHook) settle(ctx context.Context, out ProgramOutcome
 	}
 	settleCtx := context.WithoutCancel(ctx)
 	tc := h.run.tc
+	facts := h.facts
+	if out.Status == 0 && !facts.hasLostFailure {
+		if h.unrecordedLostFailure != nil && h.unrecordedLostFailure() {
+			facts.hasLostFailure = true
+		} else if h.settler.Recorder == nil {
+			facts.verdictUnreadable = true
+		} else if lost, err := invocation.CountProgramLostFailures(settleCtx, h.settler.Recorder, out.ProgramID); err != nil {
+			slog.WarnContext(settleCtx, "delayed verification lost-failure read failed", "program_id", out.ProgramID, "error", err)
+			facts.verdictUnreadable = true
+		} else if lost > 0 {
+			facts.hasLostFailure = true
+		}
+	}
 	tc.Effects.Out = &tools.ToolInvocationOut{}
-	stampProgramRun(settleCtx, tc, h.run.source, h.paths, out, h.sources, h.checks)
-	if _, err := h.settler.SettleProgram(settleCtx, h.binding, tc, h.checks.objectiveOutcome(out, h.hasAdmittedActivity)); err != nil {
+	stampProgramRun(settleCtx, tc, h.run.source, h.paths, out, facts, h.sources, h.checks)
+	if _, err := h.settler.SettleProgram(settleCtx, h.binding, tc, h.checks.objectiveOutcome(out, facts.hasAdmittedActivity)); err != nil {
 		slog.WarnContext(settleCtx, "delayed verification objective settlement failed", "program_id", out.ProgramID, "error", err)
 	}
 	recordDetachedRun(settleCtx, h.sourceRuns, h.sessions, tc.Identity.SessionID, h.run.tool, tc.Effects.Out.SourceRun)

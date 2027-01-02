@@ -130,7 +130,15 @@ func (m *Manager) AdoptMaterializedView(ctx context.Context, b MaterializedViewB
 			return fmt.Errorf("privategit: install seeded repository %q: %w", repoRel, err)
 		}
 		if _, sErr := os.Stat(filepath.Join(finalGitDir, "index")); sErr == nil {
-			out, code, rErr := gitexec.Run(ctx, target, []string{"update-index", "-q", "--refresh"}, gitexec.Opts{Profile: gitexec.ProfileHermetic})
+			out, code, rErr := gitexec.Run(ctx, target, []string{"update-index", "-q", "--refresh"}, gitexec.Opts{
+				Profile:          gitexec.ProfileHermetic,
+				Offline:          true,
+				GitDir:           finalGitDir,
+				CommonDir:        finalGitDir,
+				WorkTree:         target,
+				DisableGrafts:    true,
+				NoReplaceObjects: true,
+			})
 			if (rErr != nil && code != 1) || code >= 128 || code < 0 {
 				return fmt.Errorf("privategit: refresh seeded index (exit %d): %w: %s", code, rErr, strings.TrimSpace(string(out)))
 			}

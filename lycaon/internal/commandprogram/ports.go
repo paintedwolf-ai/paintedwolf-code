@@ -27,6 +27,7 @@ type ProcessSubstitution struct {
 	reader func() (io.ReadCloser, bool)
 	writer func() (ProcessSubstitutionWriter, bool)
 	guard  *markGuard
+	pipe   *BytePipe
 }
 
 // NewProcessSubstitution constructs a typed process-substitution handle.
@@ -75,6 +76,22 @@ func (p *ProcessSubstitution) OpenReader() (io.ReadCloser, bool) {
 		return newGuardedFile(input, p.guard), true
 	}
 	return input, ok
+}
+
+// Origins is where the content came from that an active <(list) has delivered.
+func (p *ProcessSubstitution) Origins() (bool, []string) {
+	if !p.IsInput() || p.pipe == nil {
+		return false, nil
+	}
+	return p.pipe.Origins()
+}
+
+// WriteOrigins makes an active >(list) learn where the content comes from that
+// the command given it writes, before each part of it arrives.
+func (p *ProcessSubstitution) WriteOrigins(read func() ContentOrigins) {
+	if p.IsOutput() && p.pipe != nil {
+		p.pipe.setOriginSource(read)
+	}
 }
 
 // OpenWriter returns the producer end of an active >(list) stream.
@@ -238,6 +255,9 @@ type OperationRequest struct {
 	// Gap is set when a native name's form has no native owner and the
 	// launch would run the installed program; dispatch decides whether it may.
 	Gap *toolcontract.NativeGap
+	// FailureHandled reports that the program deals with this execution's exit
+	// status (condition, negation, or left side of && / ||).
+	FailureHandled bool
 	// Process is what an external launch for this request starts with.
 	Process ChildProcess
 	// Check reports that a verify judges the command.
@@ -248,6 +268,9 @@ type OperationRequest struct {
 	StatedSecrets []string
 	// Marked are the words with marks, once Argv and Environment are public.
 	Marked *MarkedWords
+	// Origins is where the content came from that the shell expanded into the
+	// command.
+	Origins ContentOrigins
 }
 
 // CheckOutputAdmission checks inherited output prerequisites without opening streams.
@@ -290,6 +313,8 @@ type OperationDispatcher interface {
 // Variables is the invocation-local implementation.
 type ExpansionScope interface {
 	Variable(name string) (value string, set bool)
+	// VariableElementKeys returns the sorted indexes of an indexed array, or nil.
+	VariableElementKeys(name string) []int64
 	// MissingFolder returns a lost reserved folder name for the indexed
 	// value. ElementFolders is its ordered projection for array expansion.
 	MissingFolder(name string, index int64) string
@@ -373,6 +398,9 @@ type OutputDestination struct {
 	Edits bool
 	// Check reports that a verify judges the command that writes there.
 	Check bool
+	// FailureHandled reports that the program deals with this execution's exit
+	// status (condition, negation, or left side of && / ||).
+	FailureHandled bool
 	// Marks turns the program's marks in the staged text into their secrets.
 	Marks *SecretMarks
 }
@@ -410,6 +438,8 @@ type OutputPublished struct {
 type CapturedSource struct {
 	Pin   toolcontract.SourcePin
 	Bytes []byte
+	// Origins is where the text came from.
+	Origins ContentOrigins
 }
 
 // SourceCaptureRequest binds source representation and a pre-materialization ceiling.

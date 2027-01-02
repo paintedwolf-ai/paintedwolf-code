@@ -6,6 +6,7 @@ import "github.com/lycaon/lycaon/pkg/api"
 type ParentProof struct {
 	Changed                 *api.ChangedPathSummary `json:"changed,omitempty"`
 	WorkspaceDirty          bool                    `json:"workspace_dirty,omitempty"`
+	RoundChanges            string                  `json:"round_changes,omitempty"`
 	ChangesInRecoveryFolder bool                    `json:"changes_in_recovery_folder,omitempty"`
 	ChangesInWorkspace      bool                    `json:"changes_in_workspace,omitempty"`
 	SurveyTools             []string                `json:"survey_tools,omitempty"`
@@ -18,6 +19,7 @@ func ParentProofFrom(p WorkerCompletionProof) ParentProof {
 	return ParentProof{
 		Changed:                 p.EffectiveChangedSummary(),
 		WorkspaceDirty:          p.WorkspaceDirty,
+		RoundChanges:            p.RoundChanges,
 		ChangesInRecoveryFolder: p.ChangesInRecoveryFolder,
 		ChangesInWorkspace:      p.ChangesInWorkspace,
 		SurveyTools:             append([]string(nil), p.SurveyTools...),
@@ -27,7 +29,7 @@ func ParentProofFrom(p WorkerCompletionProof) ParentProof {
 }
 
 func (p ParentProof) Empty() bool {
-	return (p.Changed == nil || p.Changed.Empty()) && !p.WorkspaceDirty && !p.ChangesInRecoveryFolder && !p.ChangesInWorkspace &&
+	return (p.Changed == nil || p.Changed.Empty()) && !p.WorkspaceDirty && p.RoundChanges == "" && !p.ChangesInRecoveryFolder && !p.ChangesInWorkspace &&
 		len(p.SurveyTools) == 0 &&
 		p.ReceiptCount == 0 && len(p.VisualArtifactIDs) == 0
 }
@@ -40,6 +42,7 @@ func (p ParentProof) Proof() WorkerCompletionProof {
 	return WorkerCompletionProof{
 		Changed:                 changed,
 		WorkspaceDirty:          p.WorkspaceDirty,
+		RoundChanges:            p.RoundChanges,
 		ChangesInRecoveryFolder: p.ChangesInRecoveryFolder,
 		ChangesInWorkspace:      p.ChangesInWorkspace,
 		SurveyTools:             append([]string(nil), p.SurveyTools...),

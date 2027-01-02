@@ -244,6 +244,9 @@ func TestWorkerStartsWithCopiesFromTheCoordinatorsScratch(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newHandoverFixture(t, tc.reviewer)
+			testutil.FailErr(t, "seed project notes", os.WriteFile(filepath.Join(f.root, "notes.md"), []byte("project notes"), 0o600))
+			testutil.FailErr(t, "seed project src dir", os.MkdirAll(filepath.Join(f.root, "src"), 0o755))
+			testutil.FailErr(t, "seed project main.go", os.WriteFile(filepath.Join(f.root, "src", "main.go"), []byte("package main"), 0o600))
 			if tc.blocked {
 				testutil.FailErr(t, "block the copies", os.WriteFile(filepath.Join(f.state, enginepaths.ScratchHandoverDirName), nil, 0o600))
 			}

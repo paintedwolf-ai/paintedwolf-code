@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "mid_turn_note_artifact_unknown"
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:mid_turn_note
+x-paintedwolf-decided-by: host
 message: A mid-turn artifact directive was not presentable and the text was withheld.
 what: '[HOST: MESSAGE WITHHELD FROM USER] {{ paintedwolf.offender_count }} artifact directive(s) name an artifact this session has not seen: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}'
 cause: '[artifact:<uuid>] takes ids this session has seen, from tool results, worker proof, or attachments. A made-up id resolves to nothing.'

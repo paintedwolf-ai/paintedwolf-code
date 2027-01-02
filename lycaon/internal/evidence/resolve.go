@@ -83,11 +83,20 @@ func Resolve(
 		return out
 	}
 
-	if matchedHandle := matchedHandleForPath(ev, path, line, excerpt, handleHint); matchedHandle != "" {
+	matchedHandle := matchedHandleForPath(ev, path, line, excerpt, handleHint)
+	if matchedHandle == "" && excerpt != "" {
+		if decoded, ok := DecodeEscapedExcerpt(excerpt); ok {
+			if dh := matchedHandleForPath(ev, path, line, decoded, handleHint); dh != "" {
+				matchedHandle = dh
+				out.Excerpt = decoded
+			}
+		}
+	}
+	if matchedHandle != "" {
 		out.Handle = matchedHandle
 		out.Verdict = VerdictMatched
 		// Only a verified excerpt is exact: without one the line was seen, not checked.
-		if excerpt == "" {
+		if out.Excerpt == "" {
 			out.Verdict = VerdictTraced
 		}
 		if hint := strings.TrimSpace(handleHint); hint != "" && hint != matchedHandle {
@@ -102,6 +111,15 @@ func Resolve(
 			out.Verdict = VerdictBound
 		}
 		return out
+	}
+	if decoded, ok := DecodeEscapedExcerpt(excerpt); ok {
+		if anchor, handle, ok := reanchorExcerpt(ev, path, decoded); ok {
+			out.LineCorrectedFrom, out.Line, out.Handle, out.Excerpt, out.Verdict = line, anchor, handle, decoded, VerdictMatched
+			if hint := strings.TrimSpace(handleHint); hint != "" && hint != handle {
+				out.Verdict = VerdictBound
+			}
+			return out
+		}
 	}
 
 	if excerpt != "" && excerptMatchesOtherPath(ev, path, line, excerpt) {
@@ -122,7 +140,15 @@ func Resolve(
 		return out
 	}
 	if excerpt != "" {
-		if verified, reason := VerifyRecord(rec, Claim{Handle: handle, Path: path, Line: line, Excerpt: excerpt}); !verified {
+		verified, reason := VerifyRecord(rec, Claim{Handle: handle, Path: path, Line: line, Excerpt: excerpt})
+		if !verified {
+			if decoded, ok := DecodeEscapedExcerpt(excerpt); ok {
+				if dVerified, _ := VerifyRecord(rec, Claim{Handle: handle, Path: path, Line: line, Excerpt: decoded}); dVerified {
+					verified, reason, out.Excerpt = true, "", decoded
+				}
+			}
+		}
+		if !verified {
 			out.Verdict = VerdictUnverifiable
 			if reason != "" {
 				out.Reason = reason

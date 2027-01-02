@@ -160,6 +160,7 @@ func (l *CoordinatorFrames) BuildCoordinatorTurnFrame(
 		PlanMilestones:       milestones,
 		ScaffoldVars:         runstate.CloneVars(vars),
 		EvidenceRequirements: workflowdef.PhaseEvidenceRequirements(manifest, active.CurrentPhase),
+		LaterPhaseSurfaces:   workflowdef.LaterPhaseSurfaces(manifest, active.CurrentPhase, active.WorkflowID),
 	}, unreadHold
 }
 

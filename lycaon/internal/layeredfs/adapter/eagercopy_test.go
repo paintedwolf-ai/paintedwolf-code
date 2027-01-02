@@ -406,3 +406,23 @@ func verifySeedMetadataFailuresCleanUp(
 		t.Fatalf("expected failed Prepare not to publish ready view on xattr error")
 	}
 }
+
+func TestWritePathXattrsUnsupportedNamesFileAndAttribute(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "tagged.txt")
+	origHook := writePathXattrsHook
+	t.Cleanup(func() { writePathXattrsHook = origHook })
+	writePathXattrsHook = func(p, name string, value []byte) error {
+		return syscall.ENOTSUP
+	}
+	err := WritePathXattrs(target, map[string][]byte{
+		"user.pw_second": []byte("2"),
+		"user.pw_first":  []byte("1"),
+	})
+	if !errors.Is(err, syscall.ENOTSUP) {
+		t.Fatalf("WritePathXattrs error = %v want ENOTSUP", err)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, target) || !strings.Contains(msg, "user.pw_first") {
+		t.Fatalf("unsupported xattr error %q must name both path %q and attribute user.pw_first", msg, target)
+	}
+}

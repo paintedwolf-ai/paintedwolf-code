@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "SOURCE_VERSION_PATH_MISMATCH"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:restore_version
+x-paintedwolf-decided-by: host
 message: version id belongs to a different path
 what: Source version path mismatch for {{ paintedwolf.path }} — {{ paintedwolf.detail }}.
 cause: The provided version id does not match the target path requested.

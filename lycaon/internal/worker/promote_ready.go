@@ -61,11 +61,7 @@ func buildReadyResolutions(ctx context.Context, assessment PromoteAssessment) ([
 
 func readyResolutionForConflict(c PromoteConflict) (api.WorkerReadyResolution, readyChoice) {
 	tier := ClassifyConflictTier(c)
-	if tier == api.WorkerPromoteConflictTierArtifact {
-		choice := readyChoiceOpaque
-		if c.entryOnly {
-			choice = readyChoiceEntry
-		}
+	if c.entryOnly {
 		return api.WorkerReadyResolution{
 			Path:         c.Path,
 			Status:       api.WorkerPromotePathOutcomeConflict,
@@ -73,7 +69,17 @@ func readyResolutionForConflict(c PromoteConflict) (api.WorkerReadyResolution, r
 			ConflictTier: tier,
 			Action:       api.WorkerPromoteResolutionActionDrop,
 			NeedsReview:  true,
-		}, choice
+		}, readyChoiceEntry
+	}
+	if tier == api.WorkerPromoteConflictTierArtifact {
+		return api.WorkerReadyResolution{
+			Path:         c.Path,
+			Status:       api.WorkerPromotePathOutcomeConflict,
+			PathClass:    "artifact",
+			ConflictTier: tier,
+			Action:       api.WorkerPromoteResolutionActionDrop,
+			NeedsReview:  true,
+		}, readyChoiceOpaque
 	}
 	if c.Reason == api.WorkerPromoteReasonSharedTarget {
 		return api.WorkerReadyResolution{

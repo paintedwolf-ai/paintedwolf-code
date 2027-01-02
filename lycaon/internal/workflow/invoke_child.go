@@ -59,6 +59,11 @@ type RequestPhaseRecovery interface {
 	ResumeResolvedRequestPhase(context.Context, *api.WorkflowRun) (bool, error)
 }
 
+// ReportDeliveryRecovery finishes a committed closeout report after process loss.
+type ReportDeliveryRecovery interface {
+	RecoverReportDelivery(context.Context, *api.WorkflowRun) (bool, error)
+}
+
 // Children starts child runs and settles their parents.
 type Children struct {
 	Runs               runstate.RunsRepository
@@ -74,6 +79,7 @@ type Children struct {
 	Publication        *publication.Runs
 	Cleanup            *workflowlifecycle.Cleanup
 	Requests           RequestPhaseRecovery
+	Reports            ReportDeliveryRecovery
 	ReviewSpawnFilter  func(context.Context, string, string, []string) []string
 	OnRunCompleted     func(context.Context, *api.WorkflowRun)
 	EnsurePhaseWork    func(ctx context.Context, run *api.WorkflowRun, req PhaseWorkRequest) (WakeOutcome, error)
@@ -738,6 +744,15 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 				settled, err := m.settleParentForChild(hostCtx, run.ID, child.ID, string(child.Status), "reconcile_child_status", "child terminal")
 				return settled, nil, 0, err
 			}
+		}
+	}
+	if !opts.activatingInitial && m.Reports != nil {
+		delivered, err := m.Reports.RecoverReportDelivery(hostCtx, run)
+		if err != nil {
+			return false, nil, 0, err
+		}
+		if delivered {
+			return true, nil, 0, nil
 		}
 	}
 	var manifest workflowdef.Manifest

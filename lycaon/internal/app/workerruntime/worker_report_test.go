@@ -232,65 +232,6 @@ func TestReviewSubjectNamesResolvesSubjectWorkerAndResult(t *testing.T) {
 	}
 }
 
-func TestWorkerBaseRevisionLookup(t *testing.T) {
-	database := testdbfixture.Open(t, "worker-base-revision.db")
-	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
-	testdbseed.InsertChildSession(t, database, "child-self", "parent")
-	testdbseed.InsertChildSession(t, database, "child-round", "parent")
-	runtime := New(database, nil, worker.WorkersConfig{})
-	records := workerrecords.New(database)
-	runtime.Records = records
-	actor := workerrecords.Actor{SessionID: "parent", Role: workerrecords.RoleCoordinator, PrincipalID: "parent"}
-
-	const (
-		selfSHA  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-		roundSHA = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	)
-
-	_, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "op-self"}, workerrecords.WorkerSpec{
-		Name: "self-worker", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
-		Charter: api.WorkerTaskCharter{Goal: "Self lookup"}, ChildSessionID: "child-self", BaseSHA: selfSHA,
-	})
-	testutil.FailErr(t, "create self worker", err)
-	if got := runtime.workerBaseRevision(t.Context(), &api.WorkerTask{ParentSessionID: "parent"}, "child-self"); got != selfSHA {
-		t.Fatalf("self base revision = %q, want %q", got, selfSHA)
-	}
-
-	jobID, err := runtime.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
-		ParentSessionID: "parent", AgentType: "implementer", Prompt: "Round lookup", Brief: "Round lookup", ExecutionTarget: api.ExecutionTargetLocal,
-	})
-	testutil.FailErr(t, "enqueue round worker", err)
-	roundWorker, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "op-round"}, workerrecords.WorkerSpec{
-		Name: "round-worker", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
-		Charter: api.WorkerTaskCharter{Goal: "Round lookup"}, BaseSHA: roundSHA,
-	})
-	testutil.FailErr(t, "create round worker", err)
-	_, err = records.AdmitRound(t.Context(), actor, workerrecords.Op{ID: "op-round-r1"}, roundWorker.WorkerID, workerrecords.RoundSpec{
-		JobID: jobID, ExecutionTarget: "local",
-	})
-	testutil.FailErr(t, "admit round", err)
-
-	if got := runtime.workerBaseRevision(t.Context(), &api.WorkerTask{ID: jobID, ParentSessionID: "parent"}, "child-round"); got != roundSHA {
-		t.Fatalf("round fallback base revision = %q, want %q", got, roundSHA)
-	}
-	if got := runtime.workerBaseRevision(t.Context(), &api.WorkerTask{ID: "unknown-job", ParentSessionID: "parent"}, "child-round"); got != "" {
-		t.Fatalf("unknown job base revision = %q, want empty", got)
-	}
-}
-
-type projectFileProbe struct{ calls int }
-
-func (p *projectFileProbe) HasChanges(_ context.Context, dir, _ string) (bool, error) {
-	p.calls++
-	_, err := os.Stat(filepath.Join(dir, "other.txt"))
-	if os.IsNotExist(err) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
-func (p *projectFileProbe) ScratchChanged(context.Context, string) (bool, error) { return false, nil }
-
 func TestWorkerReportJudgesTheBoundFolder(t *testing.T) {
 	ctx := t.Context()
 	for _, state := range []string{"gone", "unreadable", "no folder"} {
@@ -311,8 +252,6 @@ func TestWorkerReportJudgesTheBoundFolder(t *testing.T) {
 				testutil.FailErr(t, "create child", err)
 				host := session.NewHost(store, session.Models{Limits: settings.DefaultSessionLimits()}, nil)
 				host.SetProjectRegistry(project.NewSQLRegistry(database))
-				probe := &projectFileProbe{}
-				host.Workers.WorkspaceCheck = probe
 				runtime := New(database, nil, worker.WorkersConfig{})
 				runtime.SetDependencies(Dependencies{Storage: &persistence.Runtime{Sessions: store}, Sessions: &sessions.Runtime{Manager: host}})
 				id, err := runtime.Queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", WorkspaceRootID: rootID, WorkspacePath: primary, Prompt: "Edit", Brief: "Edit", ExecutionTarget: api.ExecutionTargetLocal, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}})
@@ -344,31 +283,20 @@ func TestWorkerReportJudgesTheBoundFolder(t *testing.T) {
 					api.Message{ID: "tool", WorkerID: id, Role: api.MessageRoleTool, Content: primary, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "check", AssistantMessageID: "assistant", Outcome: api.ToolResultOutcomeCompleted, Content: primary}}))
 				input, err := runtime.workerReportInput(ctx, task, tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id, SessionID: child.ID}}, workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "Finished.", FilesModified: []string{"claimed.txt"}})
 				testutil.FailErr(t, "assemble report", err)
-				if input.ProjectDir == "" || len(input.ChildMessages) != 2 || input.WorkspaceCheck != probe {
-					t.Fatalf("report project %q, messages %d, workspace probe %T", input.ProjectDir, len(input.ChildMessages), input.WorkspaceCheck)
+				if input.ProjectDir == "" || len(input.ChildMessages) != 2 {
+					t.Fatalf("report project %q, messages %d", input.ProjectDir, len(input.ChildMessages))
 				}
 				result, err := workercompletion.EvaluateWorkerSummary(ctx, input)
 				if state != "no folder" {
-					if input.WorkspaceChanges == nil || input.WorkspaceChanges.Err == nil || !errors.Is(err, input.WorkspaceChanges.Err) || probe.calls != 0 {
-						t.Fatalf("inspection %+v, evaluation %v, project checks %d", input.WorkspaceChanges, err, probe.calls)
+					if input.WorkspaceChanges == nil || input.WorkspaceChanges.Err == nil || !errors.Is(err, input.WorkspaceChanges.Err) {
+						t.Fatalf("inspection %+v, evaluation %v", input.WorkspaceChanges, err)
 					}
 					return
 				}
 				testutil.FailErr(t, "judge report", err)
-				want := api.CitationGroundingCheckStatusFailed
-				calls := 1
-				if dirty {
-					want = api.CitationGroundingCheckStatusPassed
+				if result.Status != "complete" || !result.HintCode.IsZero() {
+					t.Fatalf("no folder delivery = %+v, want complete without refusal", result)
 				}
-				for _, check := range result.Grounding.Checks {
-					if check.ID == "implementer_artifact" {
-						if check.Status != want || probe.calls != calls {
-							t.Fatalf("artifact %s, project checked %d times, want %s and %d", check.Status, probe.calls, want, calls)
-						}
-						return
-					}
-				}
-				t.Fatal("missing artifact check")
 			})
 		}
 	}

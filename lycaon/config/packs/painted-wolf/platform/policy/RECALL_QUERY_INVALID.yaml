@@ -11,6 +11,7 @@ when: paintedwolf.rejection_code == "RECALL_QUERY_INVALID"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: host
 message: That search query did not parse.
 what: 'The value of `query` was not understood: {{ paintedwolf.rejection_reason }}. The statement did not run.'
 cause: A filter, its value or the grouping is not part of what `query` takes.

@@ -45,7 +45,7 @@ type Models interface {
 	ModelResident(context.Context, string, string) (bool, bool)
 	PromptCachePolicy(string, string) (providerprofile.PromptCachePolicy, bool)
 }
-type SkillRoster func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic)
+type SkillRoster func(context.Context, *api.Session, string, []string) ([]skills.Skill, []extpacks.Diagnostic, error)
 type ImplementState func(context.Context, *api.Session) surface.ImplementSessionState
 
 // Service selects additions to the standing tool and instruction surface.

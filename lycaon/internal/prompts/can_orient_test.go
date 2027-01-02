@@ -16,7 +16,7 @@ func TestCanOrientFollowsWorkersReachNotPackBoardTool(t *testing.T) {
 		Records:        []recordrelations.Kind{recordrelations.SessionKind, recordrelations.CoordinationKind},
 	}
 	reader, err := NewReader(
-		HostFacts{Profiles: []sandbox.ToolProfile{coordProfile}, RootCount: 1},
+		HostFacts{Profiles: []sandbox.ToolProfile{coordProfile}, RootCount: 1, SessionMode: "agent"},
 		TurnProjection{ProfileID: "coordinator", Offered: []string{"command"}, Declared: true},
 	)
 	if err != nil {
@@ -33,7 +33,7 @@ func TestCanOrientFollowsWorkersReachNotPackBoardTool(t *testing.T) {
 		Records:        []recordrelations.Kind{recordrelations.SessionKind},
 	}
 	limited, err := NewReader(
-		HostFacts{Profiles: []sandbox.ToolProfile{noCoordProfile}, RootCount: 1},
+		HostFacts{Profiles: []sandbox.ToolProfile{noCoordProfile}, RootCount: 1, SessionMode: "agent"},
 		TurnProjection{ProfileID: "limited", Offered: []string{"command"}, Declared: true},
 	)
 	if err != nil {

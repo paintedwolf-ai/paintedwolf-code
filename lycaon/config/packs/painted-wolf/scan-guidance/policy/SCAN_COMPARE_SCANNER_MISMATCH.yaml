@@ -5,11 +5,13 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
+    - {class: python_execution}
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_SCANNER_MISMATCH"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scan_compare
+x-paintedwolf-decided-by: host
 message: Scanner mismatch — choose a same-scanner baseline
 what: 'The two scans passed to scan_comparison() were produced by different scanners.'
 cause: Scanner-specific findings and fingerprints do not share one comparison domain.

@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "mid_turn_note_evidence_unreadable"
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:mid_turn_note
+x-paintedwolf-decided-by: outside
 message: Evidence could not be read and the text was withheld.
 what: '[HOST: MESSAGE WITHHELD FROM USER] The host could not read the evidence for this request, so your text alongside the last tool calls was not checked.'
 cause: 'This is a host read failure. Nothing in your text is at fault.'

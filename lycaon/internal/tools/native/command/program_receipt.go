@@ -87,6 +87,14 @@ type ProgramOutcome struct {
 	SignaledPrograms
 }
 
+// programOutcomeFacts carries host-only settlement facts alongside a
+// ProgramOutcome without expanding its JSON contract.
+type programOutcomeFacts struct {
+	hasAdmittedActivity bool
+	hasLostFailure      bool
+	verdictUnreadable   bool
+}
+
 // WaitedJobs reports the jobs whose end a program waited for and how many did
 // not fit in the result.
 type WaitedJobs struct {

@@ -2,6 +2,8 @@ package profiles
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostctx"
@@ -30,17 +32,22 @@ func (m *Service) ConstrainCommandProfiles(ctx context.Context, sessionID string
 }
 
 // ConstrainSessionProfiles applies to input what sess's folders, posture and
-// mode leave of it; a nil session or an unresolved posture closes the command
-// surface. Without a folder, a command reaches records only.
+// mode leave of it; a nil session or an unresolved posture or mode closes the
+// command surface. Without a folder, a command reaches records only.
 func (m *Service) ConstrainSessionProfiles(ctx context.Context, sess *api.Session, input []sandbox.ToolProfile) []sandbox.ToolProfile {
 	var allowed, posture toolcontract.CommandEffects
+	askMode := false
 	if m != nil && sess != nil {
 		if registry, err := m.EffectivePostures(ctx, sess); err == nil {
 			if spec, err := registry.Get(sess.Posture); err == nil {
-				if mode, ok := m.sessionCommandMode(ctx, sess); ok {
+				mode, modeErr := m.sessionCommandMode(ctx, sess)
+				if modeErr != nil {
+					slog.WarnContext(ctx, "command profile mode lookup failed; closing command surface", "session_id", sess.ID, "error", modeErr)
+				} else {
 					posture = spec.CommandEffects
 					allowed = posture
 					if mode == api.SessionModeAsk {
+						askMode = true
 						allowed &= readOnlyCommandEffects
 					}
 				}
@@ -52,7 +59,11 @@ func (m *Service) ConstrainSessionProfiles(ctx context.Context, sess *api.Sessio
 		granted := output[index].CommandEffects
 		output[index].CommandEffects = granted.RestrictClasses(allowed)
 		if posture != 0 {
-			output[index].HeldByPosture = granted &^ granted.RestrictClasses(posture)
+			afterPosture := granted.RestrictClasses(posture)
+			output[index].HeldByPosture = granted &^ afterPosture
+			if askMode {
+				output[index].HeldByAskMode = afterPosture &^ output[index].CommandEffects
+			}
 		}
 	}
 	return output
@@ -70,32 +81,38 @@ func (m *Service) hasFolder(ctx context.Context, sess *api.Session) bool {
 // sessionCommandMode is the mode sess's commands run in. A worker the spawn has
 // not created yet has no ID; it takes its parent chain's recorded mode, as the
 // created worker will, and never the round binding of its parent.
-func (m *Service) sessionCommandMode(ctx context.Context, sess *api.Session) (api.SessionMode, bool) {
+func (m *Service) sessionCommandMode(ctx context.Context, sess *api.Session) (api.SessionMode, error) {
 	if sess.IsWorkerChild() && strings.TrimSpace(sess.ID) == "" {
 		return m.recordedCommandMode(ctx, strings.TrimSpace(sess.ParentSessionID))
 	}
 	return m.effectiveCommandMode(ctx, sess.ID)
 }
 
-func (m *Service) effectiveCommandMode(ctx context.Context, sessionID string) (api.SessionMode, bool) {
+func (m *Service) effectiveCommandMode(ctx context.Context, sessionID string) (api.SessionMode, error) {
 	if mode, ok := hostctx.RoundMode(ctx, sessionID); ok {
-		return mode, mode == api.SessionModeAgent || mode == api.SessionModeAsk
+		if mode != api.SessionModeAgent && mode != api.SessionModeAsk {
+			return "", fmt.Errorf("unknown round session mode %q for %s", mode, sessionID)
+		}
+		return mode, nil
 	}
 	return m.recordedCommandMode(ctx, sessionID)
 }
 
-func (m *Service) recordedCommandMode(ctx context.Context, sessionID string) (api.SessionMode, bool) {
+func (m *Service) recordedCommandMode(ctx context.Context, sessionID string) (api.SessionMode, error) {
 	if m == nil || m.store == nil {
-		return "", false
+		return "", fmt.Errorf("session store required to read mode for %s", sessionID)
 	}
 	resolver, ok := m.store.(effectiveModeResolver)
 	if !ok {
-		return "", false
+		return "", fmt.Errorf("session store does not resolve effective mode for %s", sessionID)
 	}
 	root, err := resolver.ResolveEffectiveMode(ctx, sessionID)
 	if err != nil {
-		return "", false
+		return "", fmt.Errorf("resolve effective mode for %s: %w", sessionID, err)
 	}
 	mode, err := root.WithModeIntent(nil)
-	return mode, err == nil
+	if err != nil {
+		return "", fmt.Errorf("resolve mode intent for %s: %w", sessionID, err)
+	}
+	return mode, nil
 }

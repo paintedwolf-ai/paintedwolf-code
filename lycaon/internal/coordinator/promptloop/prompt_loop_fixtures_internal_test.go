@@ -259,6 +259,10 @@ type surveyOutcomeRecorder struct {
 	searchOutcomes []bool
 }
 
+func (g *surveyOutcomeRecorder) RecordUnchanged(context.Context, string, string, string, map[string]any) error {
+	return nil
+}
+
 func (g *surveyOutcomeRecorder) RecordSearchOutcome(_ context.Context, _, _ string, _ map[string]any, foundMaterial bool) (int, error) {
 	g.searchOutcomes = append(g.searchOutcomes, foundMaterial)
 	return 0, nil

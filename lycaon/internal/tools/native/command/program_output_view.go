@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -33,16 +34,24 @@ type outputStreamClass struct {
 // redirect. The file keeps its own until the redirect is published.
 type trackedStagedOutput struct {
 	commandprogram.StagedOutput
-	run     *programRun
-	file    evidence.OriginFile
-	mu      sync.Mutex
-	content evidence.ExternalContent
+	run       *programRun
+	file      evidence.OriginFile
+	mu        sync.Mutex
+	content   evidence.ExternalContent
+	published bool
 }
 
 func (o *trackedStagedOutput) addOrigin(content evidence.ExternalContent) {
+	if !content.Held {
+		return
+	}
 	o.mu.Lock()
-	defer o.mu.Unlock()
 	o.content.Add(content)
+	published := o.published
+	o.mu.Unlock()
+	if published && o.file.Named() {
+		o.run.provenance.origins.add(o.file, content, false)
+	}
 }
 
 func (o *trackedStagedOutput) Publish(ctx context.Context) (commandprogram.OutputPublished, error) {
@@ -66,8 +75,10 @@ func (o *trackedStagedOutput) Publish(ctx context.Context) (commandprogram.Outpu
 	switch {
 	case err != nil && published == commandprogram.OutputPublished{}: // The file keeps its content.
 	case published.Appended:
+		o.published = true
 		o.run.provenance.origins.add(o.file, o.content, false)
 	default:
+		o.published = true
 		o.run.provenance.origins.replaceAt(o.file, o.content, false, seqs)
 	}
 	return published, err
@@ -103,7 +114,7 @@ func (p *trackedOutputPublication) Open(ctx context.Context, destination command
 	rawPath := destination.Target.Value
 	if p.paths != nil && rawPath != "" {
 		if bound, bindErr := p.paths.Bind(ctx, rawPath, true); bindErr == nil && bound.Null {
-			return staged, nil // Nothing is kept there.
+			return &trackedStagedOutput{StagedOutput: staged, run: p.run}, nil // Nothing is kept there.
 		} else if bindErr == nil && bound.Resolved.DisplayPath != "" {
 			rawPath = bound.Resolved.DisplayPath
 		}
@@ -133,33 +144,39 @@ func (in *trackedInputRedirection) OpenInput(ctx context.Context, destination co
 	if err != nil || rc == nil {
 		return rc, err
 	}
-	rawPath := destination.Target.Value
-	if in.paths != nil && rawPath != "" {
-		if bound, bindErr := in.paths.Bind(ctx, rawPath, false); bindErr == nil && bound.Resolved.DisplayPath != "" {
-			rawPath = bound.Resolved.DisplayPath
-		}
-	}
-	return &trackedInputReader{
-		ReadCloser: rc,
-		run:        in.run,
-		tracker:    opTrackerFromContext(ctx),
-		file:       in.run.originFile(rawPath),
-	}, nil
+	return &trackedInputReader{ReadCloser: rc, run: in.run, file: in.run.readFile(ctx, in.paths, destination.Target.Value)}, nil
 }
 
+// readFile names the file that a path read from the program's folder stands for.
+func (r *programRun) readFile(ctx context.Context, paths *projectpaths.ProgramPaths, path string) evidence.OriginFile {
+	if paths != nil && path != "" {
+		if bound, err := paths.Bind(ctx, path, false); err == nil && bound.Resolved.DisplayPath != "" {
+			path = bound.Resolved.DisplayPath
+		}
+	}
+	return r.originFile(path)
+}
+
+// trackedInputReader knows where the content came from that it has delivered,
+// for every command that reads from the redirect.
 type trackedInputReader struct {
 	io.ReadCloser
-	run     *programRun
-	tracker *opProvenanceTracker
-	file    evidence.OriginFile
+	run       *programRun
+	file      evidence.OriginFile
+	delivered opProvenanceTracker
 }
 
 func (r *trackedInputReader) Read(p []byte) (int, error) {
 	n, err := r.ReadCloser.Read(p)
-	if n > 0 && r.run != nil && r.file.Named() {
-		r.run.recordReadPath(context.Background(), r.tracker, r.file)
+	if n > 0 {
+		r.run.recordReadPath(context.Background(), &r.delivered, r.file)
 	}
 	return n, err
+}
+
+func (r *trackedInputReader) Origins() (bool, []string) {
+	content := r.delivered.contentOrigins()
+	return content.Held, content.URLs
 }
 
 func (p *programPublication) wrapOutput(pub commandprogram.OutputPublication, paths *projectpaths.ProgramPaths) commandprogram.OutputPublication {
@@ -196,10 +213,25 @@ func (s scopedSource) Capture(ctx context.Context, inv toolcontract.OperationInv
 	if err := s.run.checkFile(ctx, s.paths, "source", req.Path.Value, false); err != nil {
 		return commandprogram.CapturedSource{}, err
 	}
-	return s.source.Capture(ctx, inv, req)
+	captured, err := s.source.Capture(ctx, inv, req)
+	if err != nil {
+		return captured, err
+	}
+	origins, err := s.run.lookupCustody(ctx, []evidence.OriginFile{s.run.readFile(ctx, s.paths, req.Path.Value)})
+	if err != nil {
+		origins = unreadOrigin
+	}
+	captured.Origins = commandprogram.ContentOrigins(origins)
+	return captured, nil
 }
 
-func classifyOutputStream(w io.Writer) outputStreamClass {
+// classifyOutputStream finds where an operation's output goes. A writer that
+// this does not know belongs to the operation that runs this one, which passes
+// its content on.
+func classifyOutputStream(w io.Writer, enclosing *opProvenanceTracker) outputStreamClass {
+	if shared, ok := w.(interface{ Beneath() io.Writer }); ok {
+		return classifyOutputStream(shared.Beneath(), enclosing)
+	}
 	if w == nil || w == io.Discard {
 		return outputStreamClass{}
 	}
@@ -212,6 +244,9 @@ func classifyOutputStream(w io.Writer) outputStreamClass {
 	if pw, ok := locatedRoot(w).(originPipeWriter); ok {
 		return outputStreamClass{pipe: pw}
 	}
+	if enclosing != nil {
+		return outputStreamClass{pipe: enclosing}
+	}
 	return outputStreamClass{}
 }
 
@@ -222,10 +257,75 @@ func originPipeFromReader(r io.Reader) originPipeReader {
 	if pr, ok := r.(originPipeReader); ok {
 		return pr
 	}
-	if tr, ok := r.(*trackedInputReader); ok {
-		return originPipeFromReader(tr.ReadCloser)
+	return nil
+}
+
+// trackOriginInput attaches an input stream's origins to tracker only when the
+// command actually reads from it (or hands its OS descriptor to a child).
+func trackOriginInput(r io.Reader, tracker *opProvenanceTracker) io.Reader {
+	origin := originPipeFromReader(r)
+	if origin == nil || tracker == nil {
+		return r
+	}
+	tracked := &originTrackingReader{r: r, origin: origin, tracker: tracker}
+	if osIn, ok := r.(commandprogram.OSFileInput); ok {
+		return &originTrackingOSFileReader{originTrackingReader: tracked, osIn: osIn}
+	}
+	return tracked
+}
+
+type originTrackingReader struct {
+	r       io.Reader
+	origin  originPipeReader
+	tracker *opProvenanceTracker
+	once    sync.Once
+}
+
+func (r *originTrackingReader) note() {
+	r.once.Do(func() {
+		r.tracker.setInputPipe(r.origin)
+	})
+}
+
+func (r *originTrackingReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if n > 0 {
+		r.note()
+	}
+	return n, err
+}
+
+func (r *originTrackingReader) PipeIdentity() any {
+	if p, ok := r.r.(commandprogram.StreamPipeIdentity); ok {
+		return p.PipeIdentity()
 	}
 	return nil
+}
+
+func (r *originTrackingReader) Origins() (bool, []string) {
+	return r.origin.Origins()
+}
+
+func (r *originTrackingReader) NegotiateTypedConsumer(ctx context.Context, spec commandprogram.TypedPipeConsumerSpec) (*commandprogram.TypedPipeReceiver, bool) {
+	cons, ok := r.r.(commandprogram.TypedPipeConsumer)
+	if !ok {
+		return nil, false
+	}
+	recv, accepted := cons.NegotiateTypedConsumer(ctx, spec)
+	if accepted {
+		r.note()
+	}
+	return recv, accepted
+}
+
+type originTrackingOSFileReader struct {
+	*originTrackingReader
+	osIn commandprogram.OSFileInput
+}
+
+func (r *originTrackingOSFileReader) MaterializeOSFile() (*os.File, error) {
+	r.note()
+	return r.osIn.MaterializeOSFile()
 }
 
 // countingStreamWriter records whether a producer wrote to its stream, which
@@ -243,7 +343,7 @@ type countingStreamWriter struct {
 
 func (c *countingStreamWriter) Write(p []byte) (int, error) {
 	if len(p) > 0 && c.pipe != nil && c.tracker != nil {
-		if content := c.tracker.contentOrigins(); content.Held {
+		if content := c.tracker.streamOrigins(); content.Held {
 			c.pipe.AddOrigins(content.Held, content.URLs)
 		}
 	}

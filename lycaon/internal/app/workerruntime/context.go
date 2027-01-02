@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/profiles"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workercontext"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -31,7 +30,7 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 		Requests: deps.Workflows.Manager.Requests, Feedback: deps.Workflows.Manager.Feedback,
 		Transcript: deps.Workflows.Manager.Transcript, Asks: deps.Workflows.Manager.Asks,
 		Fanout: deps.Workflows.Manager.Fanout, Phases: deps.Workflows.Manager.Phases,
-		Reports: deps.Workflows.Manager.Reports, Recovery: deps.Workflows.Manager.Recovery,
+		Reports: deps.Workflows.Manager.Reports,
 		Cleanup: deps.Workflows.Manager,
 	})
 	deps.Sessions.Manager.Profiles.SetWorkflowToolAccessView(deps.Workflows.Manager.Policy)
@@ -54,7 +53,6 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 	} else {
 		evidence.SetBinding(evidenceBinding)
 	}
-	deps.Sessions.Manager.SetWorkspaceChecker(&workercompletion.GitWorkspaceChangeChecker{Git: deps.Git, Scratch: scratchChanges(deps)})
 	if err := deps.Sessions.Manager.Coordinator.Guidance.InstallAnchorRegistry(); err != nil {
 		return fmt.Errorf("anchor registry: %w", err)
 	}
@@ -97,17 +95,6 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 		deps.Sessions.Manager.Coordinator.Closeout.SetSynthesisCurator(deps.Providers.Curator)
 	}
 	return nil
-}
-
-// scratchChanges reads the recorded changes of a session's own scratch.
-func scratchChanges(deps Dependencies) func(context.Context, string) (bool, error) {
-	return func(ctx context.Context, sessionID string) (bool, error) {
-		dirs, err := deps.Sessions.Scratch.DirectoriesFor(ctx, sessionID)
-		if err != nil {
-			return false, err
-		}
-		return deps.Storage.SourceLedger.Commands.ScratchChanged(ctx, sessionID, dirs.Scratch)
-	}
 }
 
 func (r *Runtime) wireWorkerContext(deps Dependencies) error {

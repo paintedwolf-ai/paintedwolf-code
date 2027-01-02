@@ -7,13 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"golang.org/x/sys/unix"
 )
 
 func removalFixture(t *testing.T) (TreeRemoval, string, string) {
@@ -299,4 +302,71 @@ func TestRescueUnlinkedFile(t *testing.T) {
 			t.Fatalf("partial temp file left behind after copy failure: %v", leftovers)
 		}
 	})
+}
+
+func TestTreeRemovalRecoversReadOnlyFolderStoppedAfterChmod(t *testing.T) {
+	if target := os.Getenv("PW_STOP_AFTER_FCHMOD_DIR"); target != "" {
+		modeVal, err := strconv.ParseUint(os.Getenv("PW_STOP_AFTER_FCHMOD_MODE"), 8, 32)
+		if err != nil {
+			t.Fatalf("parse mode: %v", err)
+		}
+		r := TreeRemoval{
+			Entries: map[string]TreeEntry{
+				".": {Rel: ".", Kind: "dir", Mode: os.FileMode(modeVal)},
+			},
+			BeforeFirstUnlink: func() error {
+				os.Exit(42)
+				return nil
+			},
+		}
+		if err := r.Remove(PathLocation(target), os.Getenv("PW_STOP_AFTER_FCHMOD_ID")); err != nil {
+			t.Fatalf("helper remove failed before stop: %v", err)
+		}
+		t.Fatal("helper did not stop at BeforeFirstUnlink")
+	}
+
+	for _, recorded := range []os.FileMode{0o500, 0o555} {
+		t.Run(fmt.Sprintf("%04o", recorded), func(t *testing.T) {
+			parent := t.TempDir()
+			dir := filepath.Join(parent, "readonly")
+			testutil.FailErr(t, "mkdir", os.Mkdir(dir, 0o700))
+			testutil.FailErr(t, "chmod readonly", os.Chmod(dir, recorded))
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+			id, err := fspath.EntryIdentity(dir)
+			testutil.FailErr(t, "identify", err)
+
+			cmd := exec.Command(os.Args[0], "-test.run=^TestTreeRemovalRecoversReadOnlyFolderStoppedAfterChmod$")
+			cmd.Env = append(os.Environ(),
+				"PW_STOP_AFTER_FCHMOD_DIR="+dir,
+				"PW_STOP_AFTER_FCHMOD_ID="+id,
+				fmt.Sprintf("PW_STOP_AFTER_FCHMOD_MODE=%o", recorded),
+			)
+			out, runErr := cmd.CombinedOutput()
+			var exitErr *exec.ExitError
+			if !errors.As(runErr, &exitErr) || exitErr.ExitCode() != 42 {
+				t.Fatalf("helper exit = %v, want 42\n%s", runErr, out)
+			}
+
+			info, err := os.Lstat(dir)
+			testutil.FailErr(t, "stat after stop", err)
+			if got := info.Mode().Perm(); got != recorded|0o700 {
+				t.Fatalf("mode after stop = %04o, want %04o", got, recorded|0o700)
+			}
+
+			// A different unexpected mode still fails postcondition.
+			testutil.FailErr(t, "chmod unexpected", os.Chmod(dir, 0o777))
+			entries := map[string]TreeEntry{".": {Rel: ".", Kind: "dir", Mode: recorded}}
+			if err := (TreeRemoval{Entries: entries}).Remove(PathLocation(dir), id); !errors.Is(err, ErrPostcondition) {
+				t.Fatalf("unexpected mode 0777 err = %v, want ErrPostcondition", err)
+			}
+
+			// Restore the stopped state (recorded|0o700) and verify recovery finishes removal.
+			testutil.FailErr(t, "restore stopped mode", os.Chmod(dir, recorded|0o700))
+			testutil.FailErr(t, "recover removal", (TreeRemoval{Entries: entries}).Remove(PathLocation(dir), id))
+			if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("folder still exists after recovery: %v", err)
+			}
+		})
+	}
 }

@@ -53,7 +53,7 @@ func TestStaticEffectRefusalFollowsInvokingTool(t *testing.T) {
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			block, err := formatter.Format(t.Context(), "COMMAND_EFFECT_NOT_ALLOWED", map[string]any{
-				"tool": tc.tool, "profile": "worker_readonly", "class": "mutation",
+				"tool": tc.tool, "profile": "worker_readonly", "class": "mutation", "refusal_cause": "profile",
 			})
 			testutil.FailErr(t, "format effect refusal", err)
 			if !strings.Contains(block, tc.want) {
@@ -362,7 +362,7 @@ func assertAskBlockedNativeToolAndExternalLaunch(t *testing.T, renderToolReject 
 	rawExt, _ := renderToolReject(t, extRej, map[string]any{"can_command": true})
 	for _, want := range []string{
 		"External launch `pytest` inside command is unavailable in Ask mode.",
-		"earlier completed statements remain authoritative",
+		"Ask mode runs only read-only native command utilities and bundled Git inspection without launching external programs.",
 		"switch to Agent mode",
 	} {
 		if !strings.Contains(rawExt, want) {
@@ -483,6 +483,7 @@ func assertAskIndependentWorkerProfileRestriction(t *testing.T, renderToolReject
 		Data: map[string]any{
 			"tool":          "command",
 			"profile":       "worker_readonly",
+			"refusal_cause": "profile",
 			"command":       "find",
 			"mode":          "-delete",
 			"class":         "mutation",
@@ -509,6 +510,7 @@ func assertAskIndependentWorkerProfileRestriction(t *testing.T, renderToolReject
 		Data: map[string]any{
 			"tool":          "command",
 			"profile":       "web_research",
+			"refusal_cause": "profile",
 			"command":       "find",
 			"mode":          "-delete",
 			"class":         "mutation",
@@ -519,7 +521,7 @@ func assertAskIndependentWorkerProfileRestriction(t *testing.T, renderToolReject
 		},
 	}
 	rawMixedWithForm, _ := renderToolReject(t, mixedWithFormRej, map[string]any{"can_command": true})
-	if !strings.Contains(rawMixedWithForm, "Available forms on this surface: find [default-predicates-print].") || strings.Contains(rawMixedWithForm, "read-only") {
+	if !strings.Contains(rawMixedWithForm, "Available forms for this command here: find [default-predicates-print].") || strings.Contains(rawMixedWithForm, "read-only") {
 		t.Fatalf("mixed profile expected_form fallback mislabeled surface as read-only:\n%s", rawMixedWithForm)
 	}
 
@@ -528,6 +530,7 @@ func assertAskIndependentWorkerProfileRestriction(t *testing.T, renderToolReject
 		Data: map[string]any{
 			"tool":          "command",
 			"profile":       "web_research",
+			"refusal_cause": "profile",
 			"command":       "mkdir",
 			"mode":          "create",
 			"class":         "mutation",
@@ -537,7 +540,7 @@ func assertAskIndependentWorkerProfileRestriction(t *testing.T, renderToolReject
 		},
 	}
 	rawMixedNoForm, _ := renderToolReject(t, mixedNoFormRej, map[string]any{"can_command": true})
-	if !strings.Contains(rawMixedNoForm, "Do not retry this operation on the active surface.") || strings.Contains(rawMixedNoForm, "read-only") {
+	if !strings.Contains(rawMixedNoForm, "No form of this operation can run here.") || strings.Contains(rawMixedNoForm, "read-only") {
 		t.Fatalf("mixed profile no-form fallback mislabeled surface as read-only:\n%s", rawMixedNoForm)
 	}
 }
@@ -547,7 +550,7 @@ func assertAskPairedCommandEffectNotAllowedRenders(t *testing.T, renderToolRejec
 		Code: policycode.CommandEffectNotAllowed,
 		Data: map[string]any{
 			"tool":          "command",
-			"session_mode":  "ask",
+			"refusal_cause": "ask_mode",
 			"command":       "find",
 			"mode":          "-delete",
 			"class":         "mutation",
@@ -561,9 +564,9 @@ func assertAskPairedCommandEffectNotAllowedRenders(t *testing.T, renderToolRejec
 	rawAskAlt, _ := renderToolReject(t, askAltRej, map[string]any{"can_command": true})
 	for _, want := range []string{
 		"`find` (`-delete`) at 1:1 is unavailable in Ask mode.",
-		"Ask mode permits only read-only inspection and blocks `mutation`.",
+		"Ask mode limits this invocation to read-only inspection and blocks `mutation`.",
 		"Run `find src -name '*.tmp'` to list the paths selected for deletion and report the affected files without deleting them.",
-		"explain that the user can switch to Agent mode if they want you to apply the change.",
+		"explain that the user can switch to Agent mode if they want this operation to run.",
 	} {
 		if !strings.Contains(rawAskAlt, want) {
 			t.Fatalf("Ask COMMAND_EFFECT_NOT_ALLOWED with alternative missing %q:\n%s", want, rawAskAlt)
@@ -576,7 +579,7 @@ func assertAskPairedCommandEffectNotAllowedRenders(t *testing.T, renderToolRejec
 		Code: policycode.CommandEffectNotAllowed,
 		Data: map[string]any{
 			"tool":          "command",
-			"session_mode":  "ask",
+			"refusal_cause": "ask_mode",
 			"command":       "find",
 			"mode":          "-delete",
 			"class":         "mutation",
@@ -585,10 +588,10 @@ func assertAskPairedCommandEffectNotAllowedRenders(t *testing.T, renderToolRejec
 		},
 	}
 	rawAskUnknownReach, _ := renderToolReject(t, askUnknownRej, nil)
-	if strings.Contains(rawAskUnknownReach, "Run `find src -name '*.tmp'`") || strings.Contains(rawAskUnknownReach, "Load `command`") || strings.Contains(rawAskUnknownReach, "Available read-only forms") {
+	if strings.Contains(rawAskUnknownReach, "Run `find src -name '*.tmp'`") || strings.Contains(rawAskUnknownReach, "Load `command`") || strings.Contains(rawAskUnknownReach, "Available forms") {
 		t.Fatalf("unknown reach still rendered concrete command remedy or unverified availability:\n%s", rawAskUnknownReach)
 	}
-	if !strings.Contains(rawAskUnknownReach, "Fix: Do not retry this operation on the active read-only surface.") {
+	if !strings.Contains(rawAskUnknownReach, "Fix: No form of this operation can run here.") {
 		t.Fatalf("unknown reach missing grounded fallback:\n%s", rawAskUnknownReach)
 	}
 
@@ -596,7 +599,7 @@ func assertAskPairedCommandEffectNotAllowedRenders(t *testing.T, renderToolRejec
 		Code: policycode.CommandEffectNotAllowed,
 		Data: map[string]any{
 			"tool":              "command",
-			"session_mode":      "ask",
+			"refusal_cause":     "ask_mode",
 			"command":           "sed",
 			"mode":              "-i",
 			"class":             "mutation",
@@ -617,7 +620,7 @@ func assertAskPairedCommandEffectNotAllowedRenders(t *testing.T, renderToolRejec
 		Code: policycode.CommandEffectNotAllowed,
 		Data: map[string]any{
 			"tool":          "command",
-			"session_mode":  "ask",
+			"refusal_cause": "ask_mode",
 			"command":       "mkdir",
 			"mode":          "create",
 			"class":         "mutation",
@@ -628,7 +631,7 @@ func assertAskPairedCommandEffectNotAllowedRenders(t *testing.T, renderToolRejec
 	rawAskNoAlt, _ := renderToolReject(t, askNoAltRej, map[string]any{"can_command": true})
 	for _, want := range []string{
 		"`mkdir` (`create`) at 1:1 is unavailable in Ask mode.",
-		"Do not retry this operation on the active read-only surface.",
+		"No form of this operation can run here.",
 	} {
 		if !strings.Contains(rawAskNoAlt, want) {
 			t.Fatalf("Ask COMMAND_EFFECT_NOT_ALLOWED without alternative missing %q:\n%s", want, rawAskNoAlt)
@@ -639,8 +642,7 @@ func assertAskPairedCommandEffectNotAllowedRenders(t *testing.T, renderToolRejec
 		Code: policycode.CommandEffectNotAllowed,
 		Data: map[string]any{
 			"tool":              "command",
-			"session_mode":      "agent",
-			"mode_denied":       true,
+			"refusal_cause":     "started_in_ask_mode",
 			"command":           "sed",
 			"mode":              "-i",
 			"class":             "mutation",
@@ -654,9 +656,9 @@ func assertAskPairedCommandEffectNotAllowedRenders(t *testing.T, renderToolRejec
 	rawDelayedEff, _ := renderToolReject(t, delayedEffectRej, map[string]any{"can_command": true})
 	for _, want := range []string{
 		"`sed` (`-i`) at 2:1 was refused under launch-time Ask authority.",
-		"This invocation started while Ask mode was active and kept its launch-time read-only authority across the session upgrade, which blocks `mutation`.",
-		"Earlier statements in this program remain authoritative (`observed`); do not replay completed work.",
-		"Agent mode is now active for new calls; if the change is still needed, issue a fresh Agent-mode call under current permissions without replaying already completed statements.",
+		"This invocation started while Ask mode was active and kept its launch-time read-only authority after the session switched to Agent mode, which blocks `mutation`.",
+		"Earlier statements in this program already completed (`observed`) and remain in place; do not replay them.",
+		"Agent mode is now active for new calls; if the operation is still needed, issue a fresh Agent-mode call under current permissions without repeating statements that already completed.",
 	} {
 		if !strings.Contains(rawDelayedEff, want) {
 			t.Fatalf("delayed COMMAND_EFFECT_NOT_ALLOWED missing %q:\n%s", want, rawDelayedEff)
@@ -671,8 +673,7 @@ func assertAskDelayedRefusalAfterUpgradePastTense(t *testing.T, renderToolReject
 	delayedRej := tools.AskModeReject("command")
 	delayedRej.Data["command"] = "pytest"
 	delayedRej.Data["reason"] = "external_exec"
-	delayedRej.Data["session_mode"] = "agent"
-	delayedRej.Data["mode_denied"] = true
+	delayedRej.Data["refusal_cause"] = "started_in_ask_mode"
 	rawDelayed, parsedDelayed := renderToolReject(t, delayedRej, map[string]any{"can_command": true})
 	for _, want := range []string{
 		"refused under launch-time Ask authority",

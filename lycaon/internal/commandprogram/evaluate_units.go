@@ -119,6 +119,7 @@ func (f *frame) source(ctx context.Context, s commandsurface.Statement, fields F
 	g.parent.SourceUnitID = captured.Pin.SourceID
 	g.unit = captured.Pin.SourceID
 	g.sources = f.sources + 1
+	g.written = captured.Origins
 	g.returnable = true
 	sig, err := g.statements(ctx, lease.Plan.Statements)
 	result := ordinaryResult(f.state.control.Status())
@@ -184,6 +185,7 @@ func (f *frame) background(ctx context.Context, s commandsurface.Statement) erro
 	job.parent, job.loops, job.returnable, job.starts = run.inv, 0, false, newStatementStarts(run.inv.SourceUnitID, s.Span)
 	// A job answers for itself; the program sees its status only through wait.
 	job.check, job.work, job.upstream = nil, nil, nil
+	job.failureHandled, job.errexitIgnored = false, false
 	job.leave(s)
 	statement := s
 	statement.Background = false

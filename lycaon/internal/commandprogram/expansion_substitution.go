@@ -59,6 +59,9 @@ func (e *WordExpander) substitute(ctx context.Context, r *expansionRun, part com
 	if result.Terminal != toolcontract.ProducerCompleted || !result.StopCode.IsZero() {
 		return "", &SubstitutionError{Node: part.ID, Span: part.Span, Result: result}
 	}
+	if holder, ok := r.scope.(interface{ takes(ContentOrigins) }); ok {
+		holder.takes(output.contentOrigins())
+	}
 	text := output.trimmed()
 	if bytes.IndexByte(text, 0) >= 0 {
 		return "", invalidValue(part.Span, "substitution output without NUL bytes")
@@ -80,6 +83,20 @@ type substitutionOutput struct {
 	mu      sync.Mutex
 	buffer  bytes.Buffer
 	refused error
+	origins ContentOrigins
+}
+
+// AddOrigins notes where the content came from that the unit writes.
+func (o *substitutionOutput) AddOrigins(held bool, urls []string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.origins.Add(ContentOrigins{Held: held, URLs: urls})
+}
+
+func (o *substitutionOutput) contentOrigins() ContentOrigins {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.origins
 }
 
 func (o *substitutionOutput) Write(p []byte) (int, error) {

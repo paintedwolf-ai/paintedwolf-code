@@ -334,7 +334,11 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 			}
 			if run.runErr == nil && result.facts.Succeeded() {
 				renewsRepetition := run.advancesRepetitionContext() || strings.EqualFold(strings.TrimSpace(run.call.Name), toolcontract.ToolTerminalSend)
-				_ = l.Nudges.recordDoomLoopAttempt(ctx, run.sessionID, run.responseID, run.call.Name, run.call.Args, nil, renewsRepetition)
+				if renewsRepetition && run.knownUnchanged() && l.Nudges.Deps.DoomLoop != nil {
+					_ = l.Nudges.Deps.DoomLoop.RecordUnchanged(ctx, run.sessionID, run.responseID, run.call.Name, run.call.Args)
+				} else {
+					_ = l.Nudges.recordDoomLoopAttempt(ctx, run.sessionID, run.responseID, run.call.Name, run.call.Args, nil, renewsRepetition)
+				}
 			}
 		}
 		cutOffAndRefused := result.interruption != nil && (result.reject != nil || result.facts.Resolution() == api.ToolResultOutcomeRejected)

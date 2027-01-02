@@ -25,8 +25,9 @@ func visualShowFacts(t *testing.T, offered, requestable []string) map[string]any
 			Tools:          tools,
 			CommandEffects: toolcontract.AllCommandEffects(),
 		}},
-		RootCount: 1,
-		WebSearch: true,
+		RootCount:   1,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "worker",
 		Plan:      toolsurface.Compile(offered, requestable),
@@ -131,10 +132,11 @@ func TestMergeCoordinatorPromptVarsInvestigateFloorAsksForCapture(t *testing.T) 
 	plan, err := prompts.CompileSurfacePlan("implement_investigate", 1)
 	testutil.FailErr(t, "CompileSurfacePlan", err)
 	loadedReader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   1,
+		HasGit:      true,
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_investigate",

@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "WORKER_WRITE_WITHOUT_BRANCH"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:worker_write
+x-paintedwolf-decided-by: host
 message: worker mutation blocked — no write branch is active
 what: Worker mutation on **{{ paintedwolf.path }}** blocked — no private write branch for this job.
 cause: This worker job has no active private write branch.

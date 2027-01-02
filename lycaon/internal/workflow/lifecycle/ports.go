@@ -2,7 +2,6 @@ package lifecycle
 
 import (
 	"context"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/session/store"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -37,10 +36,6 @@ type Sessions interface {
 	Get(ctx context.Context, id string) (*api.Session, error)
 }
 
-type Turns interface {
-	LatestTurnProgress(ctx context.Context, sessionID string) (time.Time, error)
-}
-
 type WorkerStop interface {
 	CancelWorkersByRunID(context.Context, string, string) error
 	SettleWorkerCancellationsByRunID(context.Context, string, string) error
@@ -67,7 +62,6 @@ type Plans interface {
 }
 type Approvals interface {
 	AutoApproveOnPhase(context.Context, *api.WorkflowRun, workflowdef.Manifest, workflowdef.PhaseDef, map[string]any) (map[string]any, error)
-	AwaitsHumanApproval(context.Context, *api.WorkflowRun, map[string]any) (bool, error)
 }
 
 type Phases interface {
@@ -80,9 +74,6 @@ type RequestAdmission interface {
 	NotifyAccepted(context.Context, string, string)
 	ScreenRequest(context.Context, string, string) string
 }
-type RequestRecovery interface {
-	ResumeResolvedRequestPhase(context.Context, *api.WorkflowRun) (bool, error)
-}
 type FeedbackNotifications interface {
 	NotifyPending(context.Context, string, map[string]any)
 }
@@ -92,13 +83,8 @@ type AskCancellation interface {
 
 type Settlement interface {
 	ReconcileRun(context.Context, string) (*api.WorkflowRun, error)
-	EntryOwesWork(context.Context, *api.WorkflowRun) (bool, error)
 }
 
 type Ambient interface {
 	EnsureSessionWorkflow(context.Context, string) (*api.WorkflowRun, error)
-}
-
-type Reports interface {
-	RecoverReportDelivery(context.Context, *api.WorkflowRun) (bool, error)
 }

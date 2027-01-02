@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "FETCH_URL_INVALID_URL"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:fetch_url
+x-paintedwolf-decided-by: host
 message: fetch_url URL is invalid
 what: fetch_url rejected the URL input.
 cause: 'URL validation reported: {{ paintedwolf.detail }}. An absolute HTTP(S) URL with a host is required.'

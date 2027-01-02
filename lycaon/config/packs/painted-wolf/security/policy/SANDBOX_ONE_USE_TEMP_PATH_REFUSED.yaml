@@ -11,6 +11,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-decided-by: host
 x-paintedwolf-families: [isolation]
 message: the sandbox refused a one-use temporary path
 what: 'In `{{ tool }}`, the sandbox refused access to one-use temporary paths {{ paintedwolf.refused_one_use_temp_paths }}.'

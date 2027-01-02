@@ -258,6 +258,30 @@ func (r VerificationRun) Outcome() (VerificationSettlement, bool) {
 	}
 }
 
+// ReadCheckLedger reads the session's progress snapshot together with its open
+// and settled check runs in one read-only transaction so the decision on a
+// check and its runs cannot disagree across a concurrent settlement.
+func (s *VerificationBindingStore) ReadCheckLedger(ctx context.Context, rootSessionID string) (snapshot progress.Snapshot, pending []ProgramObjectiveBinding, settled []VerificationSettlement, err error) {
+	if s == nil || s.database == nil || rootSessionID == "" {
+		return progress.Snapshot{}, nil, nil, nil
+	}
+	tx, err := s.database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return progress.Snapshot{}, nil, nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	snapshot, err = progress.SnapshotTx(ctx, tx, rootSessionID)
+	if err != nil {
+		return progress.Snapshot{}, nil, nil, err
+	}
+	runs, err := VerificationRuns(ctx, tx, rootSessionID)
+	if err != nil {
+		return progress.Snapshot{}, nil, nil, err
+	}
+	pending, settled = splitCheckRuns(runs)
+	return snapshot, pending, settled, nil
+}
+
 // ListCheckRuns returns, from one read, the bindings of the session's runs that
 // can still end and how each finished program run of its checks ended. A run
 // whose program ended without a record of it is told from the program's own state.
@@ -274,6 +298,11 @@ func (s *VerificationBindingStore) ListCheckRuns(ctx context.Context, rootSessio
 	if err != nil {
 		return nil, nil, err
 	}
+	pending, settled = splitCheckRuns(runs)
+	return pending, settled, nil
+}
+
+func splitCheckRuns(runs []VerificationRun) (pending []ProgramObjectiveBinding, settled []VerificationSettlement) {
 	for _, run := range runs {
 		if run.Running() {
 			pending = append(pending, bindingOf(run.Run))
@@ -282,7 +311,7 @@ func (s *VerificationBindingStore) ListCheckRuns(ctx context.Context, rootSessio
 		}
 	}
 	slices.SortStableFunc(settled, func(a, b VerificationSettlement) int { return a.SettledAt.Compare(b.SettledAt) })
-	return pending, settled, nil
+	return pending, settled
 }
 
 func settlementOf(run VerificationRun) VerificationSettlement {

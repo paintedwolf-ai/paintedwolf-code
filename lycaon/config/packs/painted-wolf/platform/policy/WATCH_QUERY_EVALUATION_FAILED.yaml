@@ -10,6 +10,7 @@ when: paintedwolf.rejection_code == "WATCH_QUERY_EVALUATION_FAILED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:watch
+x-paintedwolf-decided-by: outside
 message: The query has no answer ({{ paintedwolf.rejection_reason }})
 what: The command ended without watching the query, because it has no answer.
 cause: '{{ paintedwolf.reason_cause }}'

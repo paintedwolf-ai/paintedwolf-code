@@ -3,6 +3,7 @@ package project
 import (
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // folderLocks orders folder changes and chat database publication within one
@@ -15,7 +16,8 @@ type folderLocks struct {
 
 type folderLock struct {
 	sync.Mutex
-	changes atomic.Uint64 // committed folder changes; advanced under the lock
+	changes         atomic.Uint64 // committed folder changes; advanced under the lock
+	lastPromotionAt time.Time     // monotonic timestamp so successive promotions get distinct IDs
 }
 
 func (l *folderLocks) project(id string) *folderLock {

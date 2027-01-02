@@ -28,6 +28,13 @@ func ResolveObservation(roots CitationRoots, ev Ledger, handle string, triple Tr
 		out.Path = path
 	}
 	matched, reason := VerifyRecord(rec, Claim{Handle: handle, Path: out.Path, Line: out.Line, Excerpt: out.Excerpt})
+	if !matched && out.Excerpt != "" {
+		if decoded, ok := DecodeEscapedExcerpt(out.Excerpt); ok {
+			if dMatched, _ := VerifyRecord(rec, Claim{Handle: handle, Path: out.Path, Line: out.Line, Excerpt: decoded}); dMatched {
+				matched, reason, out.Excerpt = true, "", decoded
+			}
+		}
+	}
 	out.Reason = reason
 	if matched {
 		out.Verdict = VerdictMatched
@@ -38,9 +45,18 @@ func ResolveObservation(roots CitationRoots, ev Ledger, handle string, triple Tr
 		// Re-anchor within the explicit observation when the excerpt matches
 		// exactly one delivered line of this record; zero or multiple matches
 		// stay VerdictUnverifiable.
-		if anchors := ExcerptAnchors(rec, out.Path, out.Excerpt); len(anchors) == 1 {
+		anchors := ExcerptAnchors(rec, out.Path, out.Excerpt)
+		anchorExcerpt := out.Excerpt
+		if len(anchors) == 0 {
+			if decoded, ok := DecodeEscapedExcerpt(out.Excerpt); ok && ExcerptMeaningful(decoded) {
+				anchors = ExcerptAnchors(rec, out.Path, decoded)
+				anchorExcerpt = decoded
+			}
+		}
+		if len(anchors) == 1 {
 			out.LineCorrectedFrom = out.Line
 			out.Line = anchors[0]
+			out.Excerpt = anchorExcerpt
 			out.Reason = ""
 			out.Verdict = VerdictMatched
 		}

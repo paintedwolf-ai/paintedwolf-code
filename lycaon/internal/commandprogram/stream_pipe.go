@@ -7,6 +7,7 @@ import (
 	"errors"
 	"hash"
 	"io"
+	"slices"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -47,19 +48,21 @@ func (consumerClosedError) Is(target error) bool {
 // BytePipe carries exact producer bytes without a display projection or an
 // intermediate buffer. Writes return only after consumption or stream closure.
 type BytePipe struct {
-	identity        *consumerEndpointIdentity
-	stream          *pipeRendezvous
-	budget          *ByteBudget
-	done            chan struct{}
-	once            sync.Once
-	mu              sync.Mutex
-	digest          hash.Hash
-	completion      StreamCompletion
-	terminalError   error
-	mapping         pipeMappings
-	originsExternal bool
-	origins         []string
-	negotiation     *stageNegotiation
+	identity      *consumerEndpointIdentity
+	stream        *pipeRendezvous
+	budget        *ByteBudget
+	done          chan struct{}
+	once          sync.Once
+	mu            sync.Mutex
+	digest        hash.Hash
+	completion    StreamCompletion
+	terminalError error
+	mapping       pipeMappings
+	origins       ContentOrigins
+	onOrigins     []func(bool, []string)
+	// originSource is asked before each write, when the writer is an operand.
+	originSource func() ContentOrigins
+	negotiation  *stageNegotiation
 }
 
 // pipeMappings holds the producer's source mappings in stream coordinates.
@@ -127,7 +130,20 @@ func (p *BytePipe) Write(b []byte) (int, error) {
 // WriteLocated is Write that also reports the stream offset of b.
 func (p *BytePipe) WriteLocated(b []byte) (int, int64, error) { return p.write(b, nil) }
 
+func (p *BytePipe) setOriginSource(read func() ContentOrigins) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.originSource = read
+}
+
 func (p *BytePipe) write(b []byte, activity *ExecutionWait) (int, int64, error) {
+	p.mu.Lock()
+	source := p.originSource
+	p.mu.Unlock()
+	if source != nil && len(b) > 0 {
+		origins := source()
+		p.AddOrigins(origins.Held, origins.URLs)
+	}
 	if p.negotiation != nil {
 		p.negotiation.decline("producer_wrote_raw_bytes")
 	}
@@ -255,22 +271,34 @@ func (p *BytePipe) AddOrigins(held bool, urls []string) {
 		return
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.originsExternal = true
-	for _, u := range urls {
-		if u == "" {
-			continue
-		}
-		found := false
-		for _, existing := range p.origins {
-			if existing == u {
-				found = true
-				break
-			}
-		}
-		if !found {
-			p.origins = append(p.origins, u)
-		}
+	beforeHeld := p.origins.Held
+	beforeLen := len(p.origins.URLs)
+	p.origins.Add(ContentOrigins{Held: true, URLs: urls})
+	changed := !beforeHeld || len(p.origins.URLs) != beforeLen
+	var listeners []func(bool, []string)
+	if changed && len(p.onOrigins) > 0 {
+		listeners = slices.Clone(p.onOrigins)
+	}
+	currentURLs := slices.Clone(p.origins.URLs)
+	p.mu.Unlock()
+	for _, fn := range listeners {
+		fn(true, currentURLs)
+	}
+}
+
+// OnOrigins calls fn when external origins arrive on this pipe, including any
+// already recorded.
+func (p *BytePipe) OnOrigins(fn func(held bool, urls []string)) {
+	if fn == nil {
+		return
+	}
+	p.mu.Lock()
+	p.onOrigins = append(p.onOrigins, fn)
+	held := p.origins.Held
+	urls := slices.Clone(p.origins.URLs)
+	p.mu.Unlock()
+	if held {
+		fn(true, urls)
 	}
 }
 
@@ -278,15 +306,7 @@ func (p *BytePipe) AddOrigins(held bool, urls []string) {
 func (p *BytePipe) Origins() (bool, []string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.originsExternal && len(p.origins) == 0 {
-		return false, nil
-	}
-	var out []string
-	if len(p.origins) > 0 {
-		out = make([]string, len(p.origins))
-		copy(out, p.origins)
-	}
-	return true, out
+	return p.origins.Held, slices.Clone(p.origins.URLs)
 }
 
 // ConsumerClosed reports whether the downstream consumer closed this pipe.
@@ -329,6 +349,9 @@ func (c pipeConsumer) Close() error { return c.pipe.CloseConsumer() }
 
 // Origins returns whether this pipe carries external content and any origin URLs.
 func (c pipeConsumer) Origins() (bool, []string) { return c.pipe.Origins() }
+
+// OnOrigins forwards late external origins from this pipe.
+func (c pipeConsumer) OnOrigins(fn func(held bool, urls []string)) { c.pipe.OnOrigins(fn) }
 
 // SettledSourceMappings implements MappedInput.
 func (c pipeConsumer) SettledSourceMappings(ctx context.Context) ([]toolcontract.StreamSourceMapping, error) {

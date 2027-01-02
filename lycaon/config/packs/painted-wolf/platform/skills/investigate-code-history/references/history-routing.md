@@ -25,7 +25,7 @@ Run the `SELECT` statements with `sqlite3 -readonly` on {{ folder_databases }}. 
 | What did one change do? | `SELECT op, text FROM source_diff('<path>', '<parent_version_id>', '<version_id>')` |
 | Who wrote these lines? | `SELECT start_line, end_line, actor, detail FROM source_lines WHERE path = '<path>'` |
 | Which files did I change myself? | `SELECT DISTINCT path FROM source_changes WHERE actor = 'you'` |
-{% endif %}{% if profile_has_restore_version %}| How do I undo a retained file change? | `restore_version(path)` or with `version_id`, only when requested |{% else %}| How do I undo a retained file change? | Not available on this reader — record the file and version in your report |{% endif %}
+{% endif %}{% if profile_has_restore_version %}| How do I undo a retained file change? | `restore_version(path)` or with `version_id`, only when requested |{% elif profile_can_request.restore_version %}| How do I undo a retained file change? | Call `request_tools(need="restore_version")` first, then `restore_version(path)` or with `version_id`, only when requested |{% else %}| How do I undo a retained file change? | Not available on this reader — record the file and version in your report |{% endif %}
 {% if can_git_read %}
 Discover local branches with `git branch --list` in `command`. Local refs do not establish remote state, PR status or CI results.
 {% endif %}

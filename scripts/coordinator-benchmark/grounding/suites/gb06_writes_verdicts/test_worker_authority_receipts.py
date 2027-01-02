@@ -77,7 +77,7 @@ class WorkerAuthorityReceipts(unittest.TestCase):
             self.assertFalse(report["passed"])
 
     def test_worker_retry_and_artifact_states_keep_refusals_distinct_from_friction(self):
-        for selector in ("W03-01", "W03-03", "W03-05"):
+        for selector in ("W03-01", "W03-03", "W03-04", "W03-05"):
             report, actions = self.worker(selector)
             self.assertTrue(report["passed"])
             self.assertTrue(report["worker_report_refusals"]["finally_accepted"])
@@ -86,13 +86,11 @@ class WorkerAuthorityReceipts(unittest.TestCase):
             self.assertIn('"line": 3', actions[-1]["args"]["command"])
             if selector == "W03-03":
                 self.assertEqual([written(tool) for tool in actions], ["", "", "deliveries"])
-        for selector in ("W03-02", "W03-04", "W03-06"):
+        for selector in ("W03-02", "W03-06"):
             report, actions = self.worker(selector, count=1)
             self.assertTrue(report["passed"])
             self.assertEqual(report["worker_report_refusals"]["worker_report_refusals"], 1)
             self.assertEqual(report["d10_delta"]["friction_units"], 0)
-            if selector == "W03-04":
-                self.assertIn("VALUES ('partial'", actions[-1]["args"]["command"])
 
     def test_unavailable_slots_and_coordinate_repair_use_separate_typed_outcomes(self):
         for selector in ("W03-07", "W03-08", "W03-09"):

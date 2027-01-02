@@ -218,13 +218,29 @@ func DiagnosticFactsFromData(data map[string]any) map[string]any {
 			out["paintedwolf.secret_place_non_sink_option"] = true
 		}
 	}
-	if mode, ok := data["session_mode"].(string); ok && mode == "agent" {
-		out["paintedwolf.mode_denied"] = true
+	if cause, ok := data["refusal_cause"].(string); ok && cause != "" {
+		switch cause {
+		case "ask_mode":
+			out["paintedwolf.refusal_cause_ask_mode"] = true
+		case "started_in_ask_mode":
+			out["paintedwolf.refusal_cause_started_in_ask_mode"] = true
+		case "posture":
+			out["paintedwolf.refusal_cause_posture"] = true
+		case "step":
+			out["paintedwolf.refusal_cause_step"] = true
+		case "profile":
+			out["paintedwolf.refusal_cause_profile"] = true
+		}
 	}
 	if execOutcome, ok := data["command_execution"].(string); ok && execOutcome != "" {
 		if _, exists := out["paintedwolf.execution_outcome"]; !exists {
 			out["paintedwolf.execution_outcome"] = execOutcome
 		}
+	}
+	if completed, ok := positiveInt(data["program_completed_effects"]); ok && completed > 0 {
+		out["paintedwolf.prior_statements_completed"] = true
+	} else if execOutcome, _ := out["paintedwolf.execution_outcome"].(string); execOutcome != "" && execOutcome != string(toolcontract.CommandExecutionNotStarted) {
+		out["paintedwolf.prior_statements_completed"] = true
 	}
 	if nextAction, _ := out["paintedwolf.next_action"].(string); nextAction != "" {
 		if flag, ok := nextActionFlags[nextAction]; ok {
@@ -256,4 +272,17 @@ func publishKey(key string) string {
 		return key
 	}
 	return HostFactNamespace + "." + key
+}
+
+func positiveInt(raw any) (int64, bool) {
+	switch v := raw.(type) {
+	case int:
+		return int64(v), v > 0
+	case int64:
+		return v, v > 0
+	case float64:
+		return int64(v), v > 0
+	default:
+		return 0, false
+	}
 }

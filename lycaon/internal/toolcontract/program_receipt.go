@@ -129,6 +129,9 @@ type ProgramChildSettlement struct {
 	Conflict *RevisionConflict
 	// ConsumerClosedExecutions are authoritatively settled by this pipeline.
 	ConsumerClosedExecutions []string
+	// FailureHandled reports that the program dealt with this execution's
+	// exit status (condition, negation, or left side of && / ||).
+	FailureHandled bool
 }
 
 // RevisionConflict records a stale destination. It requires fresh preparation;

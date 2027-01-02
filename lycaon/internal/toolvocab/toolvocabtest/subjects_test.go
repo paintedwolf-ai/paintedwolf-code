@@ -172,9 +172,10 @@ func testDeferredAndHistoricalSubjects(
 		engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{Catalog: eff})
 		closeoutOnlyProfile := []sandbox.ToolProfile{{ID: "closeout_only", Tools: map[string]bool{"secret_generate": true}}}
 		closeoutSelfReader, err := prompts.NewReader(prompts.HostFacts{
-			Profiles:  closeoutOnlyProfile,
-			Schemas:   schemas,
-			RootCount: 1,
+			Profiles:    closeoutOnlyProfile,
+			Schemas:     schemas,
+			RootCount:   1,
+			SessionMode: "agent",
 		}, prompts.TurnProjection{
 			ProfileID: "closeout_only",
 			Declared:  true,
@@ -224,9 +225,10 @@ func testDeferredAndHistoricalSubjects(
 
 		zeroToolProfile := []sandbox.ToolProfile{{ID: "zero_closeout", Tools: map[string]bool{}}}
 		zeroSelfReader, err := prompts.NewReader(prompts.HostFacts{
-			Profiles:  zeroToolProfile,
-			Schemas:   schemas,
-			RootCount: 1,
+			Profiles:    zeroToolProfile,
+			Schemas:     schemas,
+			RootCount:   1,
+			SessionMode: "agent",
 		}, prompts.TurnProjection{
 			ProfileID: "zero_closeout",
 			Declared:  true,
@@ -327,10 +329,11 @@ func TestClaimGrammarReadsMentionsAndLoaderCalls(t *testing.T) {
 
 	planWithEditAndPageDeferred := toolsurface.Compile([]string{"command", "request_tools"}, []string{"edit", "page_open"})
 	readerWithEditReq, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  customProfiles,
-		Schemas:   mergedSchemas,
-		RootCount: 1,
-		HasGit:    true,
+		Profiles:    customProfiles,
+		Schemas:     mergedSchemas,
+		RootCount:   1,
+		HasGit:      true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "test_floor",
 		Plan:      planWithEditAndPageDeferred,
@@ -413,9 +416,10 @@ func TestClaimGrammarReadsMentionsAndLoaderCalls(t *testing.T) {
 	t.Run("request_tools must name a requestable tool", func(t *testing.T) {
 		planWithoutEdit := toolsurface.Compile([]string{"command", "request_tools"}, []string{"page_open"})
 		readerWithoutEdit, rErr := prompts.NewReader(prompts.HostFacts{
-			Profiles:  customProfiles,
-			Schemas:   mergedSchemas,
-			RootCount: 1,
+			Profiles:    customProfiles,
+			Schemas:     mergedSchemas,
+			RootCount:   1,
+			SessionMode: "agent",
 		}, prompts.TurnProjection{
 			ProfileID: "test_floor",
 			Plan:      planWithoutEdit,
@@ -477,10 +481,11 @@ func TestPostLoadSchemaProjectionAndLoadingOnlyAuthority(t *testing.T) {
 	plan := toolsurface.Compile([]string{"request_tools"}, []string{"command", "edit"})
 
 	fullReader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  fullProfiles,
-		Schemas:   mergedSchemas,
-		RootCount: 1,
-		HasGit:    true,
+		Profiles:    fullProfiles,
+		Schemas:     mergedSchemas,
+		RootCount:   1,
+		HasGit:      true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "postload_full",
 		Plan:      plan,
@@ -488,10 +493,11 @@ func TestPostLoadSchemaProjectionAndLoadingOnlyAuthority(t *testing.T) {
 	})
 	testutil.FailErr(t, "full reader", err)
 	roReader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  roProfiles,
-		Schemas:   mergedSchemas,
-		RootCount: 1,
-		HasGit:    true,
+		Profiles:    roProfiles,
+		Schemas:     mergedSchemas,
+		RootCount:   1,
+		HasGit:      true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "postload_ro",
 		Plan:      plan,
@@ -598,10 +604,11 @@ func TestPostLoadCommandModeAdmission(t *testing.T) {
 	testutil.FailErr(t, "catalog", err)
 	plan := toolsurface.Compile([]string{"request_tools"}, []string{"command"})
 	roReader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  roProfiles,
-		Schemas:   stockSchemas,
-		RootCount: 1,
-		HasGit:    true,
+		Profiles:    roProfiles,
+		Schemas:     stockSchemas,
+		RootCount:   1,
+		HasGit:      true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: "postload_cmd_ro",
 		Plan:      plan,

@@ -19,7 +19,7 @@ func (v *Variables) assignScalar(ctx context.Context, name string, item scalarAs
 		if err := assignable(v.bounds, name, item.value); err != nil {
 			return err
 		}
-		return v.store(ctx, name, variable{value: item.value, missingFolder: item.missingFolder, set: true, own: true, exported: current.exported})
+		return v.store(ctx, name, variable{value: item.value, missingFolder: item.missingFolder, set: true, own: true, exported: current.exported, origins: v.taken})
 	}
 	if err := v.appendable(name, current.value, item.value); err != nil {
 		return err
@@ -29,7 +29,7 @@ func (v *Variables) assignScalar(ctx context.Context, name string, item scalarAs
 		if item.missingFolder == "" {
 			item.missingFolder = current.missingFolder
 		}
-		return variable{value: current.value + item.value, missingFolder: item.missingFolder, set: true, own: true, exported: current.exported}
+		return variable{value: current.value + item.value, missingFolder: item.missingFolder, set: true, own: true, exported: current.exported, origins: current.origins.and(v.taken)}
 	})
 }
 
@@ -79,7 +79,7 @@ func (v *Variables) assignIndex(ctx context.Context, name string, index int64, i
 			}
 		}
 		elements[index] = item
-		return indexedVariable(elements, current.exported)
+		return indexedVariable(elements, current.exported, current.origins.and(v.taken))
 	})
 }
 
@@ -119,15 +119,16 @@ func (v *Variables) assignArray(ctx context.Context, name string, items []scalar
 	}
 	return v.replace(ctx, name, size, func() variable {
 		var elements map[int64]scalarAssignment
+		origins := v.taken
 		if appendMode {
-			elements = copyElements(current)
+			elements, origins = copyElements(current), current.origins.and(v.taken)
 		} else {
 			elements = make(map[int64]scalarAssignment, len(items))
 		}
 		for i, item := range items {
 			elements[start+int64(i)] = item
 		}
-		return indexedVariable(elements, current.exported)
+		return indexedVariable(elements, current.exported, origins)
 	})
 }
 
@@ -162,7 +163,7 @@ func copyElements(current variable) map[int64]scalarAssignment {
 // borrows the immutable projections without copying them.
 const arrayElementBytes = 96
 
-func indexedVariable(elements map[int64]scalarAssignment, exported bool) variable {
+func indexedVariable(elements map[int64]scalarAssignment, exported bool, origins ContentOrigins) variable {
 	keys := make([]int64, 0, len(elements))
 	for key := range elements {
 		keys = append(keys, key)
@@ -180,7 +181,7 @@ func indexedVariable(elements map[int64]scalarAssignment, exported bool) variabl
 			folders[i] = element.missingFolder
 		}
 	}
-	return variable{elements: elements, ordered: ordered, orderedFolders: folders, array: true, set: true, exported: exported}
+	return variable{elements: elements, ordered: ordered, orderedKeys: keys, orderedFolders: folders, array: true, set: true, exported: exported, origins: origins}
 }
 
 func (v *Variables) arrayIndexOverflow(observed uint64) *ExpansionError {

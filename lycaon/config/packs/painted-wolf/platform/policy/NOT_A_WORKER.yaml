@@ -10,6 +10,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-decided-by: host
 message: Agent does not run as a worker
 what: '`{{ paintedwolf.agent_type }}` does not run as a worker.'
 cause: The definition of this agent gives it another role than worker.

@@ -27,13 +27,13 @@ type Exit struct {
 	mutation runstate.CommandMutation
 	entryID  int64
 	release  func()
-	follow   func(context.Context) (*api.WorkflowRun, error)
-	converge func(context.Context, *api.WorkflowRun) (*api.WorkflowRun, error)
+	follow   func(context.Context) (*api.WorkflowRun, int64, error)
+	converge func(context.Context, *api.WorkflowRun) (*api.WorkflowRun, int64, error)
 }
 
 func (m *Service) newExit(
 	ctx context.Context, run *api.WorkflowRun, from string, command runstate.CommandMeta, vars map[string]any, messages []api.Message,
-	posture api.SessionPosture, workers runstate.WorkerMutation, entryID int64, follow func(context.Context) (*api.WorkflowRun, error),
+	posture api.SessionPosture, workers runstate.WorkerMutation, entryID int64, follow func(context.Context) (*api.WorkflowRun, int64, error),
 ) (*Exit, error) {
 	mutation, err := m.Journal.Mutation(ctx, run, command.Kind, command.Payload, runstate.CommandMutation{
 		Vars: vars, Messages: messages, Posture: posture, Workers: workers,
@@ -44,13 +44,14 @@ func (m *Service) newExit(
 	return &Exit{Run: run, From: from, commands: m.Journal.Commands, mutation: mutation, entryID: entryID, follow: follow, converge: keepRun}, nil
 }
 
-func keepRun(_ context.Context, run *api.WorkflowRun) (*api.WorkflowRun, error) { return run, nil }
+func keepRun(_ context.Context, run *api.WorkflowRun) (*api.WorkflowRun, int64, error) {
+	return run, 0, nil
+}
 
 // convergeAfter lets the run pass the entered phases whose gates are met already.
 func (e *Exit) convergeAfter(m *Service, manifest workflowdef.Manifest) {
-	e.converge = func(ctx context.Context, run *api.WorkflowRun) (*api.WorkflowRun, error) {
-		converged, _, err := m.convergeEnteredPhases(ctx, run, manifest, AdvanceOptions{})
-		return converged, err
+	e.converge = func(ctx context.Context, run *api.WorkflowRun) (*api.WorkflowRun, int64, error) {
+		return m.convergeEnteredPhases(ctx, run, manifest, AdvanceOptions{})
 	}
 }
 
@@ -79,12 +80,24 @@ func (e *Exit) Release() {
 // FollowUp does what follows from the committed exit: it starts what the entered
 // phase begins with and wakes who waits for it. The caller has released the exit.
 func (e *Exit) FollowUp(ctx context.Context) (*api.WorkflowRun, error) {
+	run, _, err := e.followUp(ctx)
+	return run, err
+}
+
+func (e *Exit) followUp(ctx context.Context) (*api.WorkflowRun, int64, error) {
 	ctx = runstate.FollowUpContext(ctx)
-	run, err := e.follow(ctx)
+	run, entryID, err := e.follow(ctx)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return e.converge(ctx, run)
+	converged, convergedEntryID, err := e.converge(ctx, run)
+	if err != nil {
+		return nil, 0, err
+	}
+	if convergedEntryID > 0 {
+		entryID = convergedEntryID
+	}
+	return converged, entryID, nil
 }
 
 // take commits the exit and does what follows.

@@ -230,9 +230,10 @@ func assertLiveAssemblyWorkspaceRootLayout(
 		offered = filtered
 	}
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  profiles,
-		RootCount: len(tc.roots),
-		WebSearch: true,
+		Profiles:    profiles,
+		RootCount:   len(tc.roots),
+		WebSearch:   true,
+		SessionMode: "agent",
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: surfaceID,

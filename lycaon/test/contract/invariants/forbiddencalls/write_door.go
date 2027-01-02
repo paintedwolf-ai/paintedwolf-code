@@ -220,7 +220,6 @@ var doorExemptions = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/extpacks/meta_transaction.go:restoreMetaRoot:rename", Reason: "recoverable directory promotion with backup and rollback"},
 	{Call: "check", Finding: "violation", Key: "internal/extpacks/package_transaction.go:storeReleaseCandidate:rename", Reason: "directory promotion of a staged package tree"},
 	{Call: "check", Finding: "violation", Key: "internal/packagegeneration/materialize.go:layout.materialize:rename", Reason: "directory promotion of a verified package generation tree"},
-	{Call: "check", Finding: "violation", Key: "internal/project/promotion_engine.go:diskPromotionFiles.Rename:rename", Reason: "moves whole folders between the chosen name and two names of its own; the system refuses to put a folder over a file or over a folder that holds something, so nothing saved there meanwhile is lost"},
 	{Call: "check", Finding: "violation", Key: "internal/layeredfs/adapter/eagercopy_git.go", Reason: "builds a private Git directory in staging and promotes it whole"},
 	{Call: "check", Finding: "violation", Key: "internal/layeredfs/adapter/eagercopy_git.go:defaultSeedGitInitializer:rename", Reason: "promotes a complete private Git directory whole"},
 	{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/salvage.go", Reason: "directory promotion of a completely salvaged quarantine tree"},

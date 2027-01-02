@@ -368,6 +368,10 @@
     "paintedwolf.git_addressed_session_required": {
       "version": 1,
       "summary": "Host fact of type bool; no observation was declared."
+    },
+    "paintedwolf.worker_delivery_without_file_changes": {
+      "version": 1,
+      "summary": "Complete worker deliveries without file changes are accepted; the host records observed round changes in the completion envelope."
     }
   },
   "vocabularies": {
@@ -909,7 +913,19 @@
       ],
       "paintedwolf.can_command_output": [
         "paintedwolf.next_steps"
-      ]
+      ],
+      "paintedwolf.agent_is_implementer": {
+        "content_contract": "paintedwolf.worker_delivery_without_file_changes",
+        "version": 1
+      },
+      "paintedwolf.worker_artifact_present": {
+        "content_contract": "paintedwolf.worker_delivery_without_file_changes",
+        "version": 1
+      },
+      "paintedwolf.worker_artifact_measured": {
+        "content_contract": "paintedwolf.worker_delivery_without_file_changes",
+        "version": 1
+      }
     },
     "tools": {
       "task": [

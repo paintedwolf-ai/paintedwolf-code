@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "HTTP_REQUEST_COOKIE_JAR_FAILED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:http_request
+x-paintedwolf-decided-by: outside
 message: The cookie jar is unavailable
 what: The host could not open or update the named cookie jar.
 cause: The jar may have expired, been revoked or become unavailable in the vault.

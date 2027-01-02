@@ -10,36 +10,50 @@ import (
 
 // bindLooseCitation binds an unverifiable citation to a unique matching ledger record.
 func bindLooseCitation(roots evidence.CitationRoots, finding WorkerFindingInput, ev evidence.Ledger, res evidence.Resolution) evidence.Resolution {
-	candidates := ledgerRecordsMatching(roots, finding, ev)
-	switch len(candidates) {
-	case 0:
-		if match, count := reanchorLooseCitation(roots, finding, ev); count == 1 {
-			res.Handle = match.handle
-			if strings.TrimSpace(res.Path) == "" {
-				res.Path = match.path
+	attempts := []WorkerFindingInput{finding}
+	if decoded, ok := evidence.DecodeEscapedExcerpt(finding.Excerpt); ok {
+		decodedFinding := finding
+		decodedFinding.Excerpt = decoded
+		attempts = append(attempts, decodedFinding)
+	}
+	for i, attempt := range attempts {
+		candidates := ledgerRecordsMatching(roots, attempt, ev)
+		switch len(candidates) {
+		case 0:
+			if match, count := reanchorLooseCitation(roots, attempt, ev); count == 1 {
+				res.Handle = match.handle
+				if strings.TrimSpace(res.Path) == "" {
+					res.Path = match.path
+				}
+				res.LineCorrectedFrom = match.citedLine
+				res.Line = match.anchorLine
+				if i > 0 {
+					res.Excerpt = attempt.Excerpt
+				}
+				res.Verdict = evidence.VerdictBound
+				return res
+			} else if count > 1 {
+				res.Verdict = evidence.VerdictAmbiguous
+				return res
 			}
-			res.LineCorrectedFrom = match.citedLine
-			res.Line = match.anchorLine
+		case 1:
+			res.Handle = candidates[0]
+			if strings.TrimSpace(res.Path) == "" {
+				if rec, ok := evidence.ResolveHandle(ev, candidates[0]); ok {
+					res.Path = rec.PrimaryLedgerPath()
+				}
+			}
+			if i > 0 {
+				res.Excerpt = attempt.Excerpt
+			}
 			res.Verdict = evidence.VerdictBound
 			return res
-		} else if count > 1 {
+		default:
 			res.Verdict = evidence.VerdictAmbiguous
 			return res
 		}
-		return res
-	case 1:
-		res.Handle = candidates[0]
-		if strings.TrimSpace(res.Path) == "" {
-			if rec, ok := evidence.ResolveHandle(ev, candidates[0]); ok {
-				res.Path = rec.PrimaryLedgerPath()
-			}
-		}
-		res.Verdict = evidence.VerdictBound
-		return res
-	default:
-		res.Verdict = evidence.VerdictAmbiguous
-		return res
 	}
+	return res
 }
 
 type looseReanchorMatch struct {

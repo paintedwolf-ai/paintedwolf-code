@@ -45,7 +45,9 @@ export function cachedToProject(cached: CachedProject): Project {
     session_count: cached.session_count,
     starred: cached.starred,
     is_draft: cached.is_draft,
-    promotion: cached.promotion,
+    promotion: cached.promotion
+      ? { ...cached.promotion, promotion_id: cached.promotion.promotion_id ?? "" }
+      : null,
     last_activity_at: cached.last_activity_at,
     last_opened_at: cached.last_opened_at,
     created_at: cached.created_at,

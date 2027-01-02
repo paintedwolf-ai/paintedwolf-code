@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "FILE_CHANGE_NOT_READ"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:file_change_not_read
+x-paintedwolf-decided-by: host
 message: the command takes away a change that was not read
 what: 'The command stopped before it {% if paintedwolf.change_staged %}took the staged text of {{ paintedwolf.path }} out of the index. You have not read that text, and neither the saved file nor the current commit holds it.{% else %}{% if paintedwolf.file_removal %}removed{% else %}replaced{% endif %} {{ paintedwolf.path }}. The file holds a change that you have not read.{% endif %}'
 cause: '{% if paintedwolf.change_by_person %}The person changed it.{% endif %}{% if paintedwolf.changing_agents %} Changed by {{ paintedwolf.changing_agents }}.{% endif %}{% if paintedwolf.change_outside %} Changed outside Painted Wolf Code.{% endif %}{% if paintedwolf.change_author_unknown %}The record does not show who wrote it.{% endif %}'

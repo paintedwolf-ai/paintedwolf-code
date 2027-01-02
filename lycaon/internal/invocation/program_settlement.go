@@ -115,7 +115,7 @@ func settleChildTx(ctx context.Context, tx *sql.Tx, executionID string, in toolc
 	if err := recordConsumerClosures(ctx, tx, programID, executionID, operation, in); err != nil {
 		return "", err
 	}
-	transition, err := tx.ExecContext(ctx, settleChildSQL, string(result.Terminal), in.OwnerInvoked, result.Status, result.StopCode.String(), in.HostStopCode, in.OutputPublishable, result.Complete, result.PublicationEligible, int(result.PublicationBasis), string(result.EffectCertainty), evidence.Kind, evidence.EvidenceRef, evidence.OwnerRef, evidence.RecoveryRef, evidence.HeldVersionID, in.AcceptedRevision, in.PublishedRevision, in.DetailReference, in.JobHandle, conflict.Path, conflict.ExpectedRevision, conflict.ObservedRevision, statements, time.Now().UTC().Format(time.RFC3339Nano), executionID)
+	transition, err := tx.ExecContext(ctx, settleChildSQL, string(result.Terminal), in.OwnerInvoked, result.Status, result.StopCode.String(), in.HostStopCode, in.OutputPublishable, result.Complete, result.PublicationEligible, int(result.PublicationBasis), in.FailureHandled, string(result.EffectCertainty), evidence.Kind, evidence.EvidenceRef, evidence.OwnerRef, evidence.RecoveryRef, evidence.HeldVersionID, in.AcceptedRevision, in.PublishedRevision, in.DetailReference, in.JobHandle, conflict.Path, conflict.ExpectedRevision, conflict.ObservedRevision, statements, time.Now().UTC().Format(time.RFC3339Nano), executionID)
 	if err != nil {
 		return "", err
 	}

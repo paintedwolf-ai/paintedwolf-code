@@ -49,12 +49,12 @@ func (s *Trees) readViewChat(ctx context.Context, view *sourceView, chatID strin
 }
 
 // selectTreeChat shows chatID's places and workers, under the intent lock.
-func (s *Trees) selectTreeChat(ctx context.Context, view *sourceView, chatID string) error {
+func (s *Trees) selectTreeChat(ctx context.Context, view *sourceView, chatID string, savedDisclosures []wire.SourceTreeDisclosure) error {
 	locations, workers, err := s.readViewChat(ctx, view, chatID)
 	if err != nil {
 		return err
 	}
-	return view.installTreeChat(ctx, chatID, locations, workers)
+	return view.installTreeChat(ctx, chatID, locations, workers, savedDisclosures)
 }
 
 // refreshTreeChat reads the shown chat's places again after something happened
@@ -80,7 +80,7 @@ func (s *Trees) refreshTreeChat(ctx context.Context, view *sourceView) {
 			view.intentMu.Unlock()
 			continue
 		}
-		err = view.installTreeChat(ctx, before.chat, locations, workers)
+		err = view.installTreeChat(ctx, before.chat, locations, workers, nil)
 		changed := err == nil && view.intentState() != before
 		view.intentMu.Unlock()
 		if changed {
@@ -91,22 +91,25 @@ func (s *Trees) refreshTreeChat(ctx context.Context, view *sourceView) {
 }
 
 // installTreeChat replaces the appended outside roots and worker workspaces.
-func (view *sourceView) installTreeChat(ctx context.Context, chatID string, locations chatLocationProjection, workers workerWorkspaceProjection) error {
+func (view *sourceView) installTreeChat(ctx context.Context, chatID string, locations chatLocationProjection, workers workerWorkspaceProjection, savedDisclosures []wire.SourceTreeDisclosure) error {
 	view.mu.Lock()
-	defer view.mu.Unlock()
 	if workers.unread && view.navigation.treeIntent.ChatID == chatID {
 		view.markWorkersUnreadLocked()
+		view.mu.Unlock()
 		return nil
 	}
+	chatChanged := view.navigation.treeIntent.ChatID != chatID
 	outsideSame := reflect.DeepEqual(view.navigation.outside, locations.details)
 	if !outsideSame {
 		if _, err := view.navigation.tree.ReplaceOnDemandRoots(ctx, locations.roots); err != nil {
+			view.mu.Unlock()
 			return err
 		}
 		view.navigation.outside = locations.details
 	}
 	workersChanged, err := view.navigation.tree.ReplaceWorkerWorkspaces(ctx, chatID, workers.tree)
 	if err != nil {
+		view.mu.Unlock()
 		return err
 	}
 	workersChanged = workersChanged || view.navigation.workersUnread != workers.unread || !workerDescriptorsEqual(view.navigation.workers, workers.details)
@@ -115,17 +118,33 @@ func (view *sourceView) installTreeChat(ctx context.Context, chatID string, loca
 	view.navigation.workerFamilySessions = workers.familySessions
 	view.navigation.workersUnread = workers.unread
 	view.navigation.treeIntent.ChatID = chatID
-	if outsideSame && !workersChanged {
-		return nil
+	if chatChanged {
+		view.navigation.pendingSavedDisclosures = append([]wire.SourceTreeDisclosure(nil), savedDisclosures...)
 	}
-	if view.navigation.treeIntent.Review != nil {
-		view.changeTreeReview(view.navigation.treeIntent.Review)
-		return nil
+	var toApply []wire.SourceTreeDisclosure
+	if len(view.navigation.pendingSavedDisclosures) > 0 {
+		known, pending, partErr := partitionChatDisclosures(nil, locations.roots, workers.tree, view.navigation.pendingSavedDisclosures)
+		if partErr != nil {
+			view.mu.Unlock()
+			return partErr
+		}
+		toApply = known
+		view.navigation.pendingSavedDisclosures = pending
 	}
-	view.projectionRevision = uuid.NewString()
-	view.failure = nil
-	if !view.reviewing.reviewPreparing {
-		view.state = wire.SourceViewStateReady
+	if !outsideSame || workersChanged || len(toApply) > 0 {
+		if view.navigation.treeIntent.Review != nil {
+			view.changeTreeReview(view.navigation.treeIntent.Review)
+		} else {
+			view.projectionRevision = uuid.NewString()
+			view.failure = nil
+			if !view.reviewing.reviewPreparing {
+				view.state = wire.SourceViewStateReady
+			}
+		}
+	}
+	view.mu.Unlock()
+	if len(toApply) > 0 {
+		return view.navigation.tree.DiscloseIfUnset(ctx, treeDisclosures(toApply)...)
 	}
 	return nil
 }

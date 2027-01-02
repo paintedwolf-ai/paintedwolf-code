@@ -81,7 +81,6 @@ schema:
     files:
       description: "Focus files; bare paths or `@label/path`. Omit to use a planned leg's files; `[]` for none."
       type: array
-      maxItems: 12
       items:
         type: string
         minLength: 1
@@ -97,7 +96,6 @@ schema:
           enum: [read, write]  # codegen:TaskScopeMode
         paths:
           type: array
-          maxItems: 12
           items:
             type: string
             minLength: 1

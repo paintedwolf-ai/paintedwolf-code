@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -50,6 +51,10 @@ type programProvenanceState struct {
 	stored               evidence.RecordedOrigins
 	storedVersions       map[string]evidence.CustodyVersion
 	storedSeqs           map[string]int
+	storedRev            uint64
+	readableCacheMu      sync.Mutex
+	readableCache        map[string]evidence.ExternalContent
+	readableCacheRev     [2]uint64
 	custodyErr           error
 	fallback             programFallbackRecorder
 	directWriteID        string
@@ -70,13 +75,21 @@ type opProvenanceTracker struct {
 	// origins is external content the op has read from files, pipes, records, or
 	// the network; what it received from them may be in anything it writes.
 	origins evidence.ExternalContent
+	// readable is external content held in folders an external program can read.
+	// The host cannot see which files the program opened, so readable travels
+	// with what the program prints, pipes on, or redirects into $scratch or
+	// $output, but does not mark files redirected into the project.
+	readable evidence.ExternalContent
 	// unchecked are files whose origin is known from the record already loaded.
 	// recheck looks them up in the current one before anybody uses origins.
 	unchecked map[evidence.OriginFile]struct{}
 	recheck   func(files []evidence.OriginFile) evidence.ExternalContent
 	recheckMu sync.Mutex
-	// inPipe is the upstream pipe this op reads from, if any.
-	inPipe originPipeReader
+	// enclosed is external content that operations run by this one wrote into
+	// its output.
+	enclosed evidence.ExternalContent
+	// inputs are the streams this op reads from.
+	inputs []originPipeReader
 	// beforeOnce captures the pre-write custody snapshot once when the op
 	// begins, shared by both file changes and downloads.
 	beforeOnce   sync.Once
@@ -92,6 +105,12 @@ func withOpTracker(ctx context.Context, t *opProvenanceTracker) context.Context 
 		return ctx
 	}
 	return context.WithValue(ctx, opTrackerContextKey{}, t)
+}
+
+// withoutOpTracker starts a job: its output is its own, not part of what the
+// operation that started it writes.
+func withoutOpTracker(ctx context.Context) context.Context {
+	return context.WithValue(ctx, opTrackerContextKey{}, (*opProvenanceTracker)(nil))
 }
 
 func opTrackerFromContext(ctx context.Context) *opProvenanceTracker {
@@ -139,6 +158,33 @@ func (t *opProvenanceTracker) addOrigins(content evidence.ExternalContent) {
 	t.origins.Add(content)
 }
 
+// addReadableOrigins records external content held in folders an external
+// process can read.
+func (t *opProvenanceTracker) addReadableOrigins(content evidence.ExternalContent) {
+	if t == nil || !content.Held {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.readable.Add(content)
+}
+
+func (t *opProvenanceTracker) readableOrigins() evidence.ExternalContent {
+	if t == nil {
+		return evidence.ExternalContent{}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.readable.Clone()
+}
+
+// streamOrigins is the content that may appear in what the op prints or pipes on.
+func (t *opProvenanceTracker) streamOrigins() evidence.ExternalContent {
+	content := t.contentOrigins()
+	content.Add(t.readableOrigins())
+	return content
+}
+
 func (t *opProvenanceTracker) addUnchecked(file evidence.OriginFile, recheck func(files []evidence.OriginFile) evidence.ExternalContent) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -166,24 +212,42 @@ func (t *opProvenanceTracker) setInputPipe(p originPipeReader) {
 		return
 	}
 	t.mu.Lock()
-	t.inPipe = p
+	t.inputs = append(t.inputs, p)
 	t.mu.Unlock()
 }
 
-// contentOrigins is where the content came from that the operation has read from
-// files, an upstream pipe, records, or received itself. It may be in anything that the
-// operation writes.
+// AddOrigins takes what an operation run by this one wrote into its output.
+func (t *opProvenanceTracker) AddOrigins(held bool, urls []string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.enclosed.Add(evidence.ExternalContent{Held: held, URLs: urls})
+}
+
+// contentOrigins is where the content came from that may be in anything that
+// the operation writes.
 func (t *opProvenanceTracker) contentOrigins() evidence.ExternalContent {
+	content := t.readOrigins()
+	if t != nil {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		content.Add(t.enclosed)
+	}
+	return content
+}
+
+// readOrigins is where the content came from that the operation has read from
+// files, its input streams, records, or received itself.
+func (t *opProvenanceTracker) readOrigins() evidence.ExternalContent {
 	if t == nil {
 		return evidence.ExternalContent{}
 	}
 	t.recheckReads()
 	t.mu.Lock()
 	content := t.origins.Clone()
-	inPipe := t.inPipe
+	inputs := slices.Clone(t.inputs)
 	t.mu.Unlock()
-	if inPipe != nil {
-		if held, urls := inPipe.Origins(); held {
+	for _, input := range inputs {
+		if held, urls := input.Origins(); held {
 			content.Add(evidence.ExternalContent{Held: true, URLs: urls})
 		}
 	}
@@ -299,18 +363,26 @@ func (r *programRun) observeSources(ctx context.Context, tracker *opProvenanceTr
 	return evidence.WithFileChangeObserver(ctx, changes)
 }
 
+// followRequest gives the operation what the shell put into its words, and
+// connects the streams that its operands name.
+func (t *opProvenanceTracker) followRequest(request commandprogram.OperationRequest) {
+	t.addOrigins(evidence.ExternalContent(request.Origins))
+	for _, field := range request.Argv {
+		for _, part := range field.Parts() {
+			if part.Substitution.IsInput() {
+				t.setInputPipe(part.Substitution)
+			}
+			part.Substitution.WriteOrigins(func() commandprogram.ContentOrigins {
+				return commandprogram.ContentOrigins(t.streamOrigins())
+			})
+		}
+	}
+}
+
 func (r *programRun) wrapProducerStreams(ctx context.Context, tracker *opProvenanceTracker, outClass, errClass outputStreamClass, streams commandprogram.Streams) (commandprogram.Streams, func()) {
 	inPipe := pipeIdentityOf(streams.Input)
 	outPipe := pipeIdentityOf(locatedRoot(streams.Output))
-	if tr, ok := streams.Input.(*trackedInputReader); ok && tr.tracker == nil {
-		streams.Input = &trackedInputReader{
-			ReadCloser: tr.ReadCloser,
-			run:        tr.run,
-			tracker:    tracker,
-			file:       tr.file,
-		}
-	}
-	tracker.setInputPipe(originPipeFromReader(streams.Input))
+	streams.Input = trackOriginInput(streams.Input, tracker)
 	var outCounter, errCounter *countingStreamWriter
 	streams.Output, outCounter = countProducerStream(streams.Output, outClass.pipe, tracker)
 	streams.Error, errCounter = countProducerStream(streams.Error, errClass.pipe, tracker)
@@ -389,12 +461,36 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 
 	// What the op read or received itself reaches whichever streams it wrote.
 	streamContent := tracker.contentOrigins()
-	if streamContent.Held {
-		if outWrote {
-			r.routeExternalStream(outClass, streamContent)
-		}
-		if errWrote {
-			r.routeExternalStream(errClass, streamContent)
+	readableContent := tracker.readableOrigins()
+	if outWrote {
+		r.routeExternalStream(outClass, streamContent)
+		r.routeReadableStream(outClass, readableContent)
+	}
+	if errWrote {
+		r.routeExternalStream(errClass, streamContent)
+		r.routeReadableStream(errClass, readableContent)
+	}
+	if outWrote || errWrote {
+		tracker.mu.Lock()
+		inputs := slices.Clone(tracker.inputs)
+		tracker.mu.Unlock()
+		for _, input := range inputs {
+			notifier, ok := input.(interface{ OnOrigins(func(bool, []string)) })
+			if !ok {
+				continue
+			}
+			notifier.OnOrigins(func(held bool, urls []string) {
+				if !held {
+					return
+				}
+				content := evidence.ExternalContent{Held: true, URLs: urls}
+				if outWrote {
+					r.routeExternalStream(outClass, content)
+				}
+				if errWrote {
+					r.routeExternalStream(errClass, content)
+				}
+			})
 		}
 	}
 }
@@ -408,6 +504,22 @@ func (r *programRun) routeExternalStream(cls outputStreamClass, content evidence
 		r.markDirectExternalOutput(content.URLs)
 	case cls.redirect != nil:
 		cls.redirect.addOrigin(content)
+	case cls.pipe != nil:
+		cls.pipe.AddOrigins(content.Held, content.URLs)
+	}
+}
+
+func (r *programRun) routeReadableStream(cls outputStreamClass, content evidence.ExternalContent) {
+	if !content.Held {
+		return
+	}
+	switch {
+	case cls.topLevel:
+		r.markDirectExternalOutput(content.URLs)
+	case cls.redirect != nil:
+		if cls.redirect.file.InSessionArea() {
+			cls.redirect.addOrigin(content)
+		}
 	case cls.pipe != nil:
 		cls.pipe.AddOrigins(content.Held, content.URLs)
 	}

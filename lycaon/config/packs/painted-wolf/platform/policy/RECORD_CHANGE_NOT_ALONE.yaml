@@ -11,6 +11,7 @@ when: paintedwolf.rejection_code == "RECORD_CHANGE_NOT_ALONE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
+x-paintedwolf-decided-by: host
 message: This row needs a transaction of its own
 what: >-
   {% if paintedwolf.database_line %}The statement at line {{ paintedwolf.database_line }}{% else %}The statement{% endif %} put a row into {{ paintedwolf.database_relation }} in one transaction with a change to {{ paintedwolf.database_other_relation }}, and none of it was saved.

@@ -44,7 +44,11 @@ func (m *Service) readSkillForTool(ctx context.Context, sess *api.Session, tctx 
 	if err != nil {
 		return
 	}
-	roster, _ := m.skills(ctx, sess, tctx.Identity.Agent, roots)
+	roster, _, err := m.skills(ctx, sess, tctx.Identity.Agent, roots)
+	if err != nil {
+		turnLoadLog.Warn("tool event skill roster load failed", "session_id", sess.ID, "tool", tool, "error", err)
+		return
+	}
 	if reader := tctx.Turn.Reader; reader.Valid() {
 		roster = eligibleSkillsForReader(roster, reader)
 	} else {

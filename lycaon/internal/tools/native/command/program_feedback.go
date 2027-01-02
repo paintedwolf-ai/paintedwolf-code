@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // feedback renders the first native owner rejection through the program
@@ -236,21 +235,16 @@ func annotateAskModeReject(ctx context.Context, run *programRun, reject *toolrej
 	if !run.tc.Source.AskMode || reject == nil {
 		return reject
 	}
-	reject = reject.Clone()
-	if _, ok := reject.Data[commandsurface.RejectSessionMode]; !ok {
-		reject.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAsk)
-	}
-	if run.sessions == nil {
+	cause, err := tools.AskModeRefusalCause(ctx, run.tc, run.sessions)
+	if err != nil {
 		return reject
 	}
-	sessionID := run.tc.ChatSessionID()
-	if sessionID == "" {
-		sessionID = run.tc.Identity.SessionID
+	reject = reject.Clone()
+	if reject.Code == policycode.SessionAskModeActive {
+		reject.Data[commandsurface.RejectRefusalCause] = string(cause)
+		return reject
 	}
-	if sess, sessErr := run.sessions.Get(ctx, sessionID); sessErr == nil && sess != nil && sess.Mode == api.SessionModeAgent {
-		reject.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
-		reject.Data[commandsurface.RejectModeDenied] = true
-	}
+	toolrejection.UpgradeAskRefusalCause(reject.Data, cause)
 	return reject
 }
 

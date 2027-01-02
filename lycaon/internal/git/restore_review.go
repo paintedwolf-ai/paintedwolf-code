@@ -598,10 +598,6 @@ func (r *restoreReview) restoredContents(effect gitstate.Effect, top string, sco
 	if err := checkLFSContent(effect, top, r.sourceOpts(), stored); err != nil {
 		return nil, err
 	}
-	entries, err := readIndexFiles(effect, top, r.sourceOpts(), stored)
-	if err != nil {
-		return nil, err
-	}
 	opts := hermeticOpts(0)
 	if attributes != "" {
 		opts.ExtraConfig = append(opts.ExtraConfig, "attr.tree="+attributes)
@@ -612,10 +608,7 @@ func (r *restoreReview) restoredContents(effect gitstate.Effect, top string, sco
 	}
 	contents := make(map[string]RestoreContent, len(stored))
 	for _, path := range stored {
-		found := entries[operationIndexKey{path: path}]
-		if found.mode.IsDir() {
-			return nil, operationRefusal(RefusedSubmoduleChangeUnsupported, path)
-		}
+		found := r.stored[operationIndexKey{path: path}]
 		entry := restoreTreeEntry{exists: true, object: found.oid, mode: found.mode}
 		conversion := []string{"--filters", "--path=" + path}
 		if entry.mode&os.ModeSymlink != 0 {

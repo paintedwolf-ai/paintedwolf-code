@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "GIT_PULL_NOTHING_TAKEN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:git_pull_nothing_taken
+x-paintedwolf-decided-by: outside
 message: The fetch finished, but it marked no single branch to pull
 what: '{% if paintedwolf.git_pull_branch %}The fetch finished. {{ paintedwolf.git_pull_branch }} and its files are unchanged.{% else %}The fetch finished. The checked-out commit and its files are unchanged.{% endif %}'
 cause: '{% if paintedwolf.git_pull_commands %}{{ paintedwolf.git_pull_branch }} has several upstream branches.{% else %}{% if paintedwolf.git_pull_named_remote %}The command names the remote {{ paintedwolf.git_pull_named_remote }} without one single branch to take from it.{% else %}{% if paintedwolf.git_pull_branch %}{% if paintedwolf.git_pull_upstream %}{{ paintedwolf.git_pull_upstream }}, the upstream of {{ paintedwolf.git_pull_branch }}, no longer exists{% if paintedwolf.git_pull_remote %} on the remote {{ paintedwolf.git_pull_remote }}{% endif %}.{% else %}{{ paintedwolf.git_pull_branch }} has no upstream branch.{% endif %}{% else %}No branch is checked out.{% endif %}{% endif %}{% endif %}'

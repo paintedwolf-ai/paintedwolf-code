@@ -267,9 +267,10 @@ func TestCheckerRefinementsValidAndNearbyInvalidPairs(t *testing.T) {
 
 		defPlan := toolsurface.Compile([]string{"request_tools", "recall"}, []string{"command"})
 		defReader, err := prompts.NewReader(prompts.HostFacts{
-			Profiles:  profiles,
-			RootCount: 1,
-			HasGit:    true,
+			Profiles:    profiles,
+			RootCount:   1,
+			HasGit:      true,
+			SessionMode: "agent",
 		}, prompts.TurnProjection{
 			ProfileID: prompts.CoordinatorProfileID,
 			Plan:      readerLoadedPlan(defPlan, map[string]bool{"request_tools": true, "recall": true}),
@@ -280,9 +281,10 @@ func TestCheckerRefinementsValidAndNearbyInvalidPairs(t *testing.T) {
 		}
 		noDefPlan := toolsurface.Compile([]string{"request_tools", "recall"}, nil)
 		noDefReader, err := prompts.NewReader(prompts.HostFacts{
-			Profiles:  profiles,
-			RootCount: 1,
-			HasGit:    true,
+			Profiles:    profiles,
+			RootCount:   1,
+			HasGit:      true,
+			SessionMode: "agent",
 		}, prompts.TurnProjection{
 			ProfileID: prompts.CoordinatorProfileID,
 			Plan:      readerLoadedPlan(noDefPlan, map[string]bool{"request_tools": true, "recall": true}),

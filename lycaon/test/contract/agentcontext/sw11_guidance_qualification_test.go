@@ -59,10 +59,11 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reader, rErr := prompts.NewReader(prompts.HostFacts{
-				Profiles:  sandbox.ProfilesFor(profiles, len(roots) > 0),
-				RootCount: len(roots),
-				HasGit:    true,
-				WebSearch: true,
+				Profiles:    sandbox.ProfilesFor(profiles, len(roots) > 0),
+				RootCount:   len(roots),
+				HasGit:      true,
+				WebSearch:   true,
+				SessionMode: "agent",
 			}, prompts.TurnProjection{ProfileID: tc.profileID, SurfaceID: tc.surfaceID, Declared: true})
 			contractcheck.FailErr(t, "new reader", rErr)
 			baseVars := prompts.AgentPromptSurfaceTemplateVars(prompts.AgentPromptSurface{

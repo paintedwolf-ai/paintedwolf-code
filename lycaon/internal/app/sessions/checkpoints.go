@@ -76,6 +76,9 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	r.Checkpoints = checkpointMgr
 	r.ReviewSkips = hitl.NewContentReviewSkips(deps.Database)
 	r.Manager.Coordinator.Nudging.DoomLoop.SetReviewIntentResolver(checkpointMgr.ApprovalReviewIntent)
+	r.Manager.Coordinator.Nudging.DoomLoop.SetOutsideStateResolver(outsideState{
+		queries: db.New(deps.Database), sessions: deps.Sessions.Sessions, files: r.Manager.Verification,
+	}.read)
 	r.Manager.Stops.SetCheckpointStop(checkpointMgr)
 	r.Manager.Observations.SetExecutionCheckpoints(checkpointMgr)
 	deps.Execution.Host.Authority.SetCheckpointManager(ctx, checkpointMgr)

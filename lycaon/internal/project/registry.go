@@ -114,6 +114,7 @@ type PromotionOutcome struct {
 
 // Promotion is a restart-safe draft-to-folder transition intent.
 type Promotion struct {
+	ID              string
 	ProjectID       string
 	RootID          string
 	SourcePath      string

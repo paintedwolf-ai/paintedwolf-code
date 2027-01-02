@@ -14812,6 +14812,11 @@ export interface components {
             locked: number;
         };
         ProjectPromotion: {
+            /**
+             * Format: uuid
+             * @description Identifier of this save attempt; send back when retrying a stopped save.
+             */
+            promotion_id: string;
             destination_path: string;
             init_git: boolean;
             /** @enum {string} */
@@ -15148,6 +15153,11 @@ export interface components {
             root_path: string;
             /** @description Initialise a git repository in the staged workspace before installation. */
             init_git?: boolean;
+            /**
+             * Format: uuid
+             * @description Identifier of an existing save when retrying; fails with promotion_conflict if that save is no longer active.
+             */
+            promotion_id?: string;
         };
         UpdateProjectRootRequest: {
             is_primary?: boolean;
@@ -19705,6 +19715,8 @@ export interface components {
              * @description Chat whose outside locations are shown. Omit for project folders only.
              */
             chat_id?: string;
+            /** @description Saved open folders for the selected chat, applied only to folders without a rule in this view. */
+            disclosures?: components["schemas"]["SourceTreeDisclosure"][];
         };
         SourceTreeToggle: {
             /**
