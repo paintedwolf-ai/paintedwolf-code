@@ -293,14 +293,21 @@ def _read_worker_file(
     app: Any, project_id: str, session_id: str, job_id: str, root_id: str, path: str
 ) -> tuple[int, Any]:
     """Read a worker's copy of a file by its workspace key, found through a Files tree view."""
-    status, view = _http_call(app, f"/v1/projects/{project_id}/source/views", {
-        "kind": "tree",
-        "operation_id": str(uuid.uuid4()),
-        "client_id": "tb06",
-        "session_id": session_id,
-        "workspace_id": "tb06",
-        "intent": {"include_workers": True},
-    }, method="POST")
+    deadline = time.monotonic() + 15.0
+    status, view = 0, {}
+    while True:
+        status, view = _http_call(app, f"/v1/projects/{project_id}/source/views", {
+            "kind": "tree",
+            "operation_id": str(uuid.uuid4()),
+            "client_id": "tb06",
+            "session_id": session_id,
+            "workspace_id": "tb06",
+            "intent": {"include_workers": True},
+        }, method="POST")
+        if status == 409 and isinstance(view, dict) and view.get("code") == "source_view_preparing" and time.monotonic() < deadline:
+            time.sleep(0.2)
+            continue
+        break
     if status != 200 or not isinstance(view, dict) or not view.get("id"):
         return status, {}
     try:

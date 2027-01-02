@@ -1335,12 +1335,12 @@
       "profile": "implement",
       "setup": {
         "files": {
-          "input.txt": "alpha\nbeta\n"
+          "input.txt": "alpha\nbeta\ndelta\n"
         },
         "drafts": {
           "input.txt": {
             "revision": "draft-r1",
-            "bytes": "alpha\nbeta\n"
+            "bytes": "alpha\nbeta\ndelta\n"
           }
         },
         "progress": "valid",
@@ -1458,7 +1458,7 @@
             "revision": "baseline:input.txt",
             "lines": [
               1,
-              2
+              3
             ],
             "representation": "literal",
             "delivered": true

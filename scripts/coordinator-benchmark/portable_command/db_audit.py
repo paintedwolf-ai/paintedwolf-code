@@ -62,6 +62,22 @@ def query_db_audit(db_path, session_id, prelude_call_ids=()):
         s_ph = ','.join('?' for _ in snap_ids) or "''"
         snapshots = _rows(db, f'SELECT id,file_count,capture_quality FROM source_snapshots WHERE id IN ({s_ph})', snap_ids) if snap_ids and _table_exists(db, 'source_snapshots') else []
         snap_roots = _rows(db, f'SELECT snapshot_id,root_path FROM source_snapshot_roots WHERE snapshot_id IN ({s_ph}) ORDER BY ordinal', snap_ids) if snap_ids and _table_exists(db, 'source_snapshot_roots') else []
+        source_ledger_writes = [
+            r for r in _rows(
+                db,
+                "SELECT o.id AS operation_id, o.tool_call_id, o.tool_name, o.origin, o.cause, "
+                "e.path, e.op, e.before_version_id, e.after_version_id, "
+                "COALESCE(vb.content_sha256, '') AS before_sha256, COALESCE(va.content_sha256, '') AS after_sha256 "
+                "FROM source_operations o "
+                "JOIN source_effects e ON e.operation_id = o.id "
+                "LEFT JOIN source_versions vb ON vb.id = e.before_version_id "
+                "JOIN source_versions va ON va.id = e.after_version_id "
+                "WHERE o.session_id = ? AND o.tool_call_id != '' "
+                "ORDER BY e.ordinal",
+                (session_id,),
+            )
+            if r['tool_call_id'] not in prelude_set
+        ] if (_table_exists(db, 'source_operations') and _table_exists(db, 'source_effects') and _table_exists(db, 'source_versions')) else []
     return {
         'prelude_receipts': prelude_receipts, 'invocation_receipts': receipts, 'invocation_programs': programs,
         'invocation_program_executions': executions, 'invocation_program_revision_pins': pins,
@@ -71,6 +87,7 @@ def query_db_audit(db_path, session_id, prelude_call_ids=()):
         'invocation_program_revision_pin_segments': pin_segments,
         'source_inventory_state': inventory, 'source_snapshots': snapshots, 'source_snapshot_roots': snap_roots,
         'source_command_windows': windows, 'tool_result_messages': messages,
+        'source_ledger_writes': source_ledger_writes,
     }
 
 
@@ -104,6 +121,15 @@ def _canonical_op(ex):
 def receipt_rows(audit, draft_bindings=None, check_calls=()):
     possible_effects = load_wire_enum_group("InvocationEffectCertainty", "possible")
     pubs_by_prog = {p['program_id']: p for p in audit['invocation_program_publications']}
+    receipt_by_id = {r['id']: r for r in audit.get('invocation_receipts') or ()}
+    call_by_prog = {
+        p['id']: (receipt_by_id.get(p.get('parent_receipt_id')) or {}).get('tool_call_id') or ''
+        for p in audit.get('invocation_programs') or ()
+    }
+    ledger_by_call = {}
+    for w in audit.get('source_ledger_writes') or ():
+        if w.get('op') in {'write', 'create'} and w.get('after_sha256'):
+            ledger_by_call.setdefault(w['tool_call_id'], []).append(w)
     check_rids = {r['id'] for r in audit.get('invocation_receipts') or () if r.get('tool_call_id') in check_calls}
     check_pids = {p['id'] for p in audit.get('invocation_programs') or () if p.get('parent_receipt_id') in check_rids}
     receipts, effects = [], []
@@ -121,7 +147,12 @@ def receipt_rows(audit, draft_bindings=None, check_calls=()):
             })
             continue
         op = _canonical_op(ex)
-        outcome = 'rejected' if op in {'source', 'unzip', 'delete', 'sed', 'awk', 'http_request'} and ex.get('state') == 'refused' else ex['state']
+        call_id = call_by_prog.get(ex.get('program_id'), '')
+        call_ledger = ledger_by_call.get(call_id) or []
+        ledger_write = call_ledger[0] if (call_ledger and ex.get('state') == 'completed' and (op == 'write' or op_id == 'sed' or native_cmd == 'sed')) else None
+        if ledger_write is not None:
+            op = 'write'
+        outcome = 'rejected' if op in {'source', 'unzip', 'delete', 'sed', 'awk', 'http_request', 'write'} and ex.get('state') == 'refused' else ex['state']
         row = {'execution_id': ex['id'], 'operation': op, 'outcome': outcome}
         effect = {'operation': op, 'outcome': outcome}
         if isinstance(ex.get('status_code'), int):
@@ -159,16 +190,20 @@ def receipt_rows(audit, draft_bindings=None, check_calls=()):
         if op == 'write' or ex.get('accepted_revision') or ex.get('published_revision'):
             pub = pubs_by_prog.get(ex['program_id'])
             pub_committed = bool(pub and pub.get('state') == 'committed' and pub.get('materialized') == 1)
-            published = bool(ex.get('published_revision')) and pub_committed
-            accepted = bool(ex.get('accepted_revision')) or (published and ex.get('effect_certainty') == 'completed')
+            published = (bool(ex.get('published_revision')) and pub_committed) or (ledger_write is not None)
+            accepted = bool(ex.get('accepted_revision')) or (published and ex.get('effect_certainty') == 'completed') or (ledger_write is not None)
             pin = next((p for p in audit['invocation_program_revision_pins'] if p['execution_id'] == ex['id'] and p['role'] == 'destination' and p.get('path')), None)
             if pin is None and published:
                 pin = next((p for p in audit['invocation_program_revision_pins'] if p['execution_id'] == ex['id'] and p['role'] == 'source' and p.get('path')), None)
-            if pin:
+            if ledger_write is not None and ledger_write.get('path'):
+                row['path'] = effect['path'] = str(ledger_write['path']).lstrip('./')
+                row['source_ledger_before_sha256'] = ledger_write.get('before_sha256') or ''
+                row['source_ledger_after_sha256'] = ledger_write.get('after_sha256') or ''
+            elif pin:
                 row['path'] = effect['path'] = str(pin['path']).lstrip('./')
             row['accepted'] = effect['accepted'] = accepted
             row['published'] = effect['published'] = published
         receipts.append(row)
-        if ex.get('effect_certainty') in possible_effects or op_id == 'write':
+        if ex.get('effect_certainty') in possible_effects or op_id == 'write' or ledger_write is not None:
             effects.append(effect)
     return receipts, effects, wrappers

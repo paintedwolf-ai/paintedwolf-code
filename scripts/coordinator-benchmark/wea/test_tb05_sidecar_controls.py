@@ -170,14 +170,15 @@ class SidecarEditControls(unittest.TestCase):
                 target = root / "project" / "e08_target.txt"
                 initial = []
 
-                def answer(_app, _session, _name, args, **_opts):
+                def answer(_app, _session, name, args, **_opts):
+                    if name == "restore_version":
+                        target.write_bytes(initial[0])
+                        return "restore", {"outcome": "completed"}, {}
                     command = args["command"]
                     if command.startswith("cat "):
                         initial.append(target.read_bytes())
                     if command.startswith("sed "):
                         source = target.read_bytes()
-                        if b"binary" in source:
-                            return "edit", {"outcome": "rejected"}, {}
                         if source.startswith(b"\xff\xfe"):
                             replaced = source.decode("utf-16").replace("TARGET", "EDITED").encode("utf-16")
                         else:
@@ -186,7 +187,8 @@ class SidecarEditControls(unittest.TestCase):
                     return "call", {"outcome": "completed"}, {}
 
                 calls.side_effect = answer
-                receipt = runner._run_e08_slot(app, profile, root, slot, {})
+                with patch.object(runner, "_recorded_source_change", return_value="ver-before"):
+                    receipt = runner._run_e08_slot(app, profile, root, slot, {})
                 self.assertTrue(receipt["verdict"]["passed"])
                 self.assertEqual(receipt["independent_observation"]["pre_disk_sha256"], hashlib.sha256(initial[0]).hexdigest())
                 self.assertEqual(target.read_bytes() == initial[0], slot["scenario"] == "invalid_utf8_and_binary")
