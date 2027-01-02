@@ -20,14 +20,16 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
-// everyKindWorkflow names no roster, so a chat in it may start every kind of worker.
+// everyKindWorkflow gets the kinds of worker that its chat may start.
 const everyKindWorkflow = `id: every-kind
 version: 1.0.0
 trigger: /every-kind
 request:
   question: What should the workers look at?
 initial_posture: build
-phases:
+agents:
+  - { id: coordinator, tools: all }
+%sphases:
   - id: work
     activity_label: Looking
     complete_when: gates_satisfied
@@ -50,10 +52,18 @@ func TestEveryAcceptedAddressGetsAWorkerToItsFirstRequest(t *testing.T) {
 	scripts := wiring.NewQueuedWorkerScripts()
 	model := llmtest.NewRecordingClient(scripts.Mock(&h))
 	h = wiring.BuildForTestAt(t, state, wiring.WithLLMClient(model), wiring.WithoutCoordinatorLoop())
+	var kinds []string
+	var roster strings.Builder
+	for _, profile := range h.AgentRegistry.List() {
+		if profile.ID != prompts.CoordinatorProfileID {
+			kinds = append(kinds, profile.ID)
+			fmt.Fprintf(&roster, "  - { id: %s, tools: profile }\n", profile.ID)
+		}
+	}
 	f := workerFlowOn(t, h, "first-turn", func(dir string) {
 		folder := filepath.Join(dir, settingsoverlay.DirName(), "workflows", "every-kind")
 		testutil.FailErr(t, "create workflow folder", os.MkdirAll(folder, 0o700))
-		testutil.FailErr(t, "write workflow", os.WriteFile(filepath.Join(folder, "workflow.yaml"), []byte(everyKindWorkflow), 0o600))
+		testutil.FailErr(t, "write workflow", os.WriteFile(filepath.Join(folder, "workflow.yaml"), fmt.Appendf(nil, everyKindWorkflow, roster.String()), 0o600))
 	})
 	f.scripts = scripts
 	h.Sessions.Manager.Catalog.InvalidateEffectiveCatalog(f.sess.ProjectID)
@@ -94,11 +104,7 @@ func TestEveryAcceptedAddressGetsAWorkerToItsFirstRequest(t *testing.T) {
 	}
 	produced := []string{"$scratch/result.md", "${scratch}", "@scratch/*.md", "$output/result.md", "@output"}
 
-	for _, profile := range h.AgentRegistry.List() {
-		agent := profile.ID
-		if agent == prompts.CoordinatorProfileID {
-			continue
-		}
+	for _, agent := range kinds {
 		t.Run(agent, func(t *testing.T) {
 			f.t = t
 			mode := "read"
