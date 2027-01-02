@@ -19,5 +19,5 @@ func treeError(path string, err error) error {
 
 // UnreadBoundary leaves rel out of an observation, so its absence proves no deletion.
 func UnreadBoundary(rootPath, rel string, cause error) Boundary {
-	return Boundary{RootPath: rootPath, Path: rel, Reason: sandbox.BoundaryUnreadable, Detail: cause.Error()}
+	return Boundary{RootPath: rootPath, Path: rel, Reason: sandbox.BoundaryUnreadable, Detail: fspath.UnreadReason(cause)}
 }

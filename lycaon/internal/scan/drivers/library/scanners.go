@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/fatih/semgroup"
 	scalibr "github.com/google/osv-scalibr"
 	cpb "github.com/google/osv-scalibr/binary/proto/config_go_proto"
+	"github.com/google/osv-scalibr/enricher/vulnmatch/osvlocal"
+	"github.com/google/osv-scalibr/extractor/filesystem"
 	scalibrfs "github.com/google/osv-scalibr/fs"
 	"github.com/google/osv-scalibr/inventory"
 	"github.com/google/osv-scalibr/plugin"
@@ -103,19 +106,38 @@ func (s *ScalibrScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanou
 		},
 	}
 
-	plugins, err := list.FromNames([]string{"default", "vulnmatch/osvlocal"}, pluginCfg)
+	plugins, err := list.FromNames(dependencyReaders(), pluginCfg)
 	if err != nil {
 		return nil, fmt.Errorf("scalibr plugins: %w", err)
 	}
+	for i, found := range plugins {
+		if reader, ok := found.(filesystem.Extractor); ok {
+			plugins[i] = accountingReader{reader}
+		}
+	}
+	subject := scan.DiagnosticSubject{Stream: scan.DiagnosticReport, Categories: s.Categories()}
+	matcher, err := osvlocal.New(pluginCfg)
+	if err != nil {
+		return nil, fmt.Errorf("scalibr advisories: %w", err)
+	}
+	advisories := &advisoryMatcher{Enricher: matcher, subject: subject}
+	plugins = append(plugins, advisories)
 
 	capabilities := scalibrCapabilities()
 	plugins = plugin.FilterByCapabilities(plugins, capabilities)
 
+	files, err := newDependencyFiles(plugins, pluginCfg)
+	if err != nil {
+		return nil, fmt.Errorf("scalibr readers: %w", err)
+	}
+
 	cfg := &scalibr.ScanConfig{
-		Plugins:      plugins,
-		ScanRoots:    scalibrfs.RealFSScanRoots(projectDir),
-		UseGitignore: true,
-		Capabilities: capabilities,
+		Plugins: plugins,
+		// Chooses no reader: it sees each file that the scan considers.
+		ExtractorOverride: files.observe,
+		ScanRoots:         scalibrfs.RealFSScanRoots(projectDir),
+		UseGitignore:      true,
+		Capabilities:      capabilities,
 		DirsToSkip: []string{
 			filepath.Join(projectDir, settingsoverlay.DirName()),
 		},
@@ -137,16 +159,17 @@ func (s *ScalibrScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanou
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	gaps, err := scalibrGaps(sr, scan.DiagnosticSubject{Stream: scan.DiagnosticReport, Categories: s.Categories()})
+	gaps, err := scalibrGaps(sr, subject)
 	if err != nil {
 		return nil, err
 	}
 	findings, unmatched := mapPackageVulns(sr.Inventory.PackageVulns, projectDir, s.id)
 	return &scanoutput.Result{
+		ScannedPaths:  files.considered,
 		FindingsCount: len(findings),
 		Categories:    s.Categories(),
 		Findings:      findings,
-		Warnings:      append(gaps, unmatched...),
+		Warnings:      slices.Concat(gaps, files.gaps(gaps), advisories.unchecked.gaps(), unmatched),
 	}, nil
 }
 
@@ -289,9 +312,9 @@ func (g *GitleaksScanner) Run(ctx context.Context, req scan.ScanRequest) (*scano
 	sem := semgroup.NewGroup(ctx, int64(g.jobs))
 	detector.Sema = sem
 	var raw []report.Finding
-	var warnings []api.ScanWarning
+	unread := &unreadFiles{}
 	for _, target := range targets {
-		src := &sources.Files{Path: target, Sema: sem, Config: &detector.Config}
+		src := &reportingFiles{files: &sources.Files{Path: target, Sema: sem, Config: &detector.Config}, unread: unread}
 		fileCtx, stop := context.WithCancel(ctx)
 		if req.FileTimeout > 0 {
 			fileCtx, stop = context.WithTimeout(ctx, req.FileTimeout)
@@ -301,10 +324,7 @@ func (g *GitleaksScanner) Run(ctx context.Context, req scan.ScanRequest) (*scano
 		if err != nil {
 			// One file over its budget is a named gap, not a stalled run.
 			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-				warnings = append(warnings, api.ScanWarning{
-					Kind: api.ScanWarningTargetUnscanned, File: target,
-					Message: fmt.Sprintf("file exceeded the %s per-file time budget", req.FileTimeout),
-				})
+				unread.add(unreadFile{path: target}, fmt.Sprintf("file exceeded the %s per-file time budget", req.FileTimeout))
 				continue
 			}
 			return nil, fmt.Errorf("gitleaks scan %q: %w", target, err)
@@ -340,10 +360,12 @@ func (g *GitleaksScanner) Run(ctx context.Context, req scan.ScanRequest) (*scano
 	}
 	return &scanoutput.Result{
 		SecretIdentities: identities,
-		FindingsCount:    len(findings),
-		Categories:       g.Categories(),
-		Findings:         findings,
-		Warnings:         warnings,
+		// Each target was read or has a gap. Without named files nobody listed them.
+		ScannedPaths:  slices.Clone(req.Paths),
+		FindingsCount: len(findings),
+		Categories:    g.Categories(),
+		Findings:      findings,
+		Warnings:      unread.gaps(),
 	}, nil
 }
 

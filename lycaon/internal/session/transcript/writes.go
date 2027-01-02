@@ -76,55 +76,79 @@ func (m *Service) append(ctx context.Context, sessionID string, msgs []api.Messa
 	return nil
 }
 
-func (m *Service) Update(ctx context.Context, sessionID, messageID string, msg api.Message) error {
-	return m.update(ctx, sessionID, messageID, msg, nil)
+// Update applies a patch to a stored message.
+func (m *Service) Update(ctx context.Context, sessionID, messageID string, patch api.Message) error {
+	return m.change(ctx, sessionID, messageID, applyPatch(messageID, patch), nil)
 }
 
 // StoreAnswer publishes the answer that ends the running turn. A guard that no
 // longer holds leaves the message and the turn as they were.
-func (m *Service) StoreAnswer(ctx context.Context, sessionID, messageID string, msg api.Message, guard *store.PromotionVersionGuard) error {
-	return m.update(ctx, sessionID, messageID, msg, &answer{guard: guard})
+func (m *Service) StoreAnswer(ctx context.Context, sessionID, messageID string, patch api.Message, guard *store.PromotionVersionGuard) error {
+	return m.change(ctx, sessionID, messageID, applyPatch(messageID, patch), &answer{guard: guard})
 }
 
-// answer makes an update the one that ends the running turn.
+// answer makes a change the one that ends the running turn.
 type answer struct{ guard *store.PromotionVersionGuard }
 
-func (m *Service) update(ctx context.Context, sessionID, messageID string, msg api.Message, ends *answer) error {
+func applyPatch(messageID string, patch api.Message) store.MessageChange {
+	if patch.ID == "" {
+		patch.ID = messageID
+	}
+	return func(msg *api.Message) (bool, error) {
+		*msg = api.MergeMessagePatch(*msg, patch)
+		return true, nil
+	}
+}
+
+// change edits a stored message, screens it and tells observers. edit runs once
+// on a preview and once on the row as the write transaction reads it.
+func (m *Service) change(ctx context.Context, sessionID, messageID string, edit store.MessageChange, ends *answer) error {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) {
 		return fmt.Errorf("session store not configured")
 	}
-	if msg.ID == "" {
-		msg.ID = messageID
-	}
-	existing, err := m.transcriptStore.GetMessage(ctx, sessionID, messageID)
+	preview, err := m.transcriptStore.GetMessage(ctx, sessionID, messageID)
 	if err != nil {
 		return err
 	}
-	merged := api.MergeMessagePatch(existing, msg)
-	if existing.Content != merged.Content || (existing.Visibility != api.MessageVisibilityTranscript && merged.Visibility == api.MessageVisibilityTranscript) {
-		if msg.NavigationRefs == nil {
-			merged.NavigationRefs = nil
-		}
-		rows := []api.Message{merged}
-		m.NavigationRefs(ctx, sessionID, rows)
-		merged = rows[0]
+	previewed := preview
+	if _, err := edit(&previewed); err != nil {
+		return err
 	}
-	merged = m.Screen(m.SecretContext(ctx, sessionID), merged)
+	refs := m.changedReferences(ctx, sessionID, preview, previewed)
+	screening := m.SecretContext(ctx, sessionID)
+	write := func(msg *api.Message) (bool, error) {
+		stored := *msg
+		if changed, err := edit(msg); err != nil || !changed {
+			return false, err
+		}
+		if referencesOutdated(stored, *msg) {
+			msg.NavigationRefs = nil
+			// The references name places in the previewed text and in no other.
+			if messageNeedsNavigationRefs(*msg) && msg.Content == previewed.Content {
+				msg.NavigationRefs = refs
+			}
+		}
+		*msg = m.Screen(screening, *msg)
+		if m.Outboxed() {
+			*msg = m.Streams.StampMessage(sessionID, *msg)
+		}
+		return true, nil
+	}
 	if m.events != nil {
 		m.events.FlushMessagePatches(ctx, sessionID)
 	}
-	if m.Outboxed() {
-		merged = m.Streams.StampMessage(sessionID, merged)
-	}
-	var stored api.Message
+	var written api.Message
+	var changed bool
 	if ends != nil {
-		stored, err = m.transcriptStore.StoreAnswer(ctx, sessionID, messageID, merged, ends.guard)
+		written, changed, err = m.transcriptStore.StoreAnswer(ctx, sessionID, messageID, write, ends.guard)
 	} else {
-		stored, err = m.transcriptStore.UpdateMessage(ctx, sessionID, messageID, merged)
+		written, changed, err = m.transcriptStore.ChangeMessage(ctx, sessionID, messageID, write)
 	}
 	if err != nil {
 		return err
 	}
-	m.PublishPatch(ctx, sessionID, stored)
+	if changed {
+		m.PublishPatch(ctx, sessionID, written)
+	}
 	return nil
 }

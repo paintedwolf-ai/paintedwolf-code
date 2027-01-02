@@ -77,10 +77,10 @@ def query_db_audit(db_path, session_id, prelude_call_ids=()):
 def _canonical_op(ex):
     op_id, native_cmd = ex.get('operation_id') or '', ex.get('native_command') or ''
     owner, canonical = ex.get('owner') or '', ex.get('canonical') or ''
-    if op_id == 'write' or (op_id == 'edit' and owner == 'filesystem'):
+    if op_id == 'write':
         return 'write'
-    if op_id == 'code_rewrite' or native_cmd == 'code-rewrite':
-        return 'code_rewrite'
+    if (op_id == 'sed' or native_cmd == 'sed') and (ex.get('accepted_revision') or ex.get('published_revision')):
+        return 'write'
     if op_id == 'http_request' or native_cmd == 'curl':
         return 'http_request'
     if op_id == 'read' and native_cmd in {'', 'cat', 'head', 'read'}:
@@ -121,7 +121,7 @@ def receipt_rows(audit, draft_bindings=None, check_calls=()):
             })
             continue
         op = _canonical_op(ex)
-        outcome = 'rejected' if op in {'source', 'unzip', 'delete', 'sed', 'awk', 'http_request', 'code_rewrite'} and ex.get('state') == 'refused' else ex['state']
+        outcome = 'rejected' if op in {'source', 'unzip', 'delete', 'sed', 'awk', 'http_request'} and ex.get('state') == 'refused' else ex['state']
         row = {'execution_id': ex['id'], 'operation': op, 'outcome': outcome}
         effect = {'operation': op, 'outcome': outcome}
         if isinstance(ex.get('status_code'), int):
@@ -156,11 +156,10 @@ def receipt_rows(audit, draft_bindings=None, check_calls=()):
                         pin_sha = src_pin.get('content_sha256') or src_pin.get('disk_sha256') or ''
                         if len(pin_sha) == 64 and b.get('sha256') == pin_sha and (not src_pin.get('document_revision') or b.get('revision') == src_pin.get('document_revision')):
                             row['input_revision'] = b['alias']
-        if op in {'write', 'code_rewrite'} or op_id in {'write', 'edit', 'code_rewrite'} or ex.get('accepted_revision') or ex.get('published_revision'):
+        if op == 'write' or ex.get('accepted_revision') or ex.get('published_revision'):
             pub = pubs_by_prog.get(ex['program_id'])
             pub_committed = bool(pub and pub.get('state') == 'committed' and pub.get('materialized') == 1)
-            direct_edit_ok = bool((op == 'code_rewrite' or op_id in {'edit', 'code_rewrite'}) and ex.get('owner') == 'filesystem' and ex.get('state') == 'completed' and ex.get('effect_certainty') == 'completed')
-            published = (bool(ex.get('published_revision')) and pub_committed) or direct_edit_ok
+            published = bool(ex.get('published_revision')) and pub_committed
             accepted = bool(ex.get('accepted_revision')) or (published and ex.get('effect_certainty') == 'completed')
             pin = next((p for p in audit['invocation_program_revision_pins'] if p['execution_id'] == ex['id'] and p['role'] == 'destination' and p.get('path')), None)
             if pin is None and published:

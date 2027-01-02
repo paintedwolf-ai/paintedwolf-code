@@ -231,7 +231,7 @@ func TestRescreenPreservesDecisionsMadeAfterTheRead(t *testing.T) {
 				t.Errorf("search has %d decisions, latest indexed as %q", count, indexed)
 			}
 			stale.Content = "screened"
-			updated, err := call.repos.Transcript.ReplaceScreenedMessage(call.ctx, call.sessionID, stale.ID, stale)
+			updated, _, err := call.repos.Transcript.RescreenMessage(call.ctx, call.sessionID, stale.ID, storetest.With(stale))
 			testutil.FailErr(t, "replace screened row", err)
 			stored, err := call.repos.Transcript.GetMessage(call.ctx, call.sessionID, stale.ID)
 			testutil.FailErr(t, "reload screened row", err)

@@ -269,7 +269,7 @@ func namesReference(window string, indexed bool, opts Options) bool {
 			if isBareURL(token) {
 				return false
 			}
-			found = found || isReference(token, indexed, opts) || !indexed && spellsLines(before, token, opts)
+			found = found || isReference(strings.TrimRight(token, sentenceMarks), indexed, opts) || !indexed && spellsLines(before, token, opts)
 			if b == ']' {
 				return found
 			}
@@ -301,7 +301,7 @@ func isReference(word string, indexed bool, opts Options) bool {
 
 // spellsLines reports whether word ends a coordinate in words, as in `a.go lines 3-9`.
 func spellsLines(before [2]string, word string, opts Options) bool {
-	return validBarePath(before[0]) && linesAfterHandle.MatchString(before[1]+" "+word) && isCitationAttempt(before[0], "1", false, opts)
+	return validBarePath(before[0]) && linesInWords.MatchString(before[1]+" "+word) && isCitationAttempt(before[0], "1", false, opts)
 }
 
 // judgeMember classifies a bare member. plausible false means no citation can

@@ -25,9 +25,9 @@ type WorkerLegContext struct {
 	// ReservedPathsUnread says that the siblings' holds could not be read.
 	ReservedPathsUnread bool
 	// OtherWorkers says whether other workers of the chat are still open.
-	OtherWorkers    OtherWorkers
-	AgentsMDMessage api.Message
-	LayoutTopLevel  []string
+	OtherWorkers     OtherWorkers
+	AgentsMDMessages []api.Message
+	LayoutTopLevel   []string
 	// ReviewHandle names the sealed result a reviewer reads; ReviewWorker
 	// the worker that delivered it.
 	ReviewHandle string

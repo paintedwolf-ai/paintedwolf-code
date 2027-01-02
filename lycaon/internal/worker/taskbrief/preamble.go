@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -47,39 +47,30 @@ func BuildPreambleData(projectDir string, touchPaths []string, scope *api.TaskSc
 	return data
 }
 
-// scopeAbsentOnDisk reports whether every concrete suggestion is known not to
-// exist on disk. A path outside the project, a top-folder wildcard pattern or a
-// non-ErrNotExist stat error leaves absence unknown and returns false.
+// scopeAbsentOnDisk reports whether every suggestion is known not to exist in
+// the folder. A path elsewhere, a pattern from the top and a folder that cannot
+// be read leave that unknown.
 func scopeAbsentOnDisk(projectDir string, paths []string) bool {
 	if strings.TrimSpace(projectDir) == "" || len(paths) == 0 {
 		return false
 	}
+	folder := []projectroot.RootRef{{Path: projectDir, IsPrimary: true}}
 	for _, p := range paths {
+		if projectroot.IsFolderAddress(p) {
+			return false
+		}
 		if _, _, session := projectroot.SessionAddress(p); session {
 			return false
 		}
-		base := globBase(p)
-		if base == "" || base == "." {
+		abs, _, err := projectroot.ResolveAbs(folder, "", fspath.LiteralPrefix(p))
+		if err != nil || projectroot.ScopeRel(folder[0], abs) == "." {
 			return false
 		}
-		if _, err := os.Stat(filepath.Join(projectDir, filepath.FromSlash(base))); !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(abs); !errors.Is(err, os.ErrNotExist) {
 			return false
 		}
 	}
 	return true
-}
-
-// globBase returns path segments before the first wildcard.
-func globBase(p string) string {
-	p = strings.TrimSpace(p)
-	var keep []string
-	for _, seg := range strings.Split(p, "/") {
-		if strings.ContainsAny(seg, "*?[") {
-			break
-		}
-		keep = append(keep, seg)
-	}
-	return strings.Trim(strings.Join(keep, "/"), "/")
 }
 
 func (d PreambleData) empty() bool {

@@ -94,7 +94,7 @@ func TestCompactionViewFollowsWhatAWriteChanges(t *testing.T) {
 		t.Fatal("the enrichment was not staged")
 	}
 	update := func(msg api.Message) func() error {
-		return func() error { _, err := st.Transcript.UpdateMessage(ctx, sess.ID, msg.ID, msg); return err }
+		return func() error { _, err := replaceMessage(ctx, st.Transcript, sess.ID, msg.ID, msg); return err }
 	}
 	filesChanged := true
 	effects, corrected := result, result
@@ -117,7 +117,10 @@ func TestCompactionViewFollowsWhatAWriteChanges(t *testing.T) {
 		{"effects after an edit", update(correctedEffects), true, false, []string{"result"}},
 		{"effects of another row after an edit", update(otherEffects), true, false, []string{"other", "result"}},
 		{"redaction", func() error {
-			_, err := st.Transcript.ReplaceScreenedMessage(ctx, sess.ID, "first", api.Message{ID: "first", Role: api.MessageRoleUser, Content: "[REDACTED]"})
+			_, _, err := st.Transcript.RescreenMessage(ctx, sess.ID, "first", func(msg *api.Message) (bool, error) {
+				msg.Content = "[REDACTED]"
+				return true, nil
+			})
 			return err
 		}, false, false, nil},
 	} {

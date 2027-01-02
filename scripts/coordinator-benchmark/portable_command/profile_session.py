@@ -23,8 +23,7 @@ def readonly_postures():
         if isinstance(spec, dict) and list(spec.get('command_effects') or ()) == ['read_only']
     )
 FORBIDDEN_MUTATION_TOOLS = (
-    'write', 'edit', 'delete', 'replace_lines',
-    'code_rewrite', 'jq_edit', 'chmod', 'chown',
+    'write', 'delete', 'chmod', 'chown', 'restore_version',
 )
 
 

@@ -237,6 +237,9 @@ func removeUnownedBranch(
 	metadata, err := sweepFolder(ctx, stateRoot, locks, root, settle, func() (bool, error) {
 		return released.has(ctx, jobID)
 	})
+	if errors.Is(err, ErrBranchInUse) {
+		return false, nil, nil
+	}
 	if err != nil {
 		return metadata == metadataGone, err, nil
 	}

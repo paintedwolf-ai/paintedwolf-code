@@ -369,6 +369,8 @@ func TestPathRulesSettleAWholeCommandBeforeItsFirstChange(t *testing.T) {
 		{"move", "mv one two into", "two/key.txt", []string{"two/key.txt"}, "into/two/key.txt", closedText},
 		{"move files", "mv first.txt second.txt into", "second.txt", []string{"second.txt"}, "into/second.txt", closedText},
 		{"move to a closed place", "mv first.txt second.txt into", "into/second.txt", []string{"into/second.txt"}, "into/second.txt", closedText},
+		{"move a link", "mv alias.txt moved.txt", "alias.txt", []string{"alias.txt"}, "moved.txt", plainText},
+		{"remove a link", "rm alias.txt", "alias.txt", []string{"alias.txt"}, "", ""},
 		{"copy", "cp -r one two into", "two/key.txt", []string{"two/key.txt"}, "into/two/key.txt", closedText},
 		{"copy to a closed place", "cp first.txt second.txt into", "into/second.txt", []string{"into/second.txt"}, "into/second.txt", closedText},
 		{"copy two closed files", "cp one/open.txt two/key.txt into", "[ot][nw][eo]/*", []string{"one/open.txt", "two/key.txt"}, "into/key.txt", closedText},
@@ -464,6 +466,58 @@ func TestPathRulesSettleAWholeCommandBeforeItsFirstChange(t *testing.T) {
 					}
 				case slices.Equal(now, before):
 					t.Errorf("the approved command changed nothing: %s", got)
+				}
+			})
+		}
+	}
+}
+
+// The names in an archive are in no card for the folder it is unpacked into, so
+// that answer does not hold for a rule about the files.
+func TestAFoldersAnswerDoesNotHoldForNamesInAnArchive(t *testing.T) {
+	testutil.RequireConfinement(t, confine.Available())
+	p := newProgramHost(t)
+	admissiontest.Require(t)
+	files := map[string]string{
+		"into/kept.txt": plainText + "\n",
+		"new.patch":     "--- /dev/null\n+++ b/first.txt\n@@ -0,0 +1 @@\n+" + newText + "\n--- /dev/null\n+++ b/sub/second.txt\n@@ -0,0 +1 @@\n+" + newText + "\n",
+		"two.tar":       tarOf(t, "first.txt", "sub/second.txt"), "two.zip": zipOf(t, "first.txt", "sub/second.txt"),
+	}
+	for _, tc := range []struct{ name, command, rule, folder string }{
+		{"tar", "tar -xf two.tar -C into", "into/**", "into"},
+		{"zip", "unzip -q two.zip -d into", "into/**", "into"},
+		{"new folder", "unzip -q two.zip -d fresh", "fresh/**", "fresh"},
+		{"every file", "tar -xf two.tar -C into", "**", "into"},
+		{"patch", "patch -p1 -d into < new.patch", "into/**", "into"},
+		{"git apply", "git apply --directory=into new.patch", "into/**", "into"},
+	} {
+		for _, approve := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/%t", tc.name, approve), func(t *testing.T) {
+				s := p.program(t, tc.command, pathRule(tc.rule, "ask"))
+				s.add(t, files)
+				c, before, shown := ruledCall{s, func() error { return s.prompt(t.Context()) }}, s.entries(t), []string{}
+				testutil.FailErr(t, "run", <-c.cards(t, func(card wire.CheckpointEvent) bool {
+					if now := s.entries(t); !slices.Equal(now, before) {
+						t.Errorf("before answer %d the project has %v, want %v", len(shown)+1, now, before)
+					}
+					raw, err := json.Marshal(card.ToolApproval)
+					testutil.FailErr(t, "encode the card", err)
+					shown = append(shown, string(raw))
+					// The folder gets a yes, and the card with the files the answer under test.
+					c.answer(t, card, approve || !strings.Contains(string(raw), "second.txt"))
+					return true
+				}))
+				for _, name := range []string{"first.txt", "sub/second.txt"} {
+					path := tc.folder + "/" + name
+					if n := len(slices.DeleteFunc(slices.Clone(shown), func(card string) bool { return !strings.Contains(card, path) })); n != 1 {
+						t.Errorf("%d of %d cards name %s: %v", n, len(shown), path, shown)
+					}
+					if _, err := os.Stat(filepath.Join(s.dir, path)); (err == nil) != approve {
+						t.Errorf("%s: %v: %s", path, err, c.result(t))
+					}
+				}
+				if len(shown) > 2 || !approve && !slices.Equal(s.entries(t), before) {
+					t.Errorf("%d cards, and the project has %v", len(shown), s.entries(t))
 				}
 			})
 		}

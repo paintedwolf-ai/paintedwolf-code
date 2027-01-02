@@ -303,6 +303,14 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 			if raw == "" {
 				continue
 			}
+			if _, _, own := projectroot.SessionAddress(raw); own {
+				// The worker's own scratch or output lies in no project folder.
+				addRow(taskID, "", raw, kind)
+				continue
+			}
+			if expanded, named, err := projectroot.ExpandVariableAddress(d.Roots, raw); named && err == nil {
+				raw = expanded
+			}
 			rootID, rel := projectroot.BindWorkerPath(d.Roots, taskRootID, raw)
 			inReach := d.VisibleRoots == nil || projectroot.WorkerPathInReach(d.Roots, d.VisibleRoots, taskRootID, raw)
 			if !inReach {

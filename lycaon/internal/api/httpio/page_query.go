@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/pagecursor"
-	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // PageLimit is a list's declared `limit` bounds, matching its OpenAPI minimum
@@ -88,11 +88,9 @@ func ReadWindowQuery(r *http.Request, bounds PageLimit) (WindowQuery, error) {
 func (s *Responder) PageCursorError(w http.ResponseWriter, r *http.Request, param string, err error) {
 	switch {
 	case errors.Is(err, pagecursor.ErrExpired):
-		s.FailDetails(w, wire.ApiErrorCodeCursorGenerationExpired, map[string]any{"param": param},
-			"the list changed since this cursor was issued; restart from the first page")
+		s.Refuse(w, refusal.CursorGenerationExpired{})
 	case errors.Is(err, pagecursor.ErrInvalid):
-		s.FailDetails(w, wire.ApiErrorCodeInvalidPageCursor, map[string]any{"param": param},
-			"the cursor is not valid for this list")
+		s.Refuse(w, refusal.InvalidPageCursor{})
 	default:
 		s.InternalError(w, r, err)
 	}
