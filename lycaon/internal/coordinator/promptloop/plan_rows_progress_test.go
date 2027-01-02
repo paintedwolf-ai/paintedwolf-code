@@ -19,11 +19,37 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+type executorRegistry struct {
+	*tools.DefaultRegistry
+	exec *toolexecution.Executor
+}
+
+func (r executorRegistry) Run(ctx context.Context, name string, args map[string]any, tctx tools.ToolContext) (string, error) {
+	return r.exec.Run(ctx, name, args, tctx)
+}
+
+func newPlanCommandRegistry(t *testing.T, handler tools.ToolHandler) tools.ToolRegistry {
+	t.Helper()
+	contract, ok := toolcontract.Lookup("command")
+	if !ok {
+		t.Fatal("missing command contract")
+	}
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register command", reg.RegisterDefinition(tools.Definition{
+		Meta:     tools.ToolMeta{Name: "command", ArgsSchema: map[string]any{"type": "object"}},
+		Contract: contract,
+		Handler:  handler,
+	}))
+	exec := toolexecution.NewExecutor(nil, reg, "coordinator")
+	exec.Records.SetWrites(toolexecution.RecordWrites{Store: &recordcommits.Store{}})
+	return executorRegistry{DefaultRegistry: reg, exec: exec}
+}
 
 type scriptedPlanLLM struct {
 	turns [][]api.ToolCall
@@ -111,8 +137,7 @@ func TestPlanRowOutcomesAdvanceWorkThroughPromptLoop(t *testing.T) {
 			// repetition context in the real doom-loop guard.
 			testutil.FailErr(t, "seed prior read", guard.RecordAttempt(ctx, sess.ID, "resp-0", "read", surveyArgs, nil, false))
 
-			reg := toolstest.NewRegistry()
-			testutil.FailErr(t, "register command", reg.Register("command", func(ctx context.Context, _ map[string]any, call tools.ToolContext) (string, error) {
+			reg := newPlanCommandRegistry(t, func(ctx context.Context, _ map[string]any, call tools.ToolContext) (string, error) {
 				if call.Host.RecordRequests == nil {
 					t.Fatal("executor did not bind RecordRequests")
 				}
@@ -133,10 +158,7 @@ func TestPlanRowOutcomesAdvanceWorkThroughPromptLoop(t *testing.T) {
 					},
 				})
 				return "ok", nil
-			}))
-
-			exec := toolexecution.NewExecutor(nil, reg, "coordinator")
-			exec.Records.SetWrites(toolexecution.RecordWrites{Store: &recordcommits.Store{}})
+			})
 
 			client := &scriptedPlanLLM{
 				turns: [][]api.ToolCall{{
@@ -145,7 +167,7 @@ func TestPlanRowOutcomesAdvanceWorkThroughPromptLoop(t *testing.T) {
 			}
 			deps := promptloop.StoreDeps(msgStore)
 			deps.Model.LLM = client
-			deps.Context.Tools = exec
+			deps.Context.Tools = reg
 			deps.Context.Policy = &recordingToolPolicy{}
 			deps.Nudges.DoomLoop = guard
 
@@ -185,8 +207,7 @@ func TestFirstPlanOfChatGetsNoRepetitionNotice(t *testing.T) {
 	sess, err := msgStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 
-	reg := toolstest.NewRegistry()
-	testutil.FailErr(t, "register command", reg.Register("command", func(_ context.Context, _ map[string]any, call tools.ToolContext) (string, error) {
+	reg := newPlanCommandRegistry(t, func(_ context.Context, _ map[string]any, call tools.ToolContext) (string, error) {
 		call.Host.RecordRequests.Applied(recordcommits.Record{
 			Key: recordcommits.Key{OperationID: "first-plan", Position: 0},
 			CommitOutcome: &recordcommits.Outcome{
@@ -200,9 +221,7 @@ func TestFirstPlanOfChatGetsNoRepetitionNotice(t *testing.T) {
 			},
 		})
 		return "plan created", nil
-	}))
-	exec := toolexecution.NewExecutor(nil, reg, "coordinator")
-	exec.Records.SetWrites(toolexecution.RecordWrites{Store: &recordcommits.Store{}})
+	})
 
 	client := &scriptedPlanLLM{
 		turns: [][]api.ToolCall{{
@@ -213,7 +232,7 @@ func TestFirstPlanOfChatGetsNoRepetitionNotice(t *testing.T) {
 	var observedCounts []int
 	deps := promptloop.StoreDeps(msgStore)
 	deps.Model.LLM = client
-	deps.Context.Tools = exec
+	deps.Context.Tools = reg
 	deps.Context.Policy = &recordingToolPolicy{}
 	deps.Nudges.DoomLoop = guard
 	deps.Nudges.FormatDoomLoopReject = func(_ context.Context, _, tool string, _ map[string]any, count int, _ string) (*guidance.Refusal, error) {
