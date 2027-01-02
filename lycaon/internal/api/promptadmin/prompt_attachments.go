@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/api/secretview"
 	"github.com/lycaon/lycaon/internal/blobstore"
@@ -306,7 +307,7 @@ func (s *Submission) promptSessionForAdmission(w http.ResponseWriter, r *http.Re
 		err := s.Sessions.Workspace.CheckReady(r.Context(), id)
 		unlock()
 		if errors.Is(err, sessionscope.ErrWorktreeStale) {
-			s.responses.Fail(w, wire.ApiErrorCodeWorktreeStale, "This chat's worktree is missing. Unbind it in the Git tab to continue.")
+			s.responses.Refuse(w, refusal.WorktreeStale{})
 			return nil, false
 		}
 		if err != nil {

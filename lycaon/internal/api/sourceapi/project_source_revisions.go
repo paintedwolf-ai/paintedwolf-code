@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/project"
@@ -128,7 +129,7 @@ func (s *Review) loadRevisionReview(ctx context.Context, p *project.Project, roo
 	mgr := s.Git.Manager()
 	rootAbs, _, mapped := s.Comparisons.resolveRootRepoPosition(ctx, p, rootID)
 	if !mapped {
-		return req, &comparisonFailure{wire.ApiErrorCodeSourceVersionUnavailable, "The repository for this folder is unavailable."}
+		return req, &refusedComparison{refused: refusal.RootWithoutRepository{}}
 	}
 	req.mgr, req.rootID, req.rootAbs = mgr, rootID, rootAbs
 	req.opts = git.CommitReviewOptions{Before: before, After: after, Limit: 100}

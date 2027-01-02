@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	workflowblueprints "github.com/lycaon/lycaon/internal/workflow/blueprints"
@@ -148,12 +149,12 @@ type failOnceUpdateTranscriptStore struct {
 	err               error
 }
 
-func (f *failOnceUpdateTranscriptStore) UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
+func (f *failOnceUpdateTranscriptStore) ChangeMessage(ctx context.Context, sessionID, messageID string, change func(*api.Message) (bool, error)) (api.Message, bool, error) {
 	if f.remainingFailures > 0 {
 		f.remainingFailures--
-		return api.Message{}, f.err
+		return api.Message{}, false, f.err
 	}
-	return f.TranscriptStore.UpdateMessage(ctx, sessionID, messageID, msg)
+	return f.TranscriptStore.ChangeMessage(ctx, sessionID, messageID, change)
 }
 
 func TestRetargetTranscriptUpdateFailurePreservesMoveAndSelfHealsOnNextWrite(t *testing.T) {
@@ -292,7 +293,7 @@ func TestRunSyncSelfHealsBlueprintCardAfterFailedRetargetUpdate(t *testing.T) {
 	// Another run's card at the same path stays as it is while this run repairs its own.
 	stale := healed
 	stale.Blueprint = initialCard.Blueprint
-	_, err = sessStore.Transcript.UpdateMessage(ctx, run.SessionID, healed.ID, stale)
+	_, err = storetest.ReplaceMessage(ctx, sessStore.Transcript, run.SessionID, healed.ID, stale)
 	testutil.FailErr(t, "return the card to its old path", err)
 	ended := time.Now().UTC()
 	earlier := &api.WorkflowRun{

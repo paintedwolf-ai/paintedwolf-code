@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/chats"
@@ -129,7 +130,7 @@ func (s *Lifecycle) writeSessionLifecycleError(w http.ResponseWriter, r *http.Re
 	case errors.Is(err, chats.ErrSessionBackgroundChanged):
 		s.responses.Fail(w, wire.ApiErrorCodeSessionBackgroundChanged, "Background commands are running that were not in the list you confirmed.")
 	case errors.Is(err, chats.ErrSessionWorktreeBound):
-		s.responses.Fail(w, wire.ApiErrorCodeWorktreeAlreadyBound, "Unbind this chat's worktree before deleting it.")
+		s.responses.Refuse(w, refusal.SessionHasWorktree{})
 	case errors.Is(err, store.ErrSessionNotFound):
 		s.responses.Fail(w, wire.ApiErrorCodeSessionNotFound, "chat not found")
 	default:

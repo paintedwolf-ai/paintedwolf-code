@@ -108,7 +108,7 @@ func (s *Secrets) HandleCreateProjectSecretIgnore(w http.ResponseWriter, r *http
 	}
 	rootID := strings.TrimSpace(body.RootID)
 	if _, err := uuid.Parse(rootID); err != nil {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "root_id"}, "root_id must be a uuid")
+		s.responses.InvalidField(w, "root_id", "must be a UUID")
 		return
 	}
 	err := s.SecretIgnores.Add(r.Context(), p.ID, rootID, projectignore.SecretEntry{

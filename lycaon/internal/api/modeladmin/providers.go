@@ -92,7 +92,7 @@ func (s *Handler) CreateProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	id := strings.TrimSpace(req.ID)
 	if !providerIDPattern.MatchString(id) {
-		s.rejectProviderField(w, "id", "must be letters, digits, dot, dash, or underscore")
+		s.responses.InvalidField(w, "id", "must be letters, digits, dot, dash, or underscore")
 		return
 	}
 	if _, exists := s.service.Catalog.Get(id); exists {
@@ -101,7 +101,7 @@ func (s *Handler) CreateProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	kind := strings.TrimSpace(req.Kind)
 	if _, declared := providerkind.Lookup(kind); !declared {
-		s.rejectProviderField(w, "kind", "must be a declared provider kind")
+		s.responses.InvalidField(w, "kind", "must be a declared provider kind")
 		return
 	}
 	s.writeProvider(w, r, id, llm.CatalogEntry{}, false, providerFields{
@@ -149,7 +149,7 @@ func (s *Handler) UpdateProvider(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, llm.ErrProviderNotFound):
 			s.responses.Fail(w, wire.ApiErrorCodeProviderNotFound, "provider not found")
 		case errors.As(err, &fieldErr):
-			s.rejectProviderField(w, fieldErr.field, fieldErr.reason)
+			s.responses.InvalidField(w, fieldErr.field, fieldErr.reason)
 		default:
 			s.responses.InternalError(w, r, err)
 		}
@@ -228,7 +228,7 @@ func (s *Handler) buildUpdatedProviderEntry(
 		for _, m := range f.models {
 			modelID := strings.TrimSpace(m.ID)
 			if modelID == "" {
-				return llm.ProviderEntry{}, &providerFieldError{field: "models", reason: "every model needs an id"}
+				return llm.ProviderEntry{}, &providerFieldError{field: "models", reason: "must give every model an id"}
 			}
 			var capabilities modelinfo.ModelCapabilities
 			if m.Capabilities != nil {
@@ -258,10 +258,6 @@ func (s *Handler) buildUpdatedProviderEntry(
 	return entry, nil
 }
 
-func (s *Handler) rejectProviderField(w http.ResponseWriter, field, reason string) {
-	s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": field, "reason": reason}, field+" "+reason)
-}
-
 // writeProvider validates the fields against the kind's catalog template,
 // stores the instance, and answers it: 201 for a new instance, 200 otherwise.
 func (s *Handler) writeProvider(w http.ResponseWriter, r *http.Request, id string, existing llm.CatalogEntry, hasExisting bool, f providerFields) {
@@ -286,15 +282,15 @@ func (s *Handler) writeProvider(w http.ResponseWriter, r *http.Request, id strin
 		}
 	}
 	if err := validateProviderBaseURL(endpointStyle, baseURL); err != nil {
-		s.rejectProviderField(w, "base_url", err.Error())
+		s.responses.InvalidField(w, "base_url", err.Error())
 		return
 	}
 	if err := llm.ValidateProviderProtocolBase(kind, baseURL); err != nil {
-		s.rejectProviderField(w, "base_url", "does not match this provider kind's protocol")
+		s.responses.InvalidField(w, "base_url", "does not match this provider kind's protocol")
 		return
 	}
 	if hasShip && !llm.PlatformsSupportedHere(ship.Platforms) {
-		s.rejectProviderField(w, "kind", "is not supported on this host")
+		s.responses.InvalidField(w, "kind", "is not supported on this host")
 		return
 	}
 	label := strings.TrimSpace(f.label)
@@ -305,12 +301,12 @@ func (s *Handler) writeProvider(w http.ResponseWriter, r *http.Request, id strin
 	} else if f.sent("label") {
 		// An empty label on a new instance displays the instance id.
 		if hasExisting && label == "" {
-			s.rejectProviderField(w, "label", "must not be empty")
+			s.responses.InvalidField(w, "label", "must not be empty")
 			return
 		}
 		if label != "" {
 			if err := validateProviderDisplayLabel(label); err != nil {
-				s.rejectProviderField(w, "label", err.Error())
+				s.responses.InvalidField(w, "label", err.Error())
 				return
 			}
 		}
@@ -340,7 +336,7 @@ func (s *Handler) writeProvider(w http.ResponseWriter, r *http.Request, id strin
 		for _, m := range f.models {
 			modelID := strings.TrimSpace(m.ID)
 			if modelID == "" {
-				s.rejectProviderField(w, "models", "every model needs an id")
+				s.responses.InvalidField(w, "models", "must give every model an id")
 				return
 			}
 			var capabilities modelinfo.ModelCapabilities
@@ -348,7 +344,7 @@ func (s *Handler) writeProvider(w http.ResponseWriter, r *http.Request, id strin
 				var capErr error
 				capabilities, capErr = providerCapabilitiesFromWire(*m.Capabilities)
 				if capErr != nil {
-					s.rejectProviderField(w, "models", capErr.Error())
+					s.responses.InvalidField(w, "models", capErr.Error())
 					return
 				}
 			}
@@ -362,7 +358,7 @@ func (s *Handler) writeProvider(w http.ResponseWriter, r *http.Request, id strin
 	if f.sent("max_concurrent_requests") {
 		maxConcurrent = f.maxConcurrentRequests
 		if maxConcurrent != nil && *maxConcurrent < 1 {
-			s.rejectProviderField(w, "max_concurrent_requests", "must be positive")
+			s.responses.InvalidField(w, "max_concurrent_requests", "must be positive")
 			return
 		}
 	}

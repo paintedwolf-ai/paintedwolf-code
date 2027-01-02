@@ -92,7 +92,7 @@ func TestMessageAuthorIsImmutableAcrossUpdates(t *testing.T) {
 	testutil.FailErr(t, "append prompt", st.Transcript.AppendMessages(t.Context(), sess.ID, msg))
 	edited := msg
 	edited.Content, edited.AuthorPersonID = "ship it now", ""
-	updated, err := st.Transcript.UpdateMessage(t.Context(), sess.ID, msg.ID, edited)
+	updated, err := replaceMessage(t.Context(), st.Transcript, sess.ID, msg.ID, edited)
 	testutil.FailErr(t, "update prompt", err)
 	if updated.AuthorPersonID != sess.OwnerPersonID {
 		t.Fatalf("updated author = %q, want %q", updated.AuthorPersonID, sess.OwnerPersonID)

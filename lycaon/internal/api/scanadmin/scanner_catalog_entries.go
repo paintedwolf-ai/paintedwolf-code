@@ -113,7 +113,7 @@ func (s *Handler) HandleReplaceScannerSlot(w http.ResponseWriter, r *http.Reques
 	}
 	category := strings.TrimSpace(chi.URLParam(r, "category"))
 	if !scancatalog.IsSlotCategory(category) {
-		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "category", "reason": "unknown scanner slot"}, "unknown scanner slot")
+		s.responses.InvalidField(w, "category", "names an unknown scanner slot")
 		return
 	}
 	if err := s.scannerCatalogStore(homeDir).SelectScannerForCategory(

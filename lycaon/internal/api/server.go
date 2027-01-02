@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/modeladmin"
 	"github.com/lycaon/lycaon/internal/api/projectadmin"
 	"github.com/lycaon/lycaon/internal/api/promptadmin"
+	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/api/researchadmin"
 	"github.com/lycaon/lycaon/internal/api/scanadmin"
@@ -204,7 +205,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = http.NewResponseController(w).SetWriteDeadline(deadline)
 	}
 	if r.URL.Path != "/health" && s.Routes.Storage.failure() != nil {
-		s.responses.Fail(w, wire.ApiErrorCodeStoreIncompatible, "History storage failed its integrity check; the engine is stopping for recovery.")
+		s.responses.Refuse(w, refusal.HistoryIntegrityFailed{})
 		return
 	}
 	s.router.ServeHTTP(w, r)

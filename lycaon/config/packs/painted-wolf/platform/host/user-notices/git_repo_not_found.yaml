@@ -1,10 +1,9 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
-title: Not a git repository
+title: Repository not found
 message: >-
-  This folder is not inside a git repository, so there is no history to read.
-suggested_action: >-
-  Open a folder that is under version control, or run git init there in your own terminal.
+  That repository is no longer part of this project.
+suggested_action: Refresh the Git tab and choose one of the listed repositories.
 scenarios:
   - id: default
     vars: {}
