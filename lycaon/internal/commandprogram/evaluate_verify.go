@@ -139,8 +139,8 @@ type checkOutput struct {
 	w      io.Writer
 	second io.Writer
 	closed bool
-	// taken counts what the reader took.
-	taken int64
+	// next is where the next output starts.
+	next int64
 }
 
 func (o *checkOutput) Write(p []byte) (int, error) {
@@ -152,18 +152,17 @@ func (o *checkOutput) Write(p []byte) (int, error) {
 }
 
 // pass reports how many bytes the reader took and where they start in its
-// stream, or in this output when the stream keeps no place.
+// stream. Output that it no longer takes is counted on from there.
 func (o *checkOutput) pass(p []byte) (taken int, start int64, err error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	start = o.taken
+	start = o.next
 	if !o.closed {
 		if located, ok := o.w.(LocatedWriter); ok {
 			taken, start, err = located.WriteLocated(p)
 		} else {
 			taken, err = o.w.Write(p)
 		}
-		o.taken += int64(taken)
 		if errors.Is(err, ErrConsumerClosed) {
 			o.closed, err = true, nil
 		}
@@ -171,6 +170,7 @@ func (o *checkOutput) pass(p []byte) (taken int, start int64, err error) {
 			return taken, start, err
 		}
 	}
+	o.next = start + int64(len(p))
 	if o.second != nil {
 		_, err = o.second.Write(p)
 	}
@@ -179,6 +179,36 @@ func (o *checkOutput) pass(p []byte) (taken int, start int64, err error) {
 
 func (r *CheckRun) output(w io.Writer) *checkOutput {
 	return &checkOutput{w: w, second: r.Output}
+}
+
+// writer is the output for commands that write to it themselves. It keeps the
+// source lines they record when its reader does.
+func (o *checkOutput) writer() io.Writer {
+	if located, ok := o.w.(LocatedWriter); ok {
+		return locatedCheckOutput{checkOutput: o, target: located}
+	}
+	return o
+}
+
+type locatedCheckOutput struct {
+	*checkOutput
+	target LocatedWriter
+}
+
+func (o locatedCheckOutput) WriteLocated(p []byte) (int, int64, error) {
+	taken, start, err := o.pass(p)
+	if err != nil {
+		return taken, start, err
+	}
+	return len(p), start, nil
+}
+
+func (o locatedCheckOutput) RecordSourceMapping(mapping toolcontract.StreamSourceMapping) error {
+	return o.target.RecordSourceMapping(mapping)
+}
+
+func (o locatedCheckOutput) MappingAdmission() (context.Context, *toolcontract.ProgramMemory) {
+	return o.target.MappingAdmission()
 }
 
 // verifyCommand runs one verify command on behalf of a frame.
@@ -353,7 +383,7 @@ func (v verifyCommand) runText(ctx context.Context, run *childRun, judged *Check
 	g.judged, g.work = true, work
 	g.io = descriptorFrame{streams: f.io.streams, wait: f.io.wait}
 	g.io.setStdin(NullInput())
-	g.io.setWriter(1, judged.output(f.io.streams.Output))
+	g.io.setWriter(1, judged.output(f.io.streams.Output).writer())
 	ctx = judgedContext(ctx, judged.Reading)
 	_, err = g.sourceText(ctx, run, s, checkUnit(judged.Check.Text), judged.Check.Text, CheckCommand)
 	if trapErr := runExitTrap(ctx, g, err); trapErr != nil && err == nil {
