@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -251,13 +252,16 @@ func TestWorkflowInjectNeverAdvertisesExcludedAgents(t *testing.T) {
 	block, err := RenderActiveWorkflowInject(context.Background(), renderer, testCoordReader(t), "sess-inject-test", frame, nil, nil, nil)
 	testutil.FailErr(t, "RenderActiveWorkflowInject failed", err)
 
-	var allowedLine, unavailableLine string
+	var allowedLine, unavailableLine, filesOnlyLine string
 	for _, line := range strings.Split(block, "\n") {
 		if strings.Contains(line, "**allowed_agents**") {
 			allowedLine = line
 		}
 		if strings.Contains(line, "**unavailable this turn**") {
 			unavailableLine = line
+		}
+		if strings.Contains(line, "**only with `files` this turn**") {
+			filesOnlyLine = line
 		}
 	}
 	if allowedLine == "" {
@@ -266,6 +270,18 @@ func TestWorkflowInjectNeverAdvertisesExcludedAgents(t *testing.T) {
 	for _, ex := range roster.Excluded {
 		if strings.Contains(allowedLine, "`"+ex.Name+"`") {
 			t.Fatalf("excluded agent %q advertised as allowed: %s", ex.Name, allowedLine)
+		}
+		if ex.Code == policycode.RepoEmptyReadOnlyWorker {
+			if !strings.Contains(filesOnlyLine, "`"+ex.Name+"`") {
+				t.Fatalf("files-only agent %q not disclosed in only-with-files line:\n%s", ex.Name, block)
+			}
+			if strings.Contains(unavailableLine, "`"+ex.Name+"`") {
+				t.Fatalf("files-only agent %q should not be in unavailable line:\n%s", ex.Name, block)
+			}
+			if strings.Contains(filesOnlyLine, ex.Code.String()) {
+				t.Fatalf("only-with-files line exposed internal code %q:\n%s", ex.Code, filesOnlyLine)
+			}
+			continue
 		}
 		if !strings.Contains(unavailableLine, "`"+ex.Name+"` (") {
 			t.Fatalf("excluded agent %q not disclosed in unavailable line:\n%s", ex.Name, block)

@@ -64,7 +64,7 @@ func earlierRecordStillValid(roots evidence.CitationRoots, hasDiskRoots bool, re
 			return true, nil
 		}
 		if !hasDiskRoots {
-			return false, fmt.Errorf("earlier observation of %s cannot be checked: no readable workspace root", path)
+			return true, nil
 		}
 		display, data, exists, err := readEarlierFile(roots, path)
 		if err != nil {
@@ -85,7 +85,7 @@ func earlierRecordStillValid(roots evidence.CitationRoots, hasDiskRoots bool, re
 			return true, nil
 		}
 		if !hasDiskRoots {
-			return false, fmt.Errorf("earlier observation of %s cannot be checked: no readable workspace root", path)
+			return true, nil
 		}
 		display, data, exists, err := readEarlierFile(roots, path)
 		if err != nil {

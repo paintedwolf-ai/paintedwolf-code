@@ -94,10 +94,10 @@ func TestClaimSubjectsEvaluateAgainstTargetActorReader(t *testing.T) {
 		invalid := toolvocabtest.EvaluateClaimBlock(baseCtx, toolvocabtest.ClaimBlock{
 			Label:   "invalid-edit-loader",
 			Subject: toolvocabtest.SubjectSelfNow(),
-			Text:    "Call `request_tools(need=\"write\")`.",
+			Text:    "Call `request_tools(need=\"command\")`.",
 		})
 		if len(invalid) == 0 {
-			t.Fatal("expected request_tools(need=\"write\") to fail when write is not in Requestable()")
+			t.Fatal("expected request_tools(need=\"command\") to fail when command is not in Requestable()")
 		}
 
 		noLoaderAuth := toolvocabtest.AuthorityFromReaderAndMetas(coordAskReader, nil, nil)

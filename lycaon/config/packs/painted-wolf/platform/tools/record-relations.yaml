@@ -745,6 +745,7 @@ relations:
         - { store: main, table: worker_decisions, contract: transactional }
         - { store: main, table: worker_prerequisites, contract: transactional }
         - { store: main, table: worker_workspace_preparations, contract: transactional }
+        - { store: main, table: checkpoints, contract: transactional }
       keys:
         - { columns: [worker_id, round, seq], stability: stable, disclosure: retained }
   worker_reports:
@@ -841,6 +842,7 @@ relations:
         - { store: main, table: worker_message_replies, contract: transactional }
         - { store: main, table: worker_rounds, contract: transactional }
         - { store: main, table: workers, contract: transactional }
+        - { store: main, table: worker_round_openings, contract: transactional }
       keys:
         - { columns: [note_id], stability: stable, disclosure: retained }
     write:
@@ -2543,6 +2545,8 @@ relations:
         - kind: decision
           revision_inputs:
             - { store: main, table: worker_decision_log, contract: transactional }
+            - { store: main, table: worker_rounds, contract: transactional }
+            - { store: main, table: workers, contract: transactional }
         - kind: promotion
           revision_inputs:
             - { store: main, table: worker_jobs, contract: transactional }

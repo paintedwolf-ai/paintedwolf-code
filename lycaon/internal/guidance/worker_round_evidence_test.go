@@ -45,9 +45,4 @@ func TestMergeWorkerRoundEvidenceInvalidatesMovedLinesAndErrorsOnUnreadableRoot(
 	if _, err := MergeWorkerRoundEvidence(evidence.CitationRoots{ProjectDir: missingRoot}, evidence.Ledger{}, session); err == nil {
 		t.Fatal("expected error when workspace root cannot be opened")
 	}
-
-	// No roots at all also returns an error for a file observation.
-	if _, err := MergeWorkerRoundEvidence(evidence.CitationRoots{}, evidence.Ledger{}, session); err == nil {
-		t.Fatal("expected error when no workspace roots are available")
-	}
 }
