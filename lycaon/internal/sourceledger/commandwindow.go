@@ -128,9 +128,12 @@ type openCommandWindow struct {
 	noBaseline bool
 	// coverage is the attached roots' coverage once settlement decides it.
 	coverage []FolderCoverage
+	windowClaim
+}
 
-	// The fields below are guarded by Commands.windowsMu.
-
+// windowClaim is what a window may claim of the drift that a pass observes. It
+// is guarded by Commands.windowsMu, because windows divide the drift among them.
+type windowClaim struct {
 	// Exited windows attribute trailing changes but yield to running commands.
 	closing bool
 	// active is whether the window may claim drift: a hold is live, or the last
@@ -256,8 +259,7 @@ func (s *Commands) OpenCommandWindow(ctx context.Context, in CommandWindowInput)
 		started:         time.Now().UTC(),
 		startSnapshotID: snapshotID,
 		settled:         make(chan struct{}),
-		active:          true,
-		holds:           1,
+		windowClaim:     windowClaim{active: true, holds: 1},
 	}
 	if err := s.insertWindow(ctx, window, in.CommandLine); err != nil {
 		return nil, err
