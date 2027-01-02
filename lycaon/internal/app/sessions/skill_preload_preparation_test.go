@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/decide"
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -143,8 +144,9 @@ func TestWiredSkillRenderRejectsInvalidReaderWithoutFallback(t *testing.T) {
 func TestResearchSkillNamesRequestToolsWhenWebToolsAreLoadable(t *testing.T) {
 	rt, sessionID := newWiredSkillHost(t)
 	cat := extpackstest.StockCatalog(t)
+	loadedSkills, _ := extpacks.LoadEffectiveSkills(cat)
 	var research skills.Skill
-	for _, sk := range cat.Skills {
+	for _, sk := range loadedSkills {
 		if sk.Name == "research-current-information" {
 			research = sk
 			break

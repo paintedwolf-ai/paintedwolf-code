@@ -43,9 +43,9 @@ func TestSkillsReadHappyPath(t *testing.T) {
 					"references/FORMAT.md",
 					"scripts/check.sh",
 				},
-			}}
+			}}, nil
 		},
-	}, nil
+	}
 	got, err := tool.Run(context.Background(), map[string]any{"need": "verify-a-change"}, tools.ToolContext{})
 	testutil.FailErr(t, "tool.Run failed", err)
 	want := "Skill: verify-a-change\n\n" + body + "\nSkill directory: /abs/skills/verify-a-change\nFiles: references/FORMAT.md, scripts/check.sh\n"
@@ -113,7 +113,7 @@ func TestSkillsReadResourceTemplateBoundary(t *testing.T) {
 					return map[string]any{"test_budget": 7}, nil
 				},
 				PackConfiguration: func(context.Context, tools.ToolContext, string) map[string]any {
-					return map[string]any{"mode": "bounded"}, nil
+					return map[string]any{"mode": "bounded"}
 				},
 			}
 			out := &tools.ToolInvocationOut{}
@@ -197,7 +197,7 @@ func TestSkillsReadProjectSkillRemainsLiteral(t *testing.T) {
 			return map[string]any{"max_in_flight": 4}, nil
 		},
 		PackConfiguration: func(context.Context, tools.ToolContext, string) map[string]any {
-			return map[string]any{"mode": "bounded"}, nil
+			return map[string]any{"mode": "bounded"}
 		},
 	}
 	got, err := tool.Run(t.Context(), map[string]any{"need": "project-flow"}, tools.ToolContext{})
@@ -421,7 +421,7 @@ func TestSkillsReadIgnoresUnlistedDiskFilesInSkillDir(t *testing.T) {
 	tool := &skilltools.SkillsReadTool{
 		TemplateVars: testPolicyVars,
 		Skills:       func(context.Context, tools.ToolContext) ([]skills.Skill, error) { return []skills.Skill{sk}, nil },
-	}, nil
+	}
 
 	got, err := tool.Run(t.Context(), map[string]any{"need": "demo"}, tools.ToolContext{})
 	testutil.FailErr(t, "read skill body", err)

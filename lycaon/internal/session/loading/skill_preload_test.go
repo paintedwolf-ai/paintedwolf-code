@@ -205,14 +205,14 @@ func TestRenderSkillPreloadUsesLiveCoordinatorSurfaceAndPackConfig(t *testing.T)
 	sk := &skills.Skill{
 		Name:   "orchestrate",
 		PackID: "example/pack",
-		Body:   "cmd:{% if profile_has_command %}yes{% else %}no{% endif %} cfg:{{ configuration.mode }}",
+		Body:   "mut:{% if profile_command_mutation %}yes{% else %}no{% endif %} cfg:{{ configuration.mode }}",
 	}
 	for _, tc := range []struct {
 		sessID, surfaceID, want string
 	}{
-		{"s", "implement_routing", "cmd:yes cfg:bounded"},
-		{"s2", "implement_dispatch", "cmd:yes cfg:bounded"},
-		{"s3", "workflow_compose", "cmd:no cfg:bounded"},
+		{"s", "implement_routing", "mut:yes cfg:bounded"},
+		{"s2", "implement_dispatch", "mut:yes cfg:bounded"},
+		{"s3", "workflow_compose", "mut:no cfg:bounded"},
 	} {
 		decision := &Decision{reader: surfaceReaderForTest(t, tc.surfaceID), skill: sk, skillScore: 3.6}
 		m.renderSkillPreload(t.Context(), tc.sessID, tools.ToolContext{Turn: tools.InvocationTurn{TurnSurfaceID: tc.surfaceID}}, decision)
