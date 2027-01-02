@@ -8072,7 +8072,7 @@ export interface components {
             /** @description Findings fixed since the requested time, as they were last observed. */
             fixed_findings?: components["schemas"]["SecurityFinding"][];
         };
-        /** @description Comparison of a path-scoped scan with its base generation. Complete comparisons contain counts; unavailable comparisons contain a reason and no counts. Unavailable history does not reduce current scan coverage. */
+        /** @description Comparison of a path-scoped scan with its base generation. Complete comparisons contain counts; unavailable comparisons contain a reason and no counts. Unavailable history does not reduce current scan coverage. In a complete comparison, unavailable_paths names files that the scan did not read in full and that had findings in the base generation; the counts leave those findings out unless the scan reported them again. */
         ScanDelta: {
             base_snapshot_id: string;
             /** @enum {string} */

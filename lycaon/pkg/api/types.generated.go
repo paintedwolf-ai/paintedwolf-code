@@ -8712,7 +8712,7 @@ type ScanAgentBudget struct {
 	DedupeBy             string `json:"dedupe_by,omitempty"`
 }
 
-// ScanDelta Comparison of a path-scoped scan with its base generation. Complete comparisons contain counts; unavailable comparisons contain a reason and no counts. Unavailable history does not reduce current scan coverage.
+// ScanDelta Comparison of a path-scoped scan with its base generation. Complete comparisons contain counts; unavailable comparisons contain a reason and no counts. Unavailable history does not reduce current scan coverage. In a complete comparison, unavailable_paths names files that the scan did not read in full and that had findings in the base generation; the counts leave those findings out unless the scan reported them again.
 type ScanDelta struct {
 	BaseSnapshotID    string           `json:"base_snapshot_id"`
 	Status            string           `json:"status"`
