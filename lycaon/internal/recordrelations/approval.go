@@ -4,11 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"maps"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/nativemanifest"
 )
 
 // ApprovalTier says how hard an operation is to undo.

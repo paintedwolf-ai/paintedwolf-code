@@ -4,12 +4,13 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/paintedwolf-ai/snib"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/test/contract/invariants"
-	"github.com/paintedwolf-ai/snib"
 )
 
 func policyCatalog(r *invariants.Run) (hintregistry.SelectorCatalog, error) {

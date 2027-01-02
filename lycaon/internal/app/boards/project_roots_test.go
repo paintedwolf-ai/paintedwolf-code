@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"time"
+
 	"github.com/lycaon/lycaon/internal/app/persistence"
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
@@ -21,7 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
-	"time"
 )
 
 func TestResearchAndCatalogResolveAttachedRootsToTheirProject(t *testing.T) {
