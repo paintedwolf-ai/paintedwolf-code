@@ -302,11 +302,11 @@ func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 		entry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
 			called++
 			return []projectsource.DeclarationSearchHit{
-					{RootID: p.Roots[0].ID, Path: "f000.go"},
-					{RootID: p.Roots[0].ID, Path: "f001.go"},
-				}, projectsource.DeclarationCoverage{
-					Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationWatchUnproven}},
-				}, nil
+				{RootID: p.Roots[0].ID, Path: "f000.go"},
+				{RootID: p.Roots[0].ID, Path: "f001.go"},
+			}, projectsource.DeclarationCoverage{
+				Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationWatchUnproven}},
+			}, nil
 		}
 		release()
 
@@ -328,15 +328,15 @@ func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 		entry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
 			called++
 			return []projectsource.DeclarationSearchHit{
-					{RootID: p.Roots[0].ID, Path: "f000.go"},
-					{RootID: p.Roots[0].ID, Path: "f001.go"},
-				}, projectsource.DeclarationCoverage{
-					Gaps: []projectsource.DeclarationGap{
-						{Reason: projectsource.DeclarationWatchUnproven},
-						{Reason: "catalog_bounded", Count: 3},
-						{Reason: projectsource.DeclarationSymbolBudget, Count: 2, Limit: int(symbolRevalidateByteLimit)},
-					},
-				}, nil
+				{RootID: p.Roots[0].ID, Path: "f000.go"},
+				{RootID: p.Roots[0].ID, Path: "f001.go"},
+			}, projectsource.DeclarationCoverage{
+				Gaps: []projectsource.DeclarationGap{
+					{Reason: projectsource.DeclarationWatchUnproven},
+					{Reason: "catalog_bounded", Count: 3},
+					{Reason: projectsource.DeclarationSymbolBudget, Count: 2, Limit: int(symbolRevalidateByteLimit)},
+				},
+			}, nil
 		}
 		release()
 
@@ -374,11 +374,11 @@ func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 		expiredEntry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
 			called++
 			return []projectsource.DeclarationSearchHit{
-					{RootID: p.Roots[0].ID, Path: "f000.go"},
-				}, projectsource.DeclarationCoverage{
-					Limited: true,
-					Gaps:    []projectsource.DeclarationGap{{Reason: projectsource.DeclarationWatchUnproven}},
-				}, nil
+				{RootID: p.Roots[0].ID, Path: "f000.go"},
+			}, projectsource.DeclarationCoverage{
+				Limited: true,
+				Gaps:    []projectsource.DeclarationGap{{Reason: projectsource.DeclarationWatchUnproven}},
+			}, nil
 		}
 		release()
 
