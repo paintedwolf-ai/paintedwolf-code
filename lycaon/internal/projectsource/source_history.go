@@ -192,8 +192,14 @@ func (s *SourceMutationService) applyHistory(ctx context.Context, operationID st
 		if validateErr := validateSourceHistoryPlan(p, plan); validateErr != nil {
 			return nil, fmt.Errorf("validate source history plan: %w", validateErr)
 		}
-		if plan.Kind == "restore" && sourceMutationPathExists(plan.AbsPath) {
-			return nil, ErrSourceMutationDiverged
+		if plan.Kind == "restore" {
+			exists, statErr := sourcePathExists(plan.AbsPath)
+			if statErr != nil {
+				return nil, statErr
+			}
+			if exists {
+				return nil, ErrSourceMutationDiverged
+			}
 		}
 		plan.BranchID = p.BranchForRoot(plan.RootID)
 		plan.SessionID, plan.Turn = strings.TrimSpace(req.SessionID), req.Turn

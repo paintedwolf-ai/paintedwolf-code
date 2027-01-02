@@ -205,6 +205,106 @@ func TestDetachRootPreservesWatchSharedWithAnotherProject(t *testing.T) {
 	}
 }
 
+func TestDetachSubfolderReleasesParentRepoWatchWhenLastOwnerLeaves(t *testing.T) {
+	sessionFixture := storetest.New(t)
+	reg := project.NewSQLRegistry(sessionFixture.DB())
+	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{
+		Core:    hostapi.CoreDependencies{Database: sessionFixture.DB(), Store: sessionFixture, Projects: reg},
+		Storage: hostapi.StorageDependencies{DataDir: t.TempDir()},
+	}), nil, hostapi.TestAPIToken)
+
+	repoDir, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve repo", err)
+	mgr := git.NewManagerAt(t.TempDir())
+	testutil.FailErr(t, "git init", mgr.Init(t.Context(), repoDir))
+	sub1 := filepath.Join(repoDir, "sub1")
+	sub2 := filepath.Join(repoDir, "sub2")
+	testutil.FailErr(t, "mkdir sub1", os.MkdirAll(sub1, 0o755))
+	testutil.FailErr(t, "mkdir sub2", os.MkdirAll(sub2, 0o755))
+	testutil.FailErr(t, "write sub1 file", os.WriteFile(filepath.Join(sub1, "a.txt"), []byte("one\n"), 0o644))
+	testutil.FailErr(t, "write sub2 file", os.WriteFile(filepath.Join(sub2, "b.txt"), []byte("two\n"), 0o644))
+	_, err = mgr.Commit(t.Context(), repoDir, git.GitCommitOpts{Message: "init", Paths: []string{"sub1/a.txt", "sub2/b.txt"}})
+	testutil.FailErr(t, "git commit", err)
+
+	keepA, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve keepA", err)
+	keepB, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve keepB", err)
+
+	pA, err := reg.Create(t.Context(), project.CreateParams{
+		Name:  "sub-a",
+		Roots: []project.AttachRootParams{{Path: keepA}, {Path: sub1}},
+	})
+	testutil.FailErr(t, "create projA", err)
+	pB, err := reg.Create(t.Context(), project.CreateParams{
+		Name:  "sub-b",
+		Roots: []project.AttachRootParams{{Path: keepB}, {Path: sub2}},
+	})
+	testutil.FailErr(t, "create projB", err)
+	t.Cleanup(func() {
+		_ = sourcefeed.StopProjectWatch(context.Background(), pA.ID)
+		_ = sourcefeed.StopProjectWatch(context.Background(), pB.ID)
+		repochange.CloseRoot(repoDir)
+		repochange.CloseRoot(sub1)
+		repochange.CloseRoot(sub2)
+		repochange.CloseRoot(keepA)
+		repochange.CloseRoot(keepB)
+	})
+	contractfixture.StopBackgroundOnCleanup(t, srv)
+
+	statuses := git.NewStatusCache(git.NewManager())
+	_, err = statuses.GetOrLoad(t.Context(), sub1)
+	testutil.FailErr(t, "load git status for sub1", err)
+	if cov := repochange.Coverage(repoDir); !cov.Watching {
+		t.Fatalf("parent repository watch did not open for attached subfolder: %+v", cov)
+	}
+
+	var sub1ID, sub2ID string
+	for _, r := range pA.Roots {
+		if r.Path == sub1 {
+			sub1ID = r.ID
+		}
+	}
+	for _, r := range pB.Roots {
+		if r.Path == sub2 {
+			sub2ID = r.ID
+		}
+	}
+
+	// Detaching the first subfolder keeps the parent repository watch alive for sub2.
+	if got := contractfixture.RemoveRoot(t, srv, pA.ID, sub1ID, false); got.RootState != "removed" {
+		t.Fatalf("detach sub1 = %+v", got)
+	}
+	contractfixture.DrainBackground(t, srv)
+	if cov := repochange.Coverage(repoDir); !cov.Watching {
+		t.Fatalf("parent repository watch closed while sibling subfolder remained attached: %+v", cov)
+	}
+
+	// Detaching the last subfolder in the repository closes the parent repository watch.
+	if got := contractfixture.RemoveRoot(t, srv, pB.ID, sub2ID, false); got.RootState != "removed" {
+		t.Fatalf("detach sub2 = %+v", got)
+	}
+	contractfixture.DrainBackground(t, srv)
+	if cov := repochange.Coverage(repoDir); cov.Watching {
+		t.Fatalf("parent repository watch stayed open after last subfolder detached: %+v", cov)
+	}
+
+	// A stale status read after detach must not reopen the parent repository watch.
+	_, _ = statuses.GetOrLoad(t.Context(), sub2)
+	if cov := repochange.Coverage(repoDir); cov.Watching {
+		t.Fatalf("stale git.StatusCache.GetOrLoad reopened released parent repository watch: %+v", cov)
+	}
+
+	// Re-attaching a subfolder makes the parent repository watchable again.
+	_, err = reg.AttachRoot(t.Context(), pA.ID, project.AttachRootParams{Path: sub1})
+	testutil.FailErr(t, "reattach sub1", err)
+	_, err = statuses.GetOrLoad(t.Context(), sub1)
+	testutil.FailErr(t, "reload git status after reattach", err)
+	if cov := repochange.Coverage(repoDir); !cov.Watching {
+		t.Fatalf("parent repository watch did not reopen after subfolder reattach: %+v", cov)
+	}
+}
+
 func TestWorkspaceReportsFaultedOnRootOutageAndRecoversOnRebind(t *testing.T) {
 	sessionFixture := storetest.New(t)
 	reg := project.NewSQLRegistry(sessionFixture.DB())

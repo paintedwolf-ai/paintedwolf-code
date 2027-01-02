@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/api/projectadmin"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
@@ -12,6 +13,9 @@ import (
 func registerWatchAttachments(projects project.Registry) func() {
 	return repochange.SetAttachments(func(ctx context.Context, root string) (bool, error) {
 		list, err := projects.List(ctx)
-		return project.HasPath(list, root), err
+		if err != nil {
+			return false, err
+		}
+		return project.HasPath(list, root) || projectadmin.StatusWatchRootAttached(list, root), nil
 	})
 }

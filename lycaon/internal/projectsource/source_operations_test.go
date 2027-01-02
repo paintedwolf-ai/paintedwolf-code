@@ -205,7 +205,11 @@ func TestSourceCrossVolumeMoveRecoversPublicationAndPartialCleanup(t *testing.T)
 			for _, name := range []string{"a", "b"} {
 				assertSourceHistoryFile(t, root, "moved/"+name, name)
 			}
-			if sourceMutationPathExists(plan.HoldAbs) || sourceMutationPathExists(plan.StageAbs) {
+			holdExists, err := sourcePathExists(plan.HoldAbs)
+			testutil.FailErr(t, "stat hold path", err)
+			stageExists, err := sourcePathExists(plan.StageAbs)
+			testutil.FailErr(t, "stat stage path", err)
+			if holdExists || stageExists {
 				t.Fatal("recovery left private move data")
 			}
 		})

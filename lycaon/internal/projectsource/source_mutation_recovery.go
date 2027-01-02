@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/desktoptrash"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -28,12 +28,12 @@ func (s *SourceMutationService) Recover(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var recoveryErr error
-	for _, row := range rows {
-		if err := s.recoverOne(ctx, row, memory); err != nil {
-			recoveryErr = errors.Join(recoveryErr, fmt.Errorf("recover source mutation %s: %w", row.ID, err))
-		}
-	}
+	recoveryErr := bootrecovery.Each(ctx, "source mutation", rows,
+		func(row *sourceMutationRow) string { return row.ID },
+		func(ctx context.Context, row *sourceMutationRow) error {
+			return s.recoverOne(ctx, row, memory)
+		},
+	)
 	scheduleReclamation(s)
 	return errors.Join(recoveryErr, s.WaitReclamation(ctx))
 }
@@ -62,32 +62,32 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 		return s.recoverAgentEffect(ctx, current)
 	}
 	if err := restoreSourcePublicationMode(&current.Plan); err != nil {
+		if !isSourceDivergence(err) && !fspath.Gone(err) {
+			return err
+		}
 		current.Status, current.Error = SourceMutationFailed, s.finishSourcePreparationFailure(ctx, current, err).Error()
 		return s.Journal.update(ctx, current)
 	}
-	if current.Status == SourceMutationPrepared && current.Plan.CrossVolume && current.Plan.HoldStarted && sourceMutationPathExists(current.Plan.HoldAbs) {
-		var applied *sourceeffect.AppliedError
-		if err := s.Effects.publishSourceMove(ctx, current); err != nil && !errors.As(err, &applied) {
-			current.Status, current.Error = SourceMutationFailed, err.Error()
-			return s.Journal.update(ctx, current)
+	if current.Status == SourceMutationPrepared && current.Plan.CrossVolume && current.Plan.HoldStarted {
+		holdExists, statErr := sourcePathExists(current.Plan.HoldAbs)
+		if statErr != nil {
+			return statErr
+		}
+		if holdExists {
+			var applied *sourceeffect.AppliedError
+			if err := s.Effects.publishSourceMove(ctx, current); err != nil && !errors.As(err, &applied) {
+				if !isSourceDivergence(err) {
+					return err
+				}
+				current.Status, current.Error = SourceMutationFailed, err.Error()
+				return s.Journal.update(ctx, current)
+			}
 		}
 	}
 	if current.Status == SourceMutationPrepared && sourceLifecycleKind(current.Plan.Kind) && !current.startedRecoveryMove() {
-		applied := false
-		if current.Plan.EffectStarted {
-			verifyErr := verifySourceMutationApplied(ctx, &current.Plan, memory)
-			if usesRecoveryMove(&current.Plan) && verifyErr != nil && !errors.Is(verifyErr, ErrSourceMutationDiverged) {
-				return verifyErr
-			}
-			// Without the identity of its entry, a create cannot claim the one it finds.
-			applied = verifyErr == nil && (current.Plan.Kind != "create" || current.Plan.DestinationIdentity != "")
-		}
-		if current.Plan.Kind == "delete" {
-			identity, statErr := fspath.EntryIdentity(current.Plan.AbsPath)
-			if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-				return statErr
-			}
-			applied = current.Plan.DeleteStarted && (os.IsNotExist(statErr) || (statErr == nil && !fspath.SameEntryAcrossRestart(current.Plan.DeleteIdentity, identity)))
+		applied, verifyErr := preparedMutationApplied(ctx, &current.Plan, memory)
+		if verifyErr != nil {
+			return verifyErr
 		}
 		if applied && (current.Plan.Kind == "delete" || current.Plan.Kind == "restore") && current.Plan.NativeTrash != nil && !nativeTrashReceiptRecorded(&current.Plan) {
 			current.Status, current.Error = SourceMutationFailed, "Native Trash did not acknowledge a recovery receipt before interruption. Automatic Undo is unavailable; recover the item through system Trash."
@@ -125,6 +125,29 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 	return nil
 }
 
+// preparedMutationApplied reports whether an interrupted lifecycle mutation
+// already took effect on disk, propagating unreadable path errors so recovery
+// leaves the journal entry open.
+func preparedMutationApplied(ctx context.Context, plan *sourceMutationPlan, memory sourceeffect.Memory) (bool, error) {
+	applied := false
+	if plan.EffectStarted {
+		verifyErr := verifySourceMutationApplied(ctx, plan, memory)
+		if verifyErr != nil && !isSourceDivergence(verifyErr) && !fspath.Gone(verifyErr) {
+			return false, verifyErr
+		}
+		// Without the identity of its entry, a create cannot claim the one it finds.
+		applied = verifyErr == nil && (plan.Kind != "create" || plan.DestinationIdentity != "")
+	}
+	if plan.Kind == "delete" {
+		identity, statErr := fspath.EntryIdentity(plan.AbsPath)
+		if statErr != nil && !fspath.Gone(statErr) {
+			return false, statErr
+		}
+		applied = plan.DeleteStarted && (fspath.Gone(statErr) || (statErr == nil && !fspath.SameEntryAcrossRestart(plan.DeleteIdentity, identity)))
+	}
+	return applied, nil
+}
+
 // startedRecoveryMove reports a deletion that only its two names can settle: a
 // started move into the recovery area, or the return of a changed file.
 func (row *sourceMutationRow) startedRecoveryMove() bool {
@@ -144,15 +167,15 @@ func (row *sourceMutationRow) verifyRecoveryMove() error {
 		return ErrSourceMutationDiverged
 	}
 	current, err := fspath.EntryIdentity(plan.AbsPath)
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil && !fspath.Gone(err) {
 		return err
 	}
 	unchanged := err == nil && fspath.SameEntryAcrossRestart(plan.DeleteIdentity, current)
 	held, err := fspath.EntryIdentity(slot)
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil && !fspath.Gone(err) {
 		return err
 	}
-	if unchanged && os.IsNotExist(err) && !recorded && row.Status == SourceMutationPrepared {
+	if unchanged && fspath.Gone(err) && !recorded && row.Status == SourceMutationPrepared {
 		return ErrSourceRecoveryFailed
 	}
 	if unchanged || err != nil || !fspath.SameEntryAcrossRestart(plan.DeleteIdentity, held) {

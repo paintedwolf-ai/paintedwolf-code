@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,7 +17,11 @@ import (
 
 func (s *SourceEffects) applySourceCopy(ctx context.Context, row *sourceMutationRow) error {
 	plan := &row.Plan
-	if sourceMutationPathExists(plan.ToAbs) {
+	toExists, err := sourcePathExists(plan.ToAbs)
+	if err != nil {
+		return err
+	}
+	if toExists {
 		if !plan.EffectStarted {
 			return ErrSourceExists
 		}
@@ -33,7 +36,6 @@ func (s *SourceEffects) applySourceCopy(ctx context.Context, row *sourceMutation
 	if err := s.prepareSourceCopy(ctx, row); err != nil {
 		return err
 	}
-	var err error
 	plan.DestinationIdentity, err = fspath.EntryIdentity(filepath.Join(plan.StageAbs, "entry"))
 	if err != nil {
 		return err
@@ -122,7 +124,7 @@ func (s *SourceEffects) openSourceStage(ctx context.Context, row *sourceMutation
 		plan.StageAbs = filepath.Join(filepath.Dir(target), ".paintedwolf-copy-"+row.ID)
 	}
 	if plan.StageIdentity != "" {
-		if err := clearSourceStage(plan); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := clearSourceStage(plan); err != nil && !fspath.Gone(err) {
 			return nil, err
 		}
 		plan.StageIdentity = ""

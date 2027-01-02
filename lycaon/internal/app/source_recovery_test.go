@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -178,11 +179,10 @@ func TestSourceRecoveryRegistry(t *testing.T) {
 				undo = f.interruptedUndo(t, scenario == "mixed")
 			}
 			if scenario == "journal failure" {
-				_, err := f.app.DB.ExecContext(t.Context(), `CREATE TRIGGER reject_divergence BEFORE UPDATE OF status ON source_mutations
- WHEN NEW.status='diverged' BEGIN SELECT RAISE(ABORT,'journal unavailable'); END`)
-				testutil.FailErr(t, "refuse divergence write", err)
+				_, err := f.app.DB.ExecContext(t.Context(), `UPDATE source_mutations SET plan_json = '"unreadable"' WHERE id = ?`, save)
+				testutil.FailErr(t, "corrupt journal plan", err)
 			}
-			blocked := scenario == "journal failure" || scenario == "mixed"
+			blocked := scenario == "journal failure"
 			report, err := f.app.recovery.Run(t.Context(), bootrecovery.PhaseBuild)
 			testutil.FailErr(t, "run startup registry", err)
 			if (report.Err() != nil) != blocked {
@@ -195,12 +195,21 @@ func TestSourceRecoveryRegistry(t *testing.T) {
 					if result.Skipped() || result.Degraded() != blocked {
 						t.Errorf("mutation recovery = %+v", result)
 					}
-					if scenario == "mixed" && errors.Is(result.Err, projectsource.ErrSourceMutationDiverged) {
-						t.Error("reported an already settled save as pending")
+					if scenario == "mixed" {
+						if len(result.Unsettled) != 1 || result.Unsettled[0].ID != undo {
+							t.Errorf("mixed unsettled = %+v, want only %s", result.Unsettled, undo)
+						} else if errors.Is(result.Unsettled[0].Err, projectsource.ErrSourceMutationDiverged) {
+							t.Error("reported an already settled save as pending")
+						}
 					}
 				case "editor-documents", "source-file-requests":
 					if result.Degraded() || result.Skipped() != blocked {
 						t.Errorf("dependent recovery = %+v", result)
+					}
+					if scenario == "mixed" && result.Name == "source-file-requests" {
+						if len(result.Unsettled) != 1 || result.Unsettled[0].ID != undo {
+							t.Errorf("mixed file-request unsettled = %+v, want only %s", result.Unsettled, undo)
+						}
 					}
 				default:
 					continue
@@ -222,7 +231,7 @@ func TestSourceRecoveryRegistry(t *testing.T) {
 				}
 			}
 			if undo != "" {
-				if blocked {
+				if scenario == "mixed" {
 					f.status(t, undo, projectsource.SourceMutationFileApplied)
 					f.request(t, undo, api.SourceOperationStateRunning)
 				} else {
@@ -245,4 +254,95 @@ func TestBuildOpensAfterRestoredItemDisappears(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(f.project.Roots[0].Path, "folder", "item")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("unexpected restoration during boot: %v", err)
 	}
+}
+
+func TestBuildStartsWhenOneProjectFolderIsUnreadable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix directory permission checks")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permission checks")
+	}
+	f := newSourceRecoveryApp(t)
+
+	// Project 1: prepared rename inside a folder that will become unreadable.
+	blockedDir := filepath.Join(f.project.Roots[0].Path, "blocked")
+	testutil.FailErr(t, "mkdir blocked", os.MkdirAll(blockedDir, 0o700))
+	testutil.FailErr(t, "seed blocked source", os.WriteFile(filepath.Join(blockedDir, "a.txt"), []byte("alpha"), 0o600))
+	blockedID := interruptPreparedRename(t, f.app, f.project, "blocked/a.txt", "blocked/b.txt")
+
+	// Project 2: prepared rename in a readable project.
+	p2ID, p2Root := uuid.NewString(), t.TempDir()
+	p2RootID := testdbseed.InsertProjectRoot(t, f.app.DB, p2ID, p2Root)
+	p2 := &project.Project{ID: p2ID, Roots: []project.Root{{ID: p2RootID, ProjectID: p2ID, Path: p2Root, IsPrimary: true}}}
+	testutil.FailErr(t, "seed readable source", os.WriteFile(filepath.Join(p2Root, "ok.txt"), []byte("beta"), 0o600))
+	readableID := interruptPreparedRename(t, f.app, p2, "ok.txt", "moved.txt")
+
+	testutil.FailErr(t, "make folder unreadable", os.Chmod(blockedDir, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(blockedDir, 0o700) })
+
+	// First check the real start registry directly so we can inspect outcomes.
+	report, err := f.app.recovery.Run(t.Context(), bootrecovery.PhaseBuild)
+	testutil.FailErr(t, "run startup registry", err)
+	if report.Err() != nil {
+		t.Fatalf("build recovery failed on one unreadable folder: %v", report.Err())
+	}
+	var sawUnsettled bool
+	for _, outcome := range report.Outcomes {
+		switch outcome.Name {
+		case "source-mutations":
+			if outcome.Degraded() || outcome.Skipped() {
+				t.Fatalf("source-mutations outcome = %+v, want non-degraded", outcome)
+			}
+			for _, item := range outcome.Unsettled {
+				if item.ID == blockedID {
+					sawUnsettled = true
+				} else {
+					t.Errorf("unexpected unsettled item: %+v", item)
+				}
+			}
+		case "editor-documents", "source-file-requests":
+			if outcome.Degraded() || outcome.Skipped() {
+				t.Fatalf("dependent %s outcome = %+v, want completed", outcome.Name, outcome)
+			}
+		}
+	}
+	if !sawUnsettled {
+		t.Fatalf("source-mutations did not report unreadable row %s in Unsettled", blockedID)
+	}
+	f.status(t, readableID, projectsource.SourceMutationFailed)
+	f.status(t, blockedID, projectsource.SourceMutationPrepared)
+
+	// Full Build startup must also succeed while the folder is unreadable.
+	testutil.FailErr(t, "close app before unreadable restart", f.app.Close())
+	f.app = nil
+	f.start(t)
+	f.status(t, blockedID, projectsource.SourceMutationPrepared)
+
+	// Once the folder is readable again, the next start settles the open row.
+	testutil.FailErr(t, "restore folder permissions", os.Chmod(blockedDir, 0o700))
+	testutil.FailErr(t, "close app before readable restart", f.app.Close())
+	f.app = nil
+	f.start(t)
+	f.status(t, blockedID, projectsource.SourceMutationFailed)
+}
+
+func interruptPreparedRename(t *testing.T, app *ServeApp, p *project.Project, from, to string) string {
+	t.Helper()
+	interrupted := errors.New("simulated crash before rename")
+	ctx := projectsource.WithSourceEffect(t.Context(), func() error { panic(interrupted) })
+	id := uuid.NewString()
+	func() {
+		defer func() {
+			if got, ok := recover().(error); !ok || !errors.Is(got, interrupted) {
+				t.Fatalf("simulated crash: %v", got)
+			}
+		}()
+		_, _ = app.Server.Sources.Mutations.SourceMutations.Rename(ctx, id, p, projectsource.SourceRenameRequest{
+			RootID: p.Roots[0].ID, From: from, To: to,
+		})
+	}()
+	_, err := app.DB.ExecContext(t.Context(), `UPDATE source_mutations SET plan_json = json_set(plan_json, '$.effect_started', json('true')) WHERE id = ?`, id)
+	testutil.FailErr(t, "mark rename effect started", err)
+	return id
 }
