@@ -127,6 +127,19 @@ func TestAWholeRepositoryIsRemovedAlikeEveryWay(t *testing.T) {
 	}
 }
 
+// A folder that mv replaces is removed too, so its repository is asked about.
+func TestAMoveOverARepositoryAsks(t *testing.T) {
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
+	c := newRemovalChat(t, newProgramHost(t))
+	seedRepository(t, filepath.Join(c.project, "clone"))
+	testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(c.project, "next"), 0o755))
+	cards := c.run(t, "replace", `mv -T '`+filepath.Join(c.project, "next")+`' '`+filepath.Join(c.project, "clone")+`'`)
+	if gone := !present(filepath.Join(c.project, "clone", ".git")); gone != (cards == 1) || cards > 1 {
+		t.Errorf("repository gone %t after %d questions", gone, cards)
+	}
+}
+
 // heldForUndo reports a whole .git among the project's recovery copies.
 func heldForUndo(t *testing.T, project string) bool {
 	t.Helper()

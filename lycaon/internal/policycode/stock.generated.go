@@ -254,6 +254,7 @@ var stock = map[string]Code{
 	"GIT_PULL_NOTHING_TAKEN":                           {"GIT_PULL_NOTHING_TAKEN", api.ToolResultUiVisibilityBenign},
 	"GIT_REMOTE_CHANGED":                               {"GIT_REMOTE_CHANGED", api.ToolResultUiVisibilityBenign},
 	"GIT_REMOTE_HOST_DENIED":                           {"GIT_REMOTE_HOST_DENIED", api.ToolResultUiVisibilityBenign},
+	"GIT_REPOSITORY_IN_USE":                            {"GIT_REPOSITORY_IN_USE", api.ToolResultUiVisibilityBenign},
 	"GIT_REPO_CONFIG_UNSAFE":                           {"GIT_REPO_CONFIG_UNSAFE", api.ToolResultUiVisibilityBenign},
 	"GIT_RESTORE_BULK_DENIED":                          {"GIT_RESTORE_BULK_DENIED", api.ToolResultUiVisibilityBenign},
 	"GIT_RESTORE_PATH_DENIED":                          {"GIT_RESTORE_PATH_DENIED", api.ToolResultUiVisibilityBenign},

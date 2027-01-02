@@ -142,6 +142,20 @@ func prepareTreeRemoval(ctx context.Context, tc tools.ToolContext, target mutati
 	return removal, err
 }
 
+// review asks about the folder and its instruction files together, and checks
+// that they are still what the question showed.
+func (r treeRemoval) review(ctx context.Context, tc tools.ToolContext, folder fseffect.Location) error {
+	if err := reviewAgentMutation(ctx, tc, r.mutation, folder, fseffect.Location{}, r.mutation.MetadataChange != ""); err != nil {
+		return err
+	}
+	for _, policy := range r.policies {
+		if err := verifyEntrySnapshot(ctx, policy.location, policy.reviewed.SHA256, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func removeAgentTreeWithDrafts(ctx context.Context, tc tools.ToolContext, target mutationTarget, display string, summary deleteTreeSummary, memory *toolcontract.ProgramMemory, afterReview func() error) error {
 	removal, err := prepareTreeRemoval(ctx, tc, target, display, summary, memory)
 	defer func() { removal.release() }()
@@ -150,13 +164,8 @@ func removeAgentTreeWithDrafts(ctx context.Context, tc tools.ToolContext, target
 	}
 	mutation := removal.mutation
 	reportMutationIntent(tc, mutation, target.Location, fseffect.Location{}, api.AgentIntentOperationDelete)
-	if err := reviewAgentMutation(ctx, tc, mutation, target.Location, fseffect.Location{}, mutation.MetadataChange != ""); err != nil {
+	if err := removal.review(ctx, tc, target.Location); err != nil {
 		return err
-	}
-	for _, policy := range removal.policies {
-		if err := verifyEntrySnapshot(ctx, policy.location, policy.reviewed.SHA256, false); err != nil {
-			return err
-		}
 	}
 	if afterReview != nil {
 		if err := afterReview(); err != nil {
