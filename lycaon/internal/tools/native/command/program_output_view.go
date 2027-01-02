@@ -292,6 +292,10 @@ func (r *originTrackingReader) PipeIdentity() any {
 	return nil
 }
 
+func (r *originTrackingReader) Origins() (bool, []string) {
+	return r.origin.Origins()
+}
+
 func (r *originTrackingReader) NegotiateTypedConsumer(ctx context.Context, spec commandprogram.TypedPipeConsumerSpec) (*commandprogram.TypedPipeReceiver, bool) {
 	cons, ok := r.r.(commandprogram.TypedPipeConsumer)
 	if !ok {

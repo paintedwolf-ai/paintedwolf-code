@@ -94,7 +94,12 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 				return ownerResult(err), f.expansionRefusal(ctx, s.SyntaxLocation, err)
 			}
 		}
-		return ordinaryResult(record.status()), nil
+		res := ordinaryResult(record.status())
+		if record.status() == 1 {
+			res.PublicationEligible = true
+			res.PublicationBasis = toolcontract.NativeComparisonPublication
+		}
+		return res, nil
 	})
 }
 

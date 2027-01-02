@@ -828,7 +828,7 @@ func stampProgramRun(ctx context.Context, tc tools.ToolContext, source string, p
 	if status != 0 {
 		verdict = api.SourceVerdictFailed
 	}
-	stopped := outcome.Refusal != nil || outcome.State == api.CommandProgramStateInterrupted
+	stopped := outcome.State == api.CommandProgramStateInterrupted || (outcome.Refusal != nil && verdict != api.SourceVerdictFailed)
 	if checked := checks.verdict(); checked != nil {
 		command, status, verdict = checked.Text, checked.Status, checked.Verdict
 		if checked.Whole {
@@ -837,7 +837,7 @@ func stampProgramRun(ctx context.Context, tc tools.ToolContext, source string, p
 		if checked.Directory != "" {
 			cwd = checkDirectory(ctx, paths, checked.Directory)
 		}
-		stopped = stopped && verdict != api.SourceVerdictFailed
+		stopped = outcome.State == api.CommandProgramStateInterrupted || (outcome.Refusal != nil && verdict != api.SourceVerdictFailed)
 	}
 	isCheck := tc.Execution.VerificationCheck && !checks.stated.OnlyBookkeeping()
 	identity, start, changed := sources.version()
