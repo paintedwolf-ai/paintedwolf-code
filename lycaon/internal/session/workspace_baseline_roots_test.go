@@ -486,13 +486,13 @@ func TestOverlayPlanSeparatesSameRelPathAcrossAttachedFolders(t *testing.T) {
 	}
 	manifestA := checkpoint.Manifest{
 		CheckpointID: "cp-a",
-		Entries: []layeredfs.PathChange{
+		Entries: []checkpoint.ManifestEntry{
 			{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "README.md"}, Kind: layeredfs.EntryRegular},
 		},
 	}
 	manifestB := checkpoint.Manifest{
 		CheckpointID: "cp-b",
-		Entries: []layeredfs.PathChange{
+		Entries: []checkpoint.ManifestEntry{
 			{Path: layeredfs.QualifiedPath{RootID: "docs", Rel: "README.md"}, Kind: layeredfs.EntryRegular},
 		},
 	}

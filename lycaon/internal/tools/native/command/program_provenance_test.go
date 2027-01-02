@@ -1442,7 +1442,8 @@ func TestLateReadableOriginsPropagateThroughExitedPipelineStages(t *testing.T) {
 		},
 	}
 
-	budget := commandprogram.NewByteBudget(1 << 20)
+	budget, err := commandprogram.NewByteBudget("test", 1<<20)
+	testutil.FailErr(t, "budget", err)
 	pipe1, err := commandprogram.NewBytePipe(t.Context(), budget, nil)
 	testutil.FailErr(t, "pipe1", err)
 	pipe2, err := commandprogram.NewBytePipe(t.Context(), budget, nil)

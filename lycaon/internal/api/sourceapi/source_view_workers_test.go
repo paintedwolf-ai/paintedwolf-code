@@ -163,7 +163,7 @@ func TestChatWorkerWorkspacesGuardsAndSelectTreeChat(t *testing.T) {
 	t.Cleanup(view.close)
 
 	// Identical (empty outside, empty workers) -> returns nil and updates ChatID.
-	err = server.Trees.selectTreeChat(t.Context(), view, "")
+	err = server.Trees.selectTreeChat(t.Context(), view, "", nil)
 	testutil.FailErr(t, "selectTreeChat identical", err)
 
 	// Seed a worker on the view, then switch to empty chat -> hits !workersSame and clears workers.
@@ -197,7 +197,7 @@ func TestChatWorkerWorkspacesGuardsAndSelectTreeChat(t *testing.T) {
 		Status:   wire.WorkerStatusComplete,
 	})
 
-	err = server.Trees.selectTreeChat(t.Context(), view, "")
+	err = server.Trees.selectTreeChat(t.Context(), view, "", nil)
 	testutil.FailErr(t, "selectTreeChat clear workers", err)
 	view.mu.Lock()
 	remaining := len(view.navigation.workers)
