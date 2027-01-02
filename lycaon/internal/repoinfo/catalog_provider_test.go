@@ -3,13 +3,14 @@ package repoinfo_test
 import (
 	"context"
 	"fmt"
-	repotest "github.com/lycaon/lycaon/internal/testsetup/repoinfo"
 	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	repotest "github.com/lycaon/lycaon/internal/testsetup/repoinfo"
 
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/repoinfo"
