@@ -1084,10 +1084,10 @@
       "summary": "This call cannot review the change to {{ paintedwolf.path }}."
     },
     "FILE_CHANGE_NOT_READ": {
-      "branch_instruction": "Edit only the lines that you want to change",
+      "branch_instruction": "{% if paintedwolf.change_staged %}Leave the staged text in the index{% else %}Edit only the lines that you want to change{% endif %}",
       "category": "recoverable",
       "emit": "guard:file_change_not_read",
-      "summary": "The command stopped before it {% if paintedwolf.file_removal %}removed{% else %}replaced{% endif %} {{ paintedwolf.path }}. The file holds a change that you have not read."
+      "summary": "The command stopped before it {% if paintedwolf.change_staged %}took the staged text of {{ paintedwolf.path }} out of the index. You have not read that text, and neither the saved file nor the current commit holds it.{% else %}{% if paintedwolf.file_removal %}removed{% else %}replaced{% endif %} {{ paintedwolf.path }}. The file holds a change that you have not read.{% endif %}"
     },
     "FILE_ORIGIN_UNREADABLE": {
       "branch_instruction": "Do not make the same change in another way",
@@ -3360,7 +3360,7 @@
       "branch_instruction": "If the new content already includes the change, no step is needed",
       "category": "informational",
       "emit": "guard:unread_change_replaced",
-      "summary": "{% if paintedwolf.unread_replaced %}This command wrote over a change that you had not read in {{ paintedwolf.unread_replaced }}.{% endif %}{% if paintedwolf.unread_removed %} This command removed a change that you had not read with {{ paintedwolf.unread_removed }}.{% endif %}{% if paintedwolf.unread_saved_during_run %} While a program that this command started was running, somebody else saved {{ paintedwolf.unread_saved_during_run }}. The saved content has since been changed or removed.{% endif %}"
+      "summary": "{% if paintedwolf.unread_replaced %}This command wrote over a change that you had not read in {{ paintedwolf.unread_replaced }}.{% endif %}{% if paintedwolf.unread_removed %} This command removed a change that you had not read with {{ paintedwolf.unread_removed }}.{% endif %}{% if paintedwolf.unread_saved_during_run %} While a program that this command started was running, somebody else saved {{ paintedwolf.unread_saved_during_run }}. The saved content has since been changed or removed.{% endif %}{% if paintedwolf.unread_unstaged %} This command took staged text of {{ paintedwolf.unread_unstaged }} out of the index. Neither the saved file nor the commit before the command held that text.{% endif %}"
     },
     "VERIFY_COMMAND_UNDECLARED": {
       "category": "recoverable",
