@@ -23,7 +23,7 @@ schema:
     command: {type: string, description: Bash source.}
     cwd: {type: string, description: "Empty: session folder. Use $name[/sub], @label[/sub], or abs path."}
     terminal_capture: {type: object, additionalProperties: false, description: "One-shot PTY screen for one literal executable; no chains, pipes, redirects, or folder vars. Omit for text checks.", properties: {winsize: {type: object, additionalProperties: false, description: Dimensions., required: [cols, rows], properties: {cols: {type: integer, minimum: 1, maximum: 240, description: Columns.}, rows: {type: integer, minimum: 1, maximum: 120, description: Rows.}}}, caption: {type: string, maxLength: 240, description: Label.}}}
-    snapshot_capture: {type: object, additionalProperties: false, description: "Use {} with bare GUI executable whose own code writes a PNG to $APP_SNAPSHOT and exits 0; host sets the path and attaches the PNG.", properties: {env_var: {type: string, default: APP_SNAPSHOT, description: Variable.}, view: {type: string, description: View.}, scale: {type: number, default: 2.0, description: Scale.}, caption: {type: string, maxLength: 240, description: Label.}}}
+    snapshot_capture: {type: object, additionalProperties: false, description: "Picture drawn by a GUI program's own code: the command writes a PNG to $APP_SNAPSHOT and exits 0; {} suffices. Host sets the path and attaches the PNG.", properties: {env_var: {type: string, default: APP_SNAPSHOT, description: Variable.}, view: {type: string, description: View.}, scale: {type: number, default: 2.0, description: Scale.}, caption: {type: string, maxLength: 240, description: Label.}}}
     socks_proxy: {type: boolean, default: false, description: SOCKS5h proxy.}
     capability_request:
       minProperties: 1

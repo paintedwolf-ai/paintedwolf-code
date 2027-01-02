@@ -812,6 +812,22 @@ func TestARowPreparesOnlyWhatItGives(t *testing.T) {
 		})
 	}
 
+	t.Run("planned work is judged by its agent", func(t *testing.T) {
+		f := newRowsFixture(t)
+		planWorker(t, f)
+		refused := errors.New("this agent may not start here")
+		var judged []any
+		f.rows.guard.Rules = func(_ context.Context, _ string, op recordrelations.WriteOperation, row map[string]any) error {
+			judged = append(judged, op.ID, row["agent_type"])
+			return refused
+		}
+		row := workerRequest(t, "workers.insert", recordrelations.WriteRequest{Op: recordrelations.RequestInsert, Position: 1, Values: rowOf(t, map[string]any{"workflow_work_id": "leg-1"})})
+		_, err := WorkerRowPreparer{Rows: f.rows, Tool: f.toolContext("call")}.prepare(t.Context(), recordcommits.Commit{SessionID: "coord", OperationID: "op", Position: 1}, row, nil)
+		if !errors.Is(err, refused) || !slices.Equal(judged, []any{"workers.insert", "repo-researcher"}) {
+			t.Errorf("prepare = %v, judged %v", err, judged)
+		}
+	})
+
 	for _, tc := range []struct {
 		name  string
 		files any

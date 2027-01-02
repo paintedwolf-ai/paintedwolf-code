@@ -151,6 +151,22 @@ func (w *programWindow) unobserved(ctx context.Context) (func(), error) {
 	return func() {}, nil
 }
 
+// reportSavesDuring names what others saved while the programs ran and the files
+// no longer hold. A window that did not open in time has no start to ask from.
+func (w *programWindow) reportSavesDuring(ctx context.Context, tc tools.ToolContext, report func(context.Context, tools.ToolContext, int64)) {
+	if report == nil || !w.launchedExternal() {
+		return
+	}
+	select {
+	case <-w.ready:
+	default:
+		return
+	}
+	if w.window.open != nil {
+		report(context.WithoutCancel(ctx), tc, w.window.open.Ordinal())
+	}
+}
+
 // settle ends the window when evaluation has ended. An open still in flight has
 // no launch left to serve, so it is abandoned.
 func (w *programWindow) settle(ctx context.Context) {

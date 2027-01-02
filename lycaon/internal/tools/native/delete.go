@@ -56,6 +56,8 @@ type DeleteInput struct {
 	Recursive             bool
 	Force                 bool
 	SaveDraftsAfterReview bool
+	// Matched is set when the caller compared the content with what it removes.
+	Matched bool
 	// movedTo is where the one selected entry was copied before its removal.
 	movedTo string
 }
@@ -205,6 +207,12 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 	if in.DirectoriesOnly && (info == nil || !info.IsDir()) {
 		return syscall.ENOTDIR
 	}
+	var taken []sourceview.UnseenChange
+	if in.movedTo == "" && !in.Matched && (info == nil || !info.IsDir() || in.Recursive && !in.FilesOnly) {
+		if taken, err = checkTaken(ctx, tctx, in.Memory, taking{removes: true, savesDrafts: true}, target); err != nil {
+			return err
+		}
+	}
 	if info != nil && info.IsDir() {
 		if in.FilesOnly {
 			return &toolrejection.ToolReject{Code: policycode.DeleteIsDirectory, Data: map[string]any{"path": relSlash}}
@@ -243,6 +251,7 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 			if err != nil {
 				return fmt.Errorf("delete %s: %w", relSlash, err)
 			}
+			sourceview.ReportReplaced(ctx, tctx, taken...)
 			result.Deleted = append(result.Deleted, summary.deleted...)
 			result.Deleted = append(result.Deleted, relSlash)
 			afterSuccessfulMutationResolved(ctx, tctx, resolved)
@@ -280,6 +289,7 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 		}
 		return fmt.Errorf("delete %s: %w", relSlash, err)
 	}
+	sourceview.ReportReplaced(ctx, tctx, taken...)
 	if removed != nil {
 		captureFileEdit(tctx, resolved, textEdit{before: removed, deleted: true})
 	}
@@ -358,7 +368,7 @@ func inspectDeleteTree(ctx context.Context, b *sandbox.Boundary, tctx tools.Tool
 		summary.identity = identity
 		return err
 	}
-	err = walkMutationTree(ctx, root, selected.EffectLocation().Rel, ".", opened, nil, visit, after, memory)
+	err = walkMutationTree(ctx, root, selected.EffectLocation().Rel, ".", opened, nil, nil, visit, after, memory)
 	return summary, err
 }
 
@@ -368,7 +378,7 @@ func countMutationChildren(ctx context.Context, location fseffect.Location, memo
 		return 0, err
 	}
 	defer release()
-	dir, err := fseffect.OpenRead(location)
+	dir, err := projectpaths.OpenForHost(location.Root, location.Rel)
 	if err != nil {
 		return 0, err
 	}

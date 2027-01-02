@@ -250,6 +250,7 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
           settles: commit
           service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
           effect: host_state
+          facts: []
           approval: { unjudged: a fixture }
         - id: bad_rel.b
           owner: [{ role: worker_leg }]
@@ -257,6 +258,7 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
           settles: commit
           service: github.com/lycaon/lycaon/internal/findings.(*SQLStore).Append
           effect: host_state
+          facts: []
           approval: { unjudged: a fixture }
 `)
 		if _, err := recordrelations.Parse(raw); err == nil || !strings.Contains(err.Error(), "overlap") {
@@ -356,5 +358,49 @@ func TestRecordWritePolicyAndReleasedDenials(t *testing.T) {
 	reach, ok := boundary.ProfileRecordsReach(context.Background(), "session", p.ID, recordrelations.Topology{SessionID: "session"})
 	if !ok || reach.WriteOperations["workers.insert"] || !reach.WriteOperations["workers.results_ahead"] || !reach.WriteOperations["workers.stop"] {
 		t.Fatalf("profile writes after task denial: %v", reach.WriteOperations)
+	}
+}
+
+// Whatever a profile grants, a worker starts, instructs and stops no workers.
+func TestOnlyTheCoordinatorDirectsWorkers(t *testing.T) {
+	directing := []string{"instructions.insert", "workers.insert", "workers.results_ahead", "workers.stop"}
+	profiles, err := sandbox.LoadToolProfiles()
+	contractcheck.FailErr(t, "load profiles", err)
+	serves := func(string) bool { return true }
+	for _, profile := range profiles {
+		profile.RecordWriteOperations, profile.DenyRecordWriteOperations, profile.Records = slices.Clone(directing), nil, nil
+		for _, worker := range []bool{true, false} {
+			topology := recordrelations.Topology{SessionID: "chat", IsWorker: worker}
+			if worker {
+				topology.WorkerID, topology.JobID = "worker", "job"
+			}
+			reach := sandbox.ProfileReach(profile, nil, topology)
+			want := directing
+			if worker {
+				want = nil
+			}
+			if got := reach.Operations(recordrelations.WriteModeNormal, serves); !slices.Equal(got, want) {
+				t.Errorf("%s, worker %t: operations = %v, want %v", profile.ID, worker, got, want)
+			}
+			for _, rel := range recordrelations.All() {
+				if !rel.Name.DirectsWorkers() {
+					continue
+				}
+				if topology.OnlyCoordinatorWrites(rel) != worker {
+					t.Errorf("%s, worker %t: %s is left to the coordinator = %t", profile.ID, worker, rel.Name, !worker)
+				}
+				for _, op := range rel.Write.Operations {
+					for _, form := range op.Forms {
+						attempt := recordrelations.WriteAttempt{
+							Form: form.Kind, Columns: form.Columns, Context: recordrelations.WriteContextForegroundSQLite, Mode: recordrelations.WriteModeNormal,
+							TargetRow: map[string]any{"session_id": "chat", "worker_id": "worker"},
+						}
+						if worker && reach.AuthorizeWrite(rel, attempt).Allowed {
+							t.Errorf("%s: a worker may use %s", profile.ID, op.ID)
+						}
+					}
+				}
+			}
+		}
 	}
 }

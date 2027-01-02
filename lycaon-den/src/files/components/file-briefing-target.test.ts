@@ -220,7 +220,7 @@ describe("briefingSelectionForBuffer", () => {
   it("uses one identity for semantically equal targets", () => {
     expect(briefingTargetIdentity({
       root_id: " root-1 ",
-      path: " src/main.ts ",
+      path: "src/main.ts",
       presentation: "version",
       version_id: " version-1 ",
     })).toBe(briefingTargetIdentity({
@@ -228,6 +228,17 @@ describe("briefingSelectionForBuffer", () => {
       version_id: "version-1",
       presentation: "version",
       root_id: "root-1",
+    }));
+    expect(briefingTargetIdentity({
+      root_id: "root-1",
+      path: " src/main.ts ",
+      presentation: "version",
+      version_id: "version-1",
+    })).not.toBe(briefingTargetIdentity({
+      root_id: "root-1",
+      path: "src/main.ts",
+      presentation: "version",
+      version_id: "version-1",
     }));
   });
 });

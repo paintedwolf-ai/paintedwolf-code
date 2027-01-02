@@ -78,7 +78,7 @@ type WorkflowRuns interface {
 	ActiveBySession(context.Context, string) (*api.WorkflowRun, error)
 }
 type PlanCloseoutChecker interface {
-	CheckSessionCloseout(ctx context.Context, sessionID, workspacePath string) (workerplan.CloseoutVerdict, error)
+	CheckSessionCloseout(ctx context.Context, sessionID string) (workerplan.CloseoutVerdict, error)
 }
 
 type Service struct {
@@ -195,4 +195,7 @@ func (m *Service) SetRuntimeRules(rules *toolpolicy.ProfileRuntimeRules) {
 	m.profileRuntimeRules = rules
 }
 func (m *Service) SetFrame(frame inject.CoordinatorTurnFrameSource) { m.coordinatorFrame = frame }
-func (m *Service) Policy() toolpolicy.Engine                        { return toolpolicy.NewEngine(m.PolicyDependencies()) }
+func (m *Service) ChangeRules() toolpolicy.ChangeRules {
+	return toolpolicy.NewChangeRules(m.PolicyDependencies())
+}
+func (m *Service) Policy() toolpolicy.Engine { return toolpolicy.NewEngine(m.PolicyDependencies()) }

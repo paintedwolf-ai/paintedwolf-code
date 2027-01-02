@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
@@ -150,7 +151,7 @@ func invocationFailureOwner(contract toolcontract.Contract, captures toolCapture
 
 // interruptedInvocation answers a call that was cut off. A nil ran means that
 // the host cannot tell how much of it ran.
-func (l *toolInvocations) interruptedInvocation(run completedToolRun, captures toolCaptures, ran *bool) toolInvocation {
+func (l *toolInvocations) interruptedInvocation(ctx context.Context, run completedToolRun, captures toolCaptures, ran *bool) toolInvocation {
 	code := policycode.ToolOwnerInterrupted
 	details := invocation.InterruptedCallFacts(run.call.Name, ran)
 	if refusal, ok := guidance.RefusalFromError(run.runErr); ok {
@@ -160,7 +161,7 @@ func (l *toolInvocations) interruptedInvocation(run completedToolRun, captures t
 	} else if !errors.Is(run.runErr, context.Canceled) {
 		ownerFailureLog.Warn("tool failed as its turn ended", "tool", run.call.Name, "error", run.runErr)
 	}
-	content := l.toolReject(code, details).Body
+	content := l.toolReject(ctx, code, details).Body
 	if output := strings.TrimSpace(run.output); output != "" {
 		content = output + "\n" + content
 	}
@@ -198,16 +199,13 @@ func (l *toolInvocations) executeToolCall(
 	history []api.Message,
 	tc api.ToolCall,
 	toolCtx tools.ToolContext,
-	taskAllowlist []string,
+	roster *inject.AgentRoster,
 	doomPreCount int,
 	assistantMessageID string,
 	_ api.CoordinatorRunContext,
 ) toolInvocation {
 	ctx = toolreach.WithRequest(ctx, tools.TurnReach(toolCtx))
-	// A non-nil roster constrains task spawning.
-	if taskAllowlist != nil {
-		ctx = toolpolicy.WithTaskSpawnAllowlist(ctx, taskAllowlist)
-	}
+	ctx = toolpolicy.WithAgentRoster(ctx, roster)
 	ctx = curationctx.WithTaskHint(ctx, userPrompt)
 	ctx = curationctx.WithSession(ctx, curationctx.Session{
 		SessionID:       sessionID,
@@ -270,7 +268,7 @@ func (l *toolInvocations) executeToolCall(
 	if l.Deps.BeforeToolRun != nil {
 		if out, skip, err := l.Deps.BeforeToolRun(ctx, sess, history, tc.Name, tc.Args); err != nil {
 			if toolrejection.CallInterrupted(ctx, err) {
-				return l.interruptedInvocation(completedToolRun{call: tc, receipt: receipt, contract: def.Contract, runErr: err}, toolCaptures{}, new(false))
+				return l.interruptedInvocation(ctx, completedToolRun{call: tc, receipt: receipt, contract: def.Contract, runErr: err}, toolCaptures{}, new(false))
 			}
 			// A hook's unrendered rejection takes the same curation as argument checks.
 			if _, rendered := guidance.RefusalFromError(err); !rendered {
@@ -364,7 +362,7 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 	}
 	if toolrejection.CallInterrupted(ctx, run.runErr) {
 		ran := invocation.InterruptedRun(ctx, l.Deps.Invocations, run.receipt, ownerInvoked)
-		return l.interruptedInvocation(run, captures, ran)
+		return l.interruptedInvocation(ctx, run, captures, ran)
 	}
 	if run.runErr != nil {
 		content := run.runErr.Error()
@@ -377,6 +375,11 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 			out.content = content
 			out.invoked = ownerInvoked
 			out.captures = captures
+			// What the call wrote before the refusal stays.
+			if written := (callRecord{recordNotices: captures.recordNotices}); len(written.recordNotices) > 0 {
+				wrote := l.callRecordText(ctx, toolInvocation{captures: toolCaptures{callRecord: written}})
+				out.content = strings.TrimSpace(content + "\n\n" + wrote)
+			}
 			out.receipt, out.contract = run.receipt, run.contract
 			if typed := toolrejection.AsToolReject(run.runErr); typed != nil {
 				out.invoked = ownerInvoked && !typed.BeforeEffect

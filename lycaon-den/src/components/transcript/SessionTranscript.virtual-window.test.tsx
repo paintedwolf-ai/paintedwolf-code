@@ -932,7 +932,7 @@ describe("SessionTranscript virtual window", () => {
         authority: "none",
         trust_tier: "trusted",
         content: "",
-        tool_calls: [{ id: "tc-live-2", name: "instruct_worker", args: { worker_id: "w-1", message: "Check files" } }],
+        tool_calls: [{ id: "tc-live-2", name: "task", args: { name: "checker", brief: { goal: "Check files" } } }],
         created_at: "2026-01-01T00:00:01Z",
       });
       expect(applied).toBe(true);

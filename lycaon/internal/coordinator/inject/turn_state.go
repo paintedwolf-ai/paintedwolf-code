@@ -16,8 +16,10 @@ import (
 type TurnStateInjectInput struct {
 	Reader           prompts.Reader
 	ProgressSnapshot string
-	ProgressMissing  bool
-	VerifyRequired   bool
+	// OpenPlanItem is the ID of the first pending item of the plan, or 0.
+	OpenPlanItem    uint64
+	ProgressMissing bool
+	VerifyRequired  bool
 	// Workers is the bounded roster, one map per worker, and WorkersOmitted
 	// how many workers it left out.
 	Workers        []map[string]any
@@ -35,6 +37,7 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 	}
 	occ := map[string]any{
 		"progress_snapshot": in.ProgressSnapshot,
+		"open_plan_item":    int(in.OpenPlanItem), //nolint:gosec // G115 — the store counts in int64.
 		"progress_missing":  in.ProgressMissing,
 		"verify_required":   in.VerifyRequired,
 		"workers":           in.Workers,
@@ -43,16 +46,25 @@ func RenderTurnStateBlock(ctx context.Context, renderer *prompts.InjectRenderer,
 	// Each state present on the roster gates the guidance for it, and each
 	// action on a result names the results that admit it.
 	ask := reader.AskMode()
+	var unacknowledged []string
 	for _, w := range in.Workers {
 		state, _ := w["state"].(string)
 		if state != "" {
 			occ["workers_"+state] = true
 		}
 		changes := addResultActions(occ, w)
-		if awaits, _ := w["awaits_acknowledgement"].(bool); awaits && !changes {
-			occ["delivered_nothing_to_land"] = true
+		if awaits, _ := w["awaits_acknowledgement"].(bool); awaits {
+			if handle, _ := w["result_handle"].(string); handle != "" {
+				unacknowledged = append(unacknowledged, handle)
+			}
+			if !changes {
+				occ["delivered_nothing_to_land"] = true
+			}
 		}
 		addInstructable(occ, w, state, changes, ask)
+	}
+	if len(unacknowledged) == 1 && in.WorkersOmitted == 0 {
+		occ["acknowledge_handle"] = unacknowledged[0]
 	}
 	block, err := anchor.RenderInformWithReader(ctx, anchor.InjectTurnState, anchor.MatchContext{
 		Surface:   "coordinator",

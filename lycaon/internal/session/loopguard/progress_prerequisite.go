@@ -34,6 +34,9 @@ func (g *MemoryDoomLoopGuard) resolvedProgressPrerequisite(ctx context.Context, 
 	if state.SessionID != sessionID || state.RootSessionID == "" {
 		return "", fmt.Errorf("progress prerequisite state does not match session")
 	}
+	if state.Unread != nil {
+		return "", state.Unread
+	}
 	resolved := false
 	switch code {
 	case policycode.ProgressMissing.String():

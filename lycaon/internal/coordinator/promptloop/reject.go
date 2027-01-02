@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -224,6 +225,7 @@ func (l *toolInvocations) rejectToolOccurrence(ctx context.Context, sess *api.Se
 		describeCommandSuccessor(ctx, reach, tc, data)
 		data["offered_tools"] = append([]string(nil), toolCtx.Turn.TurnOfferedToolNames...)
 		data["tool_discovery_available"] = data["tool_record_command"] == nil && data["tool_record_schema"] == nil &&
+			data["records_coordinator_writes"] == nil &&
 			tools.ToolOffered(ctx, "request_tools") && len(toolCtx.Turn.TurnToolPlan.DeferredNames()) > 0
 	}
 	tr := &toolrejection.ToolReject{Code: code, FailureClass: api.FailureClassPolicyRejection, Data: data}
@@ -237,12 +239,12 @@ func (l *toolInvocations) rejectToolOccurrence(ctx context.Context, sess *api.Se
 	}
 	err := l.Deps.BlockPlane.RejectObservation(ctx, tc.Name, toolCtx.Identity.Agent, tc.Args, tr)
 	if err == nil {
-		err = toolrejection.RenderReject(tr, l.Closeout.Deps.RejectFmt)
+		err = toolrejection.RenderReject(ctx, tr, l.Closeout.Deps.RejectFmt)
 	}
 	if refusal, ok := guidance.RefusalFromError(err); ok {
 		return refusal
 	}
-	return l.toolReject(code, tr.Data).WithCause(tr)
+	return l.toolReject(ctx, code, tr.Data).WithCause(tr)
 }
 
 // recordStatementMaxBytes bounds a call that a refusal writes out again.
@@ -256,7 +258,12 @@ func describeRecordSuccessor(ctx context.Context, reach toolreach.Request, relat
 	if !ok {
 		return
 	}
-	data["tool_record_reads"] = len(relation.ReleasedReads[tc.Name]) > 0
+	reads := len(relation.ReleasedReads[tc.Name]) > 0
+	data["tool_record_reads"] = reads
+	if !reads && recordaccess.Topology(toolCtx).OnlyCoordinatorWrites(relation) {
+		data["records_coordinator_writes"], data["records_directs_workers"] = true, relation.Name.DirectsWorkers()
+		return
+	}
 	// The folder's own rights decide, so each relation is asked about its folder.
 	place := func(path string) (database, rel string, ok bool) {
 		rootID := toolCtx.Source.ActiveRootID
@@ -348,7 +355,7 @@ func (l *toolInvocations) curateToolRejectOccurrence(
 	}
 	err := l.Deps.BlockPlane.RejectObservation(ctx, tc.Name, toolCtx.Identity.Agent, tc.Args, &curated)
 	if err == nil {
-		err = toolrejection.RenderReject(&curated, l.Closeout.Deps.RejectFmt)
+		err = toolrejection.RenderReject(ctx, &curated, l.Closeout.Deps.RejectFmt)
 	}
 	if refusal, ok := guidance.RefusalFromError(err); ok {
 		if toolrejection.AsToolReject(refusal) == nil {
@@ -356,7 +363,7 @@ func (l *toolInvocations) curateToolRejectOccurrence(
 		}
 		return refusal
 	}
-	return l.toolReject(curated.Code, curated.Data).WithCause(&curated)
+	return l.toolReject(ctx, curated.Code, curated.Data).WithCause(&curated)
 }
 
 // toolRetiredToPublishedText reports a call to a tool whose job is now text, where
@@ -366,9 +373,9 @@ func toolRetiredToPublishedText(sess *api.Session, tool, surfaceID string) bool 
 }
 
 // toolReject renders a refusal with a structured code.
-func (l *toolInvocations) toolReject(code policycode.Code, data map[string]any) *guidance.Refusal {
+func (l *toolInvocations) toolReject(ctx context.Context, code policycode.Code, data map[string]any) *guidance.Refusal {
 	if l.Closeout.Deps.RejectFmt != nil {
-		if formatted, err := l.Closeout.Deps.RejectFmt.Format(code.String(), data); err == nil && strings.TrimSpace(formatted) != "" {
+		if formatted, err := l.Closeout.Deps.RejectFmt.Format(ctx, code.String(), data); err == nil && strings.TrimSpace(formatted) != "" {
 			return guidance.NewRefusal(code, formatted).WithDetails(data, nil)
 		}
 	}

@@ -58,7 +58,7 @@ func (r *fileMutation) remove() error {
 	if !has(r.p.Argv, "--cached") {
 		for _, entry := range entries {
 			// The shared delete removes regular files and directories only.
-			if info, err := os.Lstat(entryAbs(r.repo.Root, entry.path)); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			if info, err := os.Lstat(native.GitEntryAbs(r.repo.Root, entry.path)); err == nil && info.Mode()&os.ModeSymlink != 0 {
 				return unsupportedFileForm(r.p, entry.path, "regular files; use --cached to untrack a symbolic link")
 			}
 		}
@@ -101,16 +101,16 @@ func (r *fileMutation) remove() error {
 		var present []trackedEntry
 		onDisk := map[string]bool{}
 		for _, entry := range entries {
-			if _, err := os.Lstat(entryAbs(r.repo.Root, entry.path)); err == nil {
+			if _, err := os.Lstat(native.GitEntryAbs(r.repo.Root, entry.path)); err == nil {
 				present = append(present, entry)
 				onDisk[entry.path] = true
-			} else if !os.IsNotExist(err) {
+			} else if !missingWorkFile(err) {
 				return err
 			}
 		}
 		removals := make([]tools.FileChange, len(entries))
 		for i, entry := range entries {
-			path := entryAbs(r.repo.Root, entry.path)
+			path := native.GitEntryAbs(r.repo.Root, entry.path)
 			removals[i] = tools.FileChange{Path: path, Removes: true, Preview: api.ApprovalFileChange{Path: path, Operation: string(api.SourceChangeOpDelete)}}
 		}
 		if err := r.tc.AskAboutFolder(r.ctx, removals...); err != nil {
@@ -164,7 +164,7 @@ func (r *fileMutation) remove() error {
 func (r *fileMutation) removeFile(tc tools.ToolContext, entry trackedEntry) error {
 	step := *r
 	step.tc = tc
-	result, err := r.p.filesystem.Operations.Delete.Delete(r.ctx, native.DeleteInput{Memory: r.p.filesystem.Revisions.Memory, Paths: []string{entryAbs(r.repo.Root, entry.path)}, FilesOnly: true}, step.reviewContext(map[string]trackedEntry{entry.path: entry}, func() error {
+	result, err := r.p.filesystem.Operations.Delete.Delete(r.ctx, native.DeleteInput{Memory: r.p.filesystem.Revisions.Memory, Paths: []string{native.GitEntryAbs(r.repo.Root, entry.path)}, FilesOnly: true}, step.reviewContext(map[string]trackedEntry{entry.path: entry}, func() error {
 		if has(r.p.Argv, "-f") {
 			return nil
 		}
@@ -181,6 +181,12 @@ func (r *fileMutation) removeFile(tc tools.ToolContext, entry trackedEntry) erro
 	return err
 }
 
+// missingWorkFile reports whether a tracked file is absent from the working
+// tree, which includes a file in the place of one of its folders.
+func missingWorkFile(err error) bool {
+	return os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR)
+}
+
 // --cached may discard the index when either the saved file or HEAD still
 // contains its content. A normal removal must preserve both comparisons.
 func (r *fileMutation) removable(entry trackedEntry) (string, error) {
@@ -191,9 +197,9 @@ func (r *fileMutation) removable(entry trackedEntry) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	abs := entryAbs(r.repo.Root, entry.path)
+	abs := native.GitEntryAbs(r.repo.Root, entry.path)
 	info, err := os.Lstat(abs)
-	missing := os.IsNotExist(err)
+	missing := missingWorkFile(err)
 	if missing && !has(r.p.Argv, "--cached") {
 		return "", nil
 	}
@@ -384,7 +390,7 @@ func (r *fileMutation) parentsToPrune(entries []trackedEntry) []string {
 	root, cwd := filepath.Clean(r.repo.Root), filepath.Clean(r.dir)
 	candidates := map[string]bool{}
 	for _, entry := range entries {
-		for dir := filepath.Dir(entryAbs(root, entry.path)); dir != root && dir != cwd && strings.HasPrefix(dir, root+string(filepath.Separator)); dir = filepath.Dir(dir) {
+		for dir := filepath.Dir(native.GitEntryAbs(root, entry.path)); dir != root && dir != cwd && strings.HasPrefix(dir, root+string(filepath.Separator)); dir = filepath.Dir(dir) {
 			candidates[dir] = true
 		}
 	}
@@ -419,7 +425,12 @@ func (r *fileMutation) holdsOnly(dir string, gone map[string]bool) bool {
 	if err != nil || r.behindLink(dir) {
 		return false
 	}
-	folder, err := fseffect.OpenRead(fseffect.Location{Root: r.repo.Root, Rel: rel})
+	root, err := fseffect.OpenReadRoot(r.repo.Root)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	folder, err := projectpaths.OpenFolder(root, rel)
 	if err != nil {
 		return false
 	}

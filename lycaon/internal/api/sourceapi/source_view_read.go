@@ -29,13 +29,13 @@ type sourceViewRead struct {
 }
 
 type sourceReadNavigation struct {
-	tree               *sourcetree.View
-	treeInitialized    bool
-	treeIntent         wire.SourceTreeIntent
-	roots              []wire.ProjectRoot
-	outside            []wire.SourceChatLocation
-	workers            []wire.WorkerWorkspaceDescriptor
-	workersUnavailable bool
+	tree            *sourcetree.View
+	treeInitialized bool
+	treeIntent      wire.SourceTreeIntent
+	roots           []wire.ProjectRoot
+	outside         []wire.SourceChatLocation
+	workers         []wire.WorkerWorkspaceDescriptor
+	workersUnread   bool
 }
 
 type sourceReadReviewing struct {
@@ -56,7 +56,7 @@ func (view *sourceView) read() (*sourceViewRead, func()) {
 	read := &sourceViewRead{
 		responses: view.responses, scope: view.scope, id: view.id, workspaceID: view.workspaceID, state: view.state,
 		intentRevision: view.commands.Revision(), projectionRevision: view.projectionRevision, failure: view.failure, expires: view.expires, navigation: sourceReadNavigation{
-			tree: view.navigation.tree, treeInitialized: view.navigation.treeInitialized, treeIntent: view.navigation.treeIntent, roots: view.navigation.roots, outside: view.navigation.outside, workers: append([]wire.WorkerWorkspaceDescriptor(nil), view.navigation.workers...), workersUnavailable: view.navigation.workersUnavailable}, reviewing: sourceReadReviewing{
+			tree: view.navigation.tree, treeInitialized: view.navigation.treeInitialized, treeIntent: view.navigation.treeIntent, roots: view.navigation.roots, outside: view.navigation.outside, workers: append([]wire.WorkerWorkspaceDescriptor(nil), view.navigation.workers...), workersUnread: view.navigation.workersUnread}, reviewing: sourceReadReviewing{
 			reviewPreparing: view.reviewing.reviewPreparing}, comparisonData: sourceReadComparisonData{
 			comparisonIntent: view.comparisonData.comparisonIntent, comparison: view.comparisonData.comparison, current: view.comparisonData.current,
 			projection: view.comparisonData.projection, details: view.comparisonData.details}}

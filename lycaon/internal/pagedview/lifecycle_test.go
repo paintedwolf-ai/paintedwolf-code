@@ -143,7 +143,7 @@ func TestCommandsRetryBeforeRevisionCheck(t *testing.T) {
 	t.Cleanup(commands.Close)
 	initial := commands.Revision()
 	calls := 0
-	commit := func(string) (int, error) { calls++; return calls, nil }
+	commit := func() (int, bool, error) { calls++; return calls, true, nil }
 	result, revision, err := commands.Apply(t.Context(), "request", initial, []byte("expand"), commit)
 	testutil.FailErr(t, "initial intent", err)
 	retried, same, err := commands.Apply(t.Context(), "request", initial, []byte("expand"), commit)

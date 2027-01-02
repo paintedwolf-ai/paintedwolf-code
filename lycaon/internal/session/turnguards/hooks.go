@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
@@ -135,13 +136,14 @@ func (m *Service) beforeTool(
 		return "", false, implState.WorkflowUnread
 	}
 	surfaceID := m.surface.PromptTurnSurfaceID(sess.ID)
-	progressState, err := m.progressPrerequisitesOf(ctx, sess)
-	if err != nil {
-		return "", false, err
+	progressState := m.progressPrerequisitesOf(ctx, sess)
+	if progressState.Unread != nil && !progressState.WorkerChild && progress.IsProgressGatedTool(tool) {
+		return "", false, progressState.Unread
 	}
-	root, reviewLoopActive := progressState.RootSessionID, progressState.ReviewLoopActive
-	closureBaseline, closureArmed := m.ProgressClosure.Baseline(root)
-	closureArmed = closureArmed && !m.accountsLatchedResult(ctx, sess, tool, args, closureBaseline)
+	reviewLoopActive, waiting := progressState.ReviewLoopActive, progressState.Reconciliation
+	if m.accountsForWaitingResult(ctx, sess, tool, args, waiting) {
+		waiting = nil
+	}
 	guardDeps := m.WorkerAdmission()
 	guardDeps.Starting = starting
 	if reject, skip, err := m.ToolPolicy.Block(ctx, oar.AnchorCoordinatorPreInvoke, sess, tool, args, func(gc *oar.GuardContext) error {
@@ -152,7 +154,7 @@ func (m *Service) beforeTool(
 		guard.ObserveTaskWhilePendingUserInput(sess, implState, tool, gc)
 		guard.ObserveCoordinatorWorkerBranchPath(sess, tool, args, gc)
 		guard.ObserveProgressMissingBeforeDispatch(sess, progressState.Missing, tool, reviewLoopActive, gc)
-		guard.ObserveProgressReconciliationBeforeDispatch(sess, progressState.OpenSteps, tool, closureBaseline, closureArmed, gc)
+		guard.ObserveProgressReconciliationBeforeDispatch(sess, progressState.OpenSteps, tool, waiting, gc)
 		guard.ObserveCoordinatorBatchPhaseTool(sess, tool, implState, m.Batch.TurnGuard(sess.ID), gc)
 		guard.ObserveCoordinatorSynthesisWrapupTool(surfaceID, tool, offered(ctx, tool), gc)
 		return workeradmission.ObserveTaskDispatch(ctx, guardDeps, sess, identity, gc)

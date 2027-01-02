@@ -2,10 +2,6 @@ components:
   schemas:
     CommandProgramState:
       $ref: ../command-program-state.generated.yaml#/components/schemas/CommandProgramState
-    CommandProgramProgressState:
-      $ref: ../command-program-progress-state.generated.yaml#/components/schemas/CommandProgramProgressState
-    CommandProgressReceiptState:
-      $ref: ../command-progress-receipt-state.generated.yaml#/components/schemas/CommandProgressReceiptState
     CommandExecutionState:
       $ref: ../command-execution-state.generated.yaml#/components/schemas/CommandExecutionState
     CommandActivityState:
@@ -16,7 +12,7 @@ components:
       x-go-generate: true
       type: object
       additionalProperties: false
-      required: [id, parent_receipt_id, language_version, catalog_digest, source_digest, source_ref, state, progress_state, detail_ref, started_at]
+      required: [id, parent_receipt_id, language_version, catalog_digest, source_digest, source_ref, state, detail_ref, started_at]
       properties:
         id: {type: string, format: uuid}
         parent_receipt_id: {type: string, format: uuid}
@@ -28,8 +24,6 @@ components:
         status_code: {type: integer, minimum: 0, maximum: 255, x-go-pointer: true}
         stop_code: {type: string}
         detail_ref: {type: string}
-        progress_state: {$ref: '#/components/schemas/CommandProgramProgressState'}
-        progress_ref: {type: string}
         started_at: {type: string, format: date-time}
         settled_at: {type: string, format: date-time, x-go-pointer: true}
         activities:
@@ -173,7 +167,7 @@ components:
       x-go-generate: true
       type: object
       additionalProperties: false
-      description: What each completed statement of a sqlite3 execution read. Absent when it was not recorded; empty when no statement completed.
+      description: What each completed statement of a sqlite3 execution read, and the record changes the execution asked for. Absent when it was not recorded; empty when no statement completed.
       required: [statements]
       properties:
         statements:
@@ -181,6 +175,19 @@ components:
           items:
             $ref: '#/components/schemas/CommandDatabaseStatement'
         omitted: {type: integer, minimum: 0, description: Later statements left out at the receipt's size ceiling.}
+        writes:
+          type: array
+          items:
+            $ref: '#/components/schemas/CommandDatabaseWrite'
+          description: Record changes that a commit of the execution asked for, one entry for each operation. A refused commit counts, a transaction that was rolled back does not.
+    CommandDatabaseWrite:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [operation, rows]
+      properties:
+        operation: {type: string, description: 'Declared operation on a record relation, such as plan.insert.'}
+        rows: {type: integer, minimum: 1, description: Rows the operation was asked for.}
     CommandDatabaseStatement:
       x-go-generate: true
       type: object
@@ -310,9 +317,6 @@ components:
       properties:
         program:
           $ref: '#/components/schemas/CommandProgramReceipt'
-        progress:
-          x-go-pointer: true
-          $ref: '#/components/schemas/CommandProgramProgressReceipt'
         executions:
           type: array
           items:
@@ -381,23 +385,6 @@ components:
           items:
             $ref: '#/components/schemas/CommandReceiptMatch'
         next_cursor: {type: string, description: Opaque cursor for the next search page; absent when the search reached the end of the document.}
-    CommandProgramProgressReceipt:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      description: Existing progress owner's envelope invocation, independent of shell effects.
-      required: [execution_id, program_id, root_session_id, state, owner_invoked, arguments_digest, arguments_ref, detail_ref]
-      properties:
-        execution_id: {type: string, format: uuid}
-        program_id: {type: string, format: uuid}
-        root_session_id: {type: string, format: uuid}
-        state: {$ref: '#/components/schemas/CommandProgressReceiptState'}
-        owner_invoked: {type: boolean}
-        arguments_representation:
-          type: string
-        arguments_digest: {type: string}
-        arguments_ref: {type: string}
-        detail_ref: {type: string}
     CommandActivity:
       x-go-generate: true
       type: object

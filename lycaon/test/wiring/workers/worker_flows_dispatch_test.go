@@ -156,6 +156,7 @@ func TestFlowBlockingQuestionSuspendsUntilAnswered(t *testing.T) {
 		t.Fatalf("the answer started another round: %+v", answered.Rounds)
 	}
 
+	f.account("fixture read")
 	f.scripts.Push("implementer", asks("Should the fixture cover IPv6?", "decision"))
 	f.start("fixture-v6", "implementer", "Extend the fixture.", "main.go")
 	f.drain()
@@ -311,6 +312,8 @@ func TestFlowDependentWorkerStartsWhenItsProducerLands(t *testing.T) {
 	f.drain()
 	r1 := f.result("schema", 1)
 	f.wantState("caller", api.WorkerStateWaiting, workerstate.ReasonPrerequisite)
+
+	f.account("first schema read")
 
 	// Stacked on the unlanded first result, this consumer does not wait.
 	stacked := wiring.TaskToolArgs("implementer", "Report on the new schema.", "report.go")

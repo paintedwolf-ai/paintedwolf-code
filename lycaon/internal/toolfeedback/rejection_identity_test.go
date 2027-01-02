@@ -1,6 +1,7 @@
 package toolfeedback
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -22,7 +23,7 @@ func TestObservedFailureIdentitySurvivesSharedTokensAndNewTools(t *testing.T) {
 				reject := &toolrejection.ToolReject{Code: policycodetest.Resolve(t, code), Data: map[string]any{"path": "AGENTS.md", "reason": "fixture failure"}}
 				err := bp.RejectObservation(t.Context(), tool, "coordinator", nil, reject)
 				if err == nil {
-					err = toolrejection.RenderReject(reject, formatter)
+					err = toolrejection.RenderReject(t.Context(), reject, formatter)
 				}
 				refusal, ok := guidance.RefusalFromError(err)
 				if !ok || refusal.Code().String() != code {
@@ -38,7 +39,7 @@ func TestObservedFailureIdentitySurvivesSharedTokensAndNewTools(t *testing.T) {
 
 type failingRejectFormatter struct{}
 
-func (failingRejectFormatter) Format(string, map[string]any) (string, error) {
+func (failingRejectFormatter) Format(context.Context, string, map[string]any) (string, error) {
 	return "", errors.New("fixture template failure")
 }
 

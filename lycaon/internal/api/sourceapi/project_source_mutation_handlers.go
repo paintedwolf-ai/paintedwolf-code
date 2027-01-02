@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/project"
@@ -216,7 +217,7 @@ func (s *Mutations) HandleRenameProjectSource(w http.ResponseWriter, r *http.Req
 	if s.rejectWorkerMutation(w, req.WorkspaceKey) {
 		return
 	}
-	if strings.TrimSpace(req.From) == "" || strings.TrimSpace(req.To) == "" {
+	if req.From == "" || req.To == "" {
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "from and to are required")
 		return
 	}
@@ -257,7 +258,7 @@ func (s *Mutations) HandleCopyProjectSource(w http.ResponseWriter, r *http.Reque
 	if s.rejectWorkerMutation(w, req.WorkspaceKey) {
 		return
 	}
-	if strings.TrimSpace(req.From) == "" || strings.TrimSpace(req.To) == "" {
+	if req.From == "" || req.To == "" {
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "from and to are required")
 		return
 	}

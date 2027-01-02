@@ -177,19 +177,25 @@ func (e *Boundary) SetPersonalPlacesSource(fn PersonalPlacesSource) {
 	}
 }
 
-// readPathRules carries the path rules and closed folders that hold now into tc.
+// readPathRules carries the path rules that hold now into tc, and the reading of
+// the closed folders, which judges each of them and only a program's boundary needs.
 func (e *Boundary) readPathRules(ctx context.Context, tc *tools.ToolContext) {
 	if e == nil {
 		return
 	}
+	var rules []pathrule.Rule
 	if e.pathRulesSource != nil {
-		tc.Files.PathRules = e.pathRulesSource(ctx, tc.ApprovalScope())
+		rules = e.pathRulesSource(ctx, tc.ApprovalScope())
 	}
+	tc.Files.PathRules = append(rules, tc.Files.ChangeRule.ClosedFolders(*tc)...)
 	if e.personalPlacesSource != nil {
-		tc.Files.PersonalPlaces = confine.PersonalPlaces{Closed: e.personalPlacesSource(ctx, tc.ApprovalScope())}
-		if len(tc.Files.PersonalPlaces.Closed) > 0 {
-			tc.Files.PersonalPlaces.Repositories = attachedRepositories(tc.Source.Roots)
-		}
+		ctx, scope, roots := context.WithoutCancel(ctx), tc.ApprovalScope(), tc.Source.Roots
+		tc.Files.PersonalPlaces = confine.ReadPersonalPlaces(func() (closed, repositories []string) {
+			if closed = e.personalPlacesSource(ctx, scope); len(closed) > 0 {
+				repositories = attachedRepositories(roots)
+			}
+			return closed, repositories
+		})
 	}
 }
 

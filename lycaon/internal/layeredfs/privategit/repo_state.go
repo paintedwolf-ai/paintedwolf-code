@@ -16,10 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
-const (
-	durableRepoFormatVersion  = 1
-	maxDurableRepoRecordBytes = 64 << 10
-)
+const durableRepoFormatVersion = 1
 
 type durableRepoStatus string
 
@@ -133,7 +130,8 @@ func readDurableRepoRecord(mgr *Manager, view *managedView, viewID, repoRel stri
 		}
 		return durableRepoRecord{}, false, fmt.Errorf("%w: %w: lstat %s: %w", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord, p, err)
 	}
-	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxDurableRepoRecordBytes {
+	// A record names every ref the repository started with, so the repository alone decides its size.
+	if !info.Mode().IsRegular() || info.Size() <= 0 {
 		return durableRepoRecord{}, false, fmt.Errorf("%w: %w: invalid file mode or size for %s", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord, p)
 	}
 	raw, err := os.ReadFile(p)

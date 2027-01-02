@@ -14,4 +14,7 @@ type PrerequisiteState struct {
 	WorkerChild      bool
 	ReviewLoopActive bool
 	Reconciliation   *Reconciliation
+	// Unread is why some of these facts could not be read. They are then not known,
+	// and only work that depends on them has to stop for it.
+	Unread error
 }

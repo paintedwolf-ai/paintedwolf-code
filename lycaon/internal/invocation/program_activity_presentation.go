@@ -22,8 +22,9 @@ type activityRule struct {
 	phase              api.CommandActivityPhase
 	headlineTier       int
 	process            bool
-	// reader names the tool whose card presents a record read.
-	reader string
+	// database marks a step on one of the host's databases, whose label says what
+	// it did.
+	database bool
 }
 
 func ruleOf(entry nativemanifest.ActivityEntry) activityRule {
@@ -115,8 +116,8 @@ func activityEntries(declared activityDeclarations, input activityInput) []nativ
 func activityPresentationWith(declared activityDeclarations, input activityInput) activityRule {
 	defaults := declared.defaults
 	switch {
-	case input.reader != "":
-		return recordRule(input.reader)
+	case input.step != nil:
+		return *input.step
 	case input.operation == backgroundOperation:
 		return ruleOf(defaults[nativemanifest.ActivityDefaultBackgroundJob])
 	case toolcontract.IsProgramConstructOperation(input.operation):

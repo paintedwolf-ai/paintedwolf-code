@@ -36,6 +36,7 @@ var retirements = map[string][]Retirement{
 		sessionEntryResourceRetirement,
 		editorRetargetRetirement,
 		checkpointDecisionStampsRetirement,
+		commandWindowObjectsRetirement,
 	},
 	"session-entry-slots": {
 		sessionEntryResourceRetirement,

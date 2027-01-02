@@ -47,6 +47,7 @@ type windowFixture struct {
 	*programtest.Fixture
 	ledger             *sourceledger.Store
 	opener             *countingOpener
+	clock              programtest.HeldClock
 	continuousCoverage atomic.Bool
 }
 
@@ -88,8 +89,9 @@ func newWindowFixture(t *testing.T, timing sourceledger.Timing) *windowFixture {
 		configure(tc)
 		tc.Source.Commands = opener
 	}
-	f.Runtime.ParkThreshold = time.Hour
-	fixture := &windowFixture{Fixture: f, ledger: ledger, opener: opener}
+	clock := programtest.NewHeldClock()
+	f.Runtime.Clock, f.Runtime.ParkThreshold = clock, time.Hour
+	fixture := &windowFixture{Fixture: f, ledger: ledger, opener: opener, clock: clock}
 	// Retire each observed stream to exercise settlement without coverage.
 	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, event repochange.Event) {
 		if event.ProjectDir == f.Dir && slices.Contains(event.Sources(), repochange.SourceWatcher) && !fixture.continuousCoverage.Load() {
@@ -374,8 +376,7 @@ type validBranchWorkspace struct{}
 
 func (validBranchWorkspace) ValidateMeta(context.Context) error { return nil }
 
-func (validBranchWorkspace) EnsureParents(context.Context, string) error { return nil }
-func (validBranchWorkspace) Watch(func()) func()                         { return func() {} }
+func (validBranchWorkspace) Watch(func()) func() { return func() {} }
 
 func (f *windowFixture) windowRows(t *testing.T) int {
 	t.Helper()
@@ -895,11 +896,6 @@ func TestPublishedNoChangeWindowSurvivesSettlementAndRestart(t *testing.T) {
 		if folder.State != api.SourceWindowCoverageComplete {
 			t.Fatalf("unexpected observation gap %+v", folder)
 		}
-	}
-	var objects int
-	testutil.FailErr(t, "count pinned objects", reopened.QueryRowContext(ctx, "SELECT count(*) FROM source_command_window_objects WHERE window_id = ?", window).Scan(&objects))
-	if objects != 0 {
-		t.Fatalf("pinned objects = %d", objects)
 	}
 	testutil.FailErr(t, "delete chat", chat.Sessions.Delete(ctx, f.Session))
 	collected, err := db.New(reopened).DeleteUnreferencedEndedSourceCommandWindows(ctx)

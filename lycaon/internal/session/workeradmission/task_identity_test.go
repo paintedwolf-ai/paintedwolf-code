@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -11,7 +12,7 @@ import (
 
 func TestAStartWithoutAnAgentTypeNamesTheOnesOnOffer(t *testing.T) {
 	roster := []string{"implementer", "repo-researcher"}
-	ctx := toolpolicy.WithTaskSpawnAllowlist(t.Context(), roster)
+	ctx := toolpolicy.WithAgentRoster(t.Context(), &inject.AgentRoster{Declared: append([]string{"plan-writer"}, roster...), Effective: roster})
 	_, err := TaskIdentityResolver{}.Resolve(ctx, "chat", map[string]any{"brief": map[string]any{"goal": "work", "done_when": []any{"done"}}})
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil || reject.Code != policycode.ToolArgsInvalid {

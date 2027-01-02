@@ -31,7 +31,7 @@ Every row above names what to count — components, root causes, configuration g
 - `after_workers` — the consumer worker starts only after each listed producer worker delivers a complete result and its write changes land. A producer sent back for corrections holds its consumers until it delivers again. Use it for stages that build on landed output, and do not combine it with `base_overlay_id`.
 - `base_overlay_id` in `scope` — stacks a fresh write worker on a pending result handle so both workers edit the same line of work; the base result must still promote for the stack to land.
 {% if can_write.instructions_insert %}- Follow-up for an existing worker goes through an instruction, not a new worker: the worker keeps its conversation and workspace, so it is not a way to pick up a sibling's new edits before they land.{% endif %}
-- `shared_context` — up to 8192 bytes of interface agreements copied to each collaborating worker; give every collaborator the same text so their interfaces cannot diverge.{% else %}Report dependencies and shared interface agreements to the parent, which names them when it starts the workers.{% endif %}
+- `shared_context` — up to 8192 characters of interface agreements copied to each collaborating worker; give every collaborator the same text so their interfaces cannot diverge.{% else %}Report dependencies and shared interface agreements to the parent, which names them when it starts the workers.{% endif %}
 
 ## Self-contained worker brief
 

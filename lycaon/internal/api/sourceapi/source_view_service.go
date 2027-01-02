@@ -103,7 +103,11 @@ type sourceViewNavigation struct {
 	workers              []wire.WorkerWorkspaceDescriptor
 	workerBranchRoots    map[string]struct{}
 	workerFamilySessions map[string]struct{}
-	workersUnavailable   bool
+	// workersUnread is set when the last read of the workers failed. Workers known
+	// from before stay shown.
+	workersUnread bool
+	// chatRefreshDue asks for the chat's places once the tree is prepared.
+	chatRefreshDue bool
 }
 
 type sourceViewReviewing struct {

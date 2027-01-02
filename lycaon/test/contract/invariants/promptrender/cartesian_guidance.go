@@ -71,6 +71,15 @@ func collectDistinctReachAuthorities(s *Stock, cReps []coordRep, wReps []workerR
 	for _, i := range distinctReaderIndexes(len(wReps), func(i int) prompts.Reader { return wReps[i].auth.Reader }) {
 		out = append(out, labeledAuth{label: wReps[i].ws.ID, auth: wReps[i].auth})
 	}
+	// Rules can admit sed without head and tail, which read inside a line.
+	for _, cr := range cReps {
+		if cr.state.RootCount >= 1 && cr.state.SessionMode == api.SessionModeAgent && cr.state.Posture == api.SessionPostureBuild {
+			sedOnly := cr.auth
+			sedOnly.Reach = sedOnly.Reach.WithPrograms(func(name string) bool { return name == "sed" })
+			out = append(out, labeledAuth{label: "command-with-sed-only", auth: sedOnly})
+			break
+		}
+	}
 	return out, nil
 }
 
@@ -111,6 +120,12 @@ func renderReachBoundGuidance(
 			"sources_omitted": 2,
 		}},
 		{"compaction/continuation-record", map[string]any{
+			"level": "references", "omitted_from_ord": 3, "omitted_through_ord": 9, "through_ord": 9, "omitted_reports": 1,
+		}},
+		{"compaction/continuation-record", map[string]any{
+			"level": "references", "omitted_from_ord": 3, "omitted_through_ord": 9, "through_ord": 9, "omitted_reports": 2,
+		}},
+		{"compaction/continuation-record", map[string]any{
 			"level": "references", "omitted_through_ord": 0, "through_ord": 12, "sources_omitted": 1,
 		}},
 		{"compaction/continuation-record", map[string]any{
@@ -142,18 +157,13 @@ func renderReachBoundGuidance(
 			"level": "summary", "through_ord": 10, "summary_through_ord": 0, "unsummarized_from_ord": 1, "unsummarized_through_ord": 10,
 		}},
 		{"enrich/overlay-rebase-conflict", map[string]any{"overlay_id": "ov-1", "worker": "impl-1", "conflict_paths": []string{"a.go", "b.go"}}},
-		{"utility/command-output-omitted", map[string]any{"cut": false, "unchecked": false, "complete": true, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
-		{"utility/command-output-omitted", map[string]any{"cut": false, "unchecked": false, "complete": true, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": recordrelations.ReadRowCommand(readRelation, "worker-1", int64(5))}},
-		{"utility/command-output-omitted", map[string]any{"cut": false, "unchecked": false, "complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
-		{"utility/command-output-omitted", map[string]any{"cut": true, "unchecked": false, "complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
-		{"utility/command-output-omitted", map[string]any{"cut": false, "unchecked": false, "complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": recordrelations.ReadRowCommand(readRelation, "worker-1", int64(5))}},
-		{"utility/command-output-omitted", map[string]any{"cut": true, "unchecked": false, "complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": recordrelations.ReadRowCommand(readRelation, "worker-1", int64(5))}},
-		{"utility/command-output-omitted", map[string]any{"cut": false, "unchecked": true, "complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
-		{"utility/command-output-omitted", map[string]any{"cut": true, "unchecked": true, "complete": false, "omitted_lines": "200", "omitted_size": "8 KB", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 101, "end_line": 200, "read_command": ""}},
-		{"utility/command-output-omitted", map[string]any{"cut": false, "unchecked": false, "complete": false, "omitted_lines": "0", "omitted_size": "0 bytes", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 0, "end_line": 0, "read_command": ""}},
-		{"utility/command-output-omitted", map[string]any{"cut": true, "unchecked": false, "complete": false, "omitted_lines": "0", "omitted_size": "0 bytes", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 0, "end_line": 0, "read_command": ""}},
-		{"utility/command-output-omitted", map[string]any{"cut": false, "unchecked": true, "complete": false, "omitted_lines": "0", "omitted_size": "0 bytes", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 0, "end_line": 0, "read_command": ""}},
-		{"utility/command-output-omitted", map[string]any{"cut": true, "unchecked": true, "complete": false, "omitted_lines": "0", "omitted_size": "0 bytes", "total_lines": 400, "total_bytes": "16,384", "output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"", "next_line": 0, "end_line": 0, "read_command": ""}},
+		{guidance.UtilityWorkerReportShortenedRef, map[string]any{"chars": 348_000, "shown_chars": 131_070, "left_out_chars": 216_930, "message_id": "m-1"}},
+	}
+	for _, data := range commandOutputOmissions(readRelation) {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{guidance.UtilityCommandOutputOmittedRef, data})
 	}
 	for _, reason := range []string{"storage_full", "too_large", "write_failed"} {
 		cases = append(cases, struct {
@@ -161,11 +171,20 @@ func renderReachBoundGuidance(
 			data map[string]any
 		}{guidance.UtilityWorkerReportNotKeptRef, map[string]any{"reason": reason, "chars": 48_000, "max_chars": 20_000, "bytes": 67_108_900, "max_bytes": 67_108_864}})
 	}
+	for _, check := range reportCheckStates() {
+		cases = append(cases, struct {
+			ref  string
+			data map[string]any
+		}{guidance.UtilityWorkerReportCheckRef, check})
+	}
 	for _, data := range workerRepositoryStates() {
 		cases = append(cases, struct {
 			ref  string
 			data map[string]any
-		}{"enrich/worker-repositories", data})
+		}{"enrich/worker-repositories", data}, struct {
+			ref  string
+			data map[string]any
+		}{"enrich/worker-repositories-unlisted", unlistedRepositories(data)})
 	}
 	for i, tc := range cases {
 		out, err := gr.RenderWithReach(ctx, auth.Reach, tc.ref, tc.data)
@@ -179,6 +198,26 @@ func renderReachBoundGuidance(
 		}
 	}
 	return nil
+}
+
+// reportCheckStates are the reports a host check can refuse: with or without a
+// brief, with and without rejected references, and with copy that names a next
+// step for the coordinator or none.
+func reportCheckStates() []map[string]any {
+	var out []map[string]any
+	for _, reported := range []bool{true, false} {
+		for _, message := range []string{"Worker cited a source it never read", ""} {
+			for _, nextStep := range []string{"", "Preview what it changed."} {
+				for _, rejected := range [][2]int{{0, 0}, {1, 0}, {3, 0}, {9, 4}} {
+					out = append(out, map[string]any{
+						"code": "WORKER_EVIDENCE_HANDLE_UNKNOWN", "reported": reported, "message": message, "next_step": nextStep,
+						"rejected_count": rejected[0], "rejected_omitted": rejected[1],
+					})
+				}
+			}
+		}
+	}
+	return out
 }
 
 // closedEditorPromptVars mirrors editorPromptVars in
@@ -567,4 +606,39 @@ func zeroToolAuthority(base hoststate.TurnAuthority) hoststate.TurnAuthority {
 	out.ProgramTable = nil
 	out.Reach = toolreach.Offered(nil)
 	return out
+}
+
+// commandOutputOmissions crosses what a command result leaves out: whole lines,
+// parts of one or two lines, or both, of a complete or an incomplete capture,
+// with and without a message that is cut.
+func commandOutputOmissions(readRelation recordrelations.Relation) []map[string]any {
+	var states []map[string]any
+	for _, saved := range []struct{ complete, unchecked, cut bool }{{true, false, false}, {false, false, false}, {false, false, true}, {false, true, false}, {false, true, true}} {
+		state := func(facts map[string]any) {
+			maps.Copy(facts, map[string]any{
+				"complete": saved.complete, "unchecked": saved.unchecked, "cut": saved.cut, "total_lines": 400, "total_bytes": int64(16384),
+				"output_path": "$output/cmd.stdout", "quoted_output_path": "\"$output/cmd.stdout\"",
+			})
+			states = append(states, facts)
+		}
+		if !saved.complete {
+			state(map[string]any{
+				"omitted_lines": "0", "omitted_size": "0 bytes", "cut_lines": []int(nil), "only_cut_lines": false,
+				"next_line": 0, "end_line": 0, "next_byte": int64(0), "read_bytes": int64(0), "read_command": "",
+			})
+		}
+		for _, readCommand := range []string{"", recordrelations.ReadRowCommand(readRelation, "worker-1", int64(5))} {
+			for _, omitted := range []struct {
+				lines string
+				cut   []int
+				next  int
+			}{{"200", nil, 101}, {"199", []int{101}, 102}, {"199", []int{300}, 101}, {"198", []int{101, 300}, 102}, {"0", []int{101}, 102}, {"0", []int{101, 102}, 102}} {
+				state(map[string]any{
+					"omitted_lines": omitted.lines, "omitted_size": "8,192 bytes", "cut_lines": omitted.cut, "only_cut_lines": omitted.lines == "0",
+					"next_line": omitted.next, "end_line": 200, "next_byte": int64(4097), "read_bytes": int64(8192), "read_command": readCommand,
+				})
+			}
+		}
+	}
+	return states
 }

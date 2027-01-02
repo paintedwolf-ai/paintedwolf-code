@@ -159,9 +159,31 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 		if err != nil {
 			return result, err
 		}
-		defer prepared.close()
+		defer func() {
+			if prepared != nil {
+				prepared.close()
+			}
+		}()
 		if err := opts.Review(ctx, prepared.files); err != nil {
 			return result, err
+		}
+		if opts.BeforeWorktree != nil {
+			if err := prepared.validate(ctx, dir); err != nil {
+				return result, err
+			}
+			if err := opts.BeforeWorktree(ctx); err != nil {
+				return result, err
+			}
+			source = prepared.source
+			prepared.close()
+			if prepared, err = prepareRestoreReview(ctx, dir, source, staged, worktree, opts.Paths); err != nil {
+				return result, err
+			}
+			if opts.ReviewSaved != nil {
+				if err := opts.ReviewSaved(ctx, prepared.files); err != nil {
+					return result, err
+				}
+			}
 		}
 		if changing, err = openReviewed(ctx, opts.Approved, dir, prepared.files, false); err != nil {
 			return result, err

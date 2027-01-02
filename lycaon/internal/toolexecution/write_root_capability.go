@@ -48,20 +48,23 @@ func (e *Boundary) preflightWriteRoot(ctx context.Context, tool string, args map
 }
 
 func (e *Boundary) preflightWriteRootTarget(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, root string) (*pathgrant.Subject, error) {
-	roots := tools.ConfineRootsForAction(*tc)
-	settings := confine.OverlaySettings(root, roots...)
-	folder := len(settings) > 0
-	if _, policy := confine.AgentPolicyPath(root, roots...); policy {
-		settings = []string{root}
+	if err := e.Approvals.refuseProjectChange(ctx, tool, args, *tc, "", []hitl.NativePathTarget{{Path: root, Write: true}}); err != nil {
+		return nil, err
 	}
-	if len(settings) > 0 {
+	roots := tools.ConfineRootsForAction(*tc)
+	folder := len(confine.OverlaySettings(root, roots...)) > 0
+	if _, policy := confine.AgentPolicyPath(root, roots...); folder || policy {
 		if tc.Invocation.Contract.Owner == toolcontract.OwnerTerminals {
 			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{Code: policycode.PolicyWriteRequiresCommand, Data: map[string]any{"path": root}})
 		}
-		for _, path := range settings {
-			if err := e.preparePolicyWrite(tc, path); err != nil {
-				return nil, err
-			}
+		granted := root
+		if folder {
+			// One grant means the folder with all its settings, wherever a link
+			// keeps it.
+			granted = canonicalExplicitTargetPath(root) + string(filepath.Separator)
+		}
+		if err := e.preparePolicyWrite(tc, granted); err != nil {
+			return nil, err
 		}
 		return &pathgrant.Subject{Path: canonicalExplicitTargetPath(root), Folder: folder, Access: pathgrant.AccessWrite}, nil
 	}

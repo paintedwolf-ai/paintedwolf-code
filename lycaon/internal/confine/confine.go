@@ -288,7 +288,7 @@ func ConfinementFor(req Request, caller string) (*Confinement, bool) {
 		Workspaces:           WorkspaceRoots{SessionScratch: prepared.SessionScratchRoot, SessionOutput: req.SessionOutputRoot, Action: req.ActionWorkspace, OwnRootsOnly: req.OwnRootsOnly},
 		ReadRoots:            prepared.ReadRoots,
 		ReadDenyPaths:        prepared.ReadDenyPaths,
-		PersonalPlaces:       req.PersonalPlaces.normalized(),
+		PersonalPlaces:       req.PersonalPlaces,
 		PathRules:            slices.Clone(req.PathRules),
 		View:                 prepared.View,
 		SocketGrants:         prepared.SocketGrants,

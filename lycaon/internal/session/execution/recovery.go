@@ -164,7 +164,7 @@ func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.Un
 	case api.InvocationStatusInterrupted:
 		toolResult, err = m.interruptedResult(ctx, item.SessionID, rec)
 	case api.InvocationStatusRejected, api.InvocationStatusError:
-		toolResult = settledRefusalResult(rec, m.storedCode(ctx, item.SessionID, rec.Failure))
+		toolResult = settledRefusalResult(ctx, rec, m.storedCode(ctx, item.SessionID, rec.Failure))
 	case api.InvocationStatusRunning:
 		return api.Message{}, fmt.Errorf("receipt %s has not settled", rec.ID)
 	default:
@@ -214,7 +214,7 @@ func (m *Recovery) interruptedResult(ctx context.Context, sessionID string, rec 
 			reject.Code = changed.Code
 		}
 	}
-	return guidance.ComposeToolResult(toolrejection.RenderReject(reject, m.rejects).Error(), guidance.ToolResultFacts{
+	return guidance.ComposeToolResult(toolrejection.RenderReject(ctx, reject, m.rejects).Error(), guidance.ToolResultFacts{
 		Outcome: api.ToolResultOutcomeError,
 		Codes:   []policycode.Code{reject.Code},
 	}), nil
@@ -263,12 +263,12 @@ func (m *Recovery) storedCode(ctx context.Context, sessionID string, failure *ap
 	return code
 }
 
-func settledRefusalResult(rec api.InvocationReceipt, code policycode.Code) *api.ToolResult {
+func settledRefusalResult(ctx context.Context, rec api.InvocationReceipt, code policycode.Code) *api.ToolResult {
 	outcome := api.ToolResultOutcomeError
 	if rec.Status == api.InvocationStatusRejected {
 		outcome = api.ToolResultOutcomeRejected
 	}
-	content := toolrejection.RenderRejectBlock(code, nil, nil, nil).Error()
+	content := toolrejection.RenderRejectBlock(ctx, code, nil, nil, nil).Error()
 	return guidance.ComposeToolResult(content, guidance.ToolResultFacts{Outcome: outcome, Codes: nonZeroCodes(code)})
 }
 

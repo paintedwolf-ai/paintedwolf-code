@@ -57,6 +57,7 @@ export const FALLBACK_CHICKLET_TITLE_KEYS: readonly string[] = [
 export const TOOL_TITLE_FALLBACKS: Readonly<Record<string, string>> = {
   answer_decision: "Worker decision",
   command_output: "Output from a command",
+  delegate_dispatch: "Worker",
   held_result: "Held tool call",
   held_stop: "Held tool call",
   landings_insert: "Worker changes",
@@ -93,6 +94,7 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   command_output: [],
   complete_leg: ["brief"],
   copy: ["copies"],
+  delegate_dispatch: ["name"],
   delete: ["paths"],
   deliveries_insert: ["summary"],
   diff: ["path_a", "path_b"],
@@ -224,18 +226,6 @@ export const TOOL_PATH_ENTRY_KINDS: Readonly<
   write: "file",
 };
 
-/** How a coordination tool's call reads in the chat: a note or a question. */
-export type ToolChatItem = "note" | "question";
-
-export const TOOL_CHAT_ITEM = {
-  NOTE: "note",
-  QUESTION: "question",
-} as const satisfies Record<string, ToolChatItem>;
-
-/** Chat item each coordination tool declares; other tools declare none. */
-export const TOOL_CHAT_ITEMS: Readonly<Record<string, ToolChatItem>> = {
-};
-
 /** Action card name each tool declares. */
 export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   answer_decision: "Answer decision",
@@ -248,6 +238,7 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   command_output: "Read command output",
   complete_leg: "Complete leg",
   copy: "Copy",
+  delegate_dispatch: "Start worker",
   delete: "Delete",
   deliveries_insert: "Deliver result",
   diff: "Compare files",
@@ -337,7 +328,6 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   wc: "Count lines",
   web_search: "Search the web",
   worker_cancel: "Cancel worker",
-  worker_records: "Read worker history",
   workers_insert: "Start worker",
   workflow_advance: "Workflow step",
   workflow_catalog_summaries: "Workflow catalog",
@@ -361,6 +351,7 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   command: "Running command…",
   command_output: "Reading output…",
   complete_leg: "Reporting round outcome…",
+  delegate_dispatch: "Spawning worker…",
   delete: "Deleting files…",
   deliveries_insert: "Delivering the result…",
   diff: "Comparing files…",
@@ -427,7 +418,6 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   wc: "Counting lines…",
   web_search: "Searching…",
   worker_cancel: "Stopping a worker…",
-  worker_records: "Reading worker history…",
   workers_insert: "Spawning worker…",
   workflow_advance: "Moving to the next phase…",
   workflow_catalog_summaries: "Reading the workflow catalog…",
@@ -439,12 +429,17 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
 /** Parent-chat hidden tools. */
 export const COORDINATOR_INTERNAL_TOOLS: readonly string[] = [
   "git_status",
+  "pack_board",
+  "update_progress",
 ] as const;
 
 /** Tools visible throughout execution. */
 export const LONG_RUNNING_COORDINATOR_TOOLS: readonly string[] = [
   "command",
+  "delegate_dispatch",
   "python",
+  "task",
+  "wait",
   "workers_insert",
 ] as const;
 
@@ -471,34 +466,24 @@ export const DISCOVERY_TOOLS: readonly string[] = [
 
 /** Tools that dispatch a new worker session (derived from native-tools.yaml tool_classes.task_dispatch). */
 export const WORKER_DISPATCH_TOOLS: readonly string[] = [
+  "delegate_dispatch",
   "task",
 ] as const;
 
 /** Tools that read output from a running command handle. */
 export const OUTPUT_READ_TOOLS: readonly string[] = [
+  "command_output",
 ] as const;
 
 /** Tools that wait on host wake conditions. */
 export const WAIT_TOOLS: readonly string[] = [
+  "wait",
 ] as const;
 
 /** Tools whose card status comes from result.action. */
 export const STATUS_FROM_ACTION_TOOLS: readonly string[] = [
   "python",
 ] as const;
-
-/** Watch-control role declared by watch-related tools. */
-type ToolWatchRole = "control" | "create" | "source";
-
-export const TOOL_WATCH_ROLE = {
-  CONTROL: "control",
-  CREATE: "create",
-  SOURCE: "source",
-} as const satisfies Record<string, ToolWatchRole>;
-
-export const TOOL_WATCH_ROLES: Readonly<Record<string, ToolWatchRole>> = {
-  command: "source",
-};
 
 /** Specialized argument-title formatter declared by a tool. */
 export type ToolTitleFormat = "command_pipeline" | "page_act" | "pair" | "recall" | "wait";
@@ -516,6 +501,8 @@ export const TOOL_TITLE_FORMATS: Readonly<Record<string, ToolTitleFormat>> = {
   diff: "pair",
   git_compare: "pair",
   page_act: "page_act",
+  recall: "recall",
+  wait: "wait",
 };
 
 /** Retired tools their first successor presents, mapped to it. */
@@ -523,7 +510,6 @@ export const TOOL_RETIREMENT_SUCCESSORS: Readonly<Record<string, string>> = {
   command_stop: "command",
   decline_worker_budget: "command",
   delegate_decompose: "command",
-  delegate_dispatch: "command",
   delegate_init: "command",
   delegate_status: "command",
   extend_worker_budget: "command",
@@ -596,6 +582,7 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   command_output: { headline: "running commands", weight: 3, role: "command" },
   complete_leg: { headline: "delegating work", weight: 3, role: "coordination" },
   copy: { headline: "managing files", weight: 6, role: "mutation" },
+  delegate_dispatch: { headline: "delegating work", weight: 6, role: "coordination" },
   delete: { headline: "managing files", weight: 6, role: "mutation" },
   deliveries_insert: { headline: "delegating work", weight: 3, role: "coordination" },
   diff: { headline: "comparing changes", weight: 1, role: "investigation" },
@@ -685,7 +672,6 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   wc: { headline: "checking file metadata", weight: 1, role: "investigation" },
   web_search: { headline: "researching", weight: 3, role: "research" },
   worker_cancel: { headline: "directing workers", weight: 3, role: "coordination" },
-  worker_records: { headline: "reviewing workers", weight: 1, role: "investigation" },
   workers_insert: { headline: "delegating work", weight: 6, role: "coordination" },
   workflow_advance: { headline: "managing workflow", weight: 3, role: "coordination" },
   workflow_catalog_summaries: { headline: "managing workflow", weight: 3, role: "coordination" },

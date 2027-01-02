@@ -60,6 +60,9 @@ type WorkerState struct {
 	MCPState                 MCPState
 	// HoldsReview marks a worker that the host has given a review.
 	HoldsReview bool
+	// FolderDatabaseUnlisted marks a worker whose folders have no database that
+	// it can open, so that it reads no scan.
+	FolderDatabaseUnlisted bool
 	// MutationCapable is whether the agent's tool profile in Overlay can mutate.
 	MutationCapable bool
 
@@ -335,6 +338,9 @@ func buildNarrowWorkerSeeds(ctx context.Context, domains *SeedDomains) []WorkerS
 		reviewer := agBase
 		reviewer.HoldsReview = true
 		seeds = append(seeds, reviewer)
+		scanless := agBase
+		scanless.FolderDatabaseUnlisted = true
+		seeds = append(seeds, scanless)
 	}
 
 	// Partial deferred-tool loading: feasible >=2-candidate worker + <2-candidate exclusion.
@@ -466,6 +472,9 @@ func BuildWorkerState(ctx context.Context, overlay PackOverlay, agent WorkerAgen
 	if seed.HoldsReview {
 		id += "/review"
 	}
+	if seed.FolderDatabaseUnlisted {
+		id += "/no-folder-database"
+	}
 	return WorkerState{
 		PythonHost:      pythonHost,
 		PythonHostClass: pyClass,
@@ -473,7 +482,7 @@ func BuildWorkerState(ctx context.Context, overlay PackOverlay, agent WorkerAgen
 		Posture: seed.Posture, BranchView: bv, RootCount: rootCount, SecondaryRootGit: seed.SecondaryRootGit,
 		Loading: seed.Loading, ParentSessionMode: seed.ParentSessionMode, ParentUpgradedAskToAgent: seed.ParentUpgradedAskToAgent,
 		WebSearch: seed.WebSearch, Vision: seed.Vision, CommandExternalHidden: seed.CommandExternalHidden,
-		ApprovalPosture: seed.ApprovalPosture, TempState: seed.TempState, MCPState: mcpState, HoldsReview: seed.HoldsReview, MutationCapable: mutCapable,
+		ApprovalPosture: seed.ApprovalPosture, TempState: seed.TempState, MCPState: mcpState, HoldsReview: seed.HoldsReview, FolderDatabaseUnlisted: seed.FolderDatabaseUnlisted, MutationCapable: mutCapable,
 		HasGit: hasGit, HasAnyGitRoot: anyGit, OnWorkerBranch: onBranch,
 		SessionScratchDir: scratch,
 		Loaded:            loaded, Overlay: overlay,

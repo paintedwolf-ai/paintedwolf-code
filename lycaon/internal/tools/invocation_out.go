@@ -154,6 +154,8 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.recordsWritten = appendNew(o.recordsWritten, name)
 	}
 	o.operations = append(o.operations, child.operations...)
+	o.workerStarts = api.AddWorkerStarts(o.workerStarts, child.workerStarts...)
+	o.notes = append(o.notes, child.notes...)
 	o.SourceReads = append(o.SourceReads, child.SourceReads...)
 	for _, tag := range child.SourceDeliveries {
 		o.addSourceDelivery(tag)
@@ -164,6 +166,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 	for _, pin := range child.RecordDeliveries.Emitted {
 		o.addEmittedRecordPin(pin)
 	}
+	o.RecordDeliveries.Ends = append(o.RecordDeliveries.Ends, child.RecordDeliveries.Ends...)
 	if child.WorkerReport != nil {
 		o.WorkerReport = child.WorkerReport
 	}
@@ -231,6 +234,8 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.changedDatabases, o.changedDatabases = o.changedDatabases, nil
 	taken.recordsWritten, o.recordsWritten = o.recordsWritten, nil
 	taken.operations, o.operations = o.operations, nil
+	taken.workerStarts, o.workerStarts = o.workerStarts, nil
+	taken.notes, o.notes = o.notes, nil
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.RecordDeliveries, o.RecordDeliveries = o.RecordDeliveries, RecordDeliveries{}
@@ -606,6 +611,28 @@ func (o *ToolInvocationOut) RecordOperation(id string) {
 func (o *ToolInvocationOut) Operations() (ids []string) {
 	o.WithLock(func(o *ToolInvocationOut) { ids = slices.Clone(o.operations) })
 	return ids
+}
+
+// RecordWorkerStart notes a worker that a row of the call gave a round.
+func (o *ToolInvocationOut) RecordWorkerStart(started api.WorkerDispatch) {
+	o.WithLock(func(o *ToolInvocationOut) { o.workerStarts = api.AddWorkerStarts(o.workerStarts, started) })
+}
+
+// WorkerStarts are the workers that rows of the call gave a round, in order.
+func (o *ToolInvocationOut) WorkerStarts() (started []api.WorkerDispatch) {
+	o.WithLock(func(o *ToolInvocationOut) { started = slices.Clone(o.workerStarts) })
+	return started
+}
+
+// RecordNote keeps a note that a row of the call left for the coordinator.
+func (o *ToolInvocationOut) RecordNote(note api.CoordinatorNote) {
+	o.WithLock(func(o *ToolInvocationOut) { o.notes = append(o.notes, note) })
+}
+
+// Notes are the notes that rows of the call left for the coordinator, in order.
+func (o *ToolInvocationOut) Notes() (notes []api.CoordinatorNote) {
+	o.WithLock(func(o *ToolInvocationOut) { notes = slices.Clone(o.notes) })
+	return notes
 }
 
 func appendNew(names []string, name string) []string {

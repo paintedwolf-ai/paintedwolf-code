@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -378,10 +379,20 @@ func TestMessagesHoldTheTranscript(t *testing.T) {
 		api.Message{ID: uuid.NewString(), Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "call-2", Name: "grep", Args: map[string]any{"pattern": "x"}}}},
 		api.Message{ID: uuid.NewString(), Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: "running", ToolResult: running},
 	))
+
+	// A worker's report is an internal row that the chat shows; a host kick is not.
+	report := strings.Repeat("An observation of the survey.\n", 20) + "END_MARKER"
+	envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{State: string(api.WorkerSummaryStatusComplete), Summary: report})
+	testutil.FailErr(t, "append report", tr.st.Transcript.AppendMessages(t.Context(), coordinatorSession,
+		api.Message{ID: uuid.NewString(), Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Visibility: api.MessageVisibilityInternal, Content: "host kick"},
+		api.Message{ID: "report-1", Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Visibility: api.MessageVisibilityInternal, Content: envelope,
+			WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "job-1", Envelope: envelope}},
+	))
+
 	rows, gaps, err := tr.readers.Messages(t.Context(), recordrelations.Request{})
 	testutil.FailErr(t, "read messages", err)
 	want := []struct{ role, body, part string }{
-		{"user", "read the notes", ""}, {"assistant", "reading", "read call-1"}, {"assistant", "", "grep call-2"}, {"tool", "running", "grep call-2"},
+		{"user", "read the notes", ""}, {"assistant", "reading", "read call-1"}, {"assistant", "", "grep call-2"}, {"tool", "running", "grep call-2"}, {"user", report, ""},
 	}
 	if len(rows) != len(want) || len(gaps) != 0 {
 		t.Fatalf("%d messages with gaps %v, want %d", len(rows), gaps, len(want))

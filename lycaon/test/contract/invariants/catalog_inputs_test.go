@@ -32,8 +32,8 @@ func TestCatalogInputs(t *testing.T) {
 	checkInputs(t, catalogload.Family, []inputPair{
 		catalogPair("config-yaml-is-syntactically-valid", scopes, 1, "yaml", "scopes: [", "scopes: {}", nil),
 		catalogPair("config-yaml-parses-strictly-against-its-type", scopes, 1, "path-scopes", "scopse: {}", "scopes: {}", map[string]string{
-			toolConfig + "profiles/basic.yaml": "id: basic", toolConfig + "lycaon-tools.yaml": "{}",
-			toolConfig + "native-tools.yaml": "{}", platformPack + "agents/prompts/_persona-contract.yaml": "{}",
+			toolConfig + "profiles/basic.yaml": "id: basic",
+			toolConfig + "native-tools.yaml":   "{}", platformPack + "agents/prompts/_persona-contract.yaml": "{}",
 			platformPack + "policy/start.yaml": "{}", hostConfig + "user-notices/test.yaml": "{}",
 			hostConfig + "compose-policy.yaml": "{}", hostConfig + "prompt-budgets.yaml": "{}",
 		}),
@@ -57,5 +57,23 @@ func TestProviderInputs(t *testing.T) {
 		catalogPair("bundled-providers-declare-http-retry", providers, 2, "custom", retry+"}\n"+capacity, retry+", capacity: {statuses: [503]}}\n"+capacity, map[string]string{
 			"lycaon/internal/llm/providerretry/config.go": "package providerretry\nfunc ValidateHTTPRetry() {}\n",
 		}),
+	})
+}
+
+func TestShownRowInputs(t *testing.T) {
+	const module = "github.com/lycaon/lycaon/"
+	const relations = toolConfig + "record-relations.yaml"
+	wire := map[string]string{
+		"lycaon/pkg/api/result.go":       "package api\ntype ToolResult struct {\n\tNotes []string `json:\"notes,omitempty\"`\n\tDrafts []string `json:\"drafts\"`\n}\ntype Message struct { Kind string }\nconst KindCard = \"card\"\n",
+		"lycaon/internal/prompt/tool.go": "package prompt\nimport \"" + module + "pkg/api\"\nfunc result(notes []string) *api.ToolResult { tr := &api.ToolResult{}; tr.Notes = notes; return tr }\nfunc card() api.Message { return api.Message{Kind: api.KindCard} }\n",
+	}
+	relation := func(chat string) string {
+		return "relations:\n  notes:\n    write:\n      operations:\n        - id: notes.insert\n          chat: {" + chat + "}\n        - id: notes.drop\n          chat: {step: true}\n"
+	}
+	const rule = "chat-shows-record-rows-from-facts-the-host-states"
+	checkInputs(t, catalogload.Family, []inputPair{
+		catalogPair(rule, relations, 6, "notes.insert", relation("result: drafts"), relation("result: notes"), wire),
+		catalogPair(rule, relations, 6, "notes.insert", relation("result: absent"), relation("result: notes"), wire),
+		catalogPair(rule, relations, 6, "notes.insert", relation("message: letter"), relation("message: card"), wire),
 	})
 }

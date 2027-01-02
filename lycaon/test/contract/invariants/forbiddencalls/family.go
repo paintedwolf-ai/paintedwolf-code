@@ -96,6 +96,7 @@ var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Conca
 	downloadOwnership,
 	repositoryFiles,
 	heldViews,
+	catalogLockRules,
 	security,
 	approvalMint,
 	programFloor,

@@ -46,7 +46,7 @@ type WorkerTreeChangeSet struct {
 //
 // Mounted views also carry additions and rename origins. Copies mark live files as changed.
 func ComputeWorkerTreeChanges(ctx context.Context, stateRoot, branchRoot string, roots []projectroot.RootRef) (_ WorkerTreeChangeSet, err error) {
-	view, ok, err := branchView(ctx, stateRoot, branchRoot)
+	view, ok, err := branchView(ctx, stateRoot, branchRoot, sharedUse)
 	if err != nil {
 		return WorkerTreeChangeSet{}, err
 	}

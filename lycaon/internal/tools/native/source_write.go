@@ -177,11 +177,16 @@ type agentStreamRequest struct {
 	// CopyBuffer is caller-admitted scratch retained until the stage closes.
 	CopyBuffer []byte
 	// Mode applies to a new file; nil uses the ordinary write mode.
-	Mode         *os.FileMode
-	Target       mutationTarget
-	Source       io.Reader
-	KnownAbsent  bool
+	Mode        *os.FileMode
+	Target      mutationTarget
+	Source      io.Reader
+	KnownAbsent bool
+	// Replaces is set when Source is no edit of what the file holds.
+	Replaces     bool
 	BeforeCommit func(fseffect.Target, fseffect.Result) error
+	// ReviewContent holds the staged content for the content rules; nil when the
+	// caller already reviewed it as text.
+	ReviewContent contentReviewer
 }
 
 func applyAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStreamRequest) (fseffect.Result, error) {
@@ -233,7 +238,7 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 	}
 	stage.releaseBefore = before.release
 	stage.mutation = agentMutation{Memory: req.Memory, Op: op, AbsPath: req.Target.Abs,
-		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size}
+		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size, Replaces: req.Replaces}
 	mutation := &stage.mutation
 	stage.captured = revisionCapture{ctx: ctx, memory: req.Memory}
 	captured := &stage.captured
@@ -266,7 +271,11 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 				operation = api.AgentIntentOperationCreate
 			}
 			reportMutationIntent(tctx, *mutation, req.Target.Location, fseffect.Location{}, operation)
-			if err := reviewHeldAgentMutation(ctx, tctx, *mutation, req.Target.Location, target); err != nil {
+			err := req.ReviewContent.review(ctx, before, staged)
+			if err == nil {
+				err = reviewHeldAgentMutation(ctx, tctx, *mutation, req.Target.Location, target)
+			}
+			if err != nil {
 				tctx.WithholdFileDelivery(ctx)
 				return err
 			}

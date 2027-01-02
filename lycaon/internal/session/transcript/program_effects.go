@@ -128,6 +128,8 @@ func addProgramEffects(message *api.Message, late tools.ProgramEffects) bool {
 			result.RecordsChanged = append(slices.Clone(result.RecordsChanged), relation)
 		}
 	}
+	result.WorkerStarts = api.AddWorkerStarts(result.WorkerStarts, late.WorkerStarts...)
+	result.Notes = append(slices.Clone(result.Notes), late.Notes...)
 	result.FileEdits = append([]api.FileEditSnapshot(nil), result.FileEdits...)
 	var omitted fileedit.Omitted
 	result.FileEdits, result.FileEditsOmitted = omitted.Merge(

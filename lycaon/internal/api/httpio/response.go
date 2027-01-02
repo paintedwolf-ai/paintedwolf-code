@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strconv"
 
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/lycaon/lycaon/internal/api/refusal"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -30,6 +32,13 @@ func (s *Responder) InternalError(w http.ResponseWriter, r *http.Request, err er
 		return
 	}
 	if s.ConfinementError(w, r, err) {
+		return
+	}
+	if broken, ok := errors.AsType[*settingsoverlay.DeviceFileRepairError](err); ok {
+		file := filepath.Base(broken.Path)
+		s.Logger.WarnContext(r.Context(), "settings file cannot be read", "error", err)
+		s.FailDetails(w, wire.ApiErrorCodeDeviceSettingsNeedRepair, map[string]any{"file": file},
+			fmt.Sprintf("Not saved: %s in the settings folder cannot be read (%s). Fix the file, then save again.", file, broken.Reason()))
 		return
 	}
 	attrs := []any{

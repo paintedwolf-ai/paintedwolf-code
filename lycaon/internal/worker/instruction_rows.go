@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const insertInstructionRow = "instructions.insert"
@@ -83,9 +84,6 @@ func (p WorkerRowPreparer) instruct(ctx context.Context, c recordcommits.Commit,
 			return out, &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": column, "reason": "missing_required"}}
 		}
 	}
-	if err := p.withinSpendLimit(); err != nil {
-		return out, err
-	}
 	if err := p.Rows.guard.Instruct(ctx, c.SessionID, args); err != nil {
 		return out, err
 	}
@@ -102,6 +100,11 @@ func (p WorkerRowPreparer) instruct(ctx context.Context, c recordcommits.Commit,
 	if starting[w.ID] {
 		if plan, err = ops.FollowsInstruction(ctx, actor, plan); err != nil {
 			return out, p.Rows.instructionRefusal(ctx, p.Tool, w.Name, in, err)
+		}
+	}
+	if plan.Starts {
+		if err := p.withinSpendLimit(); err != nil {
+			return out, err
 		}
 	}
 	out.Plan, out.Agent = plan, cmp.Or(plan.AgentType, w.AgentType)
@@ -132,9 +135,14 @@ func (p WorkerRowPreparer) judgeInstruction(ctx context.Context, sessionID strin
 	if in.Plan.Starts {
 		judged = append(judged, insertWorkerRow)
 	}
+	return p.judge(ctx, sessionID, args, in.Agent, judged...)
+}
+
+// judge asks the rules about the operations as acts on a worker of the agent.
+func (p WorkerRowPreparer) judge(ctx context.Context, sessionID string, args map[string]any, agent string, operations ...string) error {
 	row := maps.Clone(args)
-	row["agent_type"] = in.Agent
-	for _, id := range judged {
+	row["agent_type"] = agent
+	for _, id := range operations {
 		op, ok := recordrelations.OperationNamed(id)
 		if !ok {
 			return fmt.Errorf("the operation %s is not declared", id)
@@ -199,7 +207,7 @@ func (w *WorkerRows) instruct(ctx context.Context, tx *sql.Tx, c recordcommits.C
 	if err != nil {
 		return recordcommits.RowResult{}, instructionReject(p.Plan.Worker, p.Plan.AgentType, err)
 	}
-	facts, err := json.Marshal(receipt)
+	facts, err := literaljson.Marshal(receipt)
 	if err != nil {
 		return recordcommits.RowResult{}, fmt.Errorf("encode instruction outcome: %w", err)
 	}
@@ -217,11 +225,11 @@ func (w *WorkerRows) instructed(ctx context.Context, c recordcommits.Commit, row
 	if receipt.Outcome == api.WorkerInstructOutcomeStarted {
 		w.queue.PublishEnqueued(ctx, receipt.JobID)
 	}
-	w.rounds.Ops.Instructed(ctx, c.SessionID, receipt)
+	w.rounds.Ops.Instructed(ctx, receipt)
 }
 
 func rowDigest(args any, row string) (string, error) {
-	raw, err := json.Marshal(args)
+	raw, err := literaljson.Marshal(args)
 	if err != nil {
 		return "", err
 	}

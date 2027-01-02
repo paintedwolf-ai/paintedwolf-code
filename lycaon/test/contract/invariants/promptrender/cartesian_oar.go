@@ -120,6 +120,9 @@ func runOARNextStepsMatrix(
 	if err := runPathRefusals(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}
+	if err := runRowRefusals(ctx, s, harness, cells, sum); err != nil {
+		return err
+	}
 	runPythonRoutingMatrix(cells, sum)
 	if err := runBoundedWorkerRejectionMatrix(ctx, s, harness, cells, sum); err != nil {
 		return err
@@ -156,6 +159,34 @@ func EvaluateDeliveredRefusalForTest(
 		out = append(out, viols...)
 	}
 	return out
+}
+
+// remedyMissing is the violation of a refusal that says nothing to do about it.
+func remedyMissing(label string, obs oarproducers.DeliveredRefusalObservation) []string {
+	if statesRemedy(obs.Body) {
+		return nil
+	}
+	return []string{label + ": the refusal gives no fix"}
+}
+
+// statesRemedy reports that a delivered refusal says what to do about it.
+func statesRemedy(body string) bool {
+	lines := strings.Split(body, "\n")
+	for i, line := range lines {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "Fix:")
+		if !ok {
+			continue
+		}
+		if strings.TrimSpace(rest) != "" {
+			return true
+		}
+		for _, next := range lines[i+1:] {
+			if next = strings.TrimSpace(next); next != "" {
+				return !strings.HasPrefix(next, "Code:") && !strings.HasPrefix(next, "Next:") && !strings.HasPrefix(next, "Instead:")
+			}
+		}
+	}
+	return false
 }
 
 func buildOARAuthorityCells(
@@ -673,6 +704,9 @@ func runBoundedWorkerRejectionMatrix(
 	if err := sweepUnmatchedEdits(ctx, harness, cells, checkRefusal); err != nil {
 		return err
 	}
+	if err := sweepUnreadChanges(ctx, harness, cells, checkRefusal); err != nil {
+		return err
+	}
 
 	// 2. OVERLAY_PROMOTE_CONFLICT with paths_omitted at 0, 1, and many, with and without paths that are one file.
 	for _, cell := range landingCells {
@@ -713,5 +747,5 @@ func runBoundedWorkerRejectionMatrix(
 	if err != nil {
 		return fmt.Errorf("load stock hints: %w", err)
 	}
-	return runBatchNotRunMatrix(s, guidance.NewStaticRejectFormatter(cfg), cells, sum)
+	return runBatchNotRunMatrix(ctx, s, guidance.NewStaticRejectFormatter(cfg), cells, sum)
 }

@@ -44,7 +44,11 @@ type callRecord struct {
 	sourceRun       *tools.SourceRunCapture
 	cardFacts       []api.ActionFact
 	// operations names the row operations that the call carried out, one per row.
-	operations   []string
+	operations []string
+	// workerStarts are the workers that those rows gave a round.
+	workerStarts []api.WorkerDispatch
+	// notes are what those rows told the coordinator.
+	notes        []api.CoordinatorNote
 	workerReport *api.WorkerReportAcceptance
 	completion   *api.ToolCompletion
 	turnEffect   *tools.TurnEffect
@@ -76,6 +80,8 @@ func toolCapturesFrom(tc tools.ToolContext) toolCaptures {
 		programProgressPublished: out.ProgramProgressPublished(),
 		planItemCompleted:        out.PlanItemCompleted(),
 		operations:               out.Operations(),
+		workerStarts:             out.WorkerStarts(),
+		notes:                    out.Notes(),
 		sourceContext:            out.SourceContext,
 		overlayPromotion:         out.OverlayPromotion,
 		ownerRef:                 out.OwnerRef,

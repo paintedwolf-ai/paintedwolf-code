@@ -261,7 +261,7 @@ func assertControlledToolRecipientControl(t *testing.T, root string, files *cred
 		confine.SetEgressPosture(confine.PostureObserve)
 	})
 
-	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, []sandbox.ToolProfile{{ID: "implement", Tools: map[string]bool{"http_request": true, "wait": true}}})
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, []sandbox.ToolProfile{{ID: "implement", Tools: map[string]bool{"http_request": true, "skills_read": true}}})
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "chat", RootSessionID: "chat", Agent: "implement"},
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}, ActiveRootID: "r1"},
@@ -278,7 +278,7 @@ func assertControlledToolRecipientControl(t *testing.T, root string, files *cred
 		},
 	}))
 	var probeRuns int
-	testutil.FailErr(t, "register wait tool", registry.Register("wait", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register probe", registry.Register("skills_read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		probeRuns++
 		return "ok", nil
 	}))
@@ -308,7 +308,7 @@ func assertControlledToolRecipientControl(t *testing.T, root string, files *cred
 		t.Fatalf("http_request tool recorded bodies = %v, want [%q]", gotToolBodies, allowedControl)
 	}
 	// Actual tool execution entry succeeds when coverage is current.
-	if _, err := executor.Invoke(t.Context(), "wait", map[string]any{}, tc); err != nil || probeRuns != 1 {
+	if _, err := executor.Invoke(t.Context(), "skills_read", map[string]any{}, tc); err != nil || probeRuns != 1 {
 		t.Fatalf("wait tool execution = %v (runs=%d), want nil (runs=1)", err, probeRuns)
 	}
 }

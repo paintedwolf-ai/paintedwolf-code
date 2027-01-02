@@ -33,7 +33,7 @@ func (c *Core) ReadBase(qpath QualifiedPath, limit int64) (body []byte, exists b
 		}
 		f, err := os.Open(captured.BackingFile)
 		if err != nil {
-			return nil, false, err
+			return nil, false, c.backing.fileError(err)
 		}
 		reader = f
 	case provider != nil:

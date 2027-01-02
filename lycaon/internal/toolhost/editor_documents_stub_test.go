@@ -134,7 +134,26 @@ func (s *stubEditorDocs) ApplyAgentEdit(_ context.Context, _ string, edit tools.
 	return tools.EditorDocumentApplied{}, tools.ErrEditorDocumentMoved
 }
 
-func (s *stubEditorDocs) VisitUnsavedDocuments(context.Context, string, sourcebranch.ID, string, string, bool, func(tools.EditorDocumentState) error) error {
+// unsaved returns the documents at path, or under it with descendants, whose
+// text no file holds.
+func (s *stubEditorDocs) unsaved(rootID, path string, descendants bool) []*tools.EditorDocumentText {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []*tools.EditorDocumentText
+	for _, doc := range s.docs {
+		if !doc.IsItsFile && doc.RootID == rootID && (doc.Path == path || descendants && (path == "" || strings.HasPrefix(doc.Path, path+"/"))) {
+			out = append(out, doc)
+		}
+	}
+	return out
+}
+
+func (s *stubEditorDocs) VisitUnsavedDocuments(_ context.Context, _ string, _ sourcebranch.ID, rootID, path string, descendants bool, visit func(tools.EditorDocumentState) error) error {
+	for _, doc := range s.unsaved(rootID, path, descendants) {
+		if err := visit(tools.EditorDocumentState{ID: doc.ID, RootID: doc.RootID, Path: doc.Path, BaseSHA256: doc.BaseSHA256, Revision: doc.Revision, DraftBytes: int64(len(doc.Text))}); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 func (s *stubEditorDocs) DocumentRevisions(context.Context, string) (map[string]int64, error) {
@@ -144,7 +163,13 @@ func (s *stubEditorDocs) FirstTextSince(context.Context, string, string, int64, 
 	return 0, false, nil
 }
 func (s *stubEditorDocs) RetainRevision(context.Context, string, string, int64) error { return nil }
-func (s *stubEditorDocs) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
+func (s *stubEditorDocs) SaveForAgentOperation(_ context.Context, _ string, _ sourcebranch.ID, rootID, path string, descendants bool, _ tools.EditorAgentCall) error {
+	for _, doc := range s.unsaved(rootID, path, descendants) {
+		if err := os.WriteFile(s.diskPaths[doc.ID], []byte(doc.Text), 0o644); err != nil {
+			return err
+		}
+		doc.BaseSHA256, doc.IsItsFile = textfile.SHA256([]byte(doc.Text)), true
+	}
 	return nil
 }
 func (s *stubEditorDocs) DraftFile(_ context.Context, _, documentID string, revision int64) (tools.EditorDraftFile, error) {
@@ -157,8 +182,8 @@ func (s *stubEditorDocs) DraftFile(_ context.Context, _, documentID string, revi
 	}
 	return tools.EditorDraftFile{}, tools.ErrEditorDocumentMoved
 }
-func (s *stubEditorDocs) SaveForAgentLaunch(context.Context, string, sourcebranch.ID, tools.EditorAgentCall, func(string, int64) bool) (tools.EditorLaunchSave, error) {
-	return tools.EditorLaunchSave{}, nil
+func (s *stubEditorDocs) SaveForAgentLaunch(ctx context.Context, project string, branch sourcebranch.ID, call tools.EditorAgentCall, _ func(string, int64) bool) (tools.EditorLaunchSave, error) {
+	return tools.EditorLaunchSave{}, s.SaveForAgentOperation(ctx, project, branch, "r1", "", true, call)
 }
 func (s *stubEditorDocs) DirtyDocuments(context.Context, string, sourcebranch.ID) ([]tools.EditorDocumentPath, error) {
 	return nil, nil

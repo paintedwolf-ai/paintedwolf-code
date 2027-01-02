@@ -95,7 +95,7 @@ func (s *Inventory) inventoryRecorded(ctx context.Context, req InventoryRequest)
 	return state.CompletedGeneration > req.RootsGeneration ||
 		state.CompletedGeneration == req.RootsGeneration &&
 			state.EpochToken == req.requestedEpoch &&
-			s.inventoryStateReusable(state, req.Roots), nil
+			s.epochReusable(state.CompletedAt, req.Roots), nil
 }
 
 // inventoryRequestStale reports whether req targets a deleted project or a
@@ -111,8 +111,9 @@ func (s *Inventory) inventoryRequestStale(ctx context.Context, req InventoryRequ
 	return int64(req.RootsGeneration) < proj.RootsGeneration, nil
 }
 
-// inventoryStateReusable reports whether a non-forced, non-VerifyContent
-// inventory request may reuse the last ready state for the same epoch token.
+// epochReusable reports whether a non-forced, non-VerifyContent inventory
+// request may use a reading from at with the same epoch token: the last ready
+// state, or a pass that began then.
 // On platforms with an ordered watcher barrier and complete coverage, an
 // unchanged change token proves no watched file changed. Otherwise (incomplete
 // coverage or an unproven platform barrier), the change token is only a
@@ -120,15 +121,18 @@ func (s *Inventory) inventoryRequestStale(ctx context.Context, req InventoryRequ
 // repochange.CoverageRevalidationInterval for non-authoritative callers;
 // authoritative boundaries (command window start/close, VerifyContent, Force)
 // bypass reuse.
-func (s *Inventory) inventoryStateReusable(state InventoryState, roots []RootSpec) bool {
+func (s *Inventory) epochReusable(at time.Time, roots []RootSpec) bool {
 	if sourcesnapshot.ChangeTokenTrusted(snapshotRoots(roots)) {
 		return true
 	}
-	now := time.Now()
+	return !repochange.WatchCoverage{}.RevalidationDue(at, s.now())
+}
+
+func (s *Inventory) now() time.Time {
 	if s.inventoryNow != nil {
-		now = s.inventoryNow()
+		return s.inventoryNow()
 	}
-	return !repochange.WatchCoverage{}.RevalidationDue(state.CompletedAt, now)
+	return time.Now()
 }
 
 func (s *Inventory) runInventoryGeneration(ctx context.Context, req InventoryRequest) error {
@@ -233,23 +237,23 @@ func (s *Inventory) reconcileInventoryRequest(
 	if gitErr != nil {
 		transitionByRoot = nil
 	}
-	outcome, err = s.reconcileSnapshot(
-		ctx, req.ProjectID,
-		snapshot, req.Roots, transitionByRoot, s.commands.attributionWindow(req.ProjectID, req.Roots),
-	)
+	cause := observationCause{}
+	cause.window, cause.inDoubt = s.commands.attributionWindow(req.ProjectID, req.Roots)
+	outcome, err = s.reconcileSnapshot(ctx, req.ProjectID, snapshot, req.Roots, transitionByRoot, cause)
 	if err != nil {
 		return outcome, snapshot.ID, req.requestedEpoch, err
 	}
-	if snapshot.Quality == sourcesnapshot.CaptureExact && gitErr == nil {
+	// A file that never rests makes the pass inexact, not the position.
+	if gitErr == nil {
 		s.notePositions(req, positions)
 	}
 	return outcome, snapshot.ID, req.requestedEpoch, nil
 }
 
 // HeadMovedSincePass reports whether any root's own Git position differs from
-// the one the last complete pass read before it listed the files. Branches that
-// other checkouts of the repository move raise the same notice. An unknown
-// position counts as moved.
+// the one the last pass read before it listed the files. A commit that the app
+// makes is announced by the app and by the watch. An unknown position counts as
+// moved.
 func (s *Inventory) HeadMovedSincePass(ctx context.Context, projectID string, roots []RootSpec) bool {
 	now := s.git.positions(ctx, roots)
 	s.inventoryMu.Lock()
@@ -371,7 +375,7 @@ type observationRecorder interface {
 }
 
 type inventoryCommandsPort interface {
-	attributionWindow(projectID string, roots []RootSpec) *openCommandWindow
+	attributionWindow(projectID string, roots []RootSpec) (claimant *openCommandWindow, inDoubt bool)
 	notePassCompleted(projectID string, roots []RootSpec)
 	unclaimedWindows(projectID string, roots []RootSpec) []*openCommandWindow
 }

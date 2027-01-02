@@ -280,7 +280,7 @@ func TestAStoppedRoundsCardShowsItsSettlement(t *testing.T) {
 			exec.SetPromptInjects(testInjectRenderer(t))
 			coordinator := &invariantMockSessions{}
 			poller := NewLocalWorkerPoller(f.q, f.q.reads, exec, DefaultWorkersConfig(),
-				&SessionOutcomeBridge{Workers: coordinator, Closure: coordinator, Results: host.Workers.Results})
+				&SessionOutcomeBridge{Workers: coordinator, Results: host.Workers.Results})
 			poller.execute(t.Context(), claimed)
 			testutil.FailErr(t, "deliver", poller.Outcomes.DeliverPending(t.Context()))
 

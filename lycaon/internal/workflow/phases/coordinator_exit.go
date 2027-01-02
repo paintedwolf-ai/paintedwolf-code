@@ -72,6 +72,7 @@ func (m *Service) withOpenExits(ctx context.Context, refused *toolrejection.Tool
 			open = append(open, choice.ID)
 		}
 	}
+	refused = refused.Clone()
 	refused.Data["open_transitions"] = open
 	refused.Data["next_phase_open"] = workflowdef.EffectiveAdvancePolicy(manifest, phase) == api.AdvanceWhenGateMetCoordinator && met("")
 	return refused
@@ -159,7 +160,12 @@ func coordinatorExitRefusal(err error, q CoordinatorExit) error {
 	case errors.Is(err, runstate.ErrTransitionActorDenied):
 		return refuse(policycode.WorkflowTransitionActorDenied, map[string]any{})
 	case errors.Is(err, runstate.ErrTransitionNotArmed):
-		return refuse(policycode.WorkflowTransitionNotArmed, map[string]any{})
+		data := map[string]any{}
+		var waits choiceNotArmedError
+		if errors.As(err, &waits) {
+			data["blocked"] = waits.when
+		}
+		return refuse(policycode.WorkflowTransitionNotArmed, data)
 	}
 	if stopped, ok := runstate.IsNotRunnable(err); ok {
 		return refuse(policycode.WorkflowTransitionInactive, map[string]any{"detail": stopped.Error()})

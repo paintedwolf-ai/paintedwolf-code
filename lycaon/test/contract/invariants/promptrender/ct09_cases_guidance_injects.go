@@ -416,7 +416,7 @@ func rejectCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) 
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 			label := labels[knobValue[int](knobs, set, "rep")]
 			if code, ok := strings.CutPrefix(label, "hint:"); ok {
-				text, err := formatter.Format(code, map[string]any{})
+				text, err := formatter.Format(ctx, code, map[string]any{})
 				if err != nil {
 					return guidanceRender{}, err
 				}
@@ -873,6 +873,7 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 				for i := range fields {
 					fields[i] = inject.RecordedVerdictField{Name: fmt.Sprintf("f%d", i), Value: "ok"}
 				}
+				in.HandedOver = []string{"notes.md", "reference"}
 				in.RecordedVerdicts = make([]inject.RecordedVerdict, inject.MaxRecordedVerdicts+1)
 				for i := range in.RecordedVerdicts {
 					in.RecordedVerdicts[i] = inject.RecordedVerdict{Phase: "claims", EvidenceKey: fmt.Sprintf("k%d", i), Fields: fields}

@@ -18,8 +18,8 @@ import (
 	"github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/owedresults/owedtest"
 	"github.com/lycaon/lycaon/internal/progress"
-	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
@@ -84,15 +84,8 @@ func hasOfferedToolWithProps(defs []tools.ToolMeta, name string, wantProps ...st
 	return false
 }
 
-// The waits of a coordinator that wants every worker done, or enough results.
-const (
-	workersIdle = "SELECT id FROM requirements WHERE kind = 'workers_idle' AND state = 'met'"
-	sixResults  = "SELECT count(*) FROM tasks WHERE kind = 'worker' AND state = 'done' AND NOT accounted HAVING count(*) >= 6"
-)
-
-func waitsOnRecords(sql string) api.ToolCall {
-	return commandCall(uuid.NewString(), `wait "$db/records.db" "`+sql+`"`)
-}
+// sixResults waits until six workers have a result that nobody has accounted for.
+const sixResults = `wait "$db/records.db" "SELECT count(*) FROM tasks WHERE kind = 'worker' AND state = 'done' AND NOT accounted HAVING count(*) >= 6"`
 
 type workerRoundCounters struct {
 	requests     atomic.Int32
@@ -213,9 +206,9 @@ func buildWorkerRoundCoordinatorStep(
 			stage.Store(3)
 			counters.waits.Add(1)
 			if resumesWhileWorking {
-				return modelcall.Completion{ToolCalls: []api.ToolCall{waitsOnRecords(sixResults)}}
+				return modelcall.Completion{ToolCalls: []api.ToolCall{commandCall(uuid.NewString(), sixResults)}}
 			}
-			return modelcall.Completion{ToolCalls: []api.ToolCall{waitsOnRecords(workersIdle)}}
+			return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "command", Args: wiring.WaitForWorkers()}}}
 		case 3:
 			stage.Store(4)
 			handles := ackHandles(t, ctx, *h, projectID, sessID)
@@ -225,7 +218,7 @@ func buildWorkerRoundCoordinatorStep(
 			}
 			if len(handles) != wantHandles {
 				t.Errorf("stage 3 durable unaccounted handles = %d, want %d (closure baseline=%d)",
-					len(handles), wantHandles, len(progresstest.Unaccounted((*h).Sessions.Manager.Coordinator.ProgressClosure, sessID)))
+					len(handles), wantHandles, len(owedtest.Waiting(t, (*h).Sessions.Manager.Coordinator.ProgressClosure, sessID)))
 			}
 			assertHandlesVisibleInRequest(t, "stage 3", req, handles)
 			return modelcall.Completion{ToolCalls: []api.ToolCall{{
@@ -238,7 +231,7 @@ func buildWorkerRoundCoordinatorStep(
 			if rem := ackHandles(t, ctx, *h, projectID, sessID); len(rem) != 0 {
 				t.Errorf("durable unaccounted handles at early bad draft = %v, want 0", rem)
 			}
-			if rem := progresstest.Unaccounted((*h).Sessions.Manager.Coordinator.ProgressClosure, sessID); len(rem) != 0 {
+			if rem := owedtest.Waiting(t, (*h).Sessions.Manager.Coordinator.ProgressClosure, sessID); len(rem) != 0 {
 				t.Errorf("unaccounted results at early bad draft = %d, want 0", len(rem))
 			}
 			snap, snapErr := progress.NewSQLStore((*h).DB, sessionstore.NewSQL((*h).DB)).Snapshot(ctx, sessID)
@@ -274,7 +267,7 @@ func buildWorkerRoundCoordinatorStep(
 		case 6:
 			stage.Store(7)
 			counters.waits.Add(1)
-			return modelcall.Completion{ToolCalls: []api.ToolCall{waitsOnRecords(workersIdle)}}
+			return modelcall.Completion{ToolCalls: []api.ToolCall{{ID: uuid.NewString(), Name: "command", Args: wiring.WaitForWorkers()}}}
 		case 7:
 			stage.Store(8)
 			handles := ackHandles(t, ctx, *h, projectID, sessID)
@@ -329,8 +322,8 @@ func requireWorkerStarts(t *testing.T, ctx context.Context, h *wiring.Harness, s
 		messages, err := h.Store.Transcript.GetMessages(ctx, sess.ID)
 		testutil.FailErr(t, "read worker start results", err)
 		for _, m := range messages {
-			if r := m.ToolResult; r != nil && r.Tool == "command" && r.Outcome != api.ToolResultOutcomeCompleted {
-				t.Logf("%s call %s ended as %s with codes %v", r.Tool, r.ToolCallID, r.Outcome, r.Codes)
+			if r := m.ToolResult; r != nil && r.Tool == "command" {
+				t.Logf("command %s ended as %s with codes %v: %s", r.ToolCallID, r.Outcome, r.Codes, r.Content)
 			}
 		}
 		t.Fatalf("worker %s did not start round %d", name, round)
@@ -611,7 +604,7 @@ func runWorkerRoundContinuity(t *testing.T, resumesWhileWorking bool) {
 	}
 	assertTracedFileGrounding(t, finalMsg, "notes.txt", 1)
 	// Verify acknowledgements and terminal progress from persisted state.
-	if rem := progresstest.Unaccounted(h.Sessions.Manager.Coordinator.ProgressClosure, sess.ID); len(rem) != 0 {
+	if rem := owedtest.Waiting(t, h.Sessions.Manager.Coordinator.ProgressClosure, sess.ID); len(rem) != 0 {
 		t.Fatalf("persisted unaccounted results after final report = %d, want 0", len(rem))
 	}
 	progSnap, err := progress.NewSQLStore(h.DB, sessionstore.NewSQL(h.DB)).Snapshot(ctx, sess.ID)

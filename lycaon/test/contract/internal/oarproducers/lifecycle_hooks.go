@@ -474,7 +474,7 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell, emit fu
 			h.EvalCount++
 			h.drainAdvisoriesTo(emit, oar.AnchorToolPost, "tool.post_invoke/doom_warn", cell, hasCmd)
 		}
-		h.runUnmatchedEdits(cctx, sess, cell, emit)
+		h.runWriteReports(cctx, sess, cell, emit)
 		h.runSyntaxFindings(cctx, sess, cell, emit)
 		h.runLeftOutFiles(cctx, sess, cell, emit)
 		h.runRowSecrets(cctx, sess, cell, emit)

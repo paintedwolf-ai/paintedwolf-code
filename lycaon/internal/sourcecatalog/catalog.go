@@ -153,10 +153,10 @@ func New() *Catalog {
 		scopedLimit: defaultScopedRecordLimit,
 		byteBudget:  defaultByteBudget,
 		now:         time.Now, build: buildSnapshot,
-		Literals: &LiteralSearch{cache: newLiteralIndexCache(), broker: backgroundwork.Process()},
-		Syntax:   newSyntaxCache(),
+		Syntax: newSyntaxCache(),
 	}
 	catalog.Trees = &TreeStores{broker: backgroundwork.Process(), limit: defaultRootRecordLimit + defaultScopedRecordLimit}
+	catalog.Literals = &LiteralSearch{cache: newLiteralIndexCache(&catalog.Trees.places), broker: backgroundwork.Process()}
 	catalog.Directories = &Directories{trees: catalog.Trees}
 	catalog.Trees.Directories = catalog.Directories
 	return catalog
@@ -457,6 +457,7 @@ func declarationTree(projectID string, root Root) declindex.Tree {
 }
 
 func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root Root) declindex.Query {
+	c.learnPlaces(root)
 	policy := c.policyFor(ctx, root.Path).forRoot(root)
 	capturedOnDemand := policy.rootOnDemand()
 	capturedScopeErr := policy.scope != nil && policy.scope.Err() != nil
@@ -582,8 +583,9 @@ func (c *TreeStores) QueryWarmDeclarationsWithSummary(
 }
 
 func (c *TreeStores) invalidateDeclarations(rootPath string, paths []string) {
+	place := c.places.learn(rootPath)
 	c.declManager().Invalidate(func(storeRootPath string) ([]string, bool) {
-		return treeChangesForRoot(rootPath, storeRootPath, paths)
+		return c.places.changesBelow(rootPath, place, storeRootPath, paths)
 	})
 }
 

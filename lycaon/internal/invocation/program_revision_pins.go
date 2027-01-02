@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -177,7 +178,16 @@ func (r *SQLRecorder) recordRevisionPins(ctx context.Context, executionID string
 			sealed, unsealed = sealed+revisionPinSegment, 0
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, pin := range pins {
+		if pin.Role == toolcontract.SourceRevision {
+			evidence.NoteProgramRead(ctx, pin.RootID, pin.Path, pin.DiskSHA256)
+			evidence.NoteProgramRead(ctx, pin.RootID, pin.Path, pin.ContentSHA256)
+		}
+	}
+	return nil
 }
 
 func insertRevisionPinRows(ctx context.Context, tx *sql.Tx, program, executionID string, first int, pins []toolcontract.ExecutionRevision, capturedAt string) error {

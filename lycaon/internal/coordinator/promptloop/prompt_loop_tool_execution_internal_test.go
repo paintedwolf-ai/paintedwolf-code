@@ -41,12 +41,12 @@ func TestCheckDoomLoopUsesRejectFormatter(t *testing.T) {
 	loop := NewPromptLoop(PromptLoopDeps{
 		Nudges: NudgesDeps{
 			DoomLoop: guard,
-			FormatDoomLoopReject: func(_ context.Context, _, tool string, _ map[string]any, count int, repeatedCode string) (*guidance.Refusal, error) {
+			FormatDoomLoopReject: func(ctx context.Context, _, tool string, _ map[string]any, count int, repeatedCode string) (*guidance.Refusal, error) {
 				data := map[string]any{"count": count, "tool": tool}
 				if repeatedCode != "" {
 					data["code"] = repeatedCode
 				}
-				block, ferr := fmttr.Format("DOOM_LOOP_REPEAT", data)
+				block, ferr := fmttr.Format(ctx, "DOOM_LOOP_REPEAT", data)
 				if ferr != nil {
 					return nil, ferr
 				}
@@ -356,15 +356,20 @@ func TestPreExecutorRefusalsUseOneOccurrenceAndOfferedRecovery(t *testing.T) {
 	}{
 		{"deferred loading offered", policycode.ToolNotOffered, []string{"command"}, []string{"request_tools"}, "request_tools", true},
 		{"deferred loading unavailable", policycode.ToolNotOffered, []string{"command"}, []string{"read"}, "request_tools", false},
-		{"unavailable name with alternatives", policycode.ToolNotOffered, []string{"task"}, []string{"request_tools"}, "describing the operation and target", true},
-		{"alternatives without loader", policycode.ToolNotOffered, []string{"task"}, []string{"read"}, "request_tools", false},
+		{"unavailable name with alternatives", policycode.ToolNotOffered, []string{"web_search"}, []string{"request_tools"}, "describing the operation and target", true},
+		{"alternatives without loader", policycode.ToolNotOffered, []string{"web_search"}, []string{"read"}, "request_tools", false},
 		{"unavailable name", policycode.ToolNotOffered, nil, []string{"request_tools"}, "request_tools", false},
 		{"worker completion", policycode.ToolInvokeProseTurn, nil, []string{"command"}, "INTO deliveries", true},
 		{"coordinator completion", policycode.ToolInvokeProseTurn, nil, []string{}, "INTO deliveries", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sess := &api.Session{ID: t.Name(), AgentType: "coordinator"}
-			reject := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{Name: "command"}, tools.ToolContext{Identity: tools.InvocationIdentity{Agent: "coordinator"}, Turn: tools.InvocationTurn{TurnOfferedToolNames: tc.offered, TurnToolPlan: toolsurface.Compile(tc.offered, tc.deferred)}}, tc.code, nil)
+			programs := toolreach.TableFromPrograms(func(string) bool { return true }).
+				WithRecordsDatabase(`"$db/records.db"`).
+				WithRecordWrites(map[string]bool{"deliveries.insert": true}).
+				WithRecordRelations(func(string, string) bool { return true }).
+				WithDatabaseCommands(func(context.Context, []string) bool { return true })
+			reject := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{Name: "command"}, tools.ToolContext{Identity: tools.InvocationIdentity{Agent: "coordinator"}, Turn: tools.InvocationTurn{TurnOfferedToolNames: tc.offered, TurnToolPlan: toolsurface.Compile(tc.offered, tc.deferred), TurnPrograms: programs}}, tc.code, nil)
 			if reject.Code().String() != tc.code.String() || reject.Copy == nil || toolrejection.AsToolReject(reject) == nil {
 				t.Fatalf("pre-executor refusal lost decision: %+v", reject)
 			}
@@ -429,7 +434,7 @@ func TestToolRetiredToContentRefusalSaysWriteText(t *testing.T) {
 			sess := &api.Session{ID: t.Name(), AgentType: "coordinator", ParentSessionID: tc.parent}
 			reject := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{Name: tc.tool}, tools.ToolContext{
 				Identity: tools.InvocationIdentity{Agent: "coordinator"},
-				Turn:     tools.InvocationTurn{TurnSurfaceID: tc.surfaceID, TurnOfferedToolNames: []string{"read", "request_tools"}, TurnToolPlan: toolsurface.Compile([]string{"read", "request_tools"}, []string{"recall"})},
+				Turn:     tools.InvocationTurn{TurnSurfaceID: tc.surfaceID, TurnOfferedToolNames: []string{"read", "request_tools"}, TurnToolPlan: toolsurface.Compile([]string{"read", "request_tools"}, []string{"skills_read"})},
 			}, policycode.ToolNotOffered, nil)
 			if reject.Code() != policycode.ToolNotOffered || reject.Copy == nil {
 				t.Fatalf("refusal = %+v", reject)

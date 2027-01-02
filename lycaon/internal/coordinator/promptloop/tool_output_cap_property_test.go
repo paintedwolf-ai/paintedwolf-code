@@ -25,9 +25,9 @@ import (
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/zstdcodec"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -49,8 +49,7 @@ var refusalCodes = []policycode.Code{policycode.ToolResultTooLarge, policycode.T
 // whole, or cut to the cap with a receipt and spilled in full, or refused
 // with a typed code; none reaches the model past its cap unannounced.
 func TestEveryCatalogToolResultIsFittedToItsCap(t *testing.T) {
-	ids, err := toolstest.ParseCatalogToolIDs()
-	testutil.FailErr(t, "read the tool catalog", err)
+	ids := toolcontract.ContractNames()
 	if len(ids) == 0 {
 		t.Fatal("the tool catalog names no tools")
 	}
@@ -545,8 +544,14 @@ func TestCommandResultProjectedWireFitConverges(t *testing.T) {
 			Outputs []api.CommandProgramOutputWindow
 		}
 		testutil.FailErr(t, "decode shown result", json.Unmarshal([]byte(body), &shown))
-		if len(shown.Outputs) != 1 || !shown.Outputs[0].Truncated || shown.Outputs[0].OmittedBytes != int64(len(stdout)-len(strings.Replace(shown.Stdout, "…", "", 1))) {
-			t.Fatalf("cap=%d windows %+v do not describe the %d bytes shown", capBytes, shown.Outputs, len(shown.Stdout))
+		if len(shown.Outputs) != 1 {
+			t.Fatalf("cap=%d windows %+v", capBytes, shown.Outputs)
+		}
+		window := shown.Outputs[0]
+		head, tail, _ := strings.Cut(shown.Stdout, "…")
+		if end := stdout[window.TailStartByte:]; !window.Truncated || head != stdout[:window.HeadEndByte] || tail != end && tail != "\n"+end ||
+			window.OmittedBytes != window.TailStartByte-window.HeadEndByte {
+			t.Fatalf("cap=%d window %+v does not describe %q", capBytes, window, shown.Stdout)
 		}
 	}
 }

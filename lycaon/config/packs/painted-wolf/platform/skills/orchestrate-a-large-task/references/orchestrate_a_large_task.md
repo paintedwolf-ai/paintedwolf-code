@@ -20,7 +20,7 @@ Dispatch steps are coordinator-only: workers apply decomposition, dependency, an
 {% if can_write.instructions_insert %}   - To continue or reuse an existing worker, instruct it by its name instead of starting another.
 {% endif %}   - `base_overlay_id` in `scope` — a pending write result handle when a fresh worker must stack on unlanded changes.
    - `after_workers` — sibling producer worker names that must deliver a complete result and land their changes before this worker starts; a producer sent back holds this worker until it delivers again. Do not combine it with `base_overlay_id`.
-   - `shared_context` — up to 8192 bytes of interface agreements copied to each collaborating worker; give collaborators the same text.
+   - `shared_context` — up to 8192 characters of interface agreements copied to each collaborating worker; give collaborators the same text.
 8. Add a recommended procedure to the `constraints` of the brief when one listed skill clearly fits: `Recommended procedure: use the <name> skill.` This does not replace a complete brief. Do not prescribe a skill because its name is adjacent to the topic.{% else %}7. Report likely starting paths, focus hints, and any producer this work must follow to the parent.
 8. Name a fitting skill in your report when the parent should recommend one.{% endif %}
 9. Keep dependent stages sequential{% if can_write.workers_insert %}; when a consumer must start only after a producer's changes land, name the producer workers in `after_workers`{% endif %}. Workers can share findings with one another, but one that arrives after a design choice is no prerequisite.

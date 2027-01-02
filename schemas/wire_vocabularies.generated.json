@@ -238,6 +238,7 @@
         "overlay_format_unsupported",
         "overlay_format_invalid",
         "project_settings_need_repair",
+        "device_settings_need_repair",
         "project_limits_device_only",
         "project_spend_looser",
         "project_spend_ceiling_required",
@@ -575,6 +576,7 @@
         ],
         "notice_rail_suppressed": [
           "source_view_not_found",
+          "source_view_revision_changed",
           "source_workspace_mismatch",
           "rate_limited"
         ],
@@ -601,6 +603,7 @@
           "invalid_json",
           "invalid_request",
           "project_settings_need_repair",
+          "device_settings_need_repair",
           "project_limits_device_only",
           "project_spend_looser",
           "project_spend_ceiling_required",
@@ -1143,14 +1146,6 @@
         ]
       }
     },
-    "CommandProgramProgressState": {
-      "values": [
-        "unchanged",
-        "committed",
-        "rejected",
-        "unknown"
-      ]
-    },
     "CommandProgramState": {
       "values": [
         "running",
@@ -1177,15 +1172,6 @@
           "interrupted"
         ]
       }
-    },
-    "CommandProgressReceiptState": {
-      "values": [
-        "running",
-        "unchanged",
-        "committed",
-        "rejected",
-        "unknown"
-      ]
     },
     "CommitComparisonStage": {
       "values": [
@@ -1252,6 +1238,13 @@
         "local_listen",
         "loopback_connect",
         "direct_ip"
+      ]
+    },
+    "ContentApplyUncomparedReason": {
+      "values": [
+        "too_large",
+        "not_text",
+        "same_text"
       ]
     },
     "ContentAuthority": {
@@ -1403,6 +1396,7 @@
         "unsupported",
         "syntax",
         "unknown_object",
+        "value_count",
         "unknown_name",
         "attach_refused",
         "recovery",
@@ -1445,6 +1439,7 @@
           "unsupported",
           "syntax",
           "unknown_object",
+          "value_count",
           "unknown_name",
           "attach_refused",
           "stale",
@@ -1462,6 +1457,7 @@
           "unsupported",
           "syntax",
           "unknown_object",
+          "value_count",
           "attach_refused",
           "admission",
           "execution",
@@ -2199,23 +2195,6 @@
         ]
       }
     },
-    "InvocationProgressRecordState": {
-      "values": [
-        "running",
-        "unchanged",
-        "committed",
-        "rejected",
-        "unknown"
-      ]
-    },
-    "InvocationProgressState": {
-      "values": [
-        "unchanged",
-        "committed",
-        "rejected",
-        "unknown"
-      ]
-    },
     "InvocationRecoveryPolicy": {
       "values": [
         "none",
@@ -2503,6 +2482,7 @@
         "host_secret_redaction_notice",
         "user_continuation",
         "worker_assignment",
+        "worker_card",
         "worker_continuation",
         "worker_decision_answer",
         "person_decision",

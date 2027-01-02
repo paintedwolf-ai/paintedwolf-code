@@ -353,8 +353,24 @@ func (r Reach) opens(rel Relation, op WriteOperation, mode WriteMode, serves fun
 	return mode.admits(op) && serves(op.Service) && r.operationRefusal(rel, op) == ""
 }
 
+// OnlyCoordinatorWrites reports whether the actor is a worker and the rows of
+// rel are its coordinator's to change, whatever the worker's profile grants.
+func (top Topology) OnlyCoordinatorWrites(rel Relation) bool {
+	held := func(by Topology) bool {
+		return rel.Write != nil && slices.ContainsFunc(rel.Write.Operations, func(op WriteOperation) bool {
+			return slices.ContainsFunc(op.Owner, by.holds)
+		})
+	}
+	return top.IsWorker && !held(top) && held(Topology{})
+}
+
+// DirectsWorkers reports whether a changed row of n starts, instructs or stops
+// a worker.
+func (n Name) DirectsWorkers() bool { return n == Workers || n == Instructions }
+
 // holds reports whether the actor has the role that rule is for. Which rows it
-// owns in that role is decided for each row.
+// owns in that role is decided for each row. Only the coordinator starts,
+// instructs and stops workers, so no worker holds a role of the coordinator.
 func (top Topology) holds(rule WriteOwnerRule) bool {
 	switch rule.Role {
 	case OwnerWorkerLeg:
@@ -610,10 +626,9 @@ func (top Topology) ownsWriteTarget(role WriteOwnerScope, form WriteFormKind, ta
 		if hasSID {
 			return top.ownsSessionWorkerPair(sid, wid)
 		}
-		if isMutation {
-			return false
-		}
-		return top.ownsWorker(wid)
+		// A new row names its worker by id or name. Its service finds that worker
+		// among the session's own, those that this command started included.
+		return !isMutation
 
 	case OwnerCoordinatorSession:
 		if top.IsWorker || top.SessionID == "" {

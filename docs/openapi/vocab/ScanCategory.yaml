@@ -1,6 +1,8 @@
 # ScanCategory — scanner category ids on CodeScan / settings wire.
 name: ScanCategory
 go_const_prefix: ScanCategory
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/tools/operation-schemas/scan_requests_insert.yaml
 groups:
   request_default: Default categories for an empty scan request.
   slot: Scanner settings select one active scanner for each slot in declaration order.

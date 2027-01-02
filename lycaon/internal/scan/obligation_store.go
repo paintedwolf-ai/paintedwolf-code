@@ -2,14 +2,13 @@ package scan
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -103,40 +102,35 @@ func landedChangeFromRow(row db.LandedChanges) (*LandedChange, error) {
 	return &out, nil
 }
 
-// CancelPendingScans makes the product main authoritative for queued work.
+// CancelPendingScans makes the product main authoritative for queued work. A
+// scan it cannot end is part of the error and does not keep the others waiting.
 func (s *RunStore) CancelPendingScans(ctx context.Context, reason string) ([]api.CodeScan, error) {
 	if s == nil || s.tx.db == nil {
 		return nil, nil
 	}
-	var canceled []api.CodeScan
-	err := db.InTx(ctx, s.tx.db, s.tx.queries, s.tx.notify, func(qtx *db.Queries, tx *sql.Tx) error {
-		ids, err := qtx.CancelPendingScans(ctx, db.CancelPendingScansParams{
-			Error: db.NullString(reason), CompletedAt: db.NullString(timelayout.Format(time.Now().UTC())),
-		})
-		if err != nil {
-			return err
-		}
-		canceled = make([]api.CodeScan, 0, len(ids))
-		for _, id := range ids {
-			if err := recordNoResult(ctx, qtx, id, api.CodeScanStatusCanceled, "SCAN_CANCELED", reason); err != nil {
-				return err
-			}
-			row, getErr := qtx.GetCodeScan(ctx, id)
-			if getErr != nil {
-				return getErr
-			}
-			canceled = append(canceled, *codeScanFromRow(row))
-			if err := s.tx.settleScanTx(ctx, tx, id); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err == nil && len(canceled) > 0 {
-		s.tx.queueChanged.Notify()
-		s.tx.seriesChanged.Notify()
+	ids, err := s.tx.queries.ListPendingScanIDs(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return canceled, err
+	var canceled []api.CodeScan
+	var errs []error
+	for _, id := range ids {
+		committed, err := s.endPending(ctx, id, api.CodeScanStatusCanceled, "SCAN_CANCELED", reason)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("cancel scan %s: %w", id, err))
+			continue
+		}
+		if !committed.Won {
+			continue
+		}
+		scan, err := s.reads.Get(ctx, id)
+		if err != nil {
+			errs = append(errs, err)
+		} else if scan != nil {
+			canceled = append(canceled, *scan)
+		}
+	}
+	return canceled, errors.Join(errs...)
 }
 
 // bindHeadSHA updates provenance after the filesystem commit and snapshot publication.

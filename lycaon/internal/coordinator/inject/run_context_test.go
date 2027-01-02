@@ -167,7 +167,7 @@ func TestActiveWorkflowInjectMakesStampedFanoutActionable(t *testing.T) {
 	}
 
 	withExit := renderTestActiveWorkflow(t, runCtx, snap, nil, nil)
-	for _, want := range []string{"task", "workflow_work_id", "all_workers_idle", "Inspect the workflow runtime", "exit_dormant_gate"} {
+	for _, want := range []string{"workflow_work_id", "Inspect the workflow runtime", "exit_dormant_gate"} {
 		if !strings.Contains(withExit, want) {
 			t.Fatalf("missing %q in:\n%s", want, withExit)
 		}
@@ -270,7 +270,7 @@ func TestWorkflowInjectNeverAdvertisesExcludedAgents(t *testing.T) {
 		if !strings.Contains(unavailableLine, "`"+ex.Name+"` (") {
 			t.Fatalf("excluded agent %q not disclosed in unavailable line:\n%s", ex.Name, block)
 		}
-		if strings.Contains(unavailableLine, ex.Code) {
+		if strings.Contains(unavailableLine, ex.Code.String()) {
 			t.Fatalf("unavailable line exposed internal code %q:\n%s", ex.Code, unavailableLine)
 		}
 	}

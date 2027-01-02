@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -17,7 +18,8 @@ import (
 func TestWorkerFoldersComeBeforeItsProjectCopy(t *testing.T) {
 	for name, copies := range map[string]int{"no project copy": 0, "one root": 1, "two roots": 2} {
 		t.Run(name, func(t *testing.T) {
-			view, _ := viewFixture(t)
+			view, project := viewFixture(t)
+			testutil.FailErr(t, "close the project", view.Toggle(t.Context(), nil, Address{Root: project.ID, Path: "."}, false))
 			key := uuid.NewString()
 			ws := WorkerWorkspace{WorkspaceKey: key, Label: "writer", State: workerworkspace.StateNone}
 			resolver := &stubWorkerResolver{}

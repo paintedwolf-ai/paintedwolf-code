@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/hostprocess"
@@ -34,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -163,7 +165,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		return "", err
 	}
 	req.Env = env
-	tracked, finishSources, err := p.programs.TrackSources(ctx, "python", tc)
+	tracked, finishSources, err := p.programs.TrackSources(evidence.WithProgramReads(ctx), "python", tc)
 	if err != nil {
 		return "", err
 	}
@@ -185,6 +187,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		return "", err
 	}
 	if tc.Effects.ReportTerminalStop != nil && terminalReject != nil {
+		p.programs.RecordShownSource(context.WithoutCancel(ctx), tc, terminalReject)
 		tc.Effects.ReportTerminalStop(terminalReject)
 	}
 	return string(encoded), nil
@@ -425,6 +428,9 @@ func portablePythonRequest(
 	door := native.NewPythonMutationDoor(tc, roots)
 	editor := NewEditorDocumentsBridge(ctx, tc, roots)
 	editorBridge, _ := editor.(*editorDocumentsBridge)
+	if editorBridge != nil {
+		editorBridge.taken = door.Taken()
+	}
 
 	var workspaceHelp func(context.Context, string, string, bool) (string, error)
 	if f := tc.Host.Databases; f != nil {
@@ -609,6 +615,7 @@ func registerCommandToolsWithPython(
 		Ports:          hostprocess.New(),
 		FailureTracker: ft,
 		PortablePython: pyHandler,
+		SavesDuring:    sourceview.ReportSavesDuring,
 	}
 	pyHandler.programs = programs
 	*commandTool = &command.CommandTool{Runner: runner, Boundary: boundary, FailureTracker: ft, Programs: programs}

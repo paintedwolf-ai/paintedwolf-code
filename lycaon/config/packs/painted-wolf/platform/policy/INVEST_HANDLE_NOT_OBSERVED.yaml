@@ -9,8 +9,8 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_investigate
 x-paintedwolf-families: [citation_repair]
-message: 'Investigate cited evidence not observed in the report evidence'
-what: Investigate cited {{ paintedwolf.offender_count }} evidence item(s) not seen in your tool results or worker results for this chat.
+message: 'Your answer cites evidence not observed in the report evidence'
+what: Your answer cites {{ paintedwolf.offender_count }} evidence item(s) not seen in your tool results or worker results for this chat.
 cause: 'An evidence handle or path did not match the evidence ledger for this chat.{% if paintedwolf.citation_uncredited_relation %} A query read `{{ paintedwolf.citation_uncredited_relation }}` without earning evidence credit ({{ paintedwolf.citation_uncredited_reason }}). A row earns it when {{ paintedwolf.citation_uncredited_columns }} are selected and printed unchanged.{% endif %}'
 why: '{{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}'
 fix: 'Correct each listed citation or leave it out. {{ paintedwolf.next_steps }}'

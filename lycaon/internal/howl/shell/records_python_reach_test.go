@@ -110,7 +110,7 @@ func TestRecordsCountStarRecordsNonPersistableRead(t *testing.T) {
 func wantCopyRefused(t *testing.T, cs *shell.CopyState) {
 	t.Helper()
 	var refused *shell.CopyRefusedError
-	if err := cs.CheckWrite("notes", nil); !errors.As(err, &refused) || !slices.Contains(refused.Relations, "messages") {
+	if err := cs.CheckWrite("notes", nil, true); !errors.As(err, &refused) || !slices.Contains(refused.Relations, "messages") {
 		t.Fatalf("save after reading messages = %v, want a refusal that names them", err)
 	}
 }

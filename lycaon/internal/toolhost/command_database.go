@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -53,11 +54,14 @@ func frameRecordTarget(frame *workspace.Frame, key string) recordTarget {
 	if !ok {
 		return recordTarget{}
 	}
-	kind := recordrelations.RootDatabase
+	return recordTarget{kind: databaseKind(entry), operand: operand, rootID: entry.RootID()}
+}
+
+func databaseKind(entry workspace.Entry) recordrelations.Database {
 	if entry.Records() {
-		kind = recordrelations.RecordsDatabase
+		return recordrelations.RecordsDatabase
 	}
-	return recordTarget{kind: kind, operand: operand, rootID: entry.RootID()}
+	return recordrelations.RootDatabase
 }
 
 // recordDatabaseReads records which records reached stdout and which reads
@@ -166,6 +170,35 @@ func selectDatabaseOperationMode(ctx context.Context, boundary *sandbox.Boundary
 	return commandmode.SelectModeUnder(spec, bound, entry.Records() || recordsScoped || tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
 }
 
+// statementsWrittenOut reports whether the command itself contains the SQL that
+// sqlite3 runs, as arguments or as a here-document without an expansion. Text
+// from a pipe, a file, a variable or another command's arguments is not in it.
+func statementsWrittenOut(statement commandsurface.Statement, statements []string) bool {
+	if len(statements) == 0 {
+		var input []commandsurface.ProgramRedirect
+		for _, r := range statement.Redirects {
+			if strings.HasPrefix(r.Operator, "<") {
+				input = append(input, r)
+			}
+		}
+		if len(input) != 1 || input[0].HereDocument == nil {
+			return false
+		}
+		_, static := commandsurface.StaticWordText(*input[0].HereDocument)
+		return static
+	}
+	call, ok := statement.Command.(commandsurface.SimpleCommand)
+	if !ok || len(call.Words) <= len(statements) {
+		return false
+	}
+	for i, word := range call.Words[len(call.Words)-len(statements):] {
+		if text, static, fixed := commandsurface.WrittenWord(word); !static || !fixed || text != statements[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths, copyState *shell.CopyState, records func() *shell.RecordRequests, owed OwedEnds) command.NativeOperation {
 	return command.NativeOperation{Tool: "sqlite3", SelectMode: func(ctx context.Context, args commandprogram.Fields) (string, bool) {
 		return selectDatabaseOperationMode(ctx, boundary, root, args)
@@ -210,6 +243,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 		if !known {
 			return command.NativePrepared{}, workspace.ErrUnavailable
 		}
+		writtenOut := statementsWrittenOut(request.Statement, opts.Statements)
 		args[len(args)-len(opts.Statements)-1] = path
 		marked := request.WithMarks().Argv.Values()
 		copy(args[len(args)-len(opts.Statements):], marked[len(marked)-len(opts.Statements):])
@@ -225,7 +259,9 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 			}
 			proof = toolcontract.BoundDatabaseBatch(request.Invocation.Identity.ExecutionID, request.Argv.Values())
 		}
-		return command.NativePrepared{DatabaseBatch: proof, Mode: mode, PlacesSecrets: true, Review: bound.Review("sqlite3"), CheckAdmission: check,
+		review := bound.Review("sqlite3")
+		review.Record = map[string]any{toolcontract.DatabaseArgument: string(databaseKind(entry))}
+		return command.NativePrepared{DatabaseBatch: proof, Mode: mode, PlacesSecrets: true, Review: review, CheckAdmission: check,
 			Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				fail := func(cause *toolrejection.ToolReject) (toolcontract.ProducerResult, error) {
 					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerRefused, Status: 2, EffectCertainty: toolcontract.EffectNone, StopCode: cause.Code}, cause
@@ -249,7 +285,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				if commandprogram.InBackgroundJob(ctx) {
 					requests = requests.In(recordrelations.WriteContextBackgroundJob)
 				}
-				in := shell.Invocation{Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution, CopyState: copyState, Records: requests, Secrets: request.Marks}
+				in := shell.Invocation{Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution, CopyState: copyState, WrittenOut: writtenOut, Records: requests, Secrets: request.Marks}
 				before := owed.open(ctx, tc.Identity.SessionID)
 				result, err := shell.Run(ctx, in)
 				if result.Untrusted {

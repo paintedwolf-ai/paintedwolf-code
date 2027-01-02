@@ -55,6 +55,7 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	r.Executor = worker.NewLocalWorkerExecutor(deps.Sessions.Manager.Workers, r.Queue, deps.Sessions.Manager.Workspace, deps.Sessions.Manager.Submissions, deps.Sessions.Manager.Runner.Transcript, deps.Sessions.Manager.Runner.Execution, deps.Sessions.Manager.WorkerRecords, deps.Sessions.Manager.Workers.Cancellations)
 	r.Executor.Waits = &awaitstore.Store{DB: deps.Storage.Database}
 	r.Executor.Questions = deps.Sessions.Decisions
+	r.Executor.Scratch = deps.Sessions.Scratch
 	r.Queue.SetSessionAdmission(deps.Sessions.Manager.Chats.Gate.AdmitSessionTree)
 	r.Executor.SetPromptInjects(r.InjectRenderer)
 	r.Executor.SetPhaseTouchPaths(deps.Workflows.Manager.Ambient)
@@ -128,7 +129,6 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 		Runs:          deps.Workflows.Manager.Policy,
 		ActiveRuns:    deps.Workflows.Store.Runs,
 		HeadSHA:       deps.Git,
-		GitDiff:       workerplan.NewGitDiffAdapter(deps.Git),
 		Checks:        deps.Sessions.Manager.Verification,
 		Jobs:          r.Tasks,
 		Security:      deps.Scanning.Closeout,

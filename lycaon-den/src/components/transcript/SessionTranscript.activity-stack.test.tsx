@@ -47,7 +47,6 @@ function programReceipt(
     source_ref: "source",
     state,
     detail_ref: "detail",
-    progress_state: "unchanged",
     started_at: "2026-10-30T12:00:00Z",
     activities,
   };

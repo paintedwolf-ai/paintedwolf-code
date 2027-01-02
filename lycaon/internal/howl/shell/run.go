@@ -121,6 +121,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 	if err := s.store.leases["main"].Validate(ctx); err != nil {
 		return err
 	}
+	given := text
 	text, toks, secret, err := s.storedText(text, toks)
 	if err != nil {
 		return err
@@ -142,13 +143,13 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		if query != "" {
 			return s.withTemp(ctx, func() error { return s.metadata(ctx, db, query) })
 		}
-		p, err := s.store.policy.Compile(ctx, s.store.c, text, toks)
+		p, err := s.store.compile(ctx, text, toks)
 		if err != nil {
 			var ref *admit.Refusal
 			if errors.As(err, &ref) && ref.NotAvailable != nil {
-				return s.wrapFailedDatabase(prepareError(toks, err), ref.Database)
+				return s.wrapFailedDatabase(err, ref.Database)
 			}
-			return prepareError(toks, err)
+			return s.compileError(ctx, given, toks, err)
 		}
 		if secret && !p.HasRequestWrites() {
 			return s.misplacedSecret()
@@ -239,7 +240,7 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan, read *api.Command
 	nonPersistable := nonPersistableRelations(s.store.policy, p, deps)
 	var deferredRecordReads []string
 	if p.Persistent() {
-		if copyErr := s.copyState.CheckWrite(persistentTarget(p), nonPersistable); copyErr != nil {
+		if copyErr := s.copyState.CheckWrite(persistentTarget(p), nonPersistable, !s.store.in.WrittenOut); copyErr != nil {
 			return nil, none, s.takeBack(ctx, classify(RecordsCopyRefused, copyErr))
 		}
 	} else if !metadataOnly {
@@ -258,7 +259,7 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan, read *api.Command
 		return nil, none, err
 	}
 	s.empty = false
-	if err := s.perform(ctx, p, deps, nonPersistable, deferredRecordReads, read); err != nil {
+	if err := s.perform(ctx, p, deps, deferredRecordReads, read); err != nil {
 		return nil, none, err
 	}
 	if s.empty {
@@ -290,12 +291,12 @@ func (s *session) report(deps proof, left omissions, read api.CommandDatabaseSta
 
 // perform runs one admitted statement in the open transaction, or in one of its
 // own.
-func (s *session) perform(ctx context.Context, p *admit.Plan, deps proof, nonPersistable, deferredRecordReads []string, read *api.CommandDatabaseStatement) error {
+func (s *session) perform(ctx context.Context, p *admit.Plan, deps proof, deferredRecordReads []string, read *api.CommandDatabaseStatement) error {
 	return s.transact(ctx, func(own bool) error {
 		if err := s.admitWrite(ctx, p, deps, own); err != nil {
 			return err
 		}
-		if err := s.beginRequests(p, nonPersistable); err != nil {
+		if err := s.beginRequests(p); err != nil {
 			return err
 		}
 		return s.endRequests(ctx, p, own, s.write(ctx, p, deps, deferredRecordReads, read))

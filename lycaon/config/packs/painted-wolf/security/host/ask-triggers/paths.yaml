@@ -6,6 +6,7 @@
 # Mode selects read, write, or both. Attached roots suppress ordinary entries;
 # protected entries apply inside attached roots as well.
 # `paths` are subtree prefixes; `names` are basename globs.
+# `git_hooks` covers the folders from which Git runs hooks, read from the repository.
 # Longest path wins. Existing fallback paths match after other paths and names.
 # A read name stands for a file, never for a folder of that name.
 # A name says nothing about a file that credential-files.yaml calls a template.
@@ -232,7 +233,7 @@ locations:
   - id: git-hooks
     title: Git hooks in another checkout
     mode: write
-    names: ["hooks"]
+    git_hooks: true
   - id: git-config
     title: Git configuration
     mode: write

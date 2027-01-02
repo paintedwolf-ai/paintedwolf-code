@@ -7,6 +7,7 @@ package policycode
 import "github.com/lycaon/lycaon/pkg/api"
 
 var stock = map[string]Code{
+	"AGENT_LANE_MISMATCH":                              {"AGENT_LANE_MISMATCH", api.ToolResultUiVisibilityBenign},
 	"AMBIENT_GROUNDING_ESCALATED":                      {"AMBIENT_GROUNDING_ESCALATED", api.ToolResultUiVisibilityBenign},
 	"AMBIENT_UNGROUNDED_COMPLETION":                    {"AMBIENT_UNGROUNDED_COMPLETION", api.ToolResultUiVisibilityBenign},
 	"APPROVAL_RULE_DENIED":                             {"APPROVAL_RULE_DENIED", api.ToolResultUiVisibilityNormal},
@@ -228,6 +229,7 @@ var stock = map[string]Code{
 	"FETCH_URL_TYPE_UNSUPPORTED":                       {"FETCH_URL_TYPE_UNSUPPORTED", api.ToolResultUiVisibilityBenign},
 	"FILES_LEFT_OUT":                                   {"FILES_LEFT_OUT", api.ToolResultUiVisibilityBenign},
 	"FILE_CHANGE_APPROVAL_UNAVAILABLE":                 {"FILE_CHANGE_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign},
+	"FILE_CHANGE_NOT_READ":                             {"FILE_CHANGE_NOT_READ", api.ToolResultUiVisibilityBenign},
 	"FILE_ORIGIN_UNREADABLE":                           {"FILE_ORIGIN_UNREADABLE", api.ToolResultUiVisibilityBenign},
 	"FINDING_UNGROUNDED":                               {"FINDING_UNGROUNDED", api.ToolResultUiVisibilityBenign},
 	"FIND_INVALID_TYPE":                                {"FIND_INVALID_TYPE", api.ToolResultUiVisibilityBenign},
@@ -360,6 +362,7 @@ var stock = map[string]Code{
 	"MUTATION_PARSE_INCOMPLETE":                        {"MUTATION_PARSE_INCOMPLETE", api.ToolResultUiVisibilityBenign},
 	"MUTATION_REPAIR_NOT_IMPROVED":                     {"MUTATION_REPAIR_NOT_IMPROVED", api.ToolResultUiVisibilityBenign},
 	"NOTE_REPLY_UNKNOWN":                               {"NOTE_REPLY_UNKNOWN", api.ToolResultUiVisibilityBenign},
+	"NOT_A_WORKER":                                     {"NOT_A_WORKER", api.ToolResultUiVisibilityBenign},
 	"OPERATION_ADDRESSED_SESSION_ONLY":                 {"OPERATION_ADDRESSED_SESSION_ONLY", api.ToolResultUiVisibilityBenign},
 	"OPTIONAL_PROTECTED_READ_WITHHELD":                 {"OPTIONAL_PROTECTED_READ_WITHHELD", api.ToolResultUiVisibilityBenign},
 	"ORCHESTRATE_POSTURE_NO_PLAN_WRITER":               {"ORCHESTRATE_POSTURE_NO_PLAN_WRITER", api.ToolResultUiVisibilityNormal},
@@ -693,6 +696,7 @@ var stock = map[string]Code{
 	"TOOL_SURVEY_BYTE_CLAMPED":                         {"TOOL_SURVEY_BYTE_CLAMPED", api.ToolResultUiVisibilityBenign},
 	"TUI_NOT_DRIVEN":                                   {"TUI_NOT_DRIVEN", api.ToolResultUiVisibilityBenign},
 	"UNKNOWN_ROOT_LABEL":                               {"UNKNOWN_ROOT_LABEL", api.ToolResultUiVisibilityBenign},
+	"UNREAD_CHANGE_REPLACED":                           {"UNREAD_CHANGE_REPLACED", api.ToolResultUiVisibilityBenign},
 	"USE_CHMOD_NATIVE":                                 {"USE_CHMOD_NATIVE", api.ToolResultUiVisibilityBenign},
 	"USE_CHOWN_NATIVE":                                 {"USE_CHOWN_NATIVE", api.ToolResultUiVisibilityBenign},
 	"USE_COPY_NATIVE":                                  {"USE_COPY_NATIVE", api.ToolResultUiVisibilityBenign},
@@ -775,6 +779,7 @@ var stock = map[string]Code{
 	"WORKER_RESUME_MISMATCH":                           {"WORKER_RESUME_MISMATCH", api.ToolResultUiVisibilityBenign},
 	"WORKER_RESUME_OVERLAY_DISCARDED":                  {"WORKER_RESUME_OVERLAY_DISCARDED", api.ToolResultUiVisibilityBenign},
 	"WORKER_SCOUT_NO_SURVEY_EVIDENCE":                  {"WORKER_SCOUT_NO_SURVEY_EVIDENCE", api.ToolResultUiVisibilityBenign},
+	"WORKER_SCRATCH_HANDOVER_REFUSED":                  {"WORKER_SCRATCH_HANDOVER_REFUSED", api.ToolResultUiVisibilityBenign},
 	"WORKER_SPEND_LIMIT_REACHED":                       {"WORKER_SPEND_LIMIT_REACHED", api.ToolResultUiVisibilityBenign},
 	"WORKER_SUMMARY_NO_ARTIFACT":                       {"WORKER_SUMMARY_NO_ARTIFACT", api.ToolResultUiVisibilityBenign},
 	"WORKER_SUMMARY_TOO_LONG":                          {"WORKER_SUMMARY_TOO_LONG", api.ToolResultUiVisibilityBenign},

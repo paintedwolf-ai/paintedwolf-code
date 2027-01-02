@@ -307,6 +307,9 @@ func renameDirectorySubtree(c *Core, srcPath, dstPath QualifiedPath, dstExists b
 	}
 	isGitDirRename := srcIsGit && dstIsGit && !srcRepoRoot && !dstRepoRoot
 	if isGitDirRename {
+		if err := c.backing.check(); err != nil {
+			return err
+		}
 		if err := os.MkdirAll(filepath.Dir(dstHost), 0o755); err != nil {
 			return err
 		}

@@ -130,7 +130,7 @@ func applyToolResultSidecars(
 		tr.Completion = &completion
 	}
 	tr.FileEdits, tr.FileEditsOmitted, tr.FilesChanged = captures.fileEdits, captures.fileEditsOmitted, new(captures.filesChanged)
-	tr.RecordsChanged = captures.recordsWritten
+	tr.RecordsChanged, tr.WorkerStarts, tr.Notes = captures.recordsWritten, captures.workerStarts, captures.notes
 	if captures.externalAccess != nil {
 		tr.ExternalAccess = tools.ExternalAccessFromCapture(captures.externalAccess)
 	}

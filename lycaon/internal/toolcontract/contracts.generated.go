@@ -179,7 +179,7 @@ var compiledClasses = map[string]Class{
 	"instructions.insert":    ClassStartsWorkerRound,                                              // row operation
 	"workers.insert":         ClassStartsWorkerRound | ClassTaskDispatch,                          // row operation
 	"code_rewrite":           ClassPartialFileChange,                                              // retired
-	"delegate_dispatch":      ClassStartsWorkerRound,                                              // retired
+	"delegate_dispatch":      ClassStartsWorkerRound | ClassTaskDispatch,                          // retired
 	"edit":                   ClassPartialFileChange,                                              // retired
 	"jq_edit":                ClassPartialFileChange,                                              // retired
 	"replace_lines":          ClassPartialFileChange,                                              // retired

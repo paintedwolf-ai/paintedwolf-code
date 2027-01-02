@@ -55,7 +55,7 @@ values:
     status: 409
     comment: >-
       Numeric source coordinates or intent refer to an outdated revision.
-    groups: [source_view_moved, source_view_retryable]
+    groups: [notice_rail_suppressed, source_view_moved, source_view_retryable]
   - id: source_view_capacity
     groups: [source_interest_backoff]
     status: 503
@@ -685,6 +685,13 @@ values:
       the project's .paintedwolf/limits.yaml, verify.yaml, or review.yaml has
       content the host did not apply; saving would replace it, so the file must
       be fixed first
+    groups: [refused_before_write]
+  - id: device_settings_need_repair
+    status: 409
+    comment: >-
+      a settings file of this device was edited and the host cannot read it;
+      saving would replace it, so the file must be fixed first. details.file
+      names it
     groups: [refused_before_write]
   - id: project_limits_device_only
     status: 400

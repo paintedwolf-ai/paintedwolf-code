@@ -28,9 +28,9 @@ x-paintedwolf-scenarios:
       offered_tools: [read]
   - id: fenced-loadable
     vars:
-      offenders_sample: wait
+      offenders_sample: web_search
       text_action_fenced: true
-      text_action_loadable_tools: [wait]
+      text_action_loadable_tools: [web_search]
       can_request_tools: true
       offered_tools: [command, request_tools]
   - id: fenced-retired-to-command

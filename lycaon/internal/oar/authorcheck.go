@@ -392,7 +392,7 @@ func checkAdmittedRule(ctx context.Context, runner *ConformanceRunner, item admi
 	// Scenarios are the copy contract: render this Code with
 	// these vars and it says these things.
 	if res.Code == "" {
-		rendered, mismatch := checkRenderScenarios(rule)
+		rendered, mismatch := checkRenderScenarios(ctx, rule)
 		res.Scenarios += rendered
 		if mismatch != "" {
 			res.Code = RuleCheckScenarioMismatch
@@ -700,7 +700,7 @@ func ruleSourcePath(r *Rule, fallback string) string {
 // checkRenderScenarios renders the rule's copy for each scenario it declares
 // through the host's own reject block, and reports how many ran plus the first
 // mismatch.
-func checkRenderScenarios(rule *Rule) (ran int, mismatch string) {
+func checkRenderScenarios(ctx context.Context, rule *Rule) (ran int, mismatch string) {
 	if len(rule.Scenarios) == 0 {
 		return 0, ""
 	}
@@ -710,7 +710,7 @@ func checkRenderScenarios(rule *Rule) (ran int, mismatch string) {
 	})
 	for _, sc := range rule.Scenarios {
 		ran++
-		body, err := formatter.Format(rule.ID, guidance.ScenarioVars(entry, sc))
+		body, err := formatter.Format(ctx, rule.ID, guidance.ScenarioVars(entry, sc))
 		if err != nil {
 			return ran, fmt.Sprintf("scenario %q: %v", sc.ID, err)
 		}

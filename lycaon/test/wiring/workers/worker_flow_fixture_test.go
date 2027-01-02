@@ -9,13 +9,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults/owedtest"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -314,7 +314,7 @@ func (f *workerFlow) lane(name string) workerrecords.PreparationRecord {
 // which accounts for every worker finish the coordinator has been shown.
 func (f *workerFlow) account(item string) {
 	f.t.Helper()
-	unaccounted := progresstest.Unaccounted(f.h.Sessions.Manager.Coordinator.ProgressClosure, f.sess.ID)
+	unaccounted := owedtest.Waiting(f.t, f.h.Sessions.Manager.Coordinator.ProgressClosure, f.sess.ID)
 	if len(unaccounted) == 0 {
 		f.t.Fatal("no worker finish awaits acknowledgement")
 	}
@@ -329,7 +329,15 @@ func (f *workerFlow) account(item string) {
 	testutil.FailErr(f.t, "account for results", db.InTx(f.ctx, f.h.DB, nil, nil, func(_ *db.Queries, tx *sql.Tx) error {
 		return f.h.Workers.Records.AccountJobsTx(f.ctx, tx, jobs)
 	}))
-	f.h.Sessions.Manager.Coordinator.ProgressClosure.Release(f.sess.ID, jobs)
+}
+
+// accountAny is account where the plan may wait for no result: it waits only for
+// a complete one that came while a step was open.
+func (f *workerFlow) accountAny(item string) {
+	f.t.Helper()
+	if len(owedtest.Waiting(f.t, f.h.Sessions.Manager.Coordinator.ProgressClosure, f.sess.ID)) > 0 {
+		f.account(item)
+	}
 }
 
 // writes is a worker command that replaces a file's content. The content may

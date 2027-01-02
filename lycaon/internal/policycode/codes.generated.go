@@ -198,6 +198,7 @@ var (
 	FetchUrlSecretWithheld                      = Code{"FETCH_URL_SECRET_WITHHELD", api.ToolResultUiVisibilityBenign}
 	FetchUrlTypeUnsupported                     = Code{"FETCH_URL_TYPE_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	FileChangeApprovalUnavailable               = Code{"FILE_CHANGE_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
+	FileChangeNotRead                           = Code{"FILE_CHANGE_NOT_READ", api.ToolResultUiVisibilityBenign}
 	FileOriginUnreadable                        = Code{"FILE_ORIGIN_UNREADABLE", api.ToolResultUiVisibilityBenign}
 	FilesLeftOut                                = Code{"FILES_LEFT_OUT", api.ToolResultUiVisibilityBenign}
 	FindPathNotFound                            = Code{"FIND_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
@@ -306,6 +307,7 @@ var (
 	MoveNotFound                                = Code{"MOVE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	MovePathDenied                              = Code{"MOVE_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	MoveSymlinkEscape                           = Code{"MOVE_SYMLINK_ESCAPE", api.ToolResultUiVisibilityBenign}
+	NotAWorker                                  = Code{"NOT_A_WORKER", api.ToolResultUiVisibilityBenign}
 	NoteReplyUnknown                            = Code{"NOTE_REPLY_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	OperationAddressedSessionOnly               = Code{"OPERATION_ADDRESSED_SESSION_ONLY", api.ToolResultUiVisibilityBenign}
 	OptionalProtectedReadWithheld               = Code{"OPTIONAL_PROTECTED_READ_WITHHELD", api.ToolResultUiVisibilityBenign}
@@ -587,6 +589,7 @@ var (
 	ToolSurveyByteClamped                       = Code{"TOOL_SURVEY_BYTE_CLAMPED", api.ToolResultUiVisibilityBenign}
 	TuiNotDriven                                = Code{"TUI_NOT_DRIVEN", api.ToolResultUiVisibilityBenign}
 	UnknownRootLabel                            = Code{"UNKNOWN_ROOT_LABEL", api.ToolResultUiVisibilityBenign}
+	UnreadChangeReplaced                        = Code{"UNREAD_CHANGE_REPLACED", api.ToolResultUiVisibilityBenign}
 	VerifyCommandUndeclared                     = Code{"VERIFY_COMMAND_UNDECLARED", api.ToolResultUiVisibilityBenign}
 	VerifyRunRelated                            = Code{"VERIFY_RUN_RELATED", api.ToolResultUiVisibilityBenign}
 	VerifyUnverifiable                          = Code{"VERIFY_UNVERIFIABLE", api.ToolResultUiVisibilityBenign}
@@ -637,6 +640,7 @@ var (
 	WorkerReportRequired                        = Code{"WORKER_REPORT_REQUIRED", api.ToolResultUiVisibilityBenign}
 	WorkerResultStatusMissing                   = Code{"WORKER_RESULT_STATUS_MISSING", api.ToolResultUiVisibilityNormal}
 	WorkerScoutNoSurveyEvidence                 = Code{"WORKER_SCOUT_NO_SURVEY_EVIDENCE", api.ToolResultUiVisibilityBenign}
+	WorkerScratchHandoverRefused                = Code{"WORKER_SCRATCH_HANDOVER_REFUSED", api.ToolResultUiVisibilityBenign}
 	WorkerSpendLimitReached                     = Code{"WORKER_SPEND_LIMIT_REACHED", api.ToolResultUiVisibilityBenign}
 	WorkerSummaryNoArtifact                     = Code{"WORKER_SUMMARY_NO_ARTIFACT", api.ToolResultUiVisibilityBenign}
 	WorkerSummaryTooLong                        = Code{"WORKER_SUMMARY_TOO_LONG", api.ToolResultUiVisibilityBenign}

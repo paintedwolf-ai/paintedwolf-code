@@ -47,6 +47,9 @@ type Entry struct {
 	Egress map[string]ArgumentEgress `yaml:"-"`
 	// PathArguments declares the only schema arguments reviewed as files.
 	PathArguments []string `yaml:"path_arguments,omitempty"`
+	// ColumnsOnly marks the form of some columns of a row. It is no operation that
+	// runs under this name, so nothing shows it as one.
+	ColumnsOnly bool `yaml:"columns_only,omitempty"`
 }
 
 // Meta is registry-facing tool metadata derived from config.

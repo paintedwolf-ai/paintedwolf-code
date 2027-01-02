@@ -53,7 +53,7 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		state.AgentID, state.ToolProfile, state.RootCount,
 		state.WebSearch, state.CommandExternalHidden, mcpState, sortedBoolKeys(state.Loaded),
 	)
-	cacheKey += fmt.Sprintf("|python-host=%+v|editor=%t|review=%t", state.PythonHost, state.EditorTurn, state.HoldsReview)
+	cacheKey += fmt.Sprintf("|python-host=%+v|editor=%t|review=%t|no-folder-database=%t", state.PythonHost, state.EditorTurn, state.HoldsReview, state.FolderDatabaseUnlisted)
 	fullKey := fmt.Sprintf(
 		"%s|bv=%s|sec=%t|git=%t/%t|on=%t|appr=%s|scratch=%s|vision=%t",
 		cacheKey, state.BranchView, state.SecondaryRootGit, state.HasGit, state.HasAnyGitRoot,
@@ -198,7 +198,7 @@ func WorkerHostFacts(state WorkerState, profiles []sandbox.ToolProfile, schemas 
 		Session:               workerFixtureSession(state),
 		RecordsDatabase:       recordsOperand,
 		RecordServices:        boundRecordServices(),
-		FolderDatabase:        state.RootCount > 0,
+		FolderDatabase:        state.RootCount > 0 && !state.FolderDatabaseUnlisted,
 		ReviewAssignments:     heldReviews(state),
 		PythonServices:        state.PythonHost.Services,
 		PythonSource:          state.PythonHost.Source,

@@ -83,7 +83,7 @@ func (m *gitBranchManager) AddWorktree(ctx context.Context, toplevel, path, bran
 	if err != nil {
 		return fseffect.WithOutcome(fseffect.PerhapsMade, err)
 	}
-	notifyRepoChange(effect, dir, repochange.HeadMoved)
+	notifyRepoChange(effect, dir, repochange.RefsChanged)
 	return nil
 }
 
@@ -143,7 +143,7 @@ func (m *gitBranchManager) RemoveWorktree(ctx context.Context, toplevel, path st
 	if code != 0 {
 		return fmt.Errorf("git worktree remove failed: %s", strings.TrimSpace(string(out)))
 	}
-	notifyRepoChange(effect, dir, repochange.HeadMoved)
+	notifyRepoChange(effect, dir, repochange.RefsChanged)
 	return nil
 }
 
@@ -326,7 +326,7 @@ func (m *gitBranchManager) RemoveStaleWorktreeRegistration(ctx context.Context, 
 			return fmt.Errorf("remove stale worktree registration: %w", err)
 		}
 	}
-	notifyRepoChange(effect, dir, repochange.HeadMoved)
+	notifyRepoChange(effect, dir, repochange.RefsChanged)
 	return nil
 }
 
@@ -362,7 +362,7 @@ func (m *gitBranchManager) PruneWorktrees(ctx context.Context, toplevel string) 
 	if code != 0 {
 		return fmt.Errorf("git worktree prune failed: %s", strings.TrimSpace(string(out)))
 	}
-	notifyRepoChange(effect, dir, repochange.HeadMoved)
+	notifyRepoChange(effect, dir, repochange.RefsChanged)
 	return nil
 }
 

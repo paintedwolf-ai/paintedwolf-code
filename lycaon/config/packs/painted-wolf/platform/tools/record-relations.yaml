@@ -38,10 +38,10 @@
 # reads_from    integer column whose lower bound the reader applies itself
 # pattern       column whose LIKE and GLOB patterns reach the reader, which may
 #               then read less
-# presentation  tool: the tool-presentation.yaml entry whose action card a read of
-#               the relation has. noun: what a complete read counts; without it
-#               the card states no number. total: count by columns, not rows.
-#               A relation without one reads as a command.
+# label         what a step that read only this relation is called, wherever it is shown.
+#               In write, what one is called that did several of its operations
+# presentation  noun: what a complete read counts; without it the card states no
+#               number. total: count by columns, not rows.
 # fields        fields of the reader's typed result that are not a same-named
 #               column of the relation their declaring type becomes rows of
 #               (a sibling relation's column does not count), keyed by Go type
@@ -72,18 +72,28 @@
 #               all empty is left out. if_wrong says what a mistaken yes leads
 #               to; only a reversible change of host_state needs none.
 #               approval: { unjudged: reason } instead for
-#               an operation that no rule can be about. released_tools are the
-#               retired tools whose rules and denials hold for the operation too.
+#               an operation that no rule can be about. A step is called by the
+#               title, or by label where there is none, and by several when it asked
+#               for more than one row. chat says what shows the row in the chat:
+#               its step alone, or also a field of the call's result or a kind of
+#               message.
+#               released_tools are the retired tools whose rules and denials hold
+#               for the operation too.
 #               released_calls says how a call of one is written as the operation:
 #               each argument is the column of its name unless set, columns or
 #               where say otherwise; each (or or_each) is the argument with one row
 #               per element, clear the one that replaces all rows, and prefix
 #               what stands before the number of a row that where finds
+# database_labels
+#               what a step on a database is called while its statements are not
+#               known (use), and when they read or changed several relations or
+#               tables that are not relations
 # row_counts    what every result says of the rows a call wrote: {relation} with the
 #               count changed, and the count that already held the values asked for
 # unmatched     what every result says of a statement that succeeded and wrote no
 #               row: change is an UPDATE or DELETE, and {query} reads the rows
-#               there are; add is an INSERT from a query without rows
+#               there are; add is an INSERT from a query without rows; rows follows
+#               change on a relation whose service names its rows, as {rows}
 #               facts are what a rule of a posture, a workflow or a project can
 #               be about: starts_worker, continues_worker, delegates,
 #               proposes_workflow, leaves_phase, defers_phase_exit, changes_files,
@@ -102,9 +112,21 @@ row_counts:
 unmatched:
   change: '`{form} {relation}` found no row to change, so nothing changed. This shows the rows there are: `{query}`'
   add: '`INSERT INTO {relation}` added nothing: its SELECT found no row.'
+  rows: 'The rows there are, by `id`: {rows}.'
+
+database_labels:
+  records:
+    use: { label: Use chat records, group: Using chat records }
+    read: { label: Read chat records, group: Reading chat records }
+    change: { label: Change chat records, group: Changing chat records }
+  root:
+    use: { label: Use project records, group: Using project records }
+    read: { label: Read project records, group: Reading project records }
+    change: { label: Change project records, group: Changing project records }
 
 relations:
   git_commits:
+    label: Read commit history
     database: root
     kind: root
     owner: filesystem
@@ -116,6 +138,7 @@ relations:
     watch:
       unwatchable_reason: history
   git_commit_files:
+    label: Read the files of commits
     database: root
     kind: root
     owner: filesystem
@@ -127,6 +150,7 @@ relations:
     watch:
       unwatchable_reason: history
   git_refs:
+    label: List branches and tags
     database: root
     kind: root
     owner: filesystem
@@ -143,6 +167,7 @@ relations:
       keys:
         - { columns: [name], stability: stable, disclosure: retained }
   git_status:
+    label: Check Git status
     database: root
     kind: root
     owner: filesystem
@@ -159,6 +184,7 @@ relations:
       keys:
         - { columns: [path], stability: stable, disclosure: retained }
   observed_files:
+    label: List known files
     database: root
     kind: root
     owner: filesystem
@@ -176,6 +202,7 @@ relations:
       keys:
         - { columns: [path], stability: stable, disclosure: retained }
   git_worktree:
+    label: Check the Git checkout
     database: root
     kind: root
     owner: filesystem
@@ -187,6 +214,7 @@ relations:
     watch:
       unwatchable_reason: history
   messages:
+    label: Read earlier messages
     database: records
     kind: session
     owner: sessions
@@ -194,12 +222,12 @@ relations:
     untrusted: [body]
     persistable: false
     completeness: retained_body
-    presentation: { tool: recall }
     subject: messages
     reader: none
     watch:
       unwatchable_reason: feeds_delivery
   message_parts:
+    label: Read earlier messages
     database: records
     kind: session
     owner: sessions
@@ -207,12 +235,12 @@ relations:
     untrusted: [body]
     persistable: false
     completeness: retained_body
-    presentation: { tool: recall }
     subject: messages
     reader: none
     watch:
       unwatchable_reason: feeds_delivery
   observations:
+    label: Read earlier results
     database: records
     kind: session
     owner: sessions
@@ -220,12 +248,13 @@ relations:
     untrusted: [snippet]
     persistable: false
     completeness: delivery_only
-    presentation: { tool: recall, noun: results }
+    presentation: { noun: results }
     subject: messages
     reader: none
     watch:
       unwatchable_reason: feeds_delivery
   search:
+    label: Search earlier work
     database: records
     kind: session
     owner: sessions
@@ -233,7 +262,7 @@ relations:
     untrusted: [snippet]
     persistable: false
     completeness: delivery_only
-    presentation: { tool: recall, noun: results }
+    presentation: { noun: results }
     subject: messages
     released_reads:
       recall:
@@ -257,6 +286,7 @@ relations:
       unwatchable_reason: feeds_delivery
 
   observation_lines:
+    label: Read earlier results
     database: records
     kind: session
     owner: sessions
@@ -264,7 +294,6 @@ relations:
     untrusted: [text]
     persistable: false
     completeness: retained_body
-    presentation: { tool: recall }
     subject: messages
     requires:
       - { column: handle_id, from: { relation: observations, column: handle_id, order: created_at } }
@@ -272,6 +301,7 @@ relations:
       - { column: session_id, from: { relation: observations, column: session_id, order: created_at } }
     reader: none
   process_details:
+    label: Check running programs
     database: records
     kind: session
     owner: processes
@@ -301,6 +331,7 @@ relations:
       keys:
         - { columns: [id], stability: stable, disclosure: retained }
   output:
+    label: Read command output
     database: records
     kind: session
     owner: processes
@@ -326,6 +357,7 @@ relations:
       revision_inputs:
         - { store: command_output, contract: snapshot }
   network:
+    label: Read network activity
     database: records
     kind: session
     owner: processes
@@ -348,6 +380,7 @@ relations:
       - { field: confine.EgressHost.Attempts, column: attempts }
       - { field: confine.EgressHost.DialError, column: dial_error }
   confinement:
+    label: Read sandbox details
     database: records
     kind: session
     owner: processes
@@ -368,6 +401,7 @@ relations:
       - { field: confine.RemotePackageExecutionBoundary.network_scope, drop: derived }
       - { field: confine.RemotePackageExecutionBoundary.allowed_hosts, column: remote_package_hosts }
   sandbox_refusals:
+    label: Read sandbox refusals
     database: records
     kind: session
     owner: processes
@@ -380,6 +414,7 @@ relations:
       - { field: confine.Report.sandbox_refusals, column: target }
       - { field: confine.SandboxRefusal.own_socket_reference_available, drop: derived }
   source_files:
+    label: Read file history
     database: root
     kind: root
     owner: source_ledger
@@ -388,12 +423,12 @@ relations:
     persistable: true
     completeness: ledger_window
     reader: none
-    presentation: { tool: source_history }
     released_reads:
       source_history:
         - only: { mode: ["", overview], path: [""] }
           select: [path, last_actor, change_count, settled, unrecorded, tip_state, head_version_id]
   source_changes:
+    label: Read file history
     database: root
     kind: root
     owner: source_ledger
@@ -402,7 +437,6 @@ relations:
     persistable: true
     completeness: ledger_window
     reader: none
-    presentation: { tool: source_history }
     released_reads:
       source_history:
         - only: { mode: ["", effects] }
@@ -444,6 +478,7 @@ relations:
       keys:
         - { columns: [epoch, seq], stability: stable, disclosure: retained }
   source_lines:
+    label: Read file history
     database: root
     kind: root
     owner: source_ledger
@@ -452,7 +487,6 @@ relations:
     persistable: true
     completeness: ledger_window
     reader: none
-    presentation: { tool: source_history }
     released_reads:
       source_history:
         - only: { mode: [lines] }
@@ -463,6 +497,7 @@ relations:
             - { column: start_line, argument: end_line, compare: "<=", optional: true }
           oldest: start_line
   source_diff:
+    label: Compare file versions
     database: root
     kind: root
     owner: source_ledger
@@ -472,7 +507,6 @@ relations:
     persistable: true
     completeness: ledger_window
     reader: none
-    presentation: { tool: source_history }
     released_reads:
       source_history:
         - only: { mode: [diff], version_id: [""], base_version_id: [""] }
@@ -492,6 +526,7 @@ relations:
       - { column: base_version_id, from: { relation: source_changes, column: parent_version_id, order: seq } }
       - { column: head_version_id, from: { relation: source_changes, column: version_id, order: seq } }
   workers:
+    label: Check workers
     database: records
     kind: coordination
     owner: workers
@@ -499,7 +534,6 @@ relations:
     untrusted: [about, parked_reason, brief, scope, files, shared_context, stop_reason]
     persistable: false
     completeness: retained_body
-    presentation: { tool: worker_records }
     subject: workers
     released_reads:
       pack_board:
@@ -578,8 +612,11 @@ relations:
         started_at: host
         updated_at: host
         ended_at: host
+      label: Direct workers
       operations:
         - id: workers.insert
+          several: Start workers
+          chat: { message: worker_card }
           owner:
             - role: coordinator_session
               forbidden_columns: [stop, stop_reason]
@@ -611,6 +648,8 @@ relations:
             if_wrong: The worker does work that you did not want. A worker that may write changes only its own copy until its result is taken over.
           released_tools: [task]
         - id: workers.stop
+          several: Stop workers
+          chat: { step: true }
           owner:
             - role: coordinator_workers
           forms: ["update(stop,stop_reason)"]
@@ -632,6 +671,9 @@ relations:
           released_calls:
             worker_cancel: { set: { stop: requested }, columns: { stop_reason: reason }, where: { name: worker } }
         - id: workers.results_ahead
+          label: Set how far a worker may run ahead
+          several: Set how far workers may run ahead
+          chat: { step: true }
           owner:
             - role: coordinator_workers
           forms: [update(results_ahead)]
@@ -644,6 +686,7 @@ relations:
           approval:
             unjudged: it only says how many results a running worker may be ahead of its reader
   worker_rounds:
+    label: Read worker history
     database: records
     kind: coordination
     owner: workers
@@ -652,7 +695,6 @@ relations:
     untrusted: [text]
     persistable: false
     completeness: delivery_only
-    presentation: { tool: worker_records }
     subject: workers
     fields:
       - { field: worker.workerHistoryMessage.from, column: from_actor }
@@ -676,6 +718,7 @@ relations:
       keys:
         - { columns: [worker_id, round, seq], stability: stable, disclosure: retained }
   worker_reports:
+    label: Read worker reports
     database: records
     kind: coordination
     owner: workers
@@ -687,6 +730,7 @@ relations:
     subject: workers
     reader: none
   deliveries:
+    label: Read worker results
     database: records
     kind: coordination
     owner: workers
@@ -714,6 +758,7 @@ relations:
         delivered_at: host
       operations:
         - id: deliveries.insert
+          chat: { result: worker_report }
           owner:
             - role: worker_leg
           forms: [insert]
@@ -737,6 +782,7 @@ relations:
           released_calls:
             complete_leg: { columns: { summary: brief } }
   worker_paths:
+    label: List the files of workers
     database: records
     kind: coordination
     owner: workers
@@ -747,6 +793,7 @@ relations:
     subject: workers
     reader: none
   notes:
+    label: Read worker messages
     database: records
     kind: coordination
     owner: workers
@@ -778,6 +825,8 @@ relations:
         created_at: host
       operations:
         - id: notes.insert
+          several: Send messages
+          chat: { result: notes }
           owner:
             - role: worker_leg
               host_columns: [worker_id]
@@ -803,6 +852,7 @@ relations:
               Message: {text}
               Answers the messages: {reply_to}
   instructions:
+    label: Read worker instructions
     database: records
     kind: coordination
     owner: workers
@@ -837,6 +887,8 @@ relations:
         created_at: host
       operations:
         - id: instructions.insert
+          several: Direct workers
+          chat: { message: worker_card }
           owner:
             - role: coordinator_workers
               required_columns: [worker_id]
@@ -861,6 +913,7 @@ relations:
               New agent: {agent_type}
             if_wrong: The worker does work that you did not want. A worker that may write changes only its own copy until its result is taken over.
   path_reservations:
+    label: Check reserved paths
     database: records
     kind: coordination
     owner: workers
@@ -885,8 +938,11 @@ relations:
         root_id: host
         task_id: host
         leg_label: host
+      label: Change reserved paths
       operations:
         - id: path_reservations.reserve
+          several: Reserve paths for workers
+          chat: { step: true }
           owner:
             - role: worker_leg
           forms: [insert]
@@ -905,6 +961,8 @@ relations:
           released_calls:
             handoff_reserve: { each: paths, columns: { path: paths } }
         - id: path_reservations.release
+          several: Release paths that workers reserved
+          chat: { step: true }
           owner:
             - role: worker_leg
           forms: [delete]
@@ -922,6 +980,7 @@ relations:
           released_calls:
             handoff_release: { each: paths, where: { path: paths } }
   overlay_paths:
+    label: List worker changes
     database: records
     kind: coordination
     owner: worker_merge
@@ -932,6 +991,7 @@ relations:
     subject: workers
     reader: none
   result_changes:
+    label: Read worker changes
     database: records
     kind: coordination
     owner: worker_merge
@@ -944,6 +1004,7 @@ relations:
     subject: workers
     reader: none
   landings:
+    label: Read landed results
     database: records
     kind: coordination
     owner: worker_merge
@@ -973,6 +1034,8 @@ relations:
         settled_at: host
       operations:
         - id: landings.insert
+          several: Land workers' results
+          chat: { result: promotion_previews }
           owner:
             - role: coordinator_session
           forms: [insert]
@@ -996,6 +1059,7 @@ relations:
           released_calls:
             promote_overlay: { columns: { dropped_paths: drop } }
   rejections:
+    label: Read rejected results
     database: records
     kind: coordination
     owner: worker_merge
@@ -1022,6 +1086,8 @@ relations:
         settled_at: host
       operations:
         - id: rejections.insert
+          several: Reject workers' results
+          chat: { step: true }
           owner:
             - role: coordinator_session
           forms: [insert]
@@ -1041,6 +1107,7 @@ relations:
               Reason: {reason}
           released_tools: [reject_overlay]
   shelvings:
+    label: Read unlanded results
     database: records
     kind: coordination
     owner: worker_merge
@@ -1067,6 +1134,8 @@ relations:
         settled_at: host
       operations:
         - id: shelvings.insert
+          several: Leave workers' results unlanded
+          chat: { step: true }
           owner:
             - role: coordinator_session
           forms: [insert]
@@ -1085,6 +1154,7 @@ relations:
               Result: {overlay_id}
               Reason: {reason}
   shared_findings:
+    label: Read findings
     database: records
     kind: coordination
     owner: findings
@@ -1121,6 +1191,8 @@ relations:
         created_at: host
       operations:
         - id: shared_findings.insert
+          several: Save findings for the other workers
+          chat: { step: true }
           owner:
             - role: worker_leg
           forms: [insert]
@@ -1144,6 +1216,7 @@ relations:
           released_tools: [record_finding]
 
   review_runs:
+    label: Read reviews
     database: records
     kind: review
     owner: board
@@ -1171,6 +1244,7 @@ relations:
       keys:
         - { columns: [run_id], stability: stable, disclosure: retained }
   review_assignments:
+    label: Read review assignments
     database: records
     kind: review
     owner: board
@@ -1192,6 +1266,7 @@ relations:
       keys:
         - { columns: [assignment_id], stability: stable, disclosure: retained }
   review_subjects:
+    label: Read what is under review
     database: records
     kind: review
     owner: board
@@ -1203,6 +1278,7 @@ relations:
     subject: reviews
     reader: none
   scan_passes:
+    label: List scans
     database: root
     kind: root
     owner: scans
@@ -1212,6 +1288,7 @@ relations:
     completeness: retained_body
     reader: none
   scan_runs:
+    label: List scans
     database: root
     kind: root
     owner: scans
@@ -1230,7 +1307,6 @@ relations:
           select: [scan_id, scanner, state, coverage_state, findings_stored, created_at]
           where:
             - { column: scan_id, argument: scan_ids }
-    presentation: { tool: scan_list }
     fields:
       - { field: api.CodeScan.id, column: scan_id }
       - { field: api.CodeScan.scanner_id, column: scanner }
@@ -1269,6 +1345,7 @@ relations:
       keys:
         - { columns: [scan_id], stability: stable, disclosure: retained }
   scan_findings:
+    label: Read scan findings
     database: root
     kind: root
     owner: scans
@@ -1292,7 +1369,6 @@ relations:
             - { column: introduced_at, argument: introduced_since, compare: ">=", optional: true }
           oldest: severity_rank
           limit: limit
-    presentation: { tool: scan_query }
     fields:
       - { field: api.ScanQueryResponse.findings, column: fingerprint }
       - { field: api.ScanQueryResponse.guidance, drop: prose }
@@ -1360,6 +1436,7 @@ relations:
       keys:
         - { columns: [scan_id, fingerprint], stability: stable, disclosure: retained }
   finding_requirements:
+    label: Read the requirements of findings
     database: root
     kind: root
     owner: scans
@@ -1369,6 +1446,7 @@ relations:
     completeness: retained_body
     reader: none
   scan_groups:
+    label: Read scan findings
     database: root
     kind: root
     owner: scans
@@ -1387,7 +1465,6 @@ relations:
             - { column: kind, argument: kind, optional: true }
             - { column: advisory_id, argument: advisory_id, optional: true }
           limit: limit
-    presentation: { tool: scan_query }
     fields:
       - { field: findings.FindingGroup.id, column: group_id }
       - { field: findings.FindingGroup.root_id, drop: related }
@@ -1411,6 +1488,7 @@ relations:
       keys:
         - { columns: [group_id], stability: stable, disclosure: retained }
   scan_coverage:
+    label: Read scan coverage
     database: root
     kind: root
     owner: scans
@@ -1429,7 +1507,6 @@ relations:
             - { column: construct, argument: construct, optional: true }
             - { column: rule_id, argument: rule_id, optional: true }
           limit: limit
-    presentation: { tool: scan_query }
     reader: none
     watch:
       kind: state
@@ -1444,6 +1521,7 @@ relations:
         - { store: main, table: scan_finding_entries, contract: transactional }
         - { store: main, table: scan_finding_events, contract: transactional }
   scan_totals:
+    label: Read scan totals
     database: root
     kind: root
     owner: scans
@@ -1452,13 +1530,14 @@ relations:
     untrusted: []
     persistable: true
     completeness: retained_body
-    presentation: { tool: scan_summary, noun: findings, total: { sum: finding_count, level: severity, whole: scope_complete } }
+    presentation: { noun: findings, total: { sum: finding_count, level: severity, whole: scope_complete } }
     requires:
       - { column: scan_id, from: { relation: scan_runs, column: scan_id, order: created_at } }
     fields:
       - { field: api.CodeScan.findings_count, column: finding_count }
       - { field: api.CodeScan.findings_by_level, column: severity }
   scan_totals_for_pass:
+    label: Read scan totals
     database: root
     kind: root
     owner: scans
@@ -1472,11 +1551,11 @@ relations:
         - select: [scan_id, scanner, pass_phase, severity, state, finding_count, scope_complete]
           where:
             - { column: pass_id, argument: pass_id }
-    presentation: { tool: scan_summary }
     requires:
       - { column: pass_id, from: { relation: scan_runs, column: pass_id, order: created_at } }
     reader: none
   scan_comparison:
+    label: Compare scans
     database: root
     kind: root
     owner: scans
@@ -1491,7 +1570,6 @@ relations:
           where:
             - { column: new_scan_id, argument: new_scan_id }
             - { column: old_scan_id, argument: old_scan_id, optional: true }
-    presentation: { tool: scan_compare }
     requires:
       - { column: new_scan_id, from: { relation: scan_runs, column: scan_id, order: created_at } }
     fields:
@@ -1505,6 +1583,7 @@ relations:
       - { field: scan.Comparison.resolved_by_level, drop: derived }
       - { field: scan.Comparison.truncated, drop: paging }
   scan_current_assessment:
+    label: Read the current scan result
     database: root
     kind: root
     owner: scans
@@ -1514,6 +1593,7 @@ relations:
     completeness: retained_body
     reader: none
   scan_latest_attempt:
+    label: Check the latest scan
     database: root
     kind: root
     owner: scans
@@ -1523,6 +1603,7 @@ relations:
     completeness: retained_body
     reader: none
   scan_accounting:
+    label: Read scan accounting
     database: root
     kind: root
     owner: scans
@@ -1538,6 +1619,7 @@ relations:
     watch:
       unwatchable_reason: host_operation
   scan_status:
+    label: Check scan status
     database: records
     kind: session
     owner: scans
@@ -1548,6 +1630,7 @@ relations:
     subject: scans
     reader: none
   host_resources:
+    label: Check system resources
     database: records
     kind: sandbox
     owner: processes
@@ -1558,6 +1641,7 @@ relations:
     subject: host tools
     reader: none
   sandbox_roots:
+    label: List sandbox folders
     database: records
     kind: sandbox
     owner: processes
@@ -1568,6 +1652,7 @@ relations:
     subject: permissions
     reader: none
   grants:
+    label: Check permissions
     database: records
     kind: sandbox
     owner: processes
@@ -1578,6 +1663,7 @@ relations:
     subject: permissions
     reader: none
   processes:
+    label: List processes
     database: records
     kind: sandbox
     owner: processes
@@ -1588,6 +1674,7 @@ relations:
     subject: processes
     reader: none
   listening_ports:
+    label: List open ports
     database: records
     kind: sandbox
     owner: processes
@@ -1598,6 +1685,7 @@ relations:
     subject: ports
     reader: none
   system_info:
+    label: Read system details
     database: records
     kind: sandbox
     owner: processes
@@ -1608,6 +1696,7 @@ relations:
     subject: system
     reader: none
   command_results:
+    label: Read command results
     database: records
     kind: session
     owner: processes
@@ -1626,6 +1715,7 @@ relations:
       keys:
         - { columns: [rerun_key], stability: stable, disclosure: retained }
   endpoint_readiness:
+    label: Check whether a service answers
     database: records
     kind: sandbox
     owner: processes
@@ -1644,6 +1734,7 @@ relations:
       keys:
         - { columns: [target, protocol, method, probe_generation], stability: stable, disclosure: retained }
   coverage:
+    label: Check what records leave out
     database: records
     kind: session
     owner: sessions
@@ -1654,6 +1745,7 @@ relations:
     subject: none
     reader: none
   costs:
+    label: Read costs
     database: records
     kind: session
     owner: board
@@ -1664,6 +1756,7 @@ relations:
     subject: costs
     reader: none
   cost_pricing:
+    label: Read model prices
     database: records
     kind: session
     owner: board
@@ -1674,6 +1767,7 @@ relations:
     subject: costs
     reader: none
   workflows:
+    label: List workflows
     database: records
     kind: coordination
     owner: workflows
@@ -1682,7 +1776,6 @@ relations:
     untrusted: [summary]
     persistable: false
     completeness: retained_body
-    presentation: { tool: workflow_catalog_summaries }
     subject: workflows
     fields:
       - { field: api.WorkflowSummary.description, column: summary }
@@ -1701,6 +1794,7 @@ relations:
       - { field: api.WorkflowTemplateParameter.required, column: parameters }
       - { field: api.WorkflowTemplateParameter.default, column: parameters }
   workflow_run_details:
+    label: Read workflow progress
     database: records
     kind: session
     owner: workflows
@@ -1711,6 +1805,7 @@ relations:
     subject: workflows
     reader: none
   workflow_phases:
+    label: Read workflow progress
     database: records
     kind: session
     owner: workflows
@@ -1721,6 +1816,7 @@ relations:
     subject: workflows
     reader: none
   fanout_legs:
+    label: Read planned workers
     database: records
     kind: session
     owner: workflows
@@ -1748,6 +1844,8 @@ relations:
         threat_model: agent
       operations:
         - id: fanout_legs.insert
+          several: Plan workers
+          chat: { step: true }
           owner:
             - role: coordinator_session
           forms: [insert, insert_select]
@@ -1775,6 +1873,7 @@ relations:
               Threat model: {threat_model}
             if_wrong: The workflow waits for workers that you did not want. None starts because of this alone.
   phase_exits:
+    label: Read workflow progress
     database: records
     kind: session
     owner: workflows
@@ -1794,6 +1893,8 @@ relations:
         transition_id: agent
       operations:
         - id: phase_exits.insert
+          several: Leave the workflow phase
+          chat: { message: workflow_boundary }
           owner:
             - role: coordinator_session
           forms: [insert, insert_select]
@@ -1819,6 +1920,7 @@ relations:
               Exit: {transition_id}
             if_wrong: The workflow goes on to its next phase too early, and work of that phase can begin.
   verdicts:
+    label: Read review verdicts
     database: records
     kind: session
     owner: workflows
@@ -1842,8 +1944,11 @@ relations:
         cited_urls: { authority: agent, shape: json }
         outcome: host
         attempt: host
+      label: Record review verdicts
       operations:
         - id: verdicts.insert
+          several: Record review verdicts
+          chat: { step: true }
           owner:
             - role: coordinator_session
           forms: [insert, insert_select]
@@ -1868,6 +1973,8 @@ relations:
             if_wrong: The workflow goes by a judgement that you do not share.
         # A refused verdict stays as an open row until one is accepted.
         - id: verdicts.repair
+          several: Record review verdicts
+          chat: { step: true }
           owner:
             - role: coordinator_session
           forms: ["update(verdict,cited_evidence,cited_urls)"]
@@ -1888,6 +1995,7 @@ relations:
               Links: {cited_urls}
             if_wrong: The workflow goes by a judgement that you do not share.
   workflow_compositions:
+    label: Read workflow drafts
     database: records
     kind: session
     owner: workflows
@@ -1914,6 +2022,8 @@ relations:
         effective_summary: host
       operations:
         - id: workflow_compositions.insert
+          several: Write workflows for this chat
+          chat: { step: true }
           owner:
             - role: coordinator_session
           forms: [insert, insert_select]
@@ -1937,6 +2047,7 @@ relations:
               Values: {params}
               {manifest}
   workflow_saves:
+    label: Read saved workflows
     database: records
     kind: session
     owner: workflows
@@ -1957,6 +2068,8 @@ relations:
         trigger_label: agent
       operations:
         - id: workflow_saves.insert
+          several: Save workflows in the project
+          chat: { step: true }
           owner:
             - role: coordinator_session
           forms: [insert]
@@ -1981,6 +2094,7 @@ relations:
               Started with: {trigger_label}
             if_wrong: This project offers the workflow to everyone who works in it until its file is changed or removed.
   workflow_proposals:
+    label: Read proposed workflows
     database: records
     kind: session
     owner: workflows
@@ -2000,6 +2114,8 @@ relations:
         workflow_version: agent
       operations:
         - id: workflow_proposals.insert
+          several: Propose workflows
+          chat: { step: true }
           owner:
             - role: coordinator_session
           forms: [insert]
@@ -2018,6 +2134,7 @@ relations:
             text: 'Workflow: {workflow_id} {workflow_version}'
             if_wrong: A workflow that you did not want is suggested. It starts only if you start it.
   blueprint_plans:
+    label: Read planned workers
     database: records
     kind: session
     owner: blueprints
@@ -2036,6 +2153,8 @@ relations:
         blueprint_path: agent
       operations:
         - id: blueprint_plans.insert
+          several: Plan workers from a Blueprint
+          chat: { step: true }
           owner:
             - role: coordinator_session
           forms: [insert]
@@ -2055,6 +2174,7 @@ relations:
             text: 'Blueprint: {blueprint_path}'
             if_wrong: The plan of this chat gets items that you did not want.
   secrets:
+    label: List secrets
     database: records
     kind: sandbox
     owner: secrets
@@ -2063,7 +2183,7 @@ relations:
     untrusted: [purpose, chat_title]
     persistable: false
     completeness: delivery_only
-    presentation: { tool: secret_list, noun: secrets }
+    presentation: { noun: secrets }
     subject: secret names
     fields:
       - { field: native.secretListResult.items, column: reference }
@@ -2071,6 +2191,7 @@ relations:
       - { field: native.secretListResult.values_disclosed, drop: derived }
       - { field: secretcap.Metadata.chat_session_id, drop: unhomed }
   tasks:
+    label: Check tasks
     database: records
     kind: session
     further_kinds: [coordination]
@@ -2110,6 +2231,7 @@ relations:
             - { store: main, table: event_log_visibility_epochs, contract: transactional }
             - { store: main, table: task_visible_watermarks, contract: transactional }
   plan:
+    label: Read the plan
     database: records
     kind: session
     owner: progress
@@ -2136,8 +2258,11 @@ relations:
         accounted: "changed. Items still pending: {other}"
         removed: "removed. Items still pending: {other}"
         unchanged: "was already like this; nothing changed"
+      label: Update the plan
       operations:
         - id: plan.insert
+          several: Add items to the plan
+          chat: { message: progress_update }
           owner:
             - role: coordinator_session
           forms: [insert, insert_select]
@@ -2160,6 +2285,8 @@ relations:
           released_calls:
             update_progress: { each: replace, or_each: add }
         - id: plan.update
+          several: Change items of the plan
+          chat: { message: progress_update }
           owner:
             - role: coordinator_session
           forms: ["update(label,state,position)"]
@@ -2180,6 +2307,8 @@ relations:
           released_calls:
             update_progress: { each: update, prefix: p, where: { id: id } }
         - id: plan.remove
+          several: Remove items from the plan
+          chat: { message: progress_update }
           owner:
             - role: coordinator_session
           forms: [delete]
@@ -2198,6 +2327,7 @@ relations:
           released_calls:
             update_progress: { each: remove, clear: replace, prefix: p, where: { id: remove } }
   plan_checks:
+    label: Read the checks of the plan
     database: records
     kind: session
     owner: progress
@@ -2233,6 +2363,8 @@ relations:
         same_content: host
       operations:
         - id: plan_checks.insert
+          several: Add checks to the plan
+          chat: { step: true }
           owner:
             - role: coordinator_session
           forms: [insert, insert_select]
@@ -2263,6 +2395,7 @@ relations:
               At most: {maximum}
           released_tools: [update_progress]
   result_acknowledgements:
+    label: Check which results were read
     database: records
     kind: session
     owner: progress
@@ -2278,6 +2411,8 @@ relations:
         result_ref: { authority: agent, references: { relation: tasks, column: result_ref } }
       operations:
         - id: result_acknowledgements.insert
+          several: Note that results were read
+          chat: { step: true }
           owner:
             - role: coordinator_session
           forms: [insert, insert_select]
@@ -2299,6 +2434,7 @@ relations:
           released_calls:
             update_progress: { each: acknowledge_results, columns: { result_ref: acknowledge_results } }
   events:
+    label: Read events
     database: records
     kind: session
     further_kinds: [coordination]
@@ -2322,6 +2458,7 @@ relations:
         - { store: main, table: event_log_visible_seq, contract: transactional }
         - { store: main, table: event_log_visibility_epochs, contract: transactional }
   requirements:
+    label: Read requirements
     database: records
     kind: session
     further_kinds: [coordination]
@@ -2376,6 +2513,7 @@ relations:
             - { store: main, table: worker_result_dispositions, contract: transactional }
             - { store: main, table: landed_changes, contract: transactional }
   worker_details:
+    label: Read worker details
     database: records
     kind: coordination
     owner: workers
@@ -2398,6 +2536,7 @@ relations:
       keys:
         - { columns: [id], stability: stable, disclosure: retained }
   scan_details:
+    label: Read scan details
     database: records
     kind: session
     owner: scans
@@ -2424,6 +2563,7 @@ relations:
       keys:
         - { columns: [id], stability: stable, disclosure: retained }
   scan_requests:
+    label: Read scan requests
     database: records
     kind: session
     owner: scans
@@ -2456,6 +2596,8 @@ relations:
         created_at: host
       operations:
         - id: scan_requests.insert
+          several: Scan the project's code
+          chat: { step: true }
           owner:
             - role: coordinator_session
             - role: worker_leg
@@ -2477,6 +2619,7 @@ relations:
               Only: {paths}
           released_tools: [scan_pack]
   verification_details:
+    label: Read verification details
     database: records
     kind: session
     owner: progress
@@ -2487,6 +2630,7 @@ relations:
     subject: none
     reader: none
   decision_requests:
+    label: Read workers' questions
     database: records
     kind: coordination
     owner: workers
@@ -2519,6 +2663,7 @@ relations:
         answered_at: host
       operations:
         - id: decision_requests.insert
+          chat: { message: worker_decision_answer }
           owner:
             - role: worker_leg
           forms: [insert]
@@ -2543,6 +2688,7 @@ relations:
           released_calls:
             request_decision: { columns: { artifacts: artifact_ids } }
   decision_answers:
+    label: Read answers to workers
     database: records
     kind: coordination
     owner: workers
@@ -2560,6 +2706,8 @@ relations:
         relayed_question_id: { authority: agent, references: { relation: user_questions, column: question_id } }
       operations:
         - id: decision_answers.insert
+          several: Answer workers' questions
+          chat: { message: worker_decision_answer }
           owner:
             - role: coordinator_session
           forms: [insert, insert_select]
@@ -2583,6 +2731,7 @@ relations:
               expressions:
                 request_id: "(SELECT request_id FROM decision_requests WHERE worker = {worker} AND state = 'waiting')"
   user_questions:
+    label: Read questions to you
     database: records
     kind: session
     owner: workflows
@@ -2607,8 +2756,10 @@ relations:
         secret_variable: host
         created_at: host
         answered_at: host
+      label: Ask you a question
       operations:
         - id: user_questions.insert
+          chat: { message: workflow_feedback }
           owner:
             - role: coordinator_session
           forms: [insert]
@@ -2633,6 +2784,7 @@ relations:
           released_calls:
             ask_user: { columns: { question: prompt } }
         - id: user_questions.insert_secret
+          chat: { message: workflow_feedback }
           owner:
             - role: coordinator_session
           forms: [insert]
@@ -2655,6 +2807,7 @@ relations:
             if_wrong: You are asked for a secret that is not needed. Nothing is stored until you enter one.
           released_tools: [ask_user]
   elapsed:
+    label: Check elapsed time
     database: records
     kind: session
     owner: sessions
@@ -2670,6 +2823,7 @@ relations:
       revision_inputs:
         - { store: clock, contract: clock, clock_column: ms }
   calendar:
+    label: Check the date
     database: records
     kind: session
     owner: sessions
@@ -2689,6 +2843,7 @@ relations:
         - { store: clock, contract: clock, generated: true }
   # A person's watches of the project, and what this chat proposed to them.
   standing_watches:
+    label: Read watches
     database: records
     kind: coordination
     owner: watches
@@ -2715,6 +2870,9 @@ relations:
         ended_at: host
       operations:
         - id: standing_watches.propose
+          label: Propose a watch
+          several: Propose watches
+          chat: { step: true }
           owner:
             - role: coordinator_session
           forms: [insert]

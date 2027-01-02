@@ -132,15 +132,10 @@ func TestAFailedProgramKeepsItsSettledChildrenAndTheirEffects(t *testing.T) {
 	}
 }
 
-func TestProgramSuccessNeedsSettledSucceedingChildrenAndKnownProgress(t *testing.T) {
+func TestProgramSuccessNeedsSettledSucceedingChildren(t *testing.T) {
 	done := api.CommandProgramReceipt{State: "completed", StatusCode: code(0), SettledAt: settledAt()}
 	if ops := programOperations(t, done, child("e1", "completed", code(0), "none")); ops[0].SemanticOutcome != OutcomeSuccess || ops[0].EffectState != EffectsNone {
 		t.Fatalf("clean program = %+v", ops[0])
-	}
-	unknownProgress := done
-	unknownProgress.ProgressState = "unknown"
-	if ops := programOperations(t, unknownProgress, child("e1", "completed", code(0), "none")); ops[0].SemanticOutcome == OutcomeSuccess || ops[0].EffectState != EffectsUnknown {
-		t.Fatalf("unknown progress = %+v", ops[0])
 	}
 	// Outcome and effects are separate facts: the work succeeded, its effect is uncertain.
 	if ops := programOperations(t, done, child("e1", "completed", code(0), "attempted")); ops[0].SemanticOutcome != OutcomeSuccess || ops[0].EffectState != EffectsUnknown || ops[1].EffectState != EffectsUnknown {

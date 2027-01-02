@@ -2,8 +2,10 @@ package toolexecution
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -23,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // RecordWrites is what the calls of an executor make record relations writable with.
@@ -33,10 +36,15 @@ type RecordWrites struct {
 	// Minters allocate the IDs of the relations whose service numbers its own
 	// rows. The others get a UUID.
 	Minters map[recordrelations.Name]func(ctx context.Context, sessionID string) (int64, error)
+	// Existing name the rows that a session has in a relation, for a statement
+	// that found none to change.
+	Existing map[recordrelations.Name]func(ctx context.Context, sessionID string) (string, error)
 	// Profiles says what the call's profile may write.
 	Profiles recordaccess.Profiles
 	// Current brings a tool call's context to the folders that its project has now.
 	Current func(context.Context, tools.ToolContext) (tools.ToolContext, error)
+	// Shape refuses a row whose columns do not take what was written in them.
+	Shape func(ctx context.Context, sessionID string, r recordrelations.WriteRequest) error
 	// Rules asks the rules of the posture, the workflow and the project about one
 	// row. Without it no row is written.
 	Rules func(ctx context.Context, sessionID string, op recordrelations.WriteOperation, row map[string]any) error
@@ -81,8 +89,12 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 		},
 		Applied: func(record recordcommits.Record) { noteWrites(tc.Effects.Out, record) },
 		Ended:   func(record recordcommits.Record) { noteEnd(tc.Effects.Out, record) },
-		Unmatched: func(id string, relation recordrelations.Name, form recordrelations.WriteFormKind) {
-			noteRowWrites(tc.Effects.Out, guidance.RowWrites{Relation: relation, Write: id, Unmatched: form})
+		Unmatched: func(ctx context.Context, w shell.UnmatchedWrite) {
+			writes := guidance.RowWrites{Relation: w.Relation, Write: w.ID, Unmatched: w.Form}
+			if !w.Staged {
+				writes.Existing = r.existing(ctx, w.Relation, session)
+			}
+			noteRowWrites(tc.Effects.Out, writes)
 		},
 		OnOutcomeNotices: func(res recordcommits.CallOutcomeNoticesResult) {
 			attachOutcomeNotices(tc, res)
@@ -94,6 +106,21 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 		}
 	}
 	return host
+}
+
+// existing names the rows of a relation. The query for them, which is always
+// stated, is enough when they cannot be read.
+func (r *Records) existing(ctx context.Context, relation recordrelations.Name, session string) string {
+	read := r.writes.Existing[relation]
+	if read == nil {
+		return ""
+	}
+	rows, err := read(ctx, session)
+	if err != nil {
+		slog.WarnContext(ctx, "rows for an unmatched write were not read", "component", "record_writes", "relation", string(relation), "error", err)
+		return ""
+	}
+	return rows
 }
 
 // noteWrites states which relations a commit wrote in and what it did for the
@@ -150,8 +177,40 @@ func noteRows(out *tools.ToolInvocationOut, requests []recordrelations.WriteRequ
 			out.RecordWritten(string(part.Rows[i].Relation))
 			if i < len(requests) {
 				out.RecordOperation(requests[i].Operation)
+				noteWorkerStart(out, requests[i].Operation, part.Rows[i])
+				noteCoordinatorNote(out, part.Rows[i])
 			}
 		}
+	}
+}
+
+// noteWorkerStart states the worker that a row gave a round. An instruction to a
+// worker that still works joins its round and starts none.
+func noteWorkerStart(out *tools.ToolInvocationOut, operation string, row recordcommits.RowResult) {
+	op, _ := recordrelations.OperationNamed(operation)
+	joins := op.Is(recordrelations.FactContinuesWorker) && row.Outcome != string(api.WorkerInstructOutcomeStarted)
+	if row.JobID == "" || joins || !recordrelations.InvocationClassesOf(operation).StartsRound {
+		return
+	}
+	started := api.WorkerDispatch{WorkerID: row.JobID}
+	var facts struct {
+		Worker         string `json:"worker"`
+		AgentType      string `json:"agent_type"`
+		ChildSessionID string `json:"child_session_id"`
+		Waiting        bool   `json:"waiting"`
+	}
+	if json.Unmarshal(row.Facts, &facts) == nil {
+		started.Label, started.AgentType, started.ChildSessionID, started.Waiting = facts.Worker, facts.AgentType, facts.ChildSessionID, facts.Waiting
+	}
+	out.RecordWorkerStart(started)
+}
+
+// noteCoordinatorNote states a note that a worker left for its coordinator. One
+// to a worker carries no such fact.
+func noteCoordinatorNote(out *tools.ToolInvocationOut, row recordcommits.RowResult) {
+	var note api.CoordinatorNote
+	if row.Relation == recordrelations.Notes && len(row.Facts) > 0 && json.Unmarshal(row.Facts, &note) == nil {
+		out.RecordNote(note)
 	}
 }
 
@@ -269,6 +328,11 @@ func (c *recordCommit) admit(ctx context.Context, requests []recordrelations.Wri
 		}
 		if err := reach.Refuses(relations[i], request, writeMode(tc)); err != nil {
 			return nil, err
+		}
+		if r.writes.Shape != nil {
+			if err := r.writes.Shape(ctx, tc.Identity.SessionID, request); err != nil {
+				return nil, err
+			}
 		}
 		if err := c.askRules(ctx, request); err != nil {
 			return nil, err

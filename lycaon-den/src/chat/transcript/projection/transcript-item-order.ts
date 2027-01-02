@@ -57,6 +57,8 @@ export const TIER = {
   /** Calls in batch order, each followed by its approval. */
   call: 3,
   diff: 4,
+  /** What a command left for the coordinator follows the command's own row. */
+  left: 5,
 } as const;
 
 export type TranscriptOrdSortKey = {
@@ -79,8 +81,10 @@ export function transcriptItemOrdKey(item: RawTranscriptItem, order: TranscriptO
     index,
   });
   switch (item.kind) {
-    case "user":
     case "assistant":
+      if (item.note) return at(item.key, TIER.left);
+      return at(item.key, order.noteIds.has(item.key) ? TIER.note : TIER.row);
+    case "user":
     case "draft":
     case "progress_complete":
     case "progress_update":

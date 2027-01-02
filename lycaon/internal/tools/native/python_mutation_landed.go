@@ -5,10 +5,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // After a stop, a change that had begun is made or it is not. It is made when
@@ -28,7 +28,7 @@ func diskPath(root pythondocuments.HostRootConfig, target pythonruntime.Canonica
 }
 
 func fileIs(ctx context.Context, root pythondocuments.HostRootConfig, target pythonruntime.CanonicalTarget, sha256 string) bool {
-	file, err := fseffect.OpenRead(fseffect.Location{Root: root.Dir, Rel: filepath.FromSlash(target.RelPath)})
+	file, err := projectpaths.OpenForHost(root.Dir, filepath.FromSlash(target.RelPath))
 	if err != nil {
 		return false
 	}

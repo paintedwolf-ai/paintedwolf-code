@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -119,14 +120,20 @@ func runReset(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 			return settleMutationError(operandInvalid(p.command.spec, before[1], "at most one REF with --"+mode), toolcontract.EffectNone)
 		}
 		ref = before[0]
-	case len(before) == 1:
-		if ok, _ := p.owners.Git.CommitExists(ctx, repo.Root, before[0]); ok {
-			ref = before[0]
-		} else {
+	default:
+		_, commit, err := git.NamedCommit(ctx, repo.Root, before[0])
+		if err != nil {
+			return settleGitError(err, stderr, toolcontract.EffectNone)
+		}
+		_, statErr := os.Lstat(filepath.Join(dir, before[0]))
+		switch {
+		case commit && statErr == nil:
+			return settleMutationError(operandInvalid(p.command.spec, before[0], "-- after a REF or before a PATH, because it names both"), toolcontract.EffectNone)
+		case commit:
+			ref, rawPaths = before[0], before[1:]
+		default:
 			rawPaths = before
 		}
-	default:
-		rawPaths = before
 	}
 	if len(rawPaths) > 0 && mode != "" && mode != "mixed" {
 		return settleMutationError(operandInvalid(p.command.spec, rawPaths[0], "cannot combine --"+mode+" with paths"), toolcontract.EffectNone)
@@ -152,9 +159,16 @@ func runClean(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 	if has(p.Argv, "-d") {
 		mode = "dirs"
 	}
-	paths, err := repoRelPaths(ctx, p, dir, repo.Root, p.Argv.Operands().Values())
+	operands := p.Argv.Operands().Values()
+	if len(operands) == 0 {
+		operands = []string{dir}
+	}
+	paths, err := repoRelPaths(ctx, p, dir, repo.Root, operands)
 	if err != nil {
 		return settleMutationError(err, toolcontract.EffectNone)
+	}
+	if has(p.Argv, "-x") || has(p.Argv, "-X") {
+		return cleanIgnored(ctx, p, tc, repo, paths, out, stderr)
 	}
 	mut := p.mutations()
 	res, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "clean", Mode: mode, Paths: paths})
@@ -173,6 +187,10 @@ func runWorktree(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 		bound, err := p.paths.Bind(ctx, target, true)
 		if err != nil {
 			return settleMutationError(err, toolcontract.EffectNone)
+		}
+		// A checkout is not reviewed file by file, so the whole folder answers here.
+		if refused := tc.RefusedProjectChange(bound.Resolved.Abs); refused != nil {
+			return settleMutationError(refused, toolcontract.EffectNone)
 		}
 		ctx, done, err := bindTargetLaunch(ctx, p, tc, writeRoot(bound.Resolved.Abs))
 		if err != nil {
@@ -201,6 +219,9 @@ func runWorktree(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 		bound, err := p.paths.Bind(ctx, target, true)
 		if err != nil {
 			return settleMutationError(err, toolcontract.EffectNone)
+		}
+		if refused := tc.RefusedProjectChange(bound.Resolved.Abs); refused != nil {
+			return settleMutationError(refused, toolcontract.EffectNone)
 		}
 		// Removing the directory's own entry writes its parent, as creating
 		// it did.

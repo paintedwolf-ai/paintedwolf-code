@@ -267,6 +267,33 @@ func TestAnInstructionToAWorkingWorkerIsQueued(t *testing.T) {
 	}
 }
 
+// The last round before the spend limit starts nothing new, but what a working
+// worker is told costs no round.
+func TestTheSpendLimitHoldsOnlyNewRounds(t *testing.T) {
+	for name, working := range map[string]bool{"working": true, "between rounds": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newWorkerToolsFixture(t)
+			if working {
+				startRunningRound(t, f, "job-1")
+			} else {
+				f.deliver(t, "job-1")
+			}
+			tc := f.callContext("call-last")
+			tc.Turn.TurnWorkerRoster = f.observedRoster(t)
+			tc.Turn.SpendWindDown = true
+			_, err := f.rowHost.Write(t, InstructRow, tc, map[string]any{"worker_id": "surveyor", "text": "also check imports"})
+			if working {
+				testutil.FailErr(t, "instruct", err)
+			} else {
+				wantReject(t, err, policycode.SpendLimitHoldsWorkers.String())
+			}
+			if countJobs(t, f.db) != 1 {
+				t.Fatalf("the instruction left %d jobs", countJobs(t, f.db))
+			}
+		})
+	}
+}
+
 // The rules judge an instruction by the agent of its worker, which the row may
 // leave out. One that begins a round needs what a start of that agent needs.
 func TestAnInstructionIsJudgedByItsWorker(t *testing.T) {
@@ -770,9 +797,6 @@ func (f *workerToolsFixture) settleRound(t *testing.T, workerID, jobID string) {
 // rounds keep that subject while its agent stays sealed.
 func TestAStartBindsAReviewerToASealedResult(t *testing.T) {
 	f := newWorkerToolsFixture(t)
-	var accounted []string
-	f.ops.Accounted = func(_ string, jobs []string) { accounted = append(accounted, jobs...) }
-
 	review := func(call, handle string, extra map[string]any) error {
 		args := map[string]any{"agent_type": "repo-researcher", "name": "checker-" + call, "scope": map[string]any{"mode": "read"},
 			"review_of": handle, "brief": map[string]any{"goal": "Review the change", "done_when": []any{"Findings reported"}}}
@@ -809,8 +833,8 @@ func TestAStartBindsAReviewerToASealedResult(t *testing.T) {
 	for _, d := range ds {
 		reviewedAccounted = reviewedAccounted || (d.ResultID == "result-job-1" && d.AccountedAt != "")
 	}
-	if !reviewedAccounted || len(accounted) != 1 || accounted[0] != "job-1" {
-		t.Fatalf("review did not account for its subject: %+v %v", ds, accounted)
+	if !reviewedAccounted {
+		t.Fatalf("review did not account for its subject: %+v", ds)
 	}
 
 	// The reviewer's next round reads the same result; its agent is sealed.

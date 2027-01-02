@@ -56,10 +56,12 @@ type ChangeFinalAttr struct {
 // ChangeEntry describes the net logical or physical state of one touched path in the view.
 type ChangeEntry struct {
 	// Origin is the live node's starting name. A checkpoint needs only the final changes.
-	Origin            QualifiedPath   `json:"-"`
-	Path              QualifiedPath   `json:"path"`
-	NodeID            NodeID          `json:"node_id,omitempty"`
-	Generation        Generation      `json:"generation,omitempty"`
+	Origin     QualifiedPath `json:"-"`
+	Path       QualifiedPath `json:"path"`
+	NodeID     NodeID        `json:"node_id,omitempty"`
+	Generation Generation    `json:"generation,omitempty"`
+	// Writes counts the content changes of the node while the view is open. Unlike its times, no program can set it.
+	Writes            uint64          `json:"-"`
 	Kind              EntryKind       `json:"kind"`
 	PhysicalCopyUp    bool            `json:"physical_copy_up"`
 	LogicalChange     bool            `json:"logical_change"`
@@ -120,12 +122,19 @@ func recordJournalLocked(c *Core, kind JournalOpKind, path QualifiedPath, srcPat
 
 // EnumerateChanges returns the O(changed nodes/paths) index without reading any lower directories.
 func (c *Core) EnumerateChanges(logicalOnly bool) ([]ChangeEntry, error) {
+	return c.EnumerateChangesReading(logicalOnly, func(string) bool { return true })
+}
+
+// EnumerateChangesReading is EnumerateChanges that reads only the files whose path in their root reads
+// reports: writes wait meanwhile. A file with remembered content is never read. Any other file has no
+// SHA256, and counts as changed once it was written.
+func (c *Core) EnumerateChangesReading(logicalOnly bool, reads func(rel string) bool) ([]ChangeEntry, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	paths := collectTouchedPathsLocked(c)
 	var result []ChangeEntry
 	for _, qp := range paths {
-		entry, include, err := buildChangeEntryLocked(c, qp, logicalOnly)
+		entry, include, err := buildChangeEntryLocked(c, qp, logicalOnly, reads(qp.Rel))
 		if err != nil {
 			return nil, err
 		}
@@ -157,7 +166,7 @@ func collectTouchedPathsLocked(c *Core) []QualifiedPath {
 	return paths
 }
 
-func buildChangeEntryLocked(c *Core, qp QualifiedPath, logicalOnly bool) (ChangeEntry, bool, error) {
+func buildChangeEntryLocked(c *Core, qp QualifiedPath, logicalOnly, read bool) (ChangeEntry, bool, error) {
 	base := c.state.basesByPath[qp]
 	if nid, ok := c.state.pathIndex[qp]; ok {
 		node := c.state.nodesByID[nid]
@@ -175,7 +184,7 @@ func buildChangeEntryLocked(c *Core, qp QualifiedPath, logicalOnly bool) (Change
 					Base:              cloneBaseCapture(base),
 				}, true, nil
 			}
-			isLogical, contentChanged, metaChanged, sha, err := evaluateNodeLogicalChangeLocked(c, qp, node, base)
+			isLogical, contentChanged, metaChanged, sha, err := evaluateNodeLogicalChangeLocked(c, qp, node, base, read)
 			if err != nil {
 				return ChangeEntry{}, false, err
 			}
@@ -207,6 +216,7 @@ func buildChangeEntryLocked(c *Core, qp QualifiedPath, logicalOnly bool) (Change
 				Path:              qp,
 				NodeID:            node.id,
 				Generation:        node.gen,
+				Writes:            node.writes,
 				Kind:              node.kind,
 				PhysicalCopyUp:    node.flags.physicalCopyUp,
 				LogicalChange:     isLogical,
@@ -249,24 +259,31 @@ func evaluateNodeLogicalChangeLocked(
 	qp QualifiedPath,
 	node *privateNode,
 	base BaseCapture,
+	read bool,
 ) (logical, contentChanged, metaChanged bool, sha string, err error) {
-	if node.kind == EntryRegular && node.flags.backingName != "" {
+	if node.knownSHA != "" {
+		sha, read = node.knownSHA, true
+	} else if read && node.kind == EntryRegular && node.flags.backingName != "" {
 		sha, err = hashWorkingFileLocked(c, qp, node.flags.backingName, node.flags.backingPath)
 		if err != nil {
 			return false, false, false, "", err
 		}
 	}
+	newContent := node.flags.contentChanged
+	if read {
+		newContent = node.size != node.initial.size || sha != node.initial.sha256
+	}
 	if !node.flags.physicalCopyUp || base.Kind == EntryAbsent || base.Kind != node.kind {
 		return true, true, node.flags.metadataChanged, sha, nil
 	}
 	if node.flags.namespaceAdded || len(node.paths) > 1 || (node.initial.originPath != nil && *node.initial.originPath != qp) {
-		contentChanged = node.flags.contentChanged && (sha != node.initial.sha256 || node.size != node.initial.size)
+		contentChanged = node.flags.contentChanged && newContent
 		metaChanged = !metadataMatchesInitialLocked(node)
 		return true, contentChanged, metaChanged, sha, nil
 	}
 	switch node.kind {
 	case EntryRegular:
-		contentChanged = node.size != node.initial.size || sha != node.initial.sha256
+		contentChanged = newContent
 	case EntrySymlink:
 		contentChanged = node.flags.linkTarget != base.LinkTarget
 	default:

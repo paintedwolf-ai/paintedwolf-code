@@ -454,9 +454,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 						kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
 					}
 				} else if saved := q.Branches.workerFiles(task); saved.Place == workspace.FilesRecovered {
-					kept.recoveryFolder = saved.Folder
-					kept.changes.Paths = saved.Paths
-					kept.changes.observed = true
+					kept.recovered(saved)
 				} else {
 					kept.held = q.Branches.keepWorkspace(ctx, task)
 					if inspect {

@@ -167,11 +167,13 @@ func TestLintGatePassed(t *testing.T) {
 func TestToolIsScanPack(t *testing.T) {
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
 	testutil.FailErr(t, "build conditions registry", err)
-	ok, err := reg.Evaluate("tool_is_scan_pack", conditions.EvalContext{ToolName: "scan_pack"})
-	if err != nil || !ok {
-		t.Fatalf("tool_is_scan_pack = %v err=%v", ok, err)
+	// The row, and the released name under which a project's own rules are asked.
+	for _, name := range []string{"scan_requests.insert", "scan_pack"} {
+		if ok, err := reg.Evaluate("tool_is_scan_pack", conditions.EvalContext{ToolName: name}); err != nil || !ok {
+			t.Fatalf("tool_is_scan_pack = %v for %s, err=%v", ok, name, err)
+		}
 	}
-	ok, err = reg.Evaluate("tool_is_scan_pack", conditions.EvalContext{ToolName: "scan_query"})
+	ok, err := reg.Evaluate("tool_is_scan_pack", conditions.EvalContext{ToolName: "scan_query"})
 	if err != nil || ok {
 		t.Fatalf("tool_is_scan_pack must not match drill-down tools: ok=%v err=%v", ok, err)
 	}

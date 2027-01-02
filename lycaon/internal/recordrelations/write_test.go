@@ -51,6 +51,7 @@ func TestAuthorizeWriteDecidesEachRowByItsValues(t *testing.T) {
 			Operations: []WriteOperation{
 				{
 					Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
+					Label: "Change a row", Several: "Change rows", Chat: ChatItem{Step: true},
 					ID:            "user_questions.ask",
 					Owner:         []WriteOwnerRule{{Role: OwnerSelfSession}},
 					Forms:         []WriteFormSpec{{Kind: WriteFormInsert}, {Kind: WriteFormUpdate, Columns: []string{"prompt"}}},
@@ -63,6 +64,7 @@ func TestAuthorizeWriteDecidesEachRowByItsValues(t *testing.T) {
 				},
 				{
 					Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
+					Label: "Change a row", Several: "Change rows", Chat: ChatItem{Step: true},
 					ID:            "user_questions.ask_secret",
 					Owner:         []WriteOwnerRule{{Role: OwnerSelfSession}},
 					Forms:         []WriteFormSpec{{Kind: WriteFormInsert}},
@@ -137,10 +139,12 @@ func TestWriteOperationsResolutionAndOverlapValidation(t *testing.T) {
 
 	// Overlapping operations without disjoint discriminators fail validation.
 	overlapping := &WriteSpec{
+		Label:   "Change rows",
 		Columns: map[string]WriteColumnSpec{"text": {Authority: ColumnAgent}},
 		Operations: []WriteOperation{
 			{
 				Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
+				Label: "Change a row", Several: "Change rows", Chat: ChatItem{Step: true},
 				ID:      "op.a",
 				Owner:   []WriteOwnerRule{{Role: OwnerSelfSession}},
 				Forms:   []WriteFormSpec{{Kind: WriteFormInsert}},
@@ -150,6 +154,7 @@ func TestWriteOperationsResolutionAndOverlapValidation(t *testing.T) {
 			},
 			{
 				Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
+				Label: "Change a row", Several: "Change rows", Chat: ChatItem{Step: true},
 				ID:      "op.b",
 				Owner:   []WriteOwnerRule{{Role: OwnerSelfSession}},
 				Forms:   []WriteFormSpec{{Kind: WriteFormInsert}},
@@ -207,6 +212,7 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 			Operations: []WriteOperation{
 				{
 					Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
+					Label: "Change a row", Several: "Change rows", Chat: ChatItem{Step: true},
 					ID: "notes.write",
 					Owner: []WriteOwnerRule{
 						{Role: OwnerWorkerLeg, HostColumns: []string{"worker_id"}},
@@ -290,6 +296,7 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 			Operations: []WriteOperation{
 				{
 					Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
+					Label: "Change a row", Several: "Change rows", Chat: ChatItem{Step: true},
 					ID: "dual_coord.insert",
 					Owner: []WriteOwnerRule{
 						{Role: OwnerCoordinatorWorkers},
@@ -321,6 +328,23 @@ func TestAuthorizeWriteStrictTargetPolicyAndInFlightPreservation(t *testing.T) {
 	if !decWorkerTarget.Allowed || decWorkerTarget.OwnerRole != OwnerCoordinatorWorkers {
 		t.Fatalf("worker target = %+v, want OwnerCoordinatorWorkers", decWorkerTarget)
 	}
+	for what, tc := range map[string]struct {
+		row    map[string]any
+		admits bool
+	}{
+		"by name":                          {map[string]any{"worker_id": "helper"}, true},
+		"started by the same command":      {map[string]any{"worker_id": "w-new"}, true},
+		"without a name":                   {map[string]any{"worker_id": ""}, false},
+		"in a session that is not its own": {map[string]any{"worker_id": "w1", "session_id": "sess-other"}, false},
+	} {
+		got := coord.AuthorizeWrite(dualRel, WriteAttempt{
+			Form: WriteFormInsert, Columns: []string{"note"}, TargetRow: tc.row,
+			Context: WriteContextForegroundSQLite, Mode: WriteModeNormal,
+		})
+		if got.Allowed != tc.admits {
+			t.Errorf("a new row for a worker %s = %+v, want admitted: %t", what, got, tc.admits)
+		}
+	}
 	decSessionTarget := coord.AuthorizeWrite(dualRel, WriteAttempt{
 		Form:      WriteFormInsert,
 		Columns:   []string{"note"},
@@ -343,6 +367,7 @@ func TestWriteOperationHostDefaultsValidation(t *testing.T) {
 	base := func(hostDefaults []string, defaults map[string]any) *WriteOperation {
 		return &WriteOperation{
 			Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
+			Label: "Change a row", Several: "Change rows", Chat: ChatItem{Step: true},
 			ID:           "workers.insert",
 			Owner:        []WriteOwnerRule{{Role: OwnerCoordinatorSession}},
 			Forms:        []WriteFormSpec{{Kind: WriteFormInsert}},
@@ -384,6 +409,7 @@ func TestJobColumnValidationAndOwnership(t *testing.T) {
 			Operations: []WriteOperation{
 				{
 					Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
+					Label: "Change a row", Several: "Change rows", Chat: ChatItem{Step: true},
 					ID:        "path_reservations.release",
 					Owner:     []WriteOwnerRule{{Role: OwnerWorkerLeg}},
 					Forms:     []WriteFormSpec{{Kind: WriteFormDelete}},
@@ -478,6 +504,7 @@ func TestWriteSpecOutcomeNotices(t *testing.T) {
 		OutcomeNotices: map[string]string{"blocked": "held by another worker"},
 		Operations: []WriteOperation{{
 			Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
+			Label: "Change a row", Several: "Change rows", Chat: ChatItem{Step: true},
 			ID:      "t.insert",
 			Owner:   []WriteOwnerRule{{Role: OwnerWorkerLeg}},
 			Forms:   []WriteFormSpec{{Kind: WriteFormInsert}},
@@ -515,6 +542,7 @@ func TestAnInsertSaysWhenItsHostKeyIsKnown(t *testing.T) {
 	} {
 		op := WriteOperation{
 			Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
+			Label: "Change a row", Several: "Change rows", Chat: ChatItem{Step: true},
 			ID: "notes.insert", Owner: []WriteOwnerRule{{Role: OwnerSelfSession}}, Forms: []WriteFormSpec{{Kind: WriteFormInsert}},
 			Settles: SettleCommit, Service: "github.com/lycaon/lycaon/internal/findings.(*RowService).Apply", Effect: EffectHostState,
 			Ask: AskAllowed, StableKey: []string{"id"}, PermanentRows: true, ImmutableRows: true,
@@ -539,6 +567,7 @@ func TestADiscriminatorNamesValuesOfItsColumn(t *testing.T) {
 			Columns: map[string]WriteColumnSpec{"id": {Authority: ColumnHost}, "stop": {Authority: ColumnAgent, Values: []string{"requested", "withdrawn"}}},
 			Operations: []WriteOperation{{
 				Approval: RowApproval{Unjudged: "a fixture"}, Facts: []OperationFact{},
+				Label: "Change a row", Several: "Change rows", Chat: ChatItem{Step: true},
 				ID: "rows.stop", Owner: []WriteOwnerRule{{Role: OwnerSelfSession}}, Forms: []WriteFormSpec{{Kind: WriteFormUpdate, Columns: []string{"stop"}}},
 				Discriminator: &WriteDiscriminator{Column: "stop", Values: tc.own},
 				Settles:       SettleCommit, Service: "github.com/lycaon/lycaon/internal/findings.(*RowService).Apply", Effect: EffectHostState,

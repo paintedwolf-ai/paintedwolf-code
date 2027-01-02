@@ -116,6 +116,10 @@ type ToolInvocationOut struct {
 	recordsWritten   []string
 	// operations are the row operations the call carried out.
 	operations []string
+	// workerStarts are the workers that those rows gave a round.
+	workerStarts []api.WorkerDispatch
+	// notes are what those rows told the coordinator.
+	notes []api.CoordinatorNote
 	// TurnEffect is what an applied record did to the turn of the call.
 	TurnEffect *TurnEffect
 	// OwnerInvoked is set at the handler boundary.
@@ -124,10 +128,6 @@ type ToolInvocationOut struct {
 	OwnerRef string
 	// Facts carries the structured outcome.
 	Facts guidance.ToolResultFacts
-	// Dispatch is a producer-stated worker enqueue outcome.
-	Dispatch *api.WorkerDispatch
-	// Instruction is what an instruction to a worker did.
-	Instruction *api.WorkerInstructReceipt
 	// Completion is a producer-stated lifecycle completion outcome.
 	WorkerReport     *api.WorkerReportAcceptance
 	Completion       *api.ToolCompletion
@@ -391,7 +391,7 @@ type InvocationSource struct {
 	WorkerBaselinePath string
 	// WorkerSourceRoots are primary roots captured into the private branch.
 	WorkerSourceRoots []string
-	// BranchWorkspace validates and prepares the branch.
+	// BranchWorkspace validates the branch.
 	BranchWorkspace BranchWorkspace
 	WorkerCoord     WorkerWriteCoordinator
 	// MutationRecorder accrues writes for the next rewind checkpoint.
@@ -506,6 +506,9 @@ type InvocationFiles struct {
 	PathGrantsSource func(session, project string) []pathgrant.Path `json:"-"`
 	// PersonalPlaces are the person's own folders closed to programs of this call.
 	PersonalPlaces confine.PersonalPlaces
+	// ChangeRule is the project rule that forbids this call to change the
+	// project's files, or nil.
+	ChangeRule *ProjectChangeRule
 	// PathRules are the path rules that hold for a program of this call.
 	PathRules []pathrule.Rule
 	// ClosedPlaces are those rules for the files that the host itself opens,

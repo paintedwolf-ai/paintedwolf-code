@@ -116,7 +116,7 @@ const emptyLedgerCounts = {
 const completeOverview: SecurityOverview = {
   project_id: "proj-1",
   enabled: true,
-  baseline: { snapshot_id: "snap-1", created_at: "2026-01-01T09:41:00Z", file_count: 10, unobserved_directories: 0 },
+  baseline: { snapshot_id: "snap-1", created_at: "2026-01-01T09:41:00Z", file_count: 10, unobserved_paths: 0 },
   last_full: { assessment_id: "a0", requested_at: "2026-01-02T13:00:00Z", started_at: "2026-01-02T13:00:00Z", completed_at: "2026-01-02T14:02:00Z", coverage_status: "complete", members: [] },
   scanners: [
     { id: "opengrep-sast", label: "Static analysis", categories: ["sast"], available: true, running: false, watching: true, pass_superseded: false },
@@ -848,6 +848,29 @@ describe("SecurityFindingsPane", () => {
     });
   });
 
+  it("loads once when it opens after a scan reported, and again when one reports", async () => {
+    const reported: CodeScanEvent = { scan_id: "scan-1", categories: ["sast"], status: "complete", findings_count: 2, long_running: false };
+    const listeners = new Set<(event: CodeScanEvent) => void>();
+    const appStore = createAppStore();
+    appStore.actions.setSidecarStatus("connected");
+    render(() => (
+      <SecurityFindingsPane
+        appStore={appStore}
+        projectId="proj-1"
+        liveScan={reported}
+        subscribeCodeScans={(listener) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        }}
+      />
+    ));
+    const reads = () => [client.listCodeScans, client.getProjectSecurity, client.queryProjectFindings].map((read) => read.mock.calls.length);
+    await waitFor(() => expect(reads()).toEqual([1, 1, 1]));
+
+    for (const listener of listeners) listener({ ...reported, scan_id: "scan-2" });
+    await waitFor(() => expect(reads()).toEqual([2, 2, 2]));
+  });
+
   it("treats an empty completed findings query as loaded", async () => {
     useScanPollClock();
     const runningScan: CodeScan = {
@@ -1219,7 +1242,7 @@ describe("SecurityFindingsPane", () => {
   it("qualifies a bounded pass", async () => {
     client.getProjectSecurity.mockResolvedValue({
       ...completeOverview,
-      baseline: { ...completeOverview.baseline!, unobserved_directories: 2 },
+      baseline: { ...completeOverview.baseline!, unobserved_paths: 2 },
       last_full: { ...completeOverview.last_full!, coverage_status: "bounded" },
     });
     await renderPane();

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -38,9 +39,14 @@ type Resolved struct {
 	ToolOutput bool
 }
 
-// EffectLocation returns descriptor-relative path authority.
+// EffectLocation returns descriptor-relative path authority. ScopeRel is empty
+// for the root folder itself of a worker, the scratch area or an outside grant.
 func (r Resolved) EffectLocation() fseffect.Location {
-	return fseffect.Location{Root: r.Root.Path, Rel: filepath.FromSlash(r.ScopeRel)}
+	rel := r.ScopeRel
+	if rel == "" {
+		rel = "."
+	}
+	return fseffect.Location{Root: r.Root.Path, Rel: filepath.FromSlash(rel)}
 }
 
 // controlPlaneReject refuses an absolute or resolved path inside the host state
@@ -211,7 +217,8 @@ func ResolveReview(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolCont
 }
 
 // ResolveReviewEntry is ResolveReview for a place whose own entry counts, as in
-// the Git index. A symbolic link there is not followed, so it can lead nowhere.
+// the Git index. A symbolic link there is not followed, so it can lead nowhere,
+// and the index can still hold an entry whose folder has become a file.
 func ResolveReviewEntry(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
 	folder, err := ResolveReview(ctx, b, tctx, filepath.Dir(modelPath))
 	if err == nil {
@@ -225,7 +232,26 @@ func ResolveReviewEntry(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 			}
 		}
 	}
-	return ResolveReview(ctx, b, tctx, modelPath)
+	resolved, err := ResolveReview(ctx, b, tctx, modelPath)
+	if errors.Is(err, syscall.ENOTDIR) {
+		return belowFile(ctx, b, tctx, modelPath)
+	}
+	return resolved, err
+}
+
+// belowFile is the place of an entry whose folder has become a file. Nothing
+// can lie there, so the limits of that file decide about it.
+func belowFile(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
+	above := filepath.Dir(modelPath)
+	file, err := ResolveReview(ctx, b, tctx, above)
+	if errors.Is(err, syscall.ENOTDIR) && above != filepath.Dir(above) {
+		file, err = belowFile(ctx, b, tctx, above)
+	}
+	if err != nil {
+		return Resolved{}, err
+	}
+	entry := ChildResolved(tctx, file, filepath.Base(modelPath))
+	return entry, ReachedEntryReject(entry, modelPath)
 }
 
 // resolveMutationScope resolves a write that follows the links above the entry.
@@ -547,11 +573,8 @@ func mapResolveErr(tctx tools.ToolContext, err error, modelPath string) error {
 
 // surveyPathEscapeReject refuses a path outside the attached folders.
 func surveyPathEscapeReject(tctx tools.ToolContext, modelPath string) error {
-	place := modelPath
-	if !filepath.IsAbs(place) {
-		place = filepath.Join(tctx.ActiveRootPath(), place)
-	}
-	return pathEscapeReject(modelPath, appStorage(tctx, place, false))
+	place := projectroot.LeadsTo(tctx.Source.Roots, tctx.Source.ActiveRootID, modelPath)
+	return pathEscapeReject(modelPath, place != "" && appStorage(tctx, place, false))
 }
 
 // appStorageReject refuses a path already found in the app's own storage,

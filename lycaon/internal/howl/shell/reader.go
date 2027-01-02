@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -160,9 +161,13 @@ func (r *Reader) BeginImplicit(text string) error {
 	return r.BeginImplicitMode(text, "")
 }
 
+func (p Parameters) mismatch(plan *admit.Plan, missing string) error {
+	return classify(Syntax, &ParameterError{Parameters: len(plan.Params), Values: len(p.Named) + len(p.Positional), Missing: missing})
+}
+
 func (p Parameters) bind(plan *admit.Plan) ([]any, map[string]any, error) {
 	if len(p.Named)+len(p.Positional) != len(plan.Params) {
-		return nil, nil, fail(Syntax, "parameter count")
+		return nil, nil, p.mismatch(plan, "")
 	}
 	args := make([]any, len(plan.Params))
 	named := map[string]any{}
@@ -179,12 +184,12 @@ func (p Parameters) bind(plan *admit.Plan) ([]any, map[string]any, error) {
 			var ok bool
 			v, ok = p.Named[name[1:]]
 			if !ok {
-				return nil, nil, fail(Syntax, "missing parameter")
+				return nil, nil, p.mismatch(plan, name)
 			}
 			named[name] = v
 			args[i] = sql.Named(name[1:], v)
 		default:
-			return nil, nil, fail(Syntax, "unsupported parameter")
+			return nil, nil, classify(Syntax, &ParameterError{Parameters: len(plan.Params), Values: len(plan.Params), Missing: cmp.Or(name, "?"), OtherForm: true})
 		}
 		switch x := v.(type) {
 		case nil, int64:

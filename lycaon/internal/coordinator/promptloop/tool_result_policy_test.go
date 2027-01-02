@@ -35,7 +35,7 @@ func TestOps8ToolResultPolicyControlsEveryDeliveredCapture(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			reg := toolstest.NewRegistry()
-			testutil.FailErr(t, "register captured tool", reg.Register("recall", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+			testutil.FailErr(t, "register captured tool", reg.Register("skills_read", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 				tctx.Effects.Out.AddShownFire(tools.ShownFire{ID: "fire"})
 				return "unreviewed-secret", nil
 			}))
@@ -47,7 +47,7 @@ func TestOps8ToolResultPolicyControlsEveryDeliveredCapture(t *testing.T) {
 				Closeout: CloseoutDeps{
 					EvaluateContentAnchor: func(_ context.Context, _ *api.Session, anchor string, observation oar.ContentObservation, tool string, args map[string]any) (*guidance.Refusal, bool) {
 						seen++
-						if anchor != oar.AnchorContentToolResult || tool != "recall" || args["query"] != "observed-input" || len(observation.Segments) != 1 || !strings.Contains(observation.Segments[0].Content, "unreviewed-secret") {
+						if anchor != oar.AnchorContentToolResult || tool != "skills_read" || args["query"] != "observed-input" || len(observation.Segments) != 1 || !strings.Contains(observation.Segments[0].Content, "unreviewed-secret") {
 							t.Fatalf("[OAR-PROF-2] incomplete result occurrence: anchor=%s tool=%s args=%v segments=%v", anchor, tool, args, observation.Segments)
 						}
 						if block {
@@ -58,7 +58,7 @@ func TestOps8ToolResultPolicyControlsEveryDeliveredCapture(t *testing.T) {
 				},
 			})
 			out := loop.Batch.executeOneToolCall(t.Context(), &api.Session{ID: "session"}, "session", "", nil,
-				api.ToolCall{ID: "call", Name: "recall", Args: map[string]any{"query": "observed-input"}},
+				api.ToolCall{ID: "call", Name: "skills_read", Args: map[string]any{"query": "observed-input"}},
 				tools.ToolContext{
 					Identity: tools.InvocationIdentity{SessionID: "session",
 						Agent: "coordinator"},

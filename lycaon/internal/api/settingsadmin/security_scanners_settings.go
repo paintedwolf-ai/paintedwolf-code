@@ -23,42 +23,44 @@ func (s *Handler) HandleUpdateSecurityScannersSettings(w http.ResponseWriter, r 
 		return
 	}
 
-	overlay := s.Service.SecurityScanners.UserOverlay()
+	_, enabledSent := raw["enabled"]
+	_, scopeSent := raw["landed_change_scope"]
+	_, verifySent := raw["source_verify"]
+	if raw["landed_change_scope"] != nil {
+		if reason := settings.ValidateLandedChangeScope(string(req.LandedChangeScope)); reason != "" {
+			s.responses.InvalidField(w, "landed_change_scope", reason)
+			return
+		}
+	}
+	if raw["source_verify"] != nil {
+		if reason := settings.ValidateSourceVerify(string(req.SourceVerify)); reason != "" {
+			s.responses.InvalidField(w, "source_verify", reason)
+			return
+		}
+	}
 
-	if _, ok := raw["enabled"]; ok {
-		if raw["enabled"] == nil {
+	if err := s.Service.SecurityScanners.UpdateGlobal(func(overlay *settings.SecurityScannersUserOverlay) {
+		if enabledSent {
 			overlay.Enabled = nil
-		} else {
-			v := req.Enabled
-			overlay.Enabled = &v
+			if raw["enabled"] != nil {
+				overlay.Enabled = &req.Enabled
+			}
 		}
-	}
-	if _, ok := raw["landed_change_scope"]; ok {
-		if raw["landed_change_scope"] == nil {
+		if scopeSent {
 			overlay.LandedChangeScope = nil
-		} else {
-			if reason := settings.ValidateLandedChangeScope(string(req.LandedChangeScope)); reason != "" {
-				s.responses.InvalidField(w, "landed_change_scope", reason)
-				return
+			if raw["landed_change_scope"] != nil {
+				v := strings.TrimSpace(string(req.LandedChangeScope))
+				overlay.LandedChangeScope = &v
 			}
-			v := strings.TrimSpace(string(req.LandedChangeScope))
-			overlay.LandedChangeScope = &v
 		}
-	}
-	if _, ok := raw["source_verify"]; ok {
-		if raw["source_verify"] == nil {
+		if verifySent {
 			overlay.SourceVerify = nil
-		} else {
-			if reason := settings.ValidateSourceVerify(string(req.SourceVerify)); reason != "" {
-				s.responses.InvalidField(w, "source_verify", reason)
-				return
+			if raw["source_verify"] != nil {
+				v := strings.TrimSpace(string(req.SourceVerify))
+				overlay.SourceVerify = &v
 			}
-			v := strings.TrimSpace(string(req.SourceVerify))
-			overlay.SourceVerify = &v
 		}
-	}
-
-	if err := s.Service.SecurityScanners.PutGlobal(overlay); err != nil {
+	}); err != nil {
 		s.responses.InternalError(w, r, err)
 		return
 	}

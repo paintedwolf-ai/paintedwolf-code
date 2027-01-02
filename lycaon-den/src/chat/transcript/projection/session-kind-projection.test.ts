@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Message } from "../../../api/types.ts";
-import { asWorkerChildSession, checkInTools, checkInTranscript, questionTranscript, transcriptCatalog } from "../test/transcript-catalog.ts";
+import { asWorkerChildSession, noteResult, noteTranscript, questionTranscript, transcriptCatalog } from "../test/transcript-catalog.ts";
 import { createTranscriptDisplayProjector } from "./transcript-display-projection.ts";
 import type { DisplayTranscriptItem } from "./transcript-item-model.ts";
 
@@ -89,84 +89,61 @@ describe("a round's close-out", () => {
   });
 });
 
-describe("check-in notes", () => {
-  const tools = checkInTools("note");
+describe("notes to the coordinator", () => {
+  const notesOf = (items: readonly DisplayTranscriptItem[]) =>
+    items.flatMap((item) => item.kind === "assistant" && item.note ? [item] : []);
 
-  it("has a note tool in the catalog", () => {
-    expect(tools.length).toBeGreaterThan(0);
-  });
-
-  for (const tool of tools) {
-    for (const count of [0, 1, 3]) {
-      it(`splits a round with ${count} ${tool.tool} check-ins into ${count + 1} activity groups and ${count} notes`, () => {
-        const items = project(asWorkerChildSession(checkInTranscript(tool, count)), false);
-        const groups = items.filter((item) => item.kind === "activity_group");
-        const notes = items.flatMap((item) => item.kind === "assistant" && item.note ? [item] : []);
-        expect(groups).toHaveLength(count + 1);
-        expect(notes.map((note) => note.text)).toEqual(Array.from({ length: count }, (_, i) => `Check-in ${i + 1}`));
-        expect(items.map((item) => item.kind)).toEqual([
-          "user",
-          ...Array.from({ length: count }, () => ["activity_group", "assistant"]).flat(),
-          "activity_group",
-        ]);
-        expect(groups.every((group) => group.kind === "activity_group" &&
-          group.entries.every((entry) => entry.kind !== "tool" || entry.part.tool !== tool.tool))).toBe(true);
-      });
-    }
-
-    it(`carries ${tool.tool}'s reply request as a typed fact`, () => {
-      const [asking] = project(checkInTranscript(tool, 1, true), false)
-        .flatMap((item) => item.kind === "assistant" && item.note ? [item] : []);
-      const [telling] = project(checkInTranscript(tool, 1, false), false)
-        .flatMap((item) => item.kind === "assistant" && item.note ? [item] : []);
-      expect(asking?.note).toEqual({ needsReply: true });
-      expect(telling?.note).toEqual({ needsReply: false });
-    });
-
-    it(`keeps a refused ${tool.tool} call as an activity`, () => {
-      const messages = checkInTranscript(tool, 1).map((message): Message =>
-        message.tool_result?.tool === tool.tool
-          ? { ...message, tool_result: { ...message.tool_result, outcome: "rejected" } }
-          : message);
-      const items = project(messages, false);
-      expect(items.some((item) => item.kind === "assistant" && item.note)).toBe(false);
-      expect(items.map((item) => item.kind)).toEqual(["user", "activity_group"]);
-      const group = items[1]!;
-      expect(
-        group.kind === "activity_group" &&
-        group.entries.some((entry) => entry.kind === "tool" && entry.part.tool === tool.tool),
-      ).toBe(true);
+  for (const count of [0, 1, 3]) {
+    it(`splits a round with ${count} notes into ${count + 1} activity groups`, () => {
+      const items = project(asWorkerChildSession(noteTranscript(count)), false);
+      expect(notesOf(items).map((note) => note.text)).toEqual(Array.from({ length: count }, (_, i) => `Note ${i + 1}`));
+      expect(items.map((item) => item.kind)).toEqual([
+        "user",
+        ...Array.from({ length: count }, () => ["activity_group", "assistant"]).flat(),
+        "activity_group",
+      ]);
     });
   }
+
+  it("carries the reply request", () => {
+    expect(notesOf(project(noteTranscript(1, true), false))[0]?.note).toEqual({ needsReply: true });
+    expect(notesOf(project(noteTranscript(1, false), false))[0]?.note).toEqual({ needsReply: false });
+  });
+
+  /** The round with its one note's result changed. */
+  const changed = (change: (result: NonNullable<Message["tool_result"]>) => Partial<NonNullable<Message["tool_result"]>>) =>
+    noteTranscript(1).map((message): Message => message.tool_result?.notes
+      ? { ...message, tool_result: { ...message.tool_result, ...change(message.tool_result) } }
+      : message);
+
+  it("keeps the command's row when the call also did something else", () => {
+    const { command_program: program } = noteResult("");
+    const [activity] = program!.activities!;
+    for (const messages of [
+      changed(() => ({ records_changed: ["notes", "plan"] })),
+      changed(() => ({ command_program: { ...program!, activities: [activity!, { ...activity!, id: "activity-2" }] } })),
+      changed(() => ({ command_program: { ...program!, activities: [{ ...activity!, execution_count: 2 }] } })),
+    ]) {
+      const items = project(messages, false);
+      expect(items.map((item) => item.kind)).toEqual(["user", "activity_group", "assistant", "activity_group"]);
+      expect(items[1]!.kind === "activity_group" && items[1]!.entries).toHaveLength(2);
+    }
+  });
+
+  it("draws every note of one command, each under a key of its own", () => {
+    const notes = notesOf(project(changed(() => ({ notes: [{ text: "First" }, { text: "Second", needs_reply: true }] })), false));
+    expect(notes.map((note) => [note.text, note.note?.needsReply])).toEqual([["First", false], ["Second", true]]);
+    expect(new Set(notes.map((note) => note.key)).size).toBe(2);
+  });
 });
 
-describe("check-in questions", () => {
-  const tools = checkInTools("question");
-
-  it("has a question tool in the catalog", () => {
-    expect(tools.length).toBeGreaterThan(0);
+describe("questions to the coordinator", () => {
+  it("keeps the asking command in its group and ends the interval at the answer's question card", () => {
+    const messages = asWorkerChildSession(questionTranscript());
+    const answer = messages.find((message) => message.kind === "worker_decision_answer")!;
+    const items = project(messages, false);
+    expect(items.map((item) => item.kind)).toEqual(["user", "activity_group", "workflow_feedback", "activity_group"]);
+    expect(items[2]).toMatchObject({ kind: "workflow_feedback", key: answer.id, meta: answer.workflow_feedback });
+    expect(items.filter((item) => item.kind === "user")).toHaveLength(1);
   });
-
-  for (const tool of tools) {
-    it(`keeps a ${tool.tool} call in its group and ends the interval at the answer's question card`, () => {
-      const messages = asWorkerChildSession(questionTranscript(tool));
-      const answer = messages.find((message) => message.kind === "worker_decision_answer")!;
-      const items = project(messages, false);
-      expect(items.map((item) => item.kind)).toEqual(["user", "activity_group", "workflow_feedback", "activity_group"]);
-      const group = items[1]!;
-      expect(group.kind === "activity_group" &&
-        group.entries.some((entry) => entry.kind === "tool" && entry.part.tool === tool.tool)).toBe(true);
-      expect(items[2]).toMatchObject({ kind: "workflow_feedback", key: answer.id, meta: answer.workflow_feedback });
-      expect(items.filter((item) => item.kind === "user")).toHaveLength(1);
-    });
-
-    it(`draws a waiting ${tool.tool} call as a running tool row in its group`, () => {
-      const waiting = questionTranscript(tool).filter((message) =>
-        !(message.role === "tool" && message.tool_result?.tool === tool.tool) && !message.workflow_feedback && !message.id.startsWith("w1"));
-      const group = project(waiting, true).at(-1)!;
-      expect(group.kind === "activity_group" && group.entries.at(-1)).toMatchObject({
-        kind: "tool", part: { tool: tool.tool, status: "running" },
-      });
-    });
-  }
 });

@@ -61,6 +61,7 @@ func TestImplementerReservesAndReleasesPathsAsRows(t *testing.T) {
 		commandCall(uuid.NewString(), deleteSQL("src/a.go")),
 		delivers("complete", "Checked reservations"),
 	)
+	f.account("first worker read")
 	f.start("worker-b", "implementer", "Check reservations")
 	f.drain()
 
@@ -133,6 +134,7 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 		changesFile("src/b.go"),
 		delivers("complete", "Round 1 done"),
 	)
+	f.account("first worker read")
 	f.start("worker-b", "implementer", "Reserve paths")
 	f.drain()
 
@@ -382,6 +384,7 @@ func TestPathReservationNoticesAcrossSQLiteJSONPipeAndPython(t *testing.T) {
 	}
 	calls = append(calls, delivers("complete", "Tested sqlite3 -json, pipe, and python"))
 	f.scripts.Push("implementer", calls...)
+	f.account("first worker read")
 	f.start("worker-b", "implementer", "Exercise all entry points")
 	f.drain()
 
@@ -500,6 +503,7 @@ func TestPathReservationLeadingSpaceRoundTripThroughRecordsDB(t *testing.T) {
 	// (free while A still holds ' keep.go').
 	reserveB := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES (' foo.go'), ('keep.go')"`)
 	f.scripts.Push("implementer", reserveB, changesFile(" foo.go"), delivers("complete", "Worker B reserved ' foo.go' and neighbor keep.go"))
+	f.account("first worker read")
 	f.start("worker-b", "implementer", "Reserve released ' foo.go' and neighbor keep.go")
 	f.drain()
 

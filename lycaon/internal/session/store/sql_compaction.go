@@ -6,8 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/timelayout"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/messageview"
@@ -233,7 +234,7 @@ func (s *sqlCompaction) ReadHistorySnapshot(ctx context.Context, sessionID strin
 			return HistorySnapshot{}, err
 		}
 	}
-	var earlier []MessageSpan
+	var earlier EarlierMessages
 	if truncated && len(canonical) != 0 {
 		spans, err := qtx.ListEarlierMessageSpans(ctx, db.ListEarlierMessageSpansParams{
 			SessionID: sessionID, BeforeOrd: canonical[0].Ord,
@@ -242,7 +243,13 @@ func (s *sqlCompaction) ReadHistorySnapshot(ctx context.Context, sessionID strin
 			return HistorySnapshot{}, err
 		}
 		for _, span := range spans {
-			earlier = append(earlier, MessageSpan{First: span.FirstOrd, Last: span.LastOrd})
+			earlier.Spans = append(earlier.Spans, MessageSpan{First: span.FirstOrd, Last: span.LastOrd})
+		}
+		earlier.ReportOrds, err = qtx.ListEarlierWorkerReportOrds(ctx, db.ListEarlierWorkerReportOrdsParams{
+			SessionID: sessionID, BeforeOrd: canonical[0].Ord,
+		})
+		if err != nil {
+			return HistorySnapshot{}, err
 		}
 	}
 	byID := make(map[string]api.Message, len(canonical))
@@ -337,6 +344,7 @@ func completeLeadingExchangeTx(ctx context.Context, qtx *db.Queries, sessionID s
 		leading := make([]api.Message, 0, len(prefix)-1+drop)
 		leading = append(leading, prefix[1:]...)
 		leading = append(leading, canonical[:drop]...)
+		leading = api.DropMisplacedWorkerCards(append([]api.Message{prefix[0]}, leading...))[1:]
 		exchangeClosed := drop < len(canonical)
 		if validLeadingExchangeOpener(prefix[0], leading, exchangeClosed) {
 			combined := make([]api.Message, 0, len(prefix)+len(canonical))

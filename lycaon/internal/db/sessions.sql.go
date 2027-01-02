@@ -1623,6 +1623,41 @@ func (q *Queries) ListEarlierMessageSpans(ctx context.Context, arg ListEarlierMe
 	return items, nil
 }
 
+const listEarlierWorkerReportOrds = `-- name: ListEarlierWorkerReportOrds :many
+SELECT ord FROM messages
+WHERE session_id = ?1 AND ord > 0 AND ord < ?2
+  AND worker_summary_json IS NOT NULL AND worker_summary_json != ''
+ORDER BY ord
+`
+
+type ListEarlierWorkerReportOrdsParams struct {
+	SessionID string `json:"session_id"`
+	BeforeOrd int64  `json:"before_ord"`
+}
+
+func (q *Queries) ListEarlierWorkerReportOrds(ctx context.Context, arg ListEarlierWorkerReportOrdsParams) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listEarlierWorkerReportOrds, arg.SessionID, arg.BeforeOrd)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var ord int64
+		if err := rows.Scan(&ord); err != nil {
+			return nil, err
+		}
+		items = append(items, ord)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLatestFinishedTurns = `-- name: ListLatestFinishedTurns :many
 SELECT session_id, CAST(MAX(completed_at) AS TEXT) AS last_finished_at
 FROM turns

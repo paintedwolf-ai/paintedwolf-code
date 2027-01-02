@@ -26,6 +26,8 @@ func TestProgressPrerequisiteRecoveryUsesCurrentScopedFacts(t *testing.T) {
 		{name: "pending finish", code: "PROGRESS_RECONCILIATION_REQUIRED", state: progress.PrerequisiteState{SessionID: "session", RootSessionID: "root", Reconciliation: &progress.Reconciliation{Unaccounted: []progress.UnaccountedResult{{Handle: "fixer#1"}}}}},
 		{name: "worker finish exemption", code: "PROGRESS_RECONCILIATION_REQUIRED", state: progress.PrerequisiteState{SessionID: "session", RootSessionID: "root", WorkerChild: true, Reconciliation: &progress.Reconciliation{Unaccounted: []progress.UnaccountedResult{{Handle: "fixer#1"}}}}, allowed: true},
 		{name: "read failed", code: "PROGRESS_MISSING", failure: errors.New("snapshot unavailable")},
+		{name: "unread checklist", code: "PROGRESS_MISSING", state: progress.PrerequisiteState{SessionID: "session", RootSessionID: "root", Unread: errors.New("store offline")}},
+		{name: "unread waits", code: "PROGRESS_RECONCILIATION_REQUIRED", state: progress.PrerequisiteState{SessionID: "session", RootSessionID: "root", Unread: errors.New("store offline")}},
 		{name: "wrong session", code: "PROGRESS_MISSING", state: progress.PrerequisiteState{SessionID: "other", RootSessionID: "root", OpenSteps: 1}},
 		{name: "missing root", code: "PROGRESS_MISSING", state: progress.PrerequisiteState{SessionID: "session", OpenSteps: 1}},
 		{name: "unrelated code", code: "WRITE_SCOPE_DENIED", failure: errors.New("must not load unrelated state")},

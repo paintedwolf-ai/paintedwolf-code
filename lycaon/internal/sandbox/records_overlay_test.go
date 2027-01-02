@@ -26,15 +26,15 @@ func TestAProfileGrantsTheWritesOfItsTools(t *testing.T) {
 		testutil.FailErr(t, "read "+body, json.Unmarshal(raw, &stored))
 		return cloneToolProfiles([]ToolProfile{stored})[0]
 	}
-	const start, stop, ahead = "workers.insert", "workers.stop", "workers.results_ahead"
+	const instruct, start, stop, ahead = "instructions.insert", "workers.insert", "workers.stop", "workers.results_ahead"
 	profiles := []struct {
 		body string
 		want []string
 	}{
 		{"tools:\n  command: sticky\n", nil},
-		{"tools:\n  command: sticky\n  task: sticky\n", []string{start}},
+		{"tools:\n  command: sticky\n  task: sticky\n", []string{instruct, start}},
 		{"tools:\n  worker_*: sticky\n", []string{stop}},
-		{"tools:\n  task: sticky\n  worker_cancel: sticky\nrecord_write_operations: [workers.results_ahead]\n", []string{start, ahead, stop}},
+		{"tools:\n  task: sticky\n  worker_cancel: sticky\nrecord_write_operations: [workers.results_ahead]\n", []string{instruct, start, ahead, stop}},
 		{"tools:\n  task: sticky\n  worker_cancel: sticky\ndeny_tools: [task]\n", []string{stop}},
 	}
 	granted := func(live ToolProfile, frozen *ToolProfile) []string {
@@ -75,10 +75,10 @@ func TestReleasedV102SelectorExpansionAndCatalogJoin(t *testing.T) {
 
 	// Released denials expand handoff_* strictly against the frozen v1.0.2 inventory
 	// and joins to validated catalog operation IDs: removes path_reservations.* and
-	// workers.insert while retaining deliveries.insert and shared_findings.insert.
+	// what starts and continues a worker while retaining deliveries.insert and shared_findings.insert.
 	denied, err := TranslateReleasedSelectors([]string{"delegate_dispatch", "delegate_status", "handoff_*"}, nil, catalog, toolcontract.Retired)
 	testutil.FailErr(t, "TranslateReleasedSelectors", err)
-	wantDenied := []string{"path_reservations.release", "path_reservations.reserve", "workers.insert"}
+	wantDenied := []string{"instructions.insert", "path_reservations.release", "path_reservations.reserve", "workers.insert"}
 	if !slices.Equal(denied, wantDenied) {
 		t.Fatalf("denied operations = %v, want %v", denied, wantDenied)
 	}

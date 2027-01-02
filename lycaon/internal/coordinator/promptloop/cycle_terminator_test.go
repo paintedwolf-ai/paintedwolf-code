@@ -162,7 +162,7 @@ func TestUnreadHoldEndsTheBatchWithItsReason(t *testing.T) {
 			t.Run(fmt.Sprintf("%s unread after %d calls", name, failFrom), func(t *testing.T) {
 				ran := 0
 				reg := toolstest.NewRegistry()
-				testutil.FailErr(t, "register web_search", reg.Register("web_search", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				testutil.FailErr(t, "register command", reg.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 					ran++
 					return `{"results":[]}`, nil
 				}))
@@ -178,7 +178,7 @@ func TestUnreadHoldEndsTheBatchWithItsReason(t *testing.T) {
 				})
 				plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: toolcontract.SurfaceAwaitHost}, 1)
 				testutil.FailErr(t, "compile surface", err)
-				calls := []api.ToolCall{{ID: "call-1", Name: "web_search", Args: map[string]any{}}}
+				calls := []api.ToolCall{{ID: "call-1", Name: "command", Args: map[string]any{}}}
 				_, err = loop.Batch.executeToolCallsInTurn(
 					t.Context(), &api.Session{ID: "unread"}, "unread", calls, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "unread"}},
 					[]api.Message{{ID: "assistant-1", Role: api.MessageRoleAssistant, ToolCalls: calls}}, "continue", "assistant-1", toolcontract.SurfaceAwaitHost,
@@ -288,11 +288,11 @@ func TestExecuteToolCallsInTurnEnteringHostHoldEndsCycle(t *testing.T) {
 func runHostHoldBatch(t *testing.T, held *atomic.Bool, surfaceID string, onCall func()) bool {
 	t.Helper()
 	reg := toolstest.NewRegistry()
-	err := reg.Register("web_search", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+	err := reg.Register("command", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 		onCall()
 		return `{"results":[]}`, nil
 	})
-	testutil.FailErr(t, "register web_search", err)
+	testutil.FailErr(t, "register command", err)
 
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
@@ -310,7 +310,7 @@ func runHostHoldBatch(t *testing.T, held *atomic.Bool, surfaceID string, onCall 
 	})
 	sess := &api.Session{ID: "sess-obligation"}
 	assistantID := "assistant-1"
-	calls := []api.ToolCall{{ID: "call-1", Name: "web_search", Args: map[string]any{}}}
+	calls := []api.ToolCall{{ID: "call-1", Name: "command", Args: map[string]any{}}}
 	history := []api.Message{{ID: assistantID, Role: api.MessageRoleAssistant, ToolCalls: calls}}
 	var st *promptLoopTurnState
 	if surfaceID != "" {
@@ -324,7 +324,7 @@ func runHostHoldBatch(t *testing.T, held *atomic.Bool, surfaceID string, onCall 
 		history, "continue", assistantID, surfaceID, st,
 	)
 	breakLoop := batchResult.breakToolLoop
-	testutil.FailErr(t, "execute scan_list around a host hold", err)
+	testutil.FailErr(t, "execute the call around a host hold", err)
 	return breakLoop
 }
 
@@ -371,7 +371,7 @@ func TestWorkerDecisionSettlesUnattemptedCompletion(t *testing.T) {
 		return "asked", nil
 	}))
 	completed := false
-	testutil.FailErr(t, "register completion", reg.Register("wait", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register completion", reg.Register("skills_read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		completed = true
 		return `{ "recorded": true }`, nil
 	}))
@@ -383,7 +383,7 @@ func TestWorkerDecisionSettlesUnattemptedCompletion(t *testing.T) {
 			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
 		},
 	})
-	calls := []api.ToolCall{{ID: "decision", Name: "command"}, {ID: "completion", Name: "wait"}}
+	calls := []api.ToolCall{{ID: "decision", Name: "command"}, {ID: "completion", Name: "skills_read"}}
 	sess := &api.Session{ID: "worker", ParentSessionID: "parent"}
 	history := []api.Message{{ID: "assistant", Role: api.MessageRoleAssistant, ToolCalls: calls}}
 	batchResult, err := loop.Batch.executeToolCallsInTurn(t.Context(), sess, sess.ID, calls, tools.ToolContext{}, history, "implement", "assistant", "", nil)

@@ -54,9 +54,7 @@ func TestExternalLaunchDiskProvenanceControls(t *testing.T) {
 		t.Setenv(configdir.EnvDev, "")
 		t.Setenv(configdir.EnvHarness, "")
 		capture := &launchLogCapture{}
-		prev := slog.Default()
-		slog.SetDefault(slog.New(capture))
-		t.Cleanup(func() { slog.SetDefault(prev) })
+		testutil.SwapLogger(t, slog.New(capture))
 
 		f := newProgramFixture(t)
 		raw, err := f.call(t, t.Context(), `external -- /bin/echo default-ok`)
@@ -73,9 +71,7 @@ func TestExternalLaunchDiskProvenanceControls(t *testing.T) {
 		t.Setenv(configdir.EnvDev, "1")
 		t.Setenv(configdir.EnvHarness, "1")
 		capture := &launchLogCapture{}
-		prev := slog.Default()
-		slog.SetDefault(slog.New(capture))
-		t.Cleanup(func() { slog.SetDefault(prev) })
+		testutil.SwapLogger(t, slog.New(capture))
 
 		f := newProgramFixture(t)
 		raw, err := f.call(t, t.Context(), `external -- /bin/echo provenance-ok`)
@@ -119,9 +115,7 @@ func TestExternalLaunchDiskProvenanceControls(t *testing.T) {
 		t.Setenv(configdir.EnvDev, "1")
 		t.Setenv(configdir.EnvHarness, "1")
 		capture := &launchLogCapture{}
-		prev := slog.Default()
-		slog.SetDefault(slog.New(capture))
-		t.Cleanup(func() { slog.SetDefault(prev) })
+		testutil.SwapLogger(t, slog.New(capture))
 
 		f := newProgramFixture(t)
 		rawMissing, err := f.call(t, t.Context(), `external -- /no/such/binary-bb09-provenance`)

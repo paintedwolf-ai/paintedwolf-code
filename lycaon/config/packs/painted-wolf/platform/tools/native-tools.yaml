@@ -346,7 +346,7 @@ retired_tool_classes:
   edit: [partial_file_change]
   code_rewrite: [partial_file_change]
   task: [task_dispatch, starts_worker_round]
-  delegate_dispatch: [starts_worker_round]
+  delegate_dispatch: [task_dispatch, starts_worker_round]
   verify: [command_surface, execution_receipt, program_execution]
 
 # Subsystem owners whose records no native tool serves.

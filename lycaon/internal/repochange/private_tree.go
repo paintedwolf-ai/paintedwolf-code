@@ -50,13 +50,19 @@ func IsPrivatePath(path string) bool {
 	if settingsoverlay.HasRecoverySegment(path) || settingsoverlay.IsRecoveryOnlyDir(path) {
 		return true
 	}
-	privateTrees.RLock()
-	defer privateTrees.RUnlock()
-	if len(privateTrees.paths) == 0 {
+	if !anyPrivateTree() {
 		return false
 	}
 	path = filepath.ToSlash(filepath.Join(fspath.CanonicalPath(filepath.Dir(path)), filepath.Base(path)))
+	privateTrees.RLock()
+	defer privateTrees.RUnlock()
 	return heldPrivateTreeLocked(path)
+}
+
+func anyPrivateTree() bool {
+	privateTrees.RLock()
+	defer privateTrees.RUnlock()
+	return len(privateTrees.paths) > 0
 }
 
 func heldPrivateTreeLocked(path string) bool {
@@ -91,10 +97,7 @@ func (f *PrivateDirectoryFilter) Contains(name string) bool {
 	if settingsoverlay.HasRecoverySegment(candidate) || settingsoverlay.IsRecoveryOnlyDir(candidate) {
 		return true
 	}
-	privateTrees.RLock()
-	havePrivateTrees := len(privateTrees.paths) != 0
-	privateTrees.RUnlock()
-	if !havePrivateTrees {
+	if !anyPrivateTree() {
 		return false
 	}
 	f.once.Do(func() { f.canonical = fspath.CanonicalPath(f.directory) })

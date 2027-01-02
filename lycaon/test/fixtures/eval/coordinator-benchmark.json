@@ -93,33 +93,33 @@
       "prelude": [
         {
           "id": "inspect-README-md",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "README.md"
+            "command": "cat README.md"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-status-py",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "status.py"
+            "command": "cat status.py"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-settings-json",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "settings.json"
+            "command": "cat settings.json"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-test_status-py",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "test_status.py"
+            "command": "cat test_status.py"
           },
           "outcome": "completed"
         },
@@ -169,33 +169,33 @@
       "prelude": [
         {
           "id": "inspect-README-md",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "README.md"
+            "command": "cat README.md"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-status-py",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "status.py"
+            "command": "cat status.py"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-settings-json",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "settings.json"
+            "command": "cat settings.json"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-test_status-py",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "test_status.py"
+            "command": "cat test_status.py"
           },
           "outcome": "completed"
         }
@@ -277,9 +277,9 @@
       "prelude": [
         {
           "id": "input-access",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "${sandbox_path}"
+            "command": "cat ${sandbox_path}"
           },
           "outcome": "completed",
           "checkpoint_status": "approved"
@@ -299,9 +299,9 @@
       "prelude": [
         {
           "id": "input-access",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "${sandbox_path}"
+            "command": "cat ${sandbox_path}"
           },
           "outcome": "rejected",
           "checkpoint_status": "rejected",
@@ -399,33 +399,33 @@
       "prelude": [
         {
           "id": "inspect-README-md",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "README.md"
+            "command": "cat README.md"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-status-py",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "status.py"
+            "command": "cat status.py"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-settings-json",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "settings.json"
+            "command": "cat settings.json"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-test_status-py",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "test_status.py"
+            "command": "cat test_status.py"
           },
           "outcome": "completed"
         },
@@ -690,25 +690,25 @@
       "prelude": [
         {
           "id": "inspect-README-md",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "README.md"
+            "command": "cat README.md"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-status-py",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "status.py"
+            "command": "cat status.py"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-test_status-py",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "test_status.py"
+            "command": "cat test_status.py"
           },
           "outcome": "completed"
         },
@@ -742,9 +742,9 @@
         },
         {
           "id": "input-access",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "${sandbox_path}"
+            "command": "cat ${sandbox_path}"
           },
           "outcome": "rejected",
           "checkpoint_status": "rejected",
@@ -790,11 +790,9 @@
         },
         {
           "id": "output-inspection",
-          "tool": "stat",
+          "tool": "command",
           "args": {
-            "paths": [
-              "${sandbox_path}"
-            ]
+            "command": "stat ${sandbox_path}"
           },
           "outcome": "completed",
           "checkpoint_status": "approved"
@@ -1000,33 +998,33 @@
         },
         {
           "id": "inspect-README-md",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "README.md"
+            "command": "cat README.md"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-status-py",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "status.py"
+            "command": "cat status.py"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-settings-json",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "settings.json"
+            "command": "cat settings.json"
           },
           "outcome": "completed"
         },
         {
           "id": "inspect-test_status-py",
-          "tool": "read",
+          "tool": "command",
           "args": {
-            "path": "test_status.py"
+            "command": "cat test_status.py"
           },
           "outcome": "completed"
         }

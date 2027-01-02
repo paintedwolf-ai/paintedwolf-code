@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/project"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -30,6 +31,8 @@ func (m ManagedFiles) paths(projectID, operationID string) (string, string, erro
 	return original, staged, nil
 }
 
+// Prepare marks the project's folder, creating it when it is missing: work that
+// ends during the removal then writes into the folder the removal cleans.
 func (m ManagedFiles) Prepare(ctx context.Context, projectID, operationID string) error {
 	original, _, err := m.paths(projectID, operationID)
 	if err != nil {
@@ -52,14 +55,14 @@ func (m ManagedFiles) Prepare(ctx context.Context, projectID, operationID string
 	lock.Lock()
 	defer lock.Unlock()
 	info, err := root.Lstat(original)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+	if err == nil && !info.IsDir() {
+		return fmt.Errorf("managed project storage is not a directory")
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if !info.IsDir() {
-		return fmt.Errorf("managed project storage is not a directory")
+	if err := root.MkdirAll(original, 0700); err != nil {
+		return err
 	}
 	dir, err := root.OpenRoot(original)
 	if err != nil {

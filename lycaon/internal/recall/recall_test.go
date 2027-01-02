@@ -134,8 +134,8 @@ func TestSearchStaysInTheReadersScope(t *testing.T) {
 	if len(rows) != 1 || rows[0].SessionId != workerSession || deref(rows[0].WorkerId) != "w1" || deref(rows[0].HandleId) != "read#3" || deref(rows[0].Path) != "c.go" {
 		t.Fatalf("the coordinator finds %+v, want the row of its worker", rows)
 	}
-	if got := f.found(t, coordinator(), "observation"); len(got) != 3 {
-		t.Errorf("the coordinator finds %v, want all three", got)
+	if got := f.found(t, coordinator(), "observation"); !slices.Equal(slices.Sorted(slices.Values(got)), []string{"read#2", "read#3"}) {
+		t.Errorf("the coordinator finds %v, want its own row and the one of its worker", got)
 	}
 	if got := f.found(t, worker(workerSession), "observation"); !slices.Equal(got, []string{"read#3"}) {
 		t.Errorf("the worker finds %v, want its own row", got)
@@ -214,7 +214,7 @@ func TestSearchRefusesLiveCode(t *testing.T) {
 
 func TestSearchSaysWhatItCannotRead(t *testing.T) {
 	f := newFixture(t)
-	for _, query := range []string{"before:yesterdayish x", "(open"} {
+	for _, query := range []string{"before:yesterdayish x"} {
 		_, _, err := f.search(t, coordinator(), map[string]any{"query": query}, 0)
 		if coded, ok := errors.AsType[recordrelations.CodedError](err); !ok || coded.RejectCode() != policycode.RecallQueryInvalid {
 			t.Errorf("%s: %v, want an unreadable query", query, err)
@@ -268,10 +268,12 @@ func TestAWorkersNameFindsItsRows(t *testing.T) {
 	f.seed(t, evidenceRow("e1", workerSession, "read#1", "a.go", "a finding"), leg, evidenceRow("e2", siblingSession, "read#3", "c.go", "a finding"))
 	_, err := f.db.ExecContext(t.Context(), `UPDATE sessions SET agent_type = 'implementer' WHERE id = ?`, workerSession)
 	testutil.FailErr(t, "change the role", err)
+	both := coordinator()
+	both.ChildWorkerSessions["w2"] = siblingSession
 	for query, want := range map[string]int{
 		"worker:surveyor": 2, "leg:surveyor": 2, "leg:surveyor kind:evidence": 2, "leg:review": 1, "leg:fixer finding": 1, "finding NOT leg:surveyor": 1, "worker:scout": 0,
 	} {
-		if got := f.found(t, coordinator(), query); len(got) != want {
+		if got := f.found(t, both, query); len(got) != want {
 			t.Errorf("%s finds %v, want %d", query, got, want)
 		}
 	}

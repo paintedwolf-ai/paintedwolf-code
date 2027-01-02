@@ -161,26 +161,46 @@ func (s *Service) Apply(ctx context.Context, tx *sql.Tx, c recordcommits.Commit,
 	}
 	// One of the commit's rows says what the plan still asks for.
 	if last >= 0 {
-		out[last].Other = pendingItems(written.Pending)
+		if out[last].Other, err = pendingItems(written.Pending); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
 
-// pendingItems counts the items and lists the first of them.
-func pendingItems(numbers []uint64) string {
-	const listed = 10
-	out := strconv.Itoa(len(numbers))
-	if len(numbers) == 0 {
-		return out
+// listedLabel bounds the part of a label that a list of items shows.
+const listedLabel = 60
+
+// NameItems lists items by the ID of their row, each with its label and, if
+// asked for, its state.
+func NameItems(items []progress.Row, states bool) (string, error) {
+	names := make([]string, len(items))
+	for i, item := range items {
+		number, err := progress.ItemNumber(item.ID)
+		if err != nil {
+			return "", err
+		}
+		label := []rune(item.Label)
+		if len(label) > listedLabel {
+			label = append(label[:listedLabel:listedLabel], '…')
+		}
+		names[i] = strconv.FormatUint(number, 10)
+		if states {
+			names[i] += " " + item.State
+		}
+		names[i] += " " + strconv.Quote(string(label))
 	}
-	names := make([]string, 0, listed+1)
-	for _, n := range numbers[:min(len(numbers), listed)] {
-		names = append(names, strconv.FormatUint(n, 10))
+	return strings.Join(names, ", "), nil
+}
+
+// pendingItems counts the items and names each of them.
+func pendingItems(items []progress.Row) (string, error) {
+	out := strconv.Itoa(len(items))
+	if len(items) == 0 {
+		return out, nil
 	}
-	if len(numbers) > listed {
-		names = append(names, "…")
-	}
-	return out + " (" + strings.Join(names, ", ") + ")"
+	names, err := NameItems(items, false)
+	return out + " (" + names + ")", err
 }
 
 // Committed announces the plan to those who show it.
@@ -282,7 +302,8 @@ func itemFrom(id uint64, row map[string]any) progress.ItemWrite {
 	return item
 }
 
-// checkFrom reads a check, with the artifact the host found for it, if any. A range that does not fit an int is not a page range.
+// checkFrom reads a check, with the artifact the host found for it, if any. A range
+// that does not fit an int is not a page range.
 func checkFrom(id uint64, row map[string]any, about *progress.VerificationArtifact) (progress.CheckWrite, error) {
 	item, err := positive(row["plan_id"])
 	if err != nil {

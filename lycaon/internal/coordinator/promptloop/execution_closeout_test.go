@@ -154,7 +154,7 @@ func TestMidTurnNoteAcrossARestartOnTheRealStore(t *testing.T) {
 	sess, err := messages.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	carrier := api.Message{ID: uuid.NewString(), Role: api.MessageRoleAssistant, Origin: api.MessageOriginModel, Content: "Starting now.",
-		ToolCalls: []api.ToolCall{{ID: "call-1", Name: "recall", Args: map[string]any{"path": "a.go"}}}}
+		ToolCalls: []api.ToolCall{{ID: "call-1", Name: "skills_read", Args: map[string]any{"path": "a.go"}}}}
 	testutil.FailErr(t, "append prompt and carrier", messages.Transcript.AppendMessages(ctx, sess.ID, midTurnUser(), carrier))
 
 	// Each incarnation holds nothing but what it reads back.
@@ -217,7 +217,7 @@ func TestMidTurnNoteAcrossARestartOnTheRealStore(t *testing.T) {
 	if _, err := run(h, history); err != nil {
 		t.Fatalf("first attempt: %v", err)
 	}
-	if len(h.order) != 2 || h.order[0] != "note" || h.order[1] != "recall" {
+	if len(h.order) != 2 || h.order[0] != "note" || h.order[1] != "skills_read" {
 		t.Fatalf("order = %v", h.order)
 	}
 	_, history = restart()

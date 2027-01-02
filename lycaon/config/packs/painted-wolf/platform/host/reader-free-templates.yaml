@@ -28,7 +28,10 @@ templates:
   enrich/overlay-parent-rejected: structural_guidance
   enrich/sqlite3-incomplete: structural_guidance
   enrich/overlay-ready-advisory: structural_guidance
+  enrich/column-forms: structural_guidance
+  enrich/row-faults: structural_guidance
   enrich/worker-repositories: structural_guidance
+  enrich/worker-repositories-unlisted: structural_guidance
   reject/_reject: structural_guidance
   reject/spec-posture-block: structural_guidance
   utility/background-output-unchecked: structural_guidance
@@ -39,6 +42,7 @@ templates:
   utility/reserved-paths-unread: structural_guidance
   utility/source-remove-permanent: structural_guidance
   utility/worker-decision-answer: structural_guidance
+  utility/worker-decision-request: structural_guidance
   agents-md: structural_inject
   blueprint: structural_inject
   execution-state: structural_inject

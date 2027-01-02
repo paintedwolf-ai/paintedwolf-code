@@ -33,9 +33,8 @@ type RecordRequestHost struct {
 	Admission func() recordcommits.Admission
 	// Applied is told of each commit that was settled.
 	Applied func(recordcommits.Record)
-	// Unmatched is told of each statement that succeeded and wrote no row. id
-	// stands for that one statement.
-	Unmatched func(id string, relation recordrelations.Name, form recordrelations.WriteFormKind)
+	// Unmatched is told of each statement that succeeded and wrote no row.
+	Unmatched func(context.Context, UnmatchedWrite)
 	// Settled hears what became of the work a call left for its end.
 	Settled func(context.Context, []recordcommits.Record) error
 	// Ended is told of each commit whose end part changed records.
@@ -43,6 +42,17 @@ type RecordRequestHost struct {
 	// OnOutcomeNotices receives declared outcome notices collected at the end
 	// of a writing tool call, together with records settled at invocation end.
 	OnOutcomeNotices func(recordcommits.CallOutcomeNoticesResult)
+}
+
+// UnmatchedWrite is a statement that succeeded and wrote no row.
+type UnmatchedWrite struct {
+	// ID stands for that one statement.
+	ID       string
+	Relation recordrelations.Name
+	Form     recordrelations.WriteFormKind
+	// Staged says that its transaction holds other rows, so the stored ones are
+	// not those that the statement saw.
+	Staged bool
 }
 
 // AdmitsWrites reports whether the session's mode and the kind of call allow
@@ -228,24 +238,20 @@ func recordFailure(err error) error {
 	}
 }
 
-// beginRequests checks the saved-copy rule and marks the point a failed
-// statement returns to.
-func (s *session) beginRequests(p *admit.Plan, nonPersistable []string) error {
+// beginRequests marks the point a failed statement returns to. A change to
+// records stays where records are kept, so it may hold what was read from them.
+func (s *session) beginRequests(p *admit.Plan) error {
 	if !p.HasRequestWrites() {
 		return nil
 	}
-	sources := nonPersistableExcludingTargets(nonPersistable, p.RequestWrites)
-	if err := s.copyState.checkRequest(p, sources); err != nil {
-		return err
+	if refusal, refused := s.copyState.Refused(); refused {
+		return classify(RecordsCopyRefused, refusal)
 	}
 	written := map[string]map[string]bool{}
 	for o, cols := range p.RequestWriteCols {
 		written[o.Name] = cols
 	}
 	s.records.SetStatement(recordsql.StatementWrite{Form: p.RequestForm, Columns: written, Untrusted: s.result.Untrusted || s.copyState.Untrusted()})
-	s.records.SetCopyCheck(func(relation string, cols []string, vals map[string]any) error {
-		return s.copyState.CheckHostRequest(HostRequest{Table: relation, Columns: cols, Payload: vals}, sources)
-	})
 	s.records.BeginStatementWrite()
 	return nil
 }
@@ -256,14 +262,16 @@ func (s *session) endRequests(ctx context.Context, p *admit.Plan, auto bool, fai
 	if !p.HasRequestWrites() {
 		return failed
 	}
-	s.records.SetCopyCheck(nil)
 	s.records.SetStatement(recordsql.StatementWrite{})
 	switch {
 	case failed == nil:
 		s.records.CommitStatementWrite()
 		if told := s.store.in.Records.host.Unmatched; told != nil && s.records.StatementRows() == 0 {
 			for o := range p.RequestWrites {
-				told(fmt.Sprintf("%s/%d", s.store.in.OperationID, s.statements), recordrelations.Name(o.Name), p.RequestForm)
+				told(ctx, UnmatchedWrite{
+					ID: fmt.Sprintf("%s/%d", s.store.in.OperationID, s.statements), Relation: recordrelations.Name(o.Name), Form: p.RequestForm,
+					Staged: len(s.records.StagedRequests()) > 0,
+				})
 			}
 		}
 	case auto:

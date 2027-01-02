@@ -242,7 +242,7 @@ func TestRetiredToolNameReportsItsCommandForms(t *testing.T) {
 	if data["tool_retired_to_command"] != true || !slices.Contains(forms, "cat") || data["tool_loadable"] != false {
 		t.Fatalf("retired facts = %+v", data)
 	}
-	current := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, api.ToolCall{Name: "task"}, tctx, policycode.ToolNotOffered, nil)
+	current := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, api.ToolCall{Name: "web_search"}, tctx, policycode.ToolNotOffered, nil)
 	if _, retired := toolrejection.AsToolReject(current).Data["tool_retired_to_command"]; retired {
 		t.Fatal("a current tool was reported as retired")
 	}
@@ -284,6 +284,29 @@ func TestRetiredToolNameReportsItsStatement(t *testing.T) {
 				t.Fatalf("fix = %s", rejected.Copy["fix"])
 			}
 		})
+	}
+}
+
+// A worker that calls the tool which started workers is sent to its coordinator
+// and to no statement.
+func TestAWorkersCallToStartAWorkerNamesTheCoordinator(t *testing.T) {
+	programs := toolreach.TableFromPrograms(func(string) bool { return true }).
+		WithRecordsDatabase(`"$db/records.db"`).
+		WithRecordRelations(func(string, string) bool { return true }).
+		WithDatabaseCommands(func(context.Context, []string) bool { return true })
+	for _, parent := range []string{"", "chat"} {
+		tctx := tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: "s", ParentSessionID: parent, Agent: "implementer"},
+			Turn:     tools.InvocationTurn{TurnSurfaceID: "fixture", TurnOfferedToolNames: []string{"command"}, TurnToolPlan: toolsurface.Compile([]string{"command"}, nil), TurnPrograms: programs},
+		}
+		loop := discoveryRecoveryLoop(t, tools.NewDefaultRegistry(), tools.NewMemoryActivation().Active)
+		call := api.ToolCall{Name: "worker_cancel", Args: map[string]any{"task_id": "parser"}}
+		data := toolrejection.AsToolReject(loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, call, tctx, policycode.ToolNotOffered, nil)).Data
+		worker := parent != ""
+		offered := data["tool_record_command"] != nil || data["tool_record_schema"] != nil
+		if (data["records_directs_workers"] == true) != worker || offered == worker {
+			t.Errorf("worker %t: facts = %+v", worker, data)
+		}
 	}
 }
 

@@ -36,7 +36,7 @@ func TestEveryFloorLayerReachesAnAskOrIsTheControlPlane(t *testing.T) {
 	for _, layer := range declaredFloorLayers(t) {
 		recovery := layer.Recovery()
 		if recovery.Terminal() {
-			if layer != confine.FloorControlPlane && layer != confine.FloorRecoveryStore && layer != confine.FloorReadControlPlane && layer != confine.FloorPathRule {
+			if layer != confine.FloorControlPlane && layer != confine.FloorRecoveryStore && layer != confine.FloorReadControlPlane && layer != confine.FloorPathRule && layer != confine.FloorProjectRule {
 				t.Errorf("%s refuses without an ask route and is neither the control plane nor a rule of the person", layer)
 			}
 			continue

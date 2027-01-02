@@ -42,6 +42,7 @@ func TestAStopEndsTheRoundOfADamagedWorkerChat(t *testing.T) {
 		} {
 			t.Run(string(status)+" "+name, func(t *testing.T) {
 				f := newWorkerFlow(t, "damaged-worker-chat")
+				f.seed("main.go", "package main\n")
 				f.scripts.Push(orchestration.ProfileRepoResearcher, delivers("complete", "Read the project."))
 				f.start("reader", orchestration.ProfileRepoResearcher, "Inspect the project.")
 				f.drain()
@@ -75,6 +76,7 @@ func TestAStopEndsTheRoundOfADamagedWorkerChat(t *testing.T) {
 // closes its worker and then lets the unrelated chat delete cleanly.
 func TestDeletingAnotherChatRefusesDamagedWorkerChatFromAnotherTree(t *testing.T) {
 	f := newWorkerFlow(t, "cross-tree-damaged-chat")
+	f.seed("main.go", "package main\n")
 	f.scripts.Push(orchestration.ProfileRepoResearcher, delivers("complete", "Read the project."))
 	f.start("reader", orchestration.ProfileRepoResearcher, "Inspect the project.")
 	f.drain()
@@ -120,6 +122,7 @@ func TestDeletingAnotherChatRefusesDamagedWorkerChatFromAnotherTree(t *testing.T
 // a new round under a fabricated read scope.
 func TestUnreadableScopeOnLatestJobStartsNoRound(t *testing.T) {
 	f := newWorkerFlow(t, "unreadable-latest-scope")
+	f.seed("main.go", "package main\n")
 	f.scripts.Push(orchestration.ProfileRepoResearcher, delivers("complete", "First pass."))
 	f.start("reader", orchestration.ProfileRepoResearcher, "Inspect the project.")
 	f.drain()
@@ -175,6 +178,7 @@ func TestDamagedScopeJobCanBeStopped(t *testing.T) {
 		} {
 			t.Run(string(status)+" "+name, func(t *testing.T) {
 				f := newWorkerFlow(t, "damaged-scope-stop")
+				f.seed("main.go", "package main\n")
 				f.scripts.Push(orchestration.ProfileRepoResearcher, delivers("complete", "First pass."))
 				f.start("reader", orchestration.ProfileRepoResearcher, "Inspect the project.")
 				f.drain()
@@ -217,6 +221,7 @@ func TestDamagedScopeJobCanBeStopped(t *testing.T) {
 // disturb the target chat's own waiting worker.
 func TestRefusedCrossTreeDeletionLeavesWaitingWorkerUntouched(t *testing.T) {
 	f := newWorkerFlow(t, "refused-delete-keeps-waiting-worker")
+	f.seed("main.go", "package main\n")
 	f.scripts.Push(orchestration.ProfileRepoResearcher, delivers("complete", "First pass."))
 	f.start("reader", orchestration.ProfileRepoResearcher, "Inspect the project.")
 	f.drain()

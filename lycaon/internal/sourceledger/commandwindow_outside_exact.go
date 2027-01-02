@@ -196,7 +196,7 @@ func (s *Inventory) recordExactOutsideChange(ctx context.Context, w *openCommand
 	if !ok {
 		return nil
 	}
-	cause := observationCause{batchID: newID(), window: w}
+	cause := w.cause()
 	now := time.Now().UTC()
 	in := cause.apply(RecordInput{
 		RecordLocation: RecordLocation{RootID: rootID, Path: rel, EntryKind: EntryKindFile},
@@ -283,13 +283,13 @@ func (s *Commands) compareAbsentOutside(ctx context.Context, w *openCommandWindo
 	if err != nil {
 		return gap(err, api.SourceWindowGapSettlementFailed)
 	}
-	comparison := outsideComparison{end: end, afterGaps: boundaryPaths(end.Boundaries)}
-	invalidateLinkedChanges(resolver, liveSpec.Path, changedAbs, comparison.boundaries())
-	return observedCoverage(w.outside.rootID, folder.rel, liveSpec.Path, comparison.boundaries())
+	boundaries := mergeBoundaries(end.Boundaries)
+	invalidateLinkedChanges(resolver, liveSpec.Path, changedAbs, boundaries)
+	return observedCoverage(w.outside.rootID, folder.rel, liveSpec.Path, boundaries)
 }
 
 func (s *Inventory) recordOutsideCreatedTree(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, end sourcesnapshot.Snapshot) ([]string, error) {
-	cause := observationCause{batchID: newID(), window: w}
+	cause := w.cause()
 	now := time.Now().UTC()
 	policy := sourcescope.NewOutsideRecordingPolicy(sourcescope.OutsideRecordingInputs{SessionScratch: w.sessionScratch})
 	var admitted []RecordInput

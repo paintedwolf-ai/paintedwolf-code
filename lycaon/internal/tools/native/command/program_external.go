@@ -72,7 +72,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		return externalLaunchFailure(err, refusedResult(policycode.CommandOperandInvalid))
 	}
 	commandLine := (lycexec.Stage{Name: argv[0], Args: argv[1:]}).CommandLine()
-	bound, err := bindCommandForegroundConfine(ctx, tctx, nil, nil, commandLine, "command", true)
+	bound, err := bindCommandForegroundConfine(ctx, tctx, nil, commandLine, "command", true)
 	if err != nil {
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, errors.Join(ctx.Err(), err)
@@ -185,6 +185,11 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	if run != nil && len(run.Stages) == 1 {
 		request.Process.Times.Add(run.Stages[0].UserTime, run.Stages[0].SystemTime)
 	}
+	return settledLaunch(run, waitErr)
+}
+
+// settledLaunch tells how a program that was started has ended.
+func settledLaunch(run *lycexec.PipelineResult, waitErr error) (toolcontract.ProducerResult, error) {
 	if run != nil && run.Interrupted != nil {
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectUnknown}, errors.Join(run.Interrupted, waitErr)
 	}
@@ -246,9 +251,9 @@ func (l ExternalStages) Installed(name string, environment []string) bool {
 
 // programEnvironment is the external launch environment. Shell expansion reads
 // it and every program inherits it, so a folder has one name in both.
-func programEnvironment(tc tools.ToolContext) ([]string, error) {
+func programEnvironment(tc tools.ToolContext, added ...string) ([]string, error) {
 	confinement, _ := confine.ConfinementFor(hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(tc, nil)), "command_review")
-	launch := projectpaths.WithFolderVariables(tc, agentCommandLaunch(tc, "command", confinement, nil, ""))
+	launch := projectpaths.WithFolderVariables(tc, agentCommandLaunch(tc, "command", confinement, nil, "")).WithExtraEnv(added...)
 	opts, err := lycexec.AgentLaunchOptions(launch, "", nil, tc.Host.HostResourcePathExtra)
 	if err != nil {
 		return nil, err
