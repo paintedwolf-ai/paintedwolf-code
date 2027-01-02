@@ -85,21 +85,9 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 		}
 	}
 	if current.Status == SourceMutationPrepared && sourceLifecycleKind(current.Plan.Kind) && !current.startedRecoveryMove() {
-		applied := false
-		if current.Plan.EffectStarted {
-			verifyErr := verifySourceMutationApplied(ctx, &current.Plan, memory)
-			if verifyErr != nil && !isSourceDivergence(verifyErr) && !errors.Is(verifyErr, os.ErrNotExist) {
-				return verifyErr
-			}
-			// Without the identity of its entry, a create cannot claim the one it finds.
-			applied = verifyErr == nil && (current.Plan.Kind != "create" || current.Plan.DestinationIdentity != "")
-		}
-		if current.Plan.Kind == "delete" {
-			identity, statErr := fspath.EntryIdentity(current.Plan.AbsPath)
-			if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-				return statErr
-			}
-			applied = current.Plan.DeleteStarted && (os.IsNotExist(statErr) || (statErr == nil && !fspath.SameEntryAcrossRestart(current.Plan.DeleteIdentity, identity)))
+		applied, verifyErr := preparedMutationApplied(ctx, &current.Plan, memory)
+		if verifyErr != nil {
+			return verifyErr
 		}
 		if applied && (current.Plan.Kind == "delete" || current.Plan.Kind == "restore") && current.Plan.NativeTrash != nil && !nativeTrashReceiptRecorded(&current.Plan) {
 			current.Status, current.Error = SourceMutationFailed, "Native Trash did not acknowledge a recovery receipt before interruption. Automatic Undo is unavailable; recover the item through system Trash."
@@ -135,6 +123,29 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 	}
 	slog.WarnContext(ctx, "source mutation settled during recovery", "operation_id", stored.ID, "status", stored.Status, "err", err)
 	return nil
+}
+
+// preparedMutationApplied reports whether an interrupted lifecycle mutation
+// already took effect on disk, propagating unreadable path errors so recovery
+// leaves the journal entry open.
+func preparedMutationApplied(ctx context.Context, plan *sourceMutationPlan, memory sourceeffect.Memory) (bool, error) {
+	applied := false
+	if plan.EffectStarted {
+		verifyErr := verifySourceMutationApplied(ctx, plan, memory)
+		if verifyErr != nil && !isSourceDivergence(verifyErr) && !errors.Is(verifyErr, os.ErrNotExist) {
+			return false, verifyErr
+		}
+		// Without the identity of its entry, a create cannot claim the one it finds.
+		applied = verifyErr == nil && (plan.Kind != "create" || plan.DestinationIdentity != "")
+	}
+	if plan.Kind == "delete" {
+		identity, statErr := fspath.EntryIdentity(plan.AbsPath)
+		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+			return false, statErr
+		}
+		applied = plan.DeleteStarted && (os.IsNotExist(statErr) || (statErr == nil && !fspath.SameEntryAcrossRestart(plan.DeleteIdentity, identity)))
+	}
+	return applied, nil
 }
 
 // startedRecoveryMove reports a deletion that only its two names can settle: a
