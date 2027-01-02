@@ -54,7 +54,10 @@ func TestGatedCloseoutBlocksOnOpenGates(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
 	mgr.SetWorkflowDomains(workflowDomainFixture(gatedCloseoutView{state: gatedExecuteState()}))
 
-	reject, block := mgr.Coordinator.Guards.OpenGates(toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command"})), sess, true, true)
+	reach := toolreach.Offered([]string{"command"}).WithProgramTable(toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, nil).
+		WithRecordsDatabase(`"$db/records.db"`).
+		WithRecordWrites(map[string]bool{"user_questions.insert": true}))
+	reject, block := mgr.Coordinator.Guards.OpenGates(toolreach.WithRequest(context.Background(), reach), sess, true, true)
 	if !block {
 		t.Fatal("expected the closeout to be held while the gated phase's gates are open")
 	}

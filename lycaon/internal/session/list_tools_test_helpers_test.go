@@ -162,7 +162,7 @@ func newContextualToolsRuntime(t *testing.T, configRoot string) *toolhost.Runtim
 func startsWorkers(t *testing.T, mgr *session.Host, sess *api.Session, profileID, surfaceID string) bool {
 	t.Helper()
 	table := mgr.Coordinator.Guards.ProgramTable(sandbox.WithSessionID(t.Context(), sess.ID), profileID, surfaceID)
-	return toolreach.Offered([]string{"command"}).WithProgramTable(table).WritesRecord("workers.insert")
+	return toolreach.Offered([]string{"command"}).WithProgramTable(table.WithRecordsDatabase(`"$db/records.db"`)).WritesRecord("workers.insert")
 }
 
 func toolNames(metas []tools.ToolMeta) []string {

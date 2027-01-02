@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -217,9 +218,12 @@ func TestBR09OffSurfaceMutatingToolCarriesOrchestrateFacts(t *testing.T) {
 					TurnSurfaceID:        surf,
 					TurnToolPlan:         plan,
 					TurnOfferedToolNames: plan.ImmediateNames(),
-					WorkersInFlight:      2,
-					ResultsPending:       1,
-					DirectWorkReturns:    dwr,
+					TurnPrograms: toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, nil).
+						WithRecordsDatabase(`"$db/records.db"`).
+						WithRecordWrites(map[string]bool{"workers.insert": true}),
+					WorkersInFlight:   2,
+					ResultsPending:    1,
+					DirectWorkReturns: dwr,
 				},
 			}
 			code := turnDenialCode(sess, &tctx, "write")

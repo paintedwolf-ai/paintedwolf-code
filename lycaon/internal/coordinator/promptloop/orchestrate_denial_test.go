@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -39,8 +40,14 @@ func TestOffSurfaceMutatingToolCarriesOrchestrateFacts(t *testing.T) {
 			sess := &api.Session{ID: "s", AgentType: tc.agent, Posture: api.SessionPostureBuild}
 			ctx := tools.ToolContext{
 				Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: tc.agent},
-				Turn: tools.InvocationTurn{TurnToolPlan: tc.plan, TurnSurfaceID: tc.surface,
-					TurnOfferedToolNames: []string{"command"}, WorkersInFlight: 2, ResultsPending: 1, DirectWorkReturns: true},
+				Turn: tools.InvocationTurn{
+					TurnToolPlan: tc.plan, TurnSurfaceID: tc.surface,
+					TurnOfferedToolNames: []string{"command"},
+					TurnPrograms: toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, nil).
+						WithRecordsDatabase(`"$db/records.db"`).
+						WithRecordWrites(map[string]bool{"workers.insert": true}),
+					WorkersInFlight: 2, ResultsPending: 1, DirectWorkReturns: true,
+				},
 			}
 			call := api.ToolCall{ID: "call", Name: tc.tool}
 			got := loop.Tools.executeToolCall(t.Context(), sess, sess.ID, "", nil, call, ctx, nil, 0, "", api.CoordinatorRunContext{})

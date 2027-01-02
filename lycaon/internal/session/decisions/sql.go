@@ -158,7 +158,7 @@ func (s *SQL) putTx(ctx context.Context, tx *sql.Tx, decision api.WorkerDecision
 		return api.WorkerDecisionRequest{}, false, getErr
 	}
 
-	if decision.DecisionID == "" {
+	if decision.DecisionID == "" || decision.DecisionID == retryOf {
 		decision.DecisionID = uuid.NewString()
 	}
 	raw, err := json.Marshal(decision)

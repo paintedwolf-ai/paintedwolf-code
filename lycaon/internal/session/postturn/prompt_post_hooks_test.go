@@ -156,8 +156,11 @@ func TestProgressMissingSkipsAskModeAndUnofferedTools(t *testing.T) {
 		t.Fatalf("unoffered tool emitted %d progress-missing nudges, want 0", agentCalls.emits)
 	}
 
-	ctxOffered := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"task", "update_progress"}))
-	agentSvc.ProgressMissing(ctxOffered, "coordinator", []string{"task"})
+	ctxOffered := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).
+		WithProgramTable(toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, nil).
+			WithRecordsDatabase(`"$db/records.db"`).
+			WithRecordWrites(map[string]bool{"workers.insert": true, "plan.insert": true})))
+	agentSvc.ProgressMissing(ctxOffered, "coordinator", []string{"workers.insert"})
 	if agentCalls.emits != 1 {
 		t.Fatalf("offered gated tool emitted %d progress-missing nudges, want 1", agentCalls.emits)
 	}

@@ -86,7 +86,8 @@ func (m *Service) ProgressMissing(ctx context.Context, sessionID string, turnToo
 	if reach := toolreach.FromContext(ctx); reach.Known() {
 		reachableTools := make([]string, 0, len(turnTools))
 		for _, tool := range turnTools {
-			if reach.Status(strings.TrimSpace(tool)) != toolreach.Absent {
+			name := strings.TrimSpace(tool)
+			if reach.Status(name) != toolreach.Absent || reach.WritesRecord(name) {
 				reachableTools = append(reachableTools, tool)
 			}
 		}

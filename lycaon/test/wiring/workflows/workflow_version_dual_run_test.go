@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -109,12 +110,12 @@ func TestWorkflowVersionDualRun_Concurrent100And200Isolation(t *testing.T) {
 		Offered:   plan.ImmediateNames(),
 	})
 	testutil.FailErr(t, "build no-task reader", err)
-	heldTaskReader, err := prompts.NewReader(prompts.HostFacts{
+	heldTaskReader, err := prompts.NewReader(promptstest.WithRecords(prompts.HostFacts{
 		Profiles:    profiles,
 		RootCount:   1,
 		HasGit:      true,
 		SessionMode: "agent",
-	}, prompts.TurnProjection{
+	}), prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Declared:  true,
 	})

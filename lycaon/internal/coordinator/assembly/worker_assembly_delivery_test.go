@@ -205,7 +205,7 @@ func TestWorkerMessagesFailedRenderReplaysOnNextGoodResponse(t *testing.T) {
 	}
 	sess := &api.Session{
 		ID: "coord-msg-replay", ProjectID: testdbseed.DefaultProjectID,
-		Posture: api.SessionPostureBuild, WorkspacePath: t.TempDir(),
+		AgentType: prompts.CoordinatorProfileID, Posture: api.SessionPostureBuild, WorkspacePath: t.TempDir(),
 	}
 
 	// First attempt: nil Injects makes the worker-messages header fail to render.

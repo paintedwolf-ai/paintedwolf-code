@@ -342,7 +342,13 @@ func TestCredentialRemediesUseOfferedToolSnapshot(t *testing.T) {
 		if offered {
 			names = []string{"secret_generate", "command"}
 		}
-		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
+		reach := toolreach.Offered(names)
+		if offered {
+			reach = reach.WithProgramTable(toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, nil).
+				WithRecordsDatabase(`"$db/records.db"`).
+				WithRecordWrites(map[string]bool{"user_questions.insert": true}))
+		}
+		ctx := toolreach.WithRequest(t.Context(), reach)
 		output, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "remedies"}, "command",
 			map[string]any{"command": "example --password=password"}, "completed", 1, guidance.ToolResultFacts{})
 		output += facts.HostNote
@@ -374,7 +380,11 @@ func TestCredentialRemediesDiscoverDeferredTools(t *testing.T) {
 			if loaded {
 				names = append(names, "secret_generate", "command")
 			}
-			ctx := toolreach.WithRequest(t.Context(), toolreach.Freeze(names, toolsurface.Compile(names, []string{"secret_generate", "command"})))
+			reach := toolreach.Freeze(names, toolsurface.Compile(names, []string{"secret_generate", "command"})).
+				WithProgramTable(toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, nil).
+					WithRecordsDatabase(`"$db/records.db"`).
+					WithRecordWrites(map[string]bool{"user_questions.insert": true}))
+			ctx := toolreach.WithRequest(t.Context(), reach)
 			output, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "deferred-remedies"}, "write",
 				map[string]any{"content": "password=" + value}, "written", 1, guidance.ToolResultFacts{})
 			output += facts.HostNote

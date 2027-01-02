@@ -128,8 +128,8 @@ func (l *surfacePinningTestLLM) Stream(_ context.Context, _ modelcall.Completion
 		ch <- modelcall.StreamChunk{
 			ToolCalls: []api.ToolCall{{
 				ID:   "tc-surface-1",
-				Name: "skills_read",
-				Args: map[string]any{"query": "status"},
+				Name: "command",
+				Args: map[string]any{"command": "true"},
 			}},
 			Done: true,
 		}

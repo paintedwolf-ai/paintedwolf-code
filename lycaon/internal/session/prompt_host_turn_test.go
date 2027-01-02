@@ -260,9 +260,9 @@ func TestProgressMissingNudgesOnDispatchWithoutPlan(t *testing.T) {
 	testdbseed.InsertSession(t, sessionStore.DB(), "root-1", testdbseed.DefaultProjectID)
 	mgr.SetProgressStore(progresstest.New(t, "root-1"))
 
-	mgr.Runner.PostTurn.ProgressMissing(t.Context(), "root-1", []string{"task"})
+	mgr.Runner.PostTurn.ProgressMissing(t.Context(), "root-1", []string{"workers.insert"})
 	if !pendingProgressMissingNudge(mgr, "root-1") {
-		t.Fatal("expected PROGRESS_MISSING after task() without plan")
+		t.Fatal("expected PROGRESS_MISSING after workers.insert without plan")
 	}
 }
 
@@ -346,7 +346,7 @@ func TestWorkflowPhaseExitAllowsAnotherAsk(t *testing.T) {
 		PhaseExitKind:      "proof",
 	}})
 
-	if mgr.Runner.PostTurn.WorkflowExit(t.Context(), sess.ID, orchestration.ProfileCoordinator, []string{"command"}) {
+	if mgr.Runner.PostTurn.WorkflowExit(t.Context(), sess.ID, orchestration.ProfileCoordinator, []string{"user_questions.insert"}) {
 		t.Fatal("another structured ask must keep coordinator intake open")
 	}
 }

@@ -148,8 +148,8 @@ func TestStandingPromptFiltersSkillsByTurnSurfaceReader(t *testing.T) {
 		"full_skill_catalog": true,
 		"agent_skills": []map[string]any{
 			{
-				"name":        "make-a-secret",
-				"description": "Make a value with `secret_generate`.",
+				"name":        "open-a-page",
+				"description": "Inspect a live page with `page_open`.",
 			},
 			{
 				"name":        "custom-safe-skill",
@@ -164,7 +164,7 @@ func TestStandingPromptFiltersSkillsByTurnSurfaceReader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("renderStandingPrompt: %v", err)
 	}
-	if strings.Contains(rendered, "make-a-secret") || strings.Contains(rendered, "`secret_generate`.") {
+	if strings.Contains(rendered, "open-a-page") || strings.Contains(rendered, "`page_open`.") {
 		t.Fatalf("standing prompt on %s leaked unoffered skill/tool:\n%s", promoteSurface, rendered)
 	}
 	if !strings.Contains(rendered, "custom-safe-skill") {

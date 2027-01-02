@@ -100,7 +100,8 @@ func TestReleasedWaitTimeoutRacingCompletion(t *testing.T) {
 	owed.assertShown(t, "job-race")
 }
 
-// Budget request: feedback/budget wake resolves parked wait once.
+// Budget request: an unrelated always-wake nudge fires without disarming a
+// stored wait, which still ends later on its own condition.
 func TestReleasedWaitBudgetRequest(t *testing.T) {
 	ctx := context.Background()
 	loop := NewLoopEngine()
@@ -114,6 +115,7 @@ func TestReleasedWaitBudgetRequest(t *testing.T) {
 		return busyParentReading(ctx, sess)
 	}
 	rec := attachRecorder(&deps)
+	owed := trackOwed(&deps)
 	loop.SetDeps(deps)
 	takeUpWait(t, loop, waitStoreFor(t, "s06"), "s06", waitOn("next_worker_done"))
 	workerIdle = true
@@ -122,6 +124,13 @@ func TestReleasedWaitBudgetRequest(t *testing.T) {
 		t.Fatal("expected s06 stored wait to stay armed while unrelated budget request wakes")
 	}
 	assertExactWake(t, "budget_request", rec, anchor.FeedbackPending)
+
+	owed.finish(t, loop, "s06", finishedWorker("job-after-budget"))
+	if loop.Waits.IsSleeping("s06") {
+		t.Fatal("expected s06 stored wait to end later on next_worker_done")
+	}
+	loop.Turns.WaitForAsyncTurns(ctx)
+	owed.assertShown(t, "job-after-budget")
 }
 
 // Overlay priority over a worker completion: overlay_promote_pending due wakes once.

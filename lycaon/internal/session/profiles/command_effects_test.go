@@ -13,7 +13,9 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/hostctx"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -23,6 +25,21 @@ import (
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+type folderProjectFixture struct{}
+
+func (folderProjectFixture) Get(context.Context, string) (*project.Project, error) {
+	return &project.Project{
+		ID:    "proj-1",
+		Roots: []project.ProjectRoot{{ID: "r1", Path: "/tmp/project", IsPrimary: true}},
+	}, nil
+}
+
+func scopeWithFolder() *sessionscope.Service {
+	sc := sessionscope.New(nil)
+	sc.SetProjects(folderProjectFixture{})
+	return sc
+}
 
 type commandSessionFixture struct {
 	posture api.SessionPosture
@@ -35,7 +52,7 @@ func (f commandSessionFixture) Get(context.Context, string) (*api.Session, error
 	if f.getErr != nil {
 		return nil, f.getErr
 	}
-	return &api.Session{ID: "session", Posture: f.posture, Mode: f.resolvedMode()}, nil
+	return &api.Session{ID: "session", ProjectID: "proj-1", Posture: f.posture, Mode: f.resolvedMode()}, nil
 }
 
 func (f commandSessionFixture) ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error) {
@@ -59,7 +76,7 @@ func TestCommandProfilesUseActualPostureAndPreserveRetainedPolicy(t *testing.T) 
 	read, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	input := []sandbox.ToolProfile{{ID: "coordinator", CommandEffects: all, DenyTools: []string{"fixture-denial"}}}
 	for _, posture := range api.AllSessionPostureValues() {
-		service := New(commandSessionFixture{posture: posture}, nil, nil)
+		service := New(commandSessionFixture{posture: posture}, nil, scopeWithFolder())
 		service.SetPostureRegistry(registry)
 		output := service.ConstrainCommandProfiles(t.Context(), "session", input)
 		want := all
@@ -130,7 +147,7 @@ func TestWorkerChildSessionPostureAndConstrainedCommandProfiles(t *testing.T) {
 			}
 		}
 
-		service := New(commandSessionFixture{posture: parentPosture}, nil, nil)
+		service := New(commandSessionFixture{posture: parentPosture}, nil, scopeWithFolder())
 		service.SetPostureRegistry(registry)
 		shipped, err := sandbox.LoadToolProfiles()
 		testutil.FailErr(t, "load shipped profiles", err)
@@ -176,7 +193,7 @@ func TestConstrainCommandProfilesAskModeAndRoundAuthority(t *testing.T) {
 	input = append(input, sandbox.ToolProfile{ID: "no_command_effects", CommandEffects: 0})
 
 	for _, posture := range api.AllSessionPostureValues() {
-		service := New(commandSessionFixture{posture: posture, mode: api.SessionModeAsk}, nil, nil)
+		service := New(commandSessionFixture{posture: posture, mode: api.SessionModeAsk}, nil, scopeWithFolder())
 		service.SetPostureRegistry(registry)
 		narrowed := service.ConstrainCommandProfiles(t.Context(), "session", input)
 		for i, p := range narrowed {
@@ -190,7 +207,7 @@ func TestConstrainCommandProfilesAskModeAndRoundAuthority(t *testing.T) {
 	// An empty or unresolved stored posture closes the command surface (0 effects)
 	// in both Agent and Ask modes rather than defaulting to Build.
 	for _, mode := range []api.SessionMode{api.SessionModeAgent, api.SessionModeAsk} {
-		service := New(commandSessionFixture{posture: "", mode: mode}, nil, nil)
+		service := New(commandSessionFixture{posture: "", mode: mode}, nil, scopeWithFolder())
 		service.SetPostureRegistry(registry)
 		narrowed := service.ConstrainCommandProfiles(t.Context(), "session", input)
 		for _, p := range narrowed {
@@ -202,7 +219,7 @@ func TestConstrainCommandProfilesAskModeAndRoundAuthority(t *testing.T) {
 
 	// Matching RoundMode binding wins even after the store upgrades to Agent.
 	upgradedStore := commandSessionFixture{posture: api.SessionPostureBuild, mode: api.SessionModeAgent}
-	service := New(upgradedStore, nil, nil)
+	service := New(upgradedStore, nil, scopeWithFolder())
 	service.SetPostureRegistry(registry)
 	probe := []sandbox.ToolProfile{
 		{ID: "coordinator", CommandEffects: all},
@@ -240,7 +257,7 @@ func TestConstrainCommandProfilesChildOfAskRootAndResolutionFailure(t *testing.T
 	})
 	testutil.FailErr(t, "create worker child", err)
 
-	service := New(mem.Sessions, nil, nil)
+	service := New(mem.Sessions, nil, scopeWithFolder())
 	service.SetPostureRegistry(registry)
 
 	// Without a round binding, a child of an Ask root narrows via ResolveEffectiveMode.
@@ -257,7 +274,7 @@ func TestConstrainCommandProfilesChildOfAskRootAndResolutionFailure(t *testing.T
 		posture: api.SessionPostureBuild,
 		mode:    api.SessionModeAgent,
 		modeErr: store.ErrSessionModeUnavailable,
-	}, nil, nil)
+	}, nil, scopeWithFolder())
 	failing.SetPostureRegistry(registry)
 	zeroed := failing.ConstrainCommandProfiles(t.Context(), child.ID, shipped)
 	for _, p := range zeroed {
@@ -276,7 +293,7 @@ func TestUncreatedWorkerProfilesMatchTheCreatedWorker(t *testing.T) {
 	testutil.FailErr(t, "load shipped profiles", err)
 	read, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	mem := storetest.New(t, "proj-1")
-	service := New(mem.Sessions, nil, nil)
+	service := New(mem.Sessions, nil, scopeWithFolder())
 	service.SetPostureRegistry(registry)
 	effects := func(ctx context.Context, sess *api.Session) []toolcontract.CommandEffects {
 		var out []toolcontract.CommandEffects
@@ -354,7 +371,7 @@ func TestConstrainCommandProfilesProjectsReadOnlyCommandSchema(t *testing.T) {
 	service := New(commandSessionFixture{
 		posture: api.SessionPostureBuild,
 		mode:    api.SessionModeAsk,
-	}, nil, nil)
+	}, nil, scopeWithFolder())
 	service.SetPostureRegistry(registry)
 	narrowed := service.ConstrainCommandProfiles(t.Context(), "session", shipped)
 

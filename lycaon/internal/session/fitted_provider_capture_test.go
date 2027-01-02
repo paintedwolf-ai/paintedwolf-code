@@ -246,13 +246,6 @@ func newFittedSessionHarness(t *testing.T, limits settings.SessionLimits, steps 
 		schemas, err := toolschema.LoadBundled()
 		testutil.FailErr(t, "LoadBundled", err)
 		rt.Executor.Metadata.SetToolSchemas(schemas)
-		for _, name := range []string{"instruct_worker", "task", "worker_history"} {
-			n := name
-			err := dreg.Register(n, func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
-				return "ok:" + n, nil
-			})
-			testutil.FailErr(t, "register "+n, err)
-		}
 		err = dreg.Register("command", progresstest.Command(prog))
 		testutil.FailErr(t, "register command", err)
 		reg = dreg

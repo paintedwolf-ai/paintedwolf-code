@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -107,34 +108,33 @@ func TestSynthesisAssemblyPreservesRetainedDigestWhenTranscriptIsEmpty(t *testin
 }
 
 func TestExecutionObservationsKeepChecklistSeparateFromSourceProof(t *testing.T) {
-	checklist := func(label string) api.Message {
-		body, _ := json.Marshal(map[string]any{
-			"snapshot": map[string]any{
-				"rows": []progress.Row{{ID: "p1", State: progress.ProgressStateDone, Label: label}},
-			},
-		})
+	checklist := func() api.Message {
 		return api.Message{
-			Role:       api.MessageRoleTool,
-			Content:    string(body),
-			ToolResult: &api.ToolResult{Tool: "update_progress", Outcome: "completed"},
+			Role: api.MessageRoleTool,
+			ToolResult: &api.ToolResult{
+				Tool:           "command",
+				Outcome:        "completed",
+				RecordsChanged: []string{string(recordrelations.Plan)},
+			},
 		}
 	}
-	messages := []api.Message{checklist("old"), {Role: api.MessageRoleUser, Content: "new request"}, checklist("Tests pass"), {Role: api.MessageRoleAssistant, Content: "Verified"}}
+	snap := &progress.Snapshot{Rows: []progress.Row{{ID: "p1", State: progress.ProgressStateDone, Label: "Tests pass"}}}
+	messages := []api.Message{checklist(), {Role: api.MessageRoleUser, Content: "new request"}, checklist(), {Role: api.MessageRoleAssistant, Content: "Verified"}}
 	summary := &api.CompletionReportVerificationSummary{Attempts: []api.CompletionReportVerificationAttempt{{CheckRef: "call-1", DisplayName: "go test", RunDisposition: "observation", ExecutionState: "executed", ObservedVerdict: "passed", SourceMatch: api.VerificationSourceMatchDifferentSource, Coverage: "undeclared", PriorUserIntent: true}}}
-	obs, raw := executionObservationPayload(messages, summary, nil)
+	obs, raw := executionObservationPayload(messages, summary, snap)
 	var out modelcall.CloseoutObservations
 	testutil.FailErr(t, "decode observations", json.Unmarshal([]byte(raw), &out))
-	if obs == nil || obs.ModelChecklist != "- [x] Tests pass" || obs.VerificationSummary.Attempts[0].SourceMatch != api.VerificationSourceMatchDifferentSource {
+	if obs == nil || !strings.Contains(obs.ModelChecklist, "Tests pass") || obs.VerificationSummary.Attempts[0].SourceMatch != api.VerificationSourceMatchDifferentSource {
 		t.Fatalf("typed observations overrode source facts: %+v", obs)
 	}
-	if out.ModelChecklist != "- [x] Tests pass" || out.VerificationSummary.Attempts[0].SourceMatch != api.VerificationSourceMatchDifferentSource {
+	if !strings.Contains(out.ModelChecklist, "Tests pass") || out.VerificationSummary.Attempts[0].SourceMatch != api.VerificationSourceMatchDifferentSource {
 		t.Fatalf("checklist overrode source facts: %+v", out)
 	}
-	if nilObs, got := executionObservationPayload(messages, nil, nil); nilObs != nil || got != "" {
+	if nilObs, got := executionObservationPayload(messages, nil, snap); nilObs != nil || got != "" {
 		t.Fatalf("checklist invented execution evidence: %+v %s", nilObs, got)
 	}
 	messages = append(messages, api.Message{Role: api.MessageRoleUser, Content: "another task"})
-	laterObs, laterRaw := executionObservationPayload(messages, summary, nil)
+	laterObs, laterRaw := executionObservationPayload(messages, summary, snap)
 	var later modelcall.CloseoutObservations
 	testutil.FailErr(t, "decode fresh later observations", json.Unmarshal([]byte(laterRaw), &later))
 	if laterObs == nil || laterObs.ModelChecklist != "" || !laterObs.VerificationSummary.Attempts[0].PriorUserIntent {

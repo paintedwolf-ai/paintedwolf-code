@@ -65,6 +65,7 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
 	testutil.FailErr(t, "create session", err)
+	h.SeedProgress(t, ctx, sess.ID)
 	call := h.CoordinatorToolContext(t, ctx, sess, dir)
 	actor := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
 
@@ -394,6 +395,7 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	}
 
 	call.Identity.ToolCallID = uuid.NewString()
+	call.Turn.TurnSurfaceID = "implement_investigate"
 	summaryRaw, err := h.ToolRegistry.Run(ctx, "command", map[string]any{"command": `sqlite3 -readonly "$db/records.db" "SELECT work_ids FROM review_runs"`}, call)
 	testutil.FailErr(t, "read the review", err)
 	if !strings.Contains(summaryRaw, "review/code-reviewer") {

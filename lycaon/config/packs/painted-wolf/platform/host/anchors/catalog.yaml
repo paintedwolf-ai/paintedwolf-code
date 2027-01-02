@@ -1046,7 +1046,8 @@ anchors:
     surface: coordinator
     planes: [block, inform]
     envelope:
-      vars: {}
+      vars:
+        workers_in_flight: { type: integer }
 
   - id: worker.finalize
     title: Worker finalize

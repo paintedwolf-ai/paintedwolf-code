@@ -409,19 +409,17 @@ func TestWorkerFinishRequiresCurrentJobAcceptanceWhileToolsRemain(t *testing.T) 
 		name        string
 		invoke      bool
 		acceptedJob string
-		outcome     api.ToolResultOutcome
 		blocked     bool
 	}{
-		{name: "prose only", invoke: true, blocked: true},
-		{name: "accepted", invoke: true, acceptedJob: "job-worker", outcome: api.ToolResultOutcomeCompleted},
-		{name: "other job", invoke: true, acceptedJob: "other", outcome: api.ToolResultOutcomeCompleted, blocked: true},
-		{name: "rejected", invoke: true, acceptedJob: "job-worker", outcome: api.ToolResultOutcomeRejected, blocked: true},
+		{name: "no delivery", invoke: true, blocked: true},
+		{name: "accepted", invoke: true, acceptedJob: "job-worker"},
+		{name: "other job", invoke: true, acceptedJob: "other", blocked: true},
 		{name: "budget exhausted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mgr, child, task, repositories := workerCloseoutHarness(t)
 			var history []api.Message
-			if tc.acceptedJob != "" && tc.outcome == api.ToolResultOutcomeCompleted {
+			if tc.acceptedJob != "" {
 				testdbseed.InsertWorkerJob(t, repositories.DB(), tc.acceptedJob, child.ID)
 				deliverytest.Record(t, repositories.DB(), child.ID, &api.WorkerReportAcceptance{
 					WorkerID:  tc.acceptedJob,

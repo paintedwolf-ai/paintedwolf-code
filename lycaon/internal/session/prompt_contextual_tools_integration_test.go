@@ -281,9 +281,16 @@ func TestSpecPromptToolCountLessThanBuild(t *testing.T) {
 	testutil.FailErr(t, "list spec tools", err)
 	buildTools, err := buildFix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, buildFix.Sess, buildFix.ProfileID)
 	testutil.FailErr(t, "list build tools", err)
-	specCount, buildCount := len(specTools), len(buildTools)
-	if specCount >= buildCount {
-		t.Fatalf("spec tool count = %d want < build %d", specCount, buildCount)
+	if len(specTools) > len(buildTools) {
+		t.Fatalf("spec tool count = %d want <= build %d", len(specTools), len(buildTools))
+	}
+	specSurf, err := specFix.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{ProfileID: specFix.ProfileID, SurfaceID: "observe_plan"}, nil)
+	testutil.FailErr(t, "freeze spec surface", err)
+	buildSurf, err := buildFix.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{ProfileID: buildFix.ProfileID, SurfaceID: "implement_investigate"}, nil)
+	testutil.FailErr(t, "freeze build surface", err)
+	mut, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	if specSurf.AllowsEffects(mut) || !buildSurf.AllowsEffects(mut) {
+		t.Fatalf("expected spec to deny command mutation and build to allow it: spec=%v build=%v", specSurf.AllowsEffects(mut), buildSurf.AllowsEffects(mut))
 	}
 }
 

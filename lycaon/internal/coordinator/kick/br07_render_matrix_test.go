@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -21,12 +22,12 @@ func TestBR07KickStateTableRenderMatrix(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
 
-	reader, err := prompts.NewReader(prompts.HostFacts{
+	reader, err := prompts.NewReader(promptstest.WithRecords(prompts.HostFacts{
 		Profiles:    profiles,
 		RootCount:   1,
 		WebSearch:   true,
 		SessionMode: "agent",
-	}, prompts.TurnProjection{
+	}), prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Declared:  true,
 	})
@@ -166,12 +167,12 @@ func TestBR07KickExplicitNoneDispositionRender(t *testing.T) {
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configRoot(t)})
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{
+	reader, err := prompts.NewReader(promptstest.WithRecords(prompts.HostFacts{
 		Profiles:    profiles,
 		RootCount:   1,
 		WebSearch:   true,
 		SessionMode: "agent",
-	}, prompts.TurnProjection{
+	}), prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		Declared:  true,
 	})

@@ -45,8 +45,8 @@ func TestAmbientGroundingCheckTurnCases(t *testing.T) {
 		{"no jobs grounded", AmbientGroundingInput{}, true, ""},
 		{"complete job without summary", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete}}}, false, policycode.AmbientUngroundedCompletion.String()},
 		{"damaged job cannot deliver a summary", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete, WorkspaceKind: api.WorkerWorkspaceKindUnreadable}}}, true, ""},
-		{"task exempt", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete}}, LastTurnTools: []string{"task"}}, true, ""},
-		{"instruct_worker exempt", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete}}, LastTurnTools: []string{"instruct_worker"}}, true, ""},
+		{"workers.insert exempt", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete}}, LastTurnTools: []string{"workers.insert"}}, true, ""},
+		{"instructions.insert exempt", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete}}, LastTurnTools: []string{"instructions.insert"}}, true, ""},
 		{"running job grounded", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusRunning}}}, true, ""},
 		{"summary tag grounded", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete}}, SummaryTags: []grounding.WorkerSummaryTag{{JobID: "job-1"}}}, true, ""},
 		{"no worker ungrounded audit", AmbientGroundingInput{LastAuditUngrounded: true, LastAuditCode: "SYNTH_HANDLE_NOT_IN_LEGS"}, false, "SYNTH_HANDLE_NOT_IN_LEGS"},
@@ -126,9 +126,9 @@ func TestCloseoutBreakerEscalatesInBlockModeAndResetsOnInstruct(t *testing.T) {
 	if !errors.Is(err, guidance.ErrGroundingEscalated) || len(notices) != 1 || notices[0].Code.String() != policycode.CoordinatorGroundingEscalated.String() {
 		t.Fatalf("expected escalation notice: err=%v notices=%+v", err, notices)
 	}
-	testutil.FailErr(t, "instruct_worker resets escalation", coord.AfterPrompt(t.Context(), sessionID, []string{"instruct_worker"}))
+	testutil.FailErr(t, "instructions.insert resets escalation", coord.AfterPrompt(t.Context(), sessionID, []string{"instructions.insert"}))
 	if coord.IsEscalated(sessionID) {
-		t.Fatal("instruct_worker must clear escalated state")
+		t.Fatal("instructions.insert must clear escalated state")
 	}
 }
 

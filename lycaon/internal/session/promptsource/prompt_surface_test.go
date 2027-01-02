@@ -18,21 +18,21 @@ import (
 func TestPromptSurfaceNamesEachToolsSourceAndTheUnitsItAttached(t *testing.T) {
 	ledger := turnload.NewLedger()
 	ledger.Restore("session", turnload.Standing{
-		Tools: []turnload.Load{{Tool: "edit", Source: turnload.SourcePredicted}, {Tool: "update_progress", Source: turnload.SourceCompanion, With: "edit"}},
-		Skill: &turnload.SkillPreload{Name: "review", Tool: "edit"},
+		Tools: []turnload.Load{{Tool: "fetch_url", Source: turnload.SourcePredicted}, {Tool: "web_search", Source: turnload.SourceCompanion, With: "fetch_url"}},
+		Skill: &turnload.SkillPreload{Name: "review", Tool: "fetch_url"},
 	}, nil)
 	m := &Context{
 		Prompts: prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()}),
 		Loading: &loading.Service{Ledger: ledger},
 	}
-	offered := []string{"read", "edit", "update_progress"}
+	offered := []string{"command", "fetch_url", "web_search"}
 	surface, err := m.PromptSurface(t.Context(), &api.Session{ID: "session"}, coordinatorRequestReader(t, offered, nil), offered)
 	testutil.FailErr(t, "build prompt surface", err)
-	want := []trainingcapture.OfferedTool{{Tool: "read", Source: "standing"}, {Tool: "edit", Source: "predicted"}, {Tool: "update_progress", Source: "companion", With: "edit"}}
+	want := []trainingcapture.OfferedTool{{Tool: "command", Source: "standing"}, {Tool: "fetch_url", Source: "predicted"}, {Tool: "web_search", Source: "companion", With: "fetch_url"}}
 	if !slices.Equal(surface.Tools, want) {
 		t.Fatalf("tools = %+v", surface.Tools)
 	}
-	if surface.Skill == nil || *surface.Skill != (trainingcapture.SkillRead{Name: "review", Tool: "edit"}) {
+	if surface.Skill == nil || *surface.Skill != (trainingcapture.SkillRead{Name: "review", Tool: "fetch_url"}) {
 		t.Fatalf("skill = %+v", surface.Skill)
 	}
 	if surface.TurnLoadReceiptID != 0 || len(surface.Units) == 0 {

@@ -72,8 +72,8 @@ func TestTruncateToolResultForSessionOverlaySpillsUnderProject(t *testing.T) {
 			ID:        "s1",
 			ProjectID: "proj-spill",
 		})
-		if !strings.Contains((got.content + got.facts.HostNote), "Code: OVERLAY_PROMOTE_SPILL") {
-			t.Fatalf("expected overlay spill banner, got tail=%q", (got.content + got.facts.HostNote)[len((got.content+got.facts.HostNote))-120:])
+		if !strings.Contains((got.content + got.facts.HostNote), "Code: TOOL_OUTPUT_TRUNCATED") {
+			t.Fatalf("expected truncated spill banner, got tail=%q", (got.content + got.facts.HostNote)[len((got.content+got.facts.HostNote))-120:])
 		}
 		spillRel := tooloutput.ToolOutputSpillRelPath(payload)
 		if addresses[spillRel] {
