@@ -117,6 +117,9 @@ func runOARNextStepsMatrix(
 	if err := runGitRefusals(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}
+	if err := runStateRefusals(ctx, s, harness, cells, sum); err != nil {
+		return err
+	}
 	if err := runPathRefusals(ctx, s, harness, cells, sum); err != nil {
 		return err
 	}
@@ -158,7 +161,7 @@ func EvaluateDeliveredRefusalForTest(
 		viols := checkClaimsOnce(s, label+"#actions", obs.HostActions, auth, mode, posture, toolvocabtest.SubjectSelfNow(), nil, nil, resolveNamed, false)
 		out = append(out, viols...)
 	}
-	return out
+	return append(out, remedyMissing(label, obs)...)
 }
 
 // remedyMissing is the violation of a refusal that says nothing to do about it.

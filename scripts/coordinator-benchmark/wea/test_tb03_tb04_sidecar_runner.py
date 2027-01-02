@@ -33,7 +33,7 @@ class TB03TB04SidecarRunnerTests(unittest.TestCase):
     def test_exact_ledger_slot_counts_and_uniqueness(self) -> None:
         ids = [s.slot_id for s in mod.SLOT_SPECS]
         self.assertEqual(len(ids), len(set(ids)), "duplicate slot_ids in SLOT_SPECS")
-        self.assertEqual(len(ids), 66)
+        self.assertEqual(len(ids), 64)
 
         for card, expected_by_family in mod.LEDGER_SIDECAR_COUNTS.items():
             card_specs = mod.select_slots(card=card)
@@ -47,10 +47,10 @@ class TB03TB04SidecarRunnerTests(unittest.TestCase):
         self.assertEqual(restart_ids, {"W10-sidecar-01", "W10-sidecar-02", "W10-sidecar-03"})
 
     def test_select_slots_filters(self) -> None:
-        self.assertEqual(len(mod.select_slots(card="tb03")), 32)
-        self.assertEqual(len(mod.select_slots(card="tb04")), 34)
-        self.assertEqual(len(mod.select_slots(card="tb03", family="W07")), 12)
-        self.assertEqual(len(mod.select_slots(card="tb04", family="W03")), 12)
+        self.assertEqual(len(mod.select_slots(card="tb03")), 31)
+        self.assertEqual(len(mod.select_slots(card="tb04")), 33)
+        self.assertEqual(len(mod.select_slots(card="tb03", family="W07")), 11)
+        self.assertEqual(len(mod.select_slots(card="tb04", family="W03")), 11)
         single = mod.select_slots(slot="W04-sidecar-03")
         self.assertEqual([s.slot_id for s in single], ["W04-sidecar-03"])
 
@@ -176,31 +176,6 @@ class TB03TB04SidecarRunnerTests(unittest.TestCase):
             self.assertEqual(len(restarted_apps), 1)
             self.assertEqual(summary["passed_count"], 1)
             self.assertEqual(summary["failed_count"], 0)
-
-    def test_call_tool_returns_refusal_code_string_never_pending_request_dict(self) -> None:
-        fake_req = {"id": "manual-33", "messages": [{"role": "user", "content": "hi"}]}
-        ok_res = {"outcome": "completed", "content": "ok"}
-        rej_res = {"outcome": "rejected", "rejection": {"code": "OVERLAY_PROMOTE_CONFLICT"}}
-
-        with mock.patch.object(mod, "_send_tool_call", return_value=("call-1", ok_res, fake_req)):
-            call_id, res, code = mod._call_tool(object(), "sid-1", "promote_overlay", {})
-            self.assertEqual(call_id, "call-1")
-            self.assertEqual(res, ok_res)
-            self.assertIsInstance(code, str)
-            self.assertEqual(code, "")
-
-        with mock.patch.object(mod, "_send_tool_call", return_value=("call-2", rej_res, fake_req)):
-            _, _, code = mod._call_tool(object(), "sid-1", "promote_overlay", {})
-            self.assertEqual(code, "OVERLAY_PROMOTE_CONFLICT")
-
-    def test_no_raw_send_tool_call_in_slots_and_no_retired_handoff_tools(self) -> None:
-        src = pathlib.Path(mod.__file__).read_text(encoding="utf-8")
-        self.assertNotIn("handoff_init", src)
-        self.assertNotIn("handoff_health", src)
-        # Only import + inside _call_tool may reference _send_tool_call.
-        marker = "# Read-only SQLite"
-        after_helpers = src.split(marker, 1)[1]
-        self.assertNotIn("_send_tool_call(", after_helpers)
 
     def test_restart_application_preserves_existing_dir_and_appends_log(self) -> None:
         import sqlite3

@@ -58,7 +58,7 @@ type WorkerQueue interface {
 	TaskAdmission
 	Enqueue(ctx context.Context, task api.WorkerTask) (string, error)
 	EnqueueWithTx(ctx context.Context, projectID string, task api.WorkerTask, write func(ctx context.Context, prepared api.WorkerTask, hooks TxJobHooks) (string, error)) (api.WorkerTask, error)
-	PrepareEnqueue(ctx context.Context, projectID string, task *api.WorkerTask) error
+	PrepareEnqueue(ctx context.Context, projectID string, task *api.WorkerTask, earlier ...api.WorkerTask) error
 	PublishEnqueued(ctx context.Context, jobID string)
 	InsertTaskTx(ctx context.Context, tx *sql.Tx, task api.WorkerTask) error
 	AnnounceTaskTx(ctx context.Context, tx *sql.Tx, jobID string) error

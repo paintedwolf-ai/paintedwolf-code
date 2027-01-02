@@ -3,6 +3,8 @@ package native
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,6 +33,11 @@ type gitReview struct {
 	root string
 	// keeps is set when Git itself keeps the content that it takes away.
 	keeps bool
+	// stages is set when the command writes the index itself, as git add does.
+	// The file then holds the newer text, or CheckUnstaging came first.
+	stages bool
+	// stagedHere holds the paths that the session itself staged.
+	stagedHere []string
 	// taken holds the unread changes that Git may still discard, by path.
 	taken map[string][]sourceview.UnseenChange
 }
@@ -41,30 +48,75 @@ func (r *gitReview) settle(ctx context.Context, result git.OperationResult) {
 	var gone []sourceview.UnseenChange
 	for _, file := range result.Changed {
 		keepWorkerReservation(r.tc, r.paths[file.Path])
-		gone = append(gone, r.taken[file.Path]...)
+		for _, change := range r.taken[file.Path] {
+			if change.StagedObject() == "" {
+				gone = append(gone, change)
+			}
+		}
 	}
+	gone = append(gone, r.unstaged(ctx)...)
 	sourceview.ReportReplaced(ctx, r.tc, gone...)
+}
+
+// unstaged returns the unread staged text that the index no longer holds.
+func (r *gitReview) unstaged(ctx context.Context) []sourceview.UnseenChange {
+	staged := map[string]sourceview.UnseenChange{}
+	for path, changes := range r.taken {
+		for _, change := range changes {
+			if change.StagedObject() != "" {
+				staged[path] = change
+			}
+		}
+	}
+	paths := slices.Sorted(maps.Keys(staged))
+	now, err := git.StagedObjects(ctx, r.root, paths)
+	if err != nil {
+		slog.WarnContext(ctx, "the index after a Git command is not known", "error", err)
+		return nil
+	}
+	var gone []sourceview.UnseenChange
+	for _, path := range paths {
+		if change := staged[path]; now[path] != change.StagedObject() {
+			gone = append(gone, change)
+		}
+	}
+	return gone
 }
 
 // checkDiscarded stops a change that would discard an unread change. Content
 // that a commit or a stash holds is not lost.
 func (r *gitReview) checkDiscarded(ctx context.Context, files []git.RestoreFile) error {
+	var saved []git.RestoreFile
+	var unstaged []string
+	for _, file := range files {
+		switch {
+		case !file.Before.Exists || !file.Before.Mode.IsRegular():
+		case !file.IndexOnly:
+			saved = append(saved, file)
+		// The other stages of a conflict come from commits.
+		case file.IndexStage == 0 && !r.stages && file.Before.SHA256 != file.After.SHA256:
+			unstaged = append(unstaged, file.Path)
+		}
+	}
+	return r.check(ctx, saved, unstaged)
+}
+
+// check stops a change that takes unread content of the saved files away, or
+// unread staged text of the unstaged paths.
+func (r *gitReview) check(ctx context.Context, saved []git.RestoreFile, unstaged []string) error {
 	if r.keeps || r.tc.Source.History.Reads == nil {
 		return nil
 	}
-	files = slices.DeleteFunc(slices.Clone(files), func(file git.RestoreFile) bool {
-		return file.IndexOnly || !file.Before.Exists || !file.Before.Mode.IsRegular()
-	})
-	if len(files) == 0 {
-		return nil
-	}
-	uncommitted, err := git.UncommittedPaths(ctx, r.root)
-	if err != nil {
-		return err
-	}
 	var discarded []sourceview.Replaced
 	paths := map[string]string{}
-	for _, file := range files {
+	uncommitted := map[string]bool{}
+	if len(saved) > 0 {
+		var err error
+		if uncommitted, err = git.UncommittedPaths(ctx, r.root); err != nil {
+			return err
+		}
+	}
+	for _, file := range saved {
 		if !uncommitted[file.Path] {
 			continue
 		}
@@ -78,6 +130,19 @@ func (r *gitReview) checkDiscarded(ctx context.Context, files []git.RestoreFile)
 			return err
 		}
 		discarded, paths[resolved.Abs] = append(discarded, held...), file.Path
+	}
+	staged, err := git.StagedOnly(ctx, r.root, unstaged)
+	if err != nil {
+		return err
+	}
+	for _, text := range staged {
+		resolved, err := resolveGitReviewTarget(ctx, r.tc, r.boundary, r.tool, git.RestoreFile{Path: text.Path, IndexOnly: true})
+		if err != nil {
+			return err
+		}
+		discarded = append(discarded, sourceview.Replaced{Abs: resolved.Abs, SHA256: text.Content.SHA256, Content: text.Content.Bytes,
+			StagedObject: text.Object, StagedHere: slices.Contains(r.stagedHere, text.Path)})
+		paths[resolved.Abs] = text.Path
 	}
 	allowed, err := sourceview.CheckReplaced(ctx, r.tc, discarded...)
 	r.taken = map[string][]sourceview.UnseenChange{}

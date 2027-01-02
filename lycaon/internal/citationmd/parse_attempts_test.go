@@ -66,10 +66,11 @@ func TestCitationAttempts(t *testing.T) {
 		{"cite with no arrow", "[cite: a b => c]", nil, nil},
 		{"repair", "[cite: c1 => read#1]", []string{"[cite: c1 => read#1]"}, nil},
 		{"H7 known then handle", "[a/b.go, read#9]", []string{"a/b.go", "read#9"}, nil},
-		{"H7 unknown then handle", "[sic, read#9]", []string{"read#9"}, []IssueCode{IssueMalformedCitation}},
+		{"H7 unknown then handle", "[sic, read#9]", []string{"read#9"}, nil},
 		{"H7 known then coordinate", "[Dockerfile, a.go:3]", []string{"Dockerfile", "a.go:3"}, nil},
-		{"H7 unknown then coordinate", "[alpha, a.go:3]", []string{"a.go:3"}, []IssueCode{IssueMalformedCitation}},
-		{"H7 coordinate then unknown", "[a.go:3, alpha]", []string{"a.go:3"}, []IssueCode{IssueMalformedCitation}},
+		{"H7 unknown then coordinate", "[alpha, a.go:3]", []string{"a.go:3"}, nil},
+		{"H7 coordinate then unknown", "[a.go:3, alpha]", []string{"a.go:3"}, nil},
+		{"H7 handle then an unread file", "[read#9, x/y.go]", []string{"read#9"}, []IssueCode{IssueMalformedCitation}},
 		{"H7 unregistered then handle", "[pr#1, read#9]", []string{"read#9"}, []IssueCode{IssueMalformedCitation}},
 		{"inert group", "[alpha, beta]", nil, nil},
 		{"more lines of one path", "[a.go:3,9-12]", []string{"a.go:3", "9-12"}, nil},
@@ -87,14 +88,47 @@ func TestCitationAttempts(t *testing.T) {
 		{"a line among words", "[read#1 at line 999]", nil, []IssueCode{IssueMalformedCitation}},
 		{"a line among words of an event", "[task#4 at line 999]", nil, []IssueCode{IssueMalformedCitation}},
 		{"two lines without a dash", "[read#1 lines 10 999]", nil, []IssueCode{IssueMalformedCitation}},
-		{"a number beside a file's handle", "[read#1 at 999]", nil, []IssueCode{IssueMalformedCitation}},
-		{"a path of two words after a slash", "[read#1/missing file]", nil, []IssueCode{IssueMalformedCitation}},
+		{"a number among words", "[read#1 as 3 of the 4 found]", []string{"read#1"}, nil},
+		{"words after a joined path", "[read#1/missing file]", []string{"read#1/missing"}, nil},
 		{"a path after an event's slash", "[task#4/missing]", []string{"task#4/missing"}, nil},
 		{"numbers after a handle", "[read#1 10 20]", nil, []IssueCode{IssueMalformedCitation}},
 		{"a handle among the words", "[task#4 and read#1]", nil, []IssueCode{IssueMalformedCitation}},
-		{"an observed path among the words", "[read#1 Dockerfile round 4]", nil, []IssueCode{IssueMalformedCitation}},
-		{"one word that may name a file", "[read#1 Makefile]", []string{"read#1 Makefile"}, nil},
+		{"words after a handle and its path", "[read#1 Dockerfile round 4]", []string{"read#1 Dockerfile"}, nil},
+		{"one word after a handle", "[read#1 confirmed]", []string{"read#1"}, nil},
+		{"an observed name after a handle", "[read#1 Dockerfile]", []string{"read#1 Dockerfile"}, nil},
+		{"an unread path after a handle", "[read#1 x/y.go shows it]", []string{"read#1 x/y.go"}, nil},
 		{"unregistered handle joined to a path", "[pr#1/a]", nil, nil},
+		{"words after a path", "[a.go:3 via reader's finding]", []string{"a.go:3"}, nil},
+		{"one word after a path", "[a.go:3 done]", []string{"a.go:3"}, nil},
+		{"words before a path", "[see the loop a.go:3-9]", []string{"a.go:3-9"}, nil},
+		{"words before a handle", "[see read#9]", []string{"read#9"}, nil},
+		{"a label before a path", "[Source: a.go:3]", []string{"a.go:3"}, nil},
+		{"words in a member of their own", "[reader finding, a.go:3]", []string{"a.go:3"}, nil},
+		{"words in a last member", "[read#9, reader finding]", []string{"read#9"}, nil},
+		{"words and an excerpt", `[reader finding, a.go:3 "x y"]`, []string{`a.go:3 "x y"`}, nil},
+		{"lines in words after a path", "[a.go lines 3-9]", []string{"a.go lines 3-9"}, nil},
+		{"backward lines in words after a path", "[a.go lines 9-3]", nil, []IssueCode{IssueInvalidRange}},
+		{"a number beside a path", "[a.go:3 999]", nil, []IssueCode{IssueMalformedCitation}},
+		{"a line among the words of a path", "[a.go:3 and line 9]", nil, []IssueCode{IssueMalformedCitation}},
+		{"a line in the words before a path", "[line 9 of a.go:3]", nil, []IssueCode{IssueMalformedCitation}},
+		{"two lines in words after a path", "[a.go lines 3 and 9]", nil, []IssueCode{IssueMalformedCitation}},
+		{"a number after lines in words", "[a.go line 3 in 2 of 3 runs]", []string{"a.go line 3"}, nil},
+		{"words after lines in words", "[see a.go lines 3-9 where it begins]", []string{"a.go lines 3-9"}, nil},
+		{"two paths around a semicolon", "[a.go:3; b.go:4]", nil, []IssueCode{IssueMalformedCitation}},
+		{"a damaged handle among words", "[a.go:3 see read#x]", nil, []IssueCode{IssueMalformedCitation}},
+		{"words after a colon", "[a.go:3: the loop, which (I think) retries 3 times]", []string{"a.go:3"}, nil},
+		{"lines in words after a colon", "[read#1: lines 3-9]", []string{"read#1: lines 3-9"}, nil},
+		{"a number after a colon", "[read#1: 42]", nil, []IssueCode{IssueMalformedCitation}},
+		{"a colon and nothing", "[a.go:3:]", []string{"a.go:3"}, nil},
+		{"words after an excerpt", `[a.go:3 "x y" begins the loop]`, []string{`a.go:3 "x y"`}, nil},
+		{"two paths among words", "[a.go:3 and b.go:4]", nil, []IssueCode{IssueMalformedCitation}},
+		{"a long remark", "[a.go:3 where the retry loop that the second reader found begins]", []string{"a.go:3"}, nil},
+		{"compiler form among words", "[see a.go:42:10]", nil, []IssueCode{IssueMalformedCitation}},
+		{"a bare name among words", "[see Dockerfile for it]", nil, nil},
+		{"a time among words", "[at 10:30 today]", nil, nil},
+		{"an unregistered handle among words", "[see pr#12]", nil, nil},
+		{"an index with words", "foo[i in a.go:3]", nil, nil},
+		{"a bracket among words", "[see [a.go:3]]", []string{"a.go:3"}, nil},
 		{"M4 compiler form", "[a.go:42:10]", nil, []IssueCode{IssueMalformedCitation}},
 		{"M4 line fragment", "[a.go#L42]", nil, []IssueCode{IssueMalformedCitation}},
 		{"M4 L coordinate", "[a.go:L42]", nil, []IssueCode{IssueMalformedCitation}},
@@ -154,22 +188,52 @@ func TestCitationAttempts(t *testing.T) {
 	}
 }
 
-// With no registry, every kind the grammar allows counts.
-// A remark beside a handle is the author's text: it stays whatever becomes of the
+// Words around a reference never hide it and never damage it, however many they are.
+func TestWordsNeverHideAReference(t *testing.T) {
+	t.Parallel()
+	opts := Options{KnownHandleKind: registeredKinds("read", "task"), KindNamesNoFile: registeredKinds("task"), KnownPath: registeredKinds("a/b.go")}
+	words := []string{"", "see", "the reader's finding", "as 3 of the 4 workers reported", "note:", "first, second", "(maybe)"}
+	for _, reference := range []string{"a.go:3", "a/b.go:3-9", "a.go:4:2", "a.go line 3", "read#1", "read#1:3", "task#4", `a.go:3 "x, y]"`} {
+		for _, before := range words {
+			for _, after := range words {
+				for _, between := range []string{" ", ", "} {
+					source := "It is so ["
+					if before != "" {
+						source += before + between
+					}
+					source += reference
+					if after != "" {
+						source += between + after
+					}
+					source += "]."
+					doc := Parse(source, opts)
+					if damaged := reference == "a.go:4:2"; damaged != (len(doc.Occurrences) == 0) || damaged != (len(doc.Issues) > 0) {
+						t.Errorf("%q reads as %+v with %+v", source, doc.Occurrences, doc.Issues)
+					}
+				}
+			}
+		}
+	}
+}
+
+// A remark beside a reference is the author's text: it stays whatever becomes of the
 // citation, and lines it names are checked like any others.
-func TestARemarkBesideAHandleStaysText(t *testing.T) {
+func TestARemarkBesideAReferenceStaysText(t *testing.T) {
 	t.Parallel()
 	opts := Options{KnownHandleKind: registeredKinds("read", "task"), KindNamesNoFile: registeredKinds("task")}
 	for source, want := range map[string]struct {
 		citation Citation
 		shown    string
 	}{
-		"It passed [task#4 round 4].":    {Citation{Handle: "task#4"}, "It passed round 4."},
-		"It passed [task#4 done].":       {Citation{Handle: "task#4"}, "It passed done."},
-		"It passed[task#4 round 4]":      {Citation{Handle: "task#4"}, "It passed round 4"},
-		"It is there [read#1 line 12].":  {Citation{Handle: "read#1", Line: 12}, "It is there."},
-		"It is there [read#1 see below]": {Citation{Handle: "read#1"}, "It is there see below"},
-		"It is there [read#1 Makefile].": {Citation{Handle: "read#1", Path: "Makefile"}, "It is there."},
+		"It passed [task#4 round 4].":             {Citation{Handle: "task#4"}, "It passed round 4."},
+		"It passed [task#4 done].":                {Citation{Handle: "task#4"}, "It passed done."},
+		"It passed[task#4 round 4]":               {Citation{Handle: "task#4"}, "It passed round 4"},
+		"It is there [read#1 line 12].":           {Citation{Handle: "read#1", Line: 12}, "It is there."},
+		"It is there [read#1 see below]":          {Citation{Handle: "read#1"}, "It is there see below"},
+		"It is there [read#1 Makefile].":          {Citation{Handle: "read#1"}, "It is there Makefile."},
+		"It fell [a.go:3: the (second) loop].":    {Citation{Path: "a.go", Line: 3}, "It fell the (second) loop."},
+		"It fell [a.go:3 via reader's finding].":  {Citation{Path: "a.go", Line: 3}, "It fell via reader's finding."},
+		"It fell [reader finding, a.go:3 today].": {Citation{Path: "a.go", Line: 3}, "It fell reader finding today."},
 	} {
 		doc := Parse(source, opts)
 		if len(doc.Issues) != 0 || len(doc.Occurrences) != 1 || *doc.Occurrences[0].Citation != want.citation {
@@ -181,6 +245,7 @@ func TestARemarkBesideAHandleStaysText(t *testing.T) {
 	}
 }
 
+// With no registry, every kind the grammar allows counts.
 func TestNilKindRegistryAcceptsTheGrammar(t *testing.T) {
 	t.Parallel()
 	if doc := Parse("[pr#123]", Options{}); len(doc.Occurrences) != 1 {

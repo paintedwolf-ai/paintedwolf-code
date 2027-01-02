@@ -11,10 +11,12 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
+
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/backup"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -43,8 +45,12 @@ func NewRecoveryServer(ctx context.Context, opts RecoveryServerOpts) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	notices, err := usernotice.StockCatalog()
+	if err != nil {
+		logger.ErrorContext(ctx, "built-in notices could not be read", "error", err)
+	}
 	s := &Server{
-		responses:    httpio.Responder{Logger: logger},
+		responses:    httpio.Responder{Logger: logger, Notices: notices},
 		apiToken:     strings.TrimSpace(opts.APIToken),
 		storagePaths: storagePaths{dataDir: strings.TrimSpace(opts.DataDir), storePath: strings.TrimSpace(opts.DBPath)},
 		recovery:     buildRecoveryState(ctx, opts.DBPath, opts.Incompatible),

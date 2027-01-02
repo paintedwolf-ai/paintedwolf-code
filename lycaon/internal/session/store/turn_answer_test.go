@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -58,7 +59,7 @@ func (f answeredFixture) storeAnswer(t *testing.T) {
 	t.Helper()
 	answer := f.draft
 	answer.Visibility = api.MessageVisibilityTranscript
-	_, err := f.Transcript.StoreAnswer(t.Context(), f.session, answer.ID, answer, nil)
+	_, _, err := f.Transcript.StoreAnswer(t.Context(), f.session, answer.ID, withRow(answer), nil)
 	testutil.FailErr(t, "store answer", err)
 }
 
@@ -114,7 +115,7 @@ func TestATurnWithoutItsLastAnswerRunsAgain(t *testing.T) {
 		"held reply": func(t *testing.T, f answeredFixture) {
 			held := f.draft
 			held.Content = "Held."
-			_, err := f.Transcript.UpdateMessage(t.Context(), f.session, held.ID, held)
+			_, err := replaceMessage(t.Context(), f.Transcript, f.session, held.ID, held)
 			testutil.FailErr(t, "store held reply", err)
 		},
 		"message after the answer": func(t *testing.T, f answeredFixture) {

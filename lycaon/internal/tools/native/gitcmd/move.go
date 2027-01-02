@@ -77,6 +77,17 @@ func (r *fileMutation) move() error {
 		if err := r.reviewMoves(plans); err != nil {
 			return err
 		}
+		var overwritten []string
+		for _, plan := range plans {
+			if plan.problem == "" && plan.overwrite {
+				overwritten = append(overwritten, plan.to)
+			}
+		}
+		settle, err := r.p.mutations().CheckUnstaging(r.ctx, r.tc, r.repo.Root, overwritten)
+		if err != nil {
+			return err
+		}
+		defer settle()
 	}
 	for _, plan := range plans {
 		if plan.problem != "" {

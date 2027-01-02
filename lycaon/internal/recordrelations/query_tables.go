@@ -18,6 +18,15 @@ func QueryTables() []QueryTable { return slices.Clone(queryTables) }
 
 // IsQueryTable reports whether name is one of QueryTables.
 func IsQueryTable(name string) bool {
-	_, found := slices.BinarySearchFunc(queryTables, name, func(t QueryTable, name string) int { return strings.Compare(t.Name, name) })
+	_, found := QueryTableDatabase(name)
 	return found
+}
+
+// QueryTableDatabase returns the database that holds the query table name.
+func QueryTableDatabase(name string) (Database, bool) {
+	at, found := slices.BinarySearchFunc(queryTables, name, func(t QueryTable, name string) int { return strings.Compare(t.Name, name) })
+	if !found {
+		return "", false
+	}
+	return queryTables[at].Database, true
 }

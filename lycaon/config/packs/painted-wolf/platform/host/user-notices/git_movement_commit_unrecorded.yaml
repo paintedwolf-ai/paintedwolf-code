@@ -1,0 +1,9 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: project }
+title: Commit was not recorded
+message: >-
+  A commit on one side of this Git change was not recorded, so the two sides cannot be compared.
+suggested_action: Open one of the commits from the Git history instead.
+scenarios:
+  - id: default
+    vars: {}

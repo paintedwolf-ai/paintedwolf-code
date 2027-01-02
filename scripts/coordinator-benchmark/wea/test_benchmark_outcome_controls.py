@@ -17,7 +17,6 @@ from grounding.delivery_log import DeliveryLog, DeliveryRecord, LineRange
 from grounding.sidecar_controls import _refusal_names_rejected_occurrence
 from grounding.sidecar_driver import SidecarRunArtifact
 from grounding.reference_resolver import Citation
-from wait_watch.ww03_evidence import _extract_refusal_from_pending
 from wea.canary import scan_for_canaries
 from wea.checker import check_evidence
 from wea.tb05_edits import evaluate_e02_slot, evaluate_e08_slot
@@ -142,19 +141,6 @@ class TestWeaOutcomeControls(unittest.TestCase):
 
 
 class TestWaitWatchAndGroundingOutcomeControls(unittest.TestCase):
-
-    def test_ww03_refusal_ignores_stale_agents_md_and_other_handle(self) -> None:
-        payload = {
-            "messages": [
-                {"role": "user", "content": "Please read AGENTS.md"},
-                {"role": "user", "content": "sandbox_refusal handle=job-other file-write"},
-            ]
-        }
-        self.assertEqual(_extract_refusal_from_pending(payload, "job-live"), ("", ""))
-        payload["messages"].append({"role": "user", "content": "sandbox_refusal handle=job-live file-write"})
-        text, handle = _extract_refusal_from_pending(payload, "job-live")
-        self.assertEqual(handle, "job-live")
-        self.assertIn("sandbox_refusal", text)
 
     def test_sidecar_controls_refuses_inverse_range_and_user_history(self) -> None:
         cit = Citation(raw="[foo.go:99-105]", citation_type="path_coord", path="foo.go", start_line=99, end_line=105)

@@ -142,7 +142,7 @@ func (s *Commands) CommitCommandTx(ctx context.Context, tx *sql.Tx, run *api.Wor
 		return err
 	}
 	if changed == 0 {
-		return fmt.Errorf("%w: run %s expected revision %d, actual %d", runstate.ErrRevisionConflict, run.ID, sourceRevision, previous.Revision)
+		return revisionConflictAt(run.ID, sourceRevision, previous.Revision)
 	}
 	run.Revision++
 	event, previousPhase := workflowMutationEvent(previous.CurrentPhase, run.CurrentPhase)

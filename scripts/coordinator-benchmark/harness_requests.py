@@ -1,7 +1,7 @@
 """Wire bodies shared by benchmark transports and installed application controls."""
 import sys
 import time
-from typing import Any, Callable, Sequence, TypedDict
+from typing import Any, Callable, TypedDict
 from uuid import uuid4
 
 from snapshot import ROOT
@@ -19,8 +19,7 @@ __all__ = (
     "approve_option", "reject_with_guidance", "editor_open_request", "open_editor_doc",
     "editor_replace_request", "editor_content_request", "source_write_request", "source_restore_request",
     "source_transfer_request", "project_removal_request", "settle_project_removal", "recording_provider",
-    "complete_leg_request",
-    "secret_create_request", "tool_call", "worker_task", "workflow_request", "done_phase",
+    "secret_create_request", "tool_call", "workflow_request", "done_phase",
 )
 
 
@@ -127,27 +126,3 @@ class GroundedFinding(TypedDict):
     line: int
     evidence: str
     note: str
-
-
-class FindingReport(TypedDict):
-    leg_status: str
-    brief: str
-    findings: list[dict[str, Any]]
-
-
-def complete_leg_request(brief: str, objectives_met: list[str], *, leg_status: str = "complete") -> dict[str, Any]:
-    return {"leg_status": leg_status, "brief": brief, "objectives_met": objectives_met}
-
-
-def worker_task(
-    agent_type: str, *, goal: str, done_when: str, mode: str, paths: Sequence[str], name: str | None = None,
-) -> dict[str, Any]:
-    """Build an initial worker dispatch with one explicit completion criterion."""
-    task: dict[str, Any] = {
-        "agent_type": agent_type,
-        "brief": {"goal": goal, "done_when": [done_when]},
-        "scope": {"mode": mode, "paths": list(paths)},
-    }
-    if name is not None:
-        task["name"] = name
-    return task

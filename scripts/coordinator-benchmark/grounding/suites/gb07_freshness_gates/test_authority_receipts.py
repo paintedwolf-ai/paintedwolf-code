@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+import record_rows
 from grounding.friction_probe import CounterObservation, FrictionSnapshot, WorkerReportRefusalSummary
 
 from . import full_runner, slots_authority as authority
@@ -47,8 +48,8 @@ class AuthorityReceipts(unittest.TestCase):
             codes = tuple(unit.exec_spec.expected_codes)
             witness = WorkerReportRefusalSummary("child", 1, codes, False, 2)
             with (
-                patch.object(authority, "_dispatch_worker_and_get_child", return_value=("child", {"id": "first"})) as dispatch,
-                patch.object(authority, "_wait_for_session_pending", return_value={"id": "next"}),
+                patch.object(authority, "start_worker", return_value=("child", {"id": "first"})) as dispatch,
+                patch.object(authority, "wait_worker_turn", return_value={"id": "next"}),
                 patch.object(authority, "probe_worker_report_refusals", return_value=witness) as observe,
                 patch.object(authority, "probe_store_db", return_value=self.clean),
             ):
@@ -61,8 +62,8 @@ class AuthorityReceipts(unittest.TestCase):
             self.assertEqual(report["worker_report_refusals"]["worker_report_refusals"], 1)
             self.assertEqual(report["d10_delta"]["friction_units"], 0)
             actions = [tool for reply in client.respond.call_args_list for tool in reply.kwargs.get("tool_calls", ())]
-            self.assertEqual(actions[0]["args"]["leg_status"], "complete")
-            self.assertEqual(actions[-1]["args"]["leg_status"], "partial" if scope == "write" else "complete")
+            self.assertIn("VALUES ('complete'", actions[0]["args"]["command"])
+            self.assertIn("VALUES ('partial'" if scope == "write" else "VALUES ('complete'", actions[-1]["args"]["command"])
             if scope == "read":
                 self.assertEqual(actions[1]["args"]["command"], "cat -n gate.go")
 
@@ -71,32 +72,33 @@ class AuthorityReceipts(unittest.TestCase):
         client = self.client()
         client.request.side_effect = [
             {"id": "workflow"},
-            {"pending": True, "id": "inspect", "tools": ["complete_leg", "command"]},
-            {"pending": True, "id": "finish", "tools": ["complete_leg"], "messages": [{"role": "tool"}]},
-            {"pending": True, "id": "attempt", "tools": ["submit_verdict"]},
+            {"pending": True, "id": "inspect", "session_id": "leg"},
+            {"pending": True, "id": "finish", "session_id": "leg", "messages": [{"role": "tool"}]},
+            {"pending": True, "id": "attempt", "session_id": "root"},
+            {"run": {"current_phase": "judge"}},
         ]
         returned = [{"outcome": "rejected", "codes": list(review.exec_spec.expected_codes)}]
         with (
-            patch.object(authority, "_query_tool_results", return_value=returned) as results,
+            patch.object(authority, "query_row_results", return_value=returned) as results,
             patch.object(authority, "probe_store_db", return_value=self.clean),
             patch.object(authority.time, "sleep"),
         ):
             receipt = self.execute(authority._run_gate_slot, client, review)
         self.assertTrue(receipt["passed"])
         issued = next(call["id"] for item in client.respond.call_args_list
-                      for call in item.kwargs.get("tool_calls", ()) if call["name"] == "submit_verdict")
-        results.assert_called_once_with(self.sidecar.store_db_path, "root", "submit_verdict", issued)
+                      for call in item.kwargs.get("tool_calls", ()) if record_rows.writes(call["args"], "verdicts"))
+        results.assert_called_once_with(self.sidecar.store_db_path, "root", issued)
         self.assertEqual(client.request.call_args_list[0].args[1]["workflow_id"], "options")
-        mode = [tool["name"] for item in client.respond.call_args_list for tool in item.kwargs.get("tool_calls", ())]
-        self.assertEqual(mode, ["command", "complete_leg", "submit_verdict"])
+        sent = [tool["args"] for item in client.respond.call_args_list for tool in item.kwargs.get("tool_calls", ())]
+        self.assertEqual([record_rows.writes(args, "deliveries", "verdicts") for args in sent], [False, True, True])
 
         finding = self.units["G03-04"]
         for stored in ([], [{"id": "unexpected"}]):
             client = self.client()
             with (
-                patch.object(authority, "_dispatch_worker_and_get_child", return_value=("child", {"id": "first"})),
-                patch.object(authority, "_wait_for_session_pending", return_value={"id": "next"}),
-                patch.object(authority, "_query_tool_results",
+                patch.object(authority, "start_worker", return_value=("child", {"id": "first"})),
+                patch.object(authority, "wait_worker_turn", return_value={"id": "next"}),
+                patch.object(authority, "query_row_results",
                              return_value=[{"outcome": "rejected", "codes": list(finding.exec_spec.expected_codes)}]),
                 patch.object(authority, "_query_stored_findings", return_value=stored),
                 patch.object(authority, "probe_store_db", return_value=self.clean),
@@ -196,4 +198,4 @@ class AuthorityReceipts(unittest.TestCase):
                 self.assertEqual(actual["evidence_count_before"], 1)
                 self.assertEqual(actual["evidence_count_after_1"], 2)
                 self.assertEqual([entry.args[2] for entry in tools.call_args_list],
-                                 ["command", "recall", "recall"] if prefix == "G05-04" else ["command", "recall"])
+                                 ["command"] * (3 if prefix == "G05-04" else 2))

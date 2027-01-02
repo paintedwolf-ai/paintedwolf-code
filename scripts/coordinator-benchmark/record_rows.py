@@ -58,10 +58,9 @@ def instruct(name, text, **columns):
     return command(insert('instructions', {'worker_id': name, 'text': text, **columns}))
 
 
-def answer(name, text):
-    """Answer the question that the worker waits on."""
-    request = f"(SELECT request_id FROM decision_requests WHERE worker = {literal(name)} AND state = 'waiting')"
-    return command(f'INSERT INTO decision_answers(request_id, answer) VALUES ({request}, {literal(text)})')
+def answer(request_id, text):
+    """Answer a worker's question."""
+    return command(insert('decision_answers', {'request_id': request_id, 'answer': text}))
 
 
 def land(result, resolutions=()):
@@ -70,6 +69,35 @@ def land(result, resolutions=()):
 
 def reject(result, reason):
     return command(insert('rejections', {'overlay_id': result, 'reason': reason}))
+
+
+def shelve(result, reason):
+    return command(insert('shelvings', {'overlay_id': result, 'reason': reason}))
+
+
+def changes(result):
+    """Show what a result changes."""
+    return command(f'SELECT path, status, conflict_tier, hunk_count, resolution FROM result_changes WHERE overlay_id = {literal(result)}')
+
+
+def results_to_decide():
+    """Show each worker's result that can still land."""
+    return command('SELECT w.name, r.overlay_id FROM worker_rounds r JOIN workers w ON w.worker_id = r.worker_id '
+                   "WHERE EXISTS (SELECT 1 FROM json_each(r.decide_with) WHERE value = 'landings')")
+
+
+def stop(name, reason):
+    return command(f"UPDATE workers SET stop = 'requested', stop_reason = {literal(reason)} WHERE name = {literal(name)}")
+
+
+def ask(question, options=()):
+    """A worker's question to its coordinator, which parks the worker."""
+    return command(insert('decision_requests', {'question': question, **({'options': list(options)} if options else {})}))
+
+
+def note(text):
+    """A worker's message to its coordinator."""
+    return command(insert('notes', {'text': text}))
 
 
 def deliver(summary, objectives_met, *, leg_status='complete', **columns):
@@ -105,3 +133,41 @@ def writes(args, *relations):
         return False
     changed = re.findall(r'^(?:INSERT INTO|UPDATE|DELETE FROM) (\w+)', text, re.MULTILINE)
     return bool(changed) and set(changed) <= set(relations)
+
+
+def finding(summary, ref=''):
+    """A worker's finding for the workers beside it."""
+    return command(insert('shared_findings', {'summary': summary, 'ref': ref}))
+
+
+def recorded_lines(handle):
+    """Show again what an earlier observation recorded."""
+    return command(f'SELECT line_no, text FROM observation_lines WHERE handle_id = {literal(handle)} ORDER BY line_no')
+
+
+def search(query):
+    """Search what this chat and its workers observed."""
+    return command(f'SELECT handle_id, session_id, kind, snippet FROM search WHERE query = {literal(query)}')
+
+
+def ask_secret(question, name, purpose):
+    """Ask the person for a secret, which ends the turn until they answer."""
+    return command(insert('user_questions', {'question': question, 'response_type': 'secret',
+                                             'secret': {'name': name, 'purpose': purpose}}))
+
+
+def wait_job(handle, seconds):
+    """Wait until a running command ends."""
+    return wait(f'wait {handle}', seconds)
+
+
+def sandbox_refusals(handle):
+    """Show what the sandbox refused a command, and whether that list may lack some."""
+    return {'command': f'sqlite3 -json -readonly {RECORDS} "SELECT refusal_witness FROM confinement WHERE task_id = '
+                       f"{literal(handle)}; SELECT target FROM sandbox_refusals WHERE task_id = {literal(handle)}\""}
+
+
+def job_output(handle):
+    """Show how a command that ran on ended and what it printed, as JSON rows."""
+    return {'command': f'sqlite3 -json -readonly {RECORDS} "SELECT ended_at, exit_code FROM process_details WHERE id = '
+                       f"{literal(handle)}; SELECT text FROM output WHERE task_id = {literal(handle)} ORDER BY seq\""}

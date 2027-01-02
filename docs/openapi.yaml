@@ -2906,6 +2906,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -11812,7 +11814,7 @@ paths:
       x-person-action: record
       summary: Apply model-policy slot assignments
       description: |
-        Omitted slots stay stored. A present key, including an empty ref, is the assignment. An empty project worker pool inherits device workers and their selection. Rejected role assignments include role, provider_id, model and reject_code in error details. The message explains the failure. Discovery outages retain provider_catalog_unavailable and are retryable.
+        Omitted slots stay stored. A present key, including an empty ref, is the assignment. An empty project worker pool inherits device workers and their selection. A refused role assignment answers model_assignment_refused with role, provider_id, model and reason in error details. Discovery outages retain provider_catalog_unavailable and are retryable.
       parameters:
         - name: project_id
           in: query
@@ -21756,7 +21758,7 @@ components:
           minimum: 1
     ScanWarningKind:
       type: string
-      description: 'Analysis diagnostics. target_unscanned is a coverage gap: the engine failed on a target (timeout, out of memory, an internal error) so that target was never analyzed, and its absence from the findings proves nothing. source_moved is a coverage gap: the file changed while the engine read the tree, so its findings describe neither the generation the scan is bound to nor the tree as it is now. run_unfinished is a coverage gap: the scanner ended before it was done, so only the findings it reported are evidence.'
+      description: 'Analysis diagnostics. target_unscanned is a coverage gap: the target could not be read, the engine failed on it (timeout, out of memory, an internal error) or has no reader for its kind, so it was never analyzed, and its absence from the findings proves nothing. source_moved is a coverage gap: the file changed while the engine read the tree, so its findings describe neither the generation the scan is bound to nor the tree as it is now. run_unfinished is a coverage gap: the scanner ended before it was done, so only the findings it reported are evidence.'
       enum:
         - rule_parse_error
         - file_partial_parse
@@ -21874,7 +21876,7 @@ components:
     ScanDelta:
       x-go-generate: true
       type: object
-      description: Comparison of a path-scoped scan with its base generation. Complete comparisons contain counts; unavailable comparisons contain a reason and no counts. Unavailable history does not reduce current scan coverage.
+      description: Comparison of a path-scoped scan with its base generation. Complete comparisons contain counts; unavailable comparisons contain a reason and no counts. Unavailable history does not reduce current scan coverage. In a complete comparison, unavailable_paths names files that the scan did not read in full and that had findings in the base generation; the counts leave those findings out unless the scan reported them again.
       required:
         - base_snapshot_id
         - status
@@ -23852,6 +23854,7 @@ components:
         - provider_id
         - model
         - status
+        - idle_disposition
         - parent_session_id
         - compaction_generation
         - untrusted_content
@@ -23920,6 +23923,10 @@ components:
           type: string
         status:
           $ref: '#/components/schemas/SessionStatus'
+        idle_disposition:
+          readOnly: true
+          description: How the session's last turn ended. Omitted while a turn runs and when no turn has ended since the session was created or rewound.
+          $ref: '#/components/schemas/SessionIdleDisposition'
         title:
           type: string
           description: Display title (auto until the user renames); omitted until set
@@ -24664,7 +24671,7 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/VerdictOutcome'
           description: |
-            Set when submit_verdict recorded a review_loop verdict. The card renders these stated facts, never the result prose.
+            The review verdict that a call of an older chat recorded. Newer calls write verdicts as rows. The card renders these stated facts, never the result prose.
         listener:
           x-go-pointer: true
           $ref: '#/components/schemas/LoopbackListenerFact'
@@ -31652,10 +31659,14 @@ components:
         - diagnostics_export_failed
         - pricing_no_source
         - backup_invalid
+        - backup_storage_failed
+        - backup_upload_incomplete
+        - recovery_snapshot_not_found
         - backup_incomplete
         - backup_incompatible
         - backup_unavailable
         - store_incompatible
+        - history_integrity_failed
         - export_format_invalid
         - checkpoint_not_found
         - approval_grant_not_found
@@ -31688,6 +31699,9 @@ components:
         - file_briefing_not_found
         - file_briefing_unavailable
         - source_version_unavailable
+        - root_without_repository
+        - git_comparison_failed
+        - git_movement_commit_unrecorded
         - choice_transition_not_found
         - choice_transition_actor_denied
         - choice_transition_not_armed
@@ -31706,8 +31720,16 @@ components:
         - git_stash_failed
         - worktree_not_bound
         - worktree_already_bound
+        - session_has_worktree
         - worktree_branch_exists
         - worktree_dirty
+        - worktree_save_pending
+        - worktree_save_conflict
+        - worktree_unsaved_edits
+        - worktree_unmanaged
+        - worktree_replaced
+        - worktree_branch_changed
+        - worktree_damaged
         - worktree_stale
         - worktree_land_blocked
         - worktree_not_found
@@ -31740,6 +31762,7 @@ components:
         - event_replay_unavailable
         - invalid_request
         - provider_catalog_unavailable
+        - model_assignment_refused
         - invalid_workflow_transition
         - invalid_workflow_target
         - invalid_workflow_revision
@@ -31825,6 +31848,9 @@ components:
         - editor_revision_conflict
         - editor_replica_epoch
         - editor_replica_identity
+        - window_identity_mismatch
+        - python_activity_ambiguous
+        - python_activity_not_visible
         - editor_root_detached
         - source_presentation_effect_changed
         - source_already_exists
@@ -31981,6 +32007,8 @@ components:
         - workflow_validation_failed
         - managed_secret_not_found
         - source_history_not_found
+        - source_location_not_found
+        - command_observation_not_found
         - source_presentation_not_found
         - source_pin_not_found
         - source_effect_not_found
@@ -32466,6 +32494,14 @@ components:
           type: string
           format: uuid
           description: Fresh operation the changed first prompt will use.
+    SessionIdleDisposition:
+      type: string
+      description: Why a session went idle, stated so clients tell a stop from an error without reading message text or error strings. `interrupted` is the engine stopping under a live turn — a shutdown signal, or a session still busy at boot after process death — and does not render as an error. It is the session-level peer of the TOOL_OWNER_INTERRUPTED tool result.
+      enum:
+        - completed
+        - user_stopped
+        - turn_error
+        - interrupted
     PendingWorkflowStart:
       x-go-generate: true
       x-go-field-order:
@@ -49959,14 +49995,6 @@ components:
         - updated
         - deleted
       description: Durable session lifecycle transition represented by an event.
-    SessionIdleDisposition:
-      type: string
-      description: Why a session went idle, stated so clients tell a stop from an error without reading message text or error strings. `interrupted` is the engine stopping under a live turn — a shutdown signal, or a session still busy at boot after process death — and does not render as an error. It is the session-level peer of the TOOL_OWNER_INTERRUPTED tool result.
-      enum:
-        - completed
-        - user_stopped
-        - turn_error
-        - interrupted
     EventEnvelopeSession:
       allOf:
         - $ref: '#/components/schemas/EventEnvelopeBase'

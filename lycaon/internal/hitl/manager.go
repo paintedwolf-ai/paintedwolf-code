@@ -3,6 +3,7 @@ package hitl
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -364,8 +365,11 @@ func (k FileChangeKind) ChangesEntry() bool {
 type ActionFile struct {
 	// Named is the path as the action spells it. Path is the physical entry the
 	// effect reaches, behind any link on the way.
-	Named  string
-	Path   string
+	Named string
+	Path  string
+	// Entry is the named entry itself where that is a link and Path is what it
+	// leads to. A command that names a link can move or remove the link.
+	Entry  string
 	Change FileChangeKind
 	// Result is the exact outcome of a prepared change. It is empty when the
 	// shown command produces the content.
@@ -379,6 +383,8 @@ type ActionFile struct {
 type ShownFile struct {
 	ActionFile
 	Revision string
+	// EntryRevision is the revision of the link at Entry.
+	EntryRevision string
 	// Folder identifies the folder at Path. It is empty for anything else, and
 	// where the folder could not be identified.
 	Folder string
@@ -389,6 +395,9 @@ func ShowFile(file ActionFile) ShownFile {
 	shown := ShownFile{ActionFile: file, Revision: fspath.Revision(file.Path)}
 	if shown.Revision == fspath.FolderRevision {
 		shown.Folder, _ = fspath.LastingIdentity(file.Path)
+	}
+	if file.Entry != "" {
+		shown.EntryRevision = fspath.Revision(file.Entry)
 	}
 	return shown
 }
@@ -431,6 +440,9 @@ func (a ProposedAction) ActionFiles() []ActionFile {
 				file.Change = FileContent
 			}
 		}
+		if entry := inv.entryFile(i, target.Path); entry != file.Path && !target.Change.ChangesEntry() {
+			file.Entry = entry
+		}
 		files = append(files, file)
 	}
 	return files
@@ -455,6 +467,18 @@ func (inv ActionInvocation) shownPath(i int, target NativePathTarget) string {
 		return fspath.EntryPath(target.Path)
 	}
 	return inv.PhysicalFile(i, target.Path)
+}
+
+// entryFile is the absolute place of the i-th file's own name, or "" when it is
+// not known.
+func (inv ActionInvocation) entryFile(i int, spelled string) string {
+	if len(inv.EntryFiles) == len(inv.Files) && i < len(inv.EntryFiles) && inv.EntryFiles[i] != "" {
+		spelled = inv.EntryFiles[i]
+	}
+	if !filepath.IsAbs(spelled) {
+		return ""
+	}
+	return fspath.EntryPath(spelled)
 }
 
 // OnlyFile returns the action with its i-th file alone.
@@ -524,6 +548,9 @@ func (s ShownFile) isFolderOver(file ShownFile) bool {
 // covers reports whether a file still is what was shown. For an action that only
 // reads, that is the place, whatever it holds by now.
 func (s ShownFile) covers(file ShownFile, onlyReads bool) bool {
+	if s.Entry != "" && s.Entry == file.Path && file.Change.ChangesEntry() {
+		s.Path, s.Revision, s.Folder = s.Entry, s.EntryRevision, ""
+	}
 	inFolder := s.isFolderOver(file)
 	if inFolder {
 		s.Path, s.Revision = file.Path, file.Revision

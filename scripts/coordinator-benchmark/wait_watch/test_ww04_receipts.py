@@ -29,8 +29,7 @@ def sidecar_fixture():
             suite_ww04, "create_isolated_session", return_value=("session", "project", "", ""),
         ))
         patches.enter_context(patch.object(suite_ww04, "WaitWatchDriver", return_value=driver))
-        parked = patches.enter_context(patch.object(suite_ww04, "_confirm_parked_lease"))
-        yield root, application, driver, collector, parked
+        yield root, application, driver, collector
 
 
 def storage(root, case, statements):
