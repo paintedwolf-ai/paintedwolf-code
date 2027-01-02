@@ -73,6 +73,8 @@ type IgnoredSource func(context.Context) map[SecretFingerprint]bool
 type Remembered struct {
 	// Secret is the exact-match input.
 	Secret string
+	// Spellings are those of Secret, from whoever keeps the value.
+	Spellings *Spellings
 	// Name is the field or binding it was confirmed in.
 	Name string
 	// Origin is human-readable provenance: the surface that carried it.
@@ -314,7 +316,7 @@ func collectHarvestValues(ctx context.Context, m *Matcher) []HarvestedValue {
 			continue
 		}
 		values = append(values, HarvestedValue{
-			Secret: value.Secret, Name: value.Name, Container: value.Origin,
+			Secret: value.Secret, Spellings: value.Spellings, Name: value.Name, Container: value.Origin,
 			RuleID: value.RuleID, Title: value.Title, Source: value.Source,
 			Reference: value.Reference, Retired: value.Retired, NonDisclosable: value.NonDisclosable,
 			Fingerprint: m.fingerprinter.Fingerprint(value.Secret),

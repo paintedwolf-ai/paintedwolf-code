@@ -83,7 +83,7 @@ func (b *Runtime) InstallEvidence(ctx context.Context, m *secretmatch.Matcher, f
 		for _, v := range managed {
 			protected[v.Secret] = true
 			out = append(out, secretmatch.HarvestedValue{
-				Name: v.Name, Container: v.Origin, Secret: v.Secret,
+				Name: v.Name, Container: v.Origin, Secret: v.Secret, Spellings: v.Spellings,
 				Fingerprint: fp.Fingerprint(v.Secret), RuleID: v.RuleID,
 				Title: v.Title, Source: v.Source, Retired: v.Retired, NonDisclosable: true,
 			})
