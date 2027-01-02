@@ -552,20 +552,21 @@ func TestRetentionPinsStoredObjectsWithoutStoringThemAgain(t *testing.T) {
 // its files held, so the next start keeps them.
 func TestAFailedRetentionBatchIsKeptByTheNextStart(t *testing.T) {
 	store, ctx, root := openLedgerOnDisk(t)
-	window := openTestWindow(t, store, ctx, root, "make")
 	const files = sourceblob.PutTogether + 20
-	var paths []string
 	for i := range files {
-		paths = append(paths, fmt.Sprintf("f%03d.txt", i))
-		writeRootFile(t, root, paths[i], fmt.Sprintf("before %d\n", i))
+		writeRootFile(t, root, fmt.Sprintf("f%03d.txt", i), fmt.Sprintf("before %d\n", i))
 	}
-	deliverWrites(ctx, root, paths...)
 	start, err := store.Commands.anchorStart(ctx, "p1", onDiskRoots(root))
 	testutil.FailErr(t, "anchor the start", err)
 	refused := sourceblob.ContentSHA([]byte(fmt.Sprintf("before %d\n", files-1)))
 	_, err = store.sqlDB.ExecContext(ctx, fmt.Sprintf(`CREATE TRIGGER refuse_object BEFORE INSERT ON source_blob_objects
 		WHEN NEW.sha256 = '%s' BEGIN SELECT RAISE(ABORT, 'refused'); END`, refused))
 	testutil.FailErr(t, "create trigger", err)
+	window, err := store.Commands.OpenCommandWindow(ctx, CommandWindowInput{
+		ProjectID: "p1", OutsideOnly: true, Outside: []string{t.TempDir()},
+		SessionID: "s1", Turn: 3, ToolCallID: "call-1", ToolName: "command", CommandLine: "make",
+	})
+	testutil.FailErr(t, "open command window", err)
 	if err := store.Commands.retention.Retain(ctx, window.window, windowStart{snapshotID: start}); err == nil {
 		t.Fatal("retention reported success with an object's record refused")
 	}

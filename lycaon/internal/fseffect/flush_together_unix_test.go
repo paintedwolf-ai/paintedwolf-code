@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -17,6 +18,12 @@ import (
 // each publication begins and ends.
 func stagedTogether(t *testing.T, root string, events *[]string) []*Replacement {
 	t.Helper()
+	var mu sync.Mutex
+	record := func(event string) {
+		mu.Lock()
+		defer mu.Unlock()
+		*events = append(*events, event)
+	}
 	var staged []*Replacement
 	for _, rel := range []string{"one", "two", "new/three"} {
 		replacement, _, err := StageReplace(ReplaceRequest{
@@ -29,13 +36,13 @@ func stagedTogether(t *testing.T, root string, events *[]string) []*Replacement 
 			text, ok := handText()
 			stable := text.stable
 			text.stable = func() {
-				*events = append(*events, "stable "+rel)
+				record("stable " + rel)
 				stable()
 			}
 			return text, ok
 		}
 		replacement.publish = func(sync folderSync) (Result, error) {
-			*events = append(*events, "publish "+rel)
+			record("publish " + rel)
 			return publish(sync)
 		}
 		staged = append(staged, replacement)
@@ -59,8 +66,14 @@ func TestTextsAreStableBeforeTheFirstName(t *testing.T) {
 				}
 			}
 		}
-		want := []string{"stable one", "stable two", "stable new/three", "publish one", "publish two", "publish new/three"}
-		if !slices.Equal(events, want) {
+		if len(events) != 6 {
+			t.Fatalf("events = %v", events)
+		}
+		stableEvents := slices.Sorted(slices.Values(events[:3]))
+		publishEvents := slices.Sorted(slices.Values(events[3:]))
+		wantStable := []string{"stable new/three", "stable one", "stable two"}
+		wantPublish := []string{"publish new/three", "publish one", "publish two"}
+		if !slices.Equal(stableEvents, wantStable) || !slices.Equal(publishEvents, wantPublish) {
 			t.Fatalf("order = %v", events)
 		}
 		for _, rel := range []string{"one", "two", "new/three"} {

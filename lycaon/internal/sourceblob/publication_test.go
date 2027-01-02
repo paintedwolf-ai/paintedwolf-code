@@ -170,8 +170,8 @@ func TestPublicationCreatesAFreshPrivateStore(t *testing.T) {
 func TestBodiesStoredTogetherAreAllReadable(t *testing.T) {
 	store := New(t.TempDir())
 	var bodies []Body
-	for i := range putTogether + 3 {
-		plain := fmt.Appendf(nil, "body %d", i%(putTogether+1))
+	for i := range PutTogether + 3 {
+		plain := fmt.Appendf(nil, "body %d", i%(PutTogether+1))
 		bodies = append(bodies, Body{SHA256: ContentSHA(plain), Plain: plain})
 	}
 	objects, err := store.PutMany(t.Context(), bodies)
