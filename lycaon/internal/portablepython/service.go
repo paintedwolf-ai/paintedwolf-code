@@ -488,14 +488,8 @@ type ToolRequest struct {
 	// and populates Mode, Code, Script, Module, CWD, and Args.
 	RawArgs map[string]any
 
+	Caller
 	ExecutionID        string
-	CallID             string
-	SessionID          string
-	CheckoutID         string
-	Actor              string
-	View               string
-	Surface            string
-	InitiatingTool     string
 	ReadOnly           bool
 	ManagedRequestHelp bool
 
@@ -533,6 +527,17 @@ type ToolRequest struct {
 
 	Limits            pythonruntime.ResourceLimits
 	InlineBudgetBytes int
+}
+
+// Caller is who runs a program, as its receipt and evidence name them.
+type Caller struct {
+	CallID         string
+	SessionID      string
+	CheckoutID     string
+	Actor          string
+	View           string
+	Surface        string
+	InitiatingTool string
 }
 
 // TempLayoutConfig configures host-spelled layout exclusions and shared untracked temp.

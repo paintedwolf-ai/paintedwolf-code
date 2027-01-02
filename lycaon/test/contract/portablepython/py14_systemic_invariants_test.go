@@ -241,12 +241,14 @@ print("OPENPYXL_OFFLINE_OK")
 		roots := []pythondocuments.HostRootConfig{{ID: "ws", Dir: ws}}
 		tlsHost := strings.TrimPrefix(tlsSrv.URL, "https://")
 		resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-			ExecutionID:  "py14-https-requests",
-			CallID:       "py14-https-requests-call",
-			SessionID:    "py14-effects",
-			Actor:        "coordinator",
-			View:         "primary",
-			Surface:      "implement_investigate",
+			ExecutionID: "py14-https-requests",
+			Caller: portablepython.Caller{
+				CallID:    "py14-https-requests-call",
+				SessionID: "py14-effects",
+				Actor:     "coordinator",
+				View:      "primary",
+				Surface:   "implement_investigate",
+			},
 			RawArgs:      map[string]any{"code": fmt.Sprintf("import requests\nr = requests.Session().get(%q, timeout=5)\nassert r.status_code == 200 and r.json()['status'] == 'admitted'\nprint('HTTPS_OK')\n", tlsSrv.URL+"/api")},
 			Roots:        roots,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),

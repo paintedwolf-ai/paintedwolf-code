@@ -46,7 +46,12 @@ func TestManagedRedirectRetainsValueFreeAdmissionHop(t *testing.T) {
 	authority.Deps.ResolveSecrets = f.Service.Resolve
 	resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
 		Mode: pythonruntime.ModeCode, Code: "import requests,sys\nrequests.get(sys.argv[1],headers={'X-Fixture':sys.argv[2]})", Args: []string{a.URL + "/start", ref},
-		CallID: "managed-redirect", SessionID: "session", View: "workspace", Actor: "implement", HTTP: authority,
+		Caller: portablepython.Caller{
+			CallID:    "managed-redirect",
+			SessionID: "session",
+			View:      "workspace",
+			Actor:     "implement",
+		}, HTTP: authority,
 		Policy: func(context.Context, pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 		},

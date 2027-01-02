@@ -32,7 +32,7 @@ with open(os.path.join(os.environ['TMPDIR'], 'upload'), 'wb+') as f:
             raise AssertionError("streamed upload was accepted")
     assert f.tell() == 0
 print('both refused')`
-	resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{CallID: "upload", SessionID: "upload", Actor: "implement", View: "workspace", Mode: pythonruntime.ModeCode, Code: src, Args: []string{server.URL}})
+	resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{Caller: portablepython.Caller{CallID: "upload", SessionID: "upload", Actor: "implement", View: "workspace"}, Mode: pythonruntime.ModeCode, Code: src, Args: []string{server.URL}})
 	testutil.FailErr(t, "invoke staged Python", err)
 	if !resp.CleanCompletion || strings.TrimSpace(resp.Stdout) != "both refused" || hits.Load() != 0 {
 		t.Fatalf("completion=%v receiver=%d stderr=%s", resp.CleanCompletion, hits.Load(), resp.Stderr)

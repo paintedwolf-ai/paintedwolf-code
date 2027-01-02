@@ -37,12 +37,14 @@ func runTargetedHelpQuery(t *testing.T, svc *portablepython.Service, wsDir, exec
 	t.Helper()
 	roots := []pythondocuments.HostRootConfig{{ID: "ws", Dir: wsDir}}
 	resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-		ExecutionID:  execID,
-		CallID:       execID + "-call",
-		SessionID:    "pdf01-help-snippets",
-		Actor:        "coordinator",
-		View:         "primary",
-		Surface:      "implement_investigate",
+		ExecutionID: execID,
+		Caller: portablepython.Caller{
+			CallID:    execID + "-call",
+			SessionID: "pdf01-help-snippets",
+			Actor:     "coordinator",
+			View:      "primary",
+			Surface:   "implement_investigate",
+		},
 		RawArgs:      map[string]any{"module": "portablepython.help", "args": []string{query}},
 		Roots:        roots,
 		MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),

@@ -86,12 +86,14 @@ func runPY10Code(t *testing.T, svc *portablepython.Service, wsDir, execID, code 
 	roots := []pythondocuments.HostRootConfig{{ID: "ws", Dir: wsDir}}
 	// Use unchanged default production limits (zero ResourceLimits -> Service defaults).
 	resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-		ExecutionID:  execID,
-		CallID:       execID + "-call",
-		SessionID:    "py10-workflows",
-		Actor:        "coordinator",
-		View:         "primary",
-		Surface:      "implement_investigate",
+		ExecutionID: execID,
+		Caller: portablepython.Caller{
+			CallID:    execID + "-call",
+			SessionID: "py10-workflows",
+			Actor:     "coordinator",
+			View:      "primary",
+			Surface:   "implement_investigate",
+		},
 		RawArgs:      map[string]any{"code": code},
 		Roots:        roots,
 		MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
@@ -860,11 +862,13 @@ func TestPY10_AuthoritySettlementCancelAndLimits(t *testing.T) {
 		roots := []pythondocuments.HostRootConfig{{ID: "ws", Dir: ws}}
 		resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
 			ExecutionID: "py10-unsaved-draft",
-			CallID:      "py10-unsaved-draft-call",
-			SessionID:   "py10-controls",
-			Actor:       "coordinator",
-			View:        "primary",
-			Surface:     "implement_investigate",
+			Caller: portablepython.Caller{
+				CallID:    "py10-unsaved-draft-call",
+				SessionID: "py10-controls",
+				Actor:     "coordinator",
+				View:      "primary",
+				Surface:   "implement_investigate",
+			},
 			RawArgs: map[string]any{"code": `
 import json
 from openpyxl import Workbook
@@ -897,11 +901,13 @@ wb.save("from_draft.xlsx")
 		roots := []pythondocuments.HostRootConfig{{ID: "ws", Dir: ws}}
 		resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
 			ExecutionID: "py10-denied-save",
-			CallID:      "py10-denied-save-call",
-			SessionID:   "py10-controls",
-			Actor:       "coordinator",
-			View:        "primary",
-			Surface:     "implement_investigate",
+			Caller: portablepython.Caller{
+				CallID:    "py10-denied-save-call",
+				SessionID: "py10-controls",
+				Actor:     "coordinator",
+				View:      "primary",
+				Surface:   "implement_investigate",
+			},
 			RawArgs: map[string]any{"code": `
 from openpyxl import Workbook
 wb = Workbook()
@@ -942,11 +948,13 @@ wb.save("denied_out.xlsx")
 		roots := []pythondocuments.HostRootConfig{{ID: "ws", Dir: ws}}
 		resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
 			ExecutionID: "py10-rollback-exc",
-			CallID:      "py10-rollback-exc-call",
-			SessionID:   "py10-controls",
-			Actor:       "coordinator",
-			View:        "primary",
-			Surface:     "implement_investigate",
+			Caller: portablepython.Caller{
+				CallID:    "py10-rollback-exc-call",
+				SessionID: "py10-controls",
+				Actor:     "coordinator",
+				View:      "primary",
+				Surface:   "implement_investigate",
+			},
 			RawArgs: map[string]any{"code": `
 from openpyxl import Workbook
 wb = Workbook()
@@ -1004,12 +1012,14 @@ raise RuntimeError("py10 boom before settlement")
 		}()
 		start := time.Now()
 		respCancel, err := svc.ExecuteTool(cancelCtx, portablepython.ToolRequest{
-			ExecutionID:  "py10-cancel-cpu",
-			CallID:       "py10-cancel-cpu-call",
-			SessionID:    "py10-controls",
-			Actor:        "coordinator",
-			View:         "primary",
-			Surface:      "implement_investigate",
+			ExecutionID: "py10-cancel-cpu",
+			Caller: portablepython.Caller{
+				CallID:    "py10-cancel-cpu-call",
+				SessionID: "py10-controls",
+				Actor:     "coordinator",
+				View:      "primary",
+				Surface:   "implement_investigate",
+			},
 			RawArgs:      map[string]any{"code": "open('started.txt').read()\nx = 0\nwhile True:\n    x += 1\n"},
 			Roots:        roots,
 			Editor:       editor,
@@ -1027,12 +1037,14 @@ raise RuntimeError("py10 boom before settlement")
 
 		// 2. Deterministic fuel limit exhaustion
 		respFuel, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-			ExecutionID:  "py10-fuel-limit",
-			CallID:       "py10-fuel-limit-call",
-			SessionID:    "py10-controls",
-			Actor:        "coordinator",
-			View:         "primary",
-			Surface:      "implement_investigate",
+			ExecutionID: "py10-fuel-limit",
+			Caller: portablepython.Caller{
+				CallID:    "py10-fuel-limit-call",
+				SessionID: "py10-controls",
+				Actor:     "coordinator",
+				View:      "primary",
+				Surface:   "implement_investigate",
+			},
 			RawArgs:      map[string]any{"code": "s = 0\nfor i in range(10_000_000):\n    s += i\n"},
 			Roots:        roots,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),

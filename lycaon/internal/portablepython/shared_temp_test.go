@@ -29,11 +29,13 @@ func TestSharedTempRejectsSymlinkAndReadOnlyParentCannotWriteSharedTemp(t *testi
 
 		_, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
 			ExecutionID: "exec-shared-tmp-symlink",
-			SessionID:   "sess-shared-tmp",
-			Actor:       "agent:coder",
-			View:        "workspace",
-			Mode:        pythonruntime.ModeCode,
-			Code:        "print('should-not-run')",
+			Caller: portablepython.Caller{
+				SessionID: "sess-shared-tmp",
+				Actor:     "agent:coder",
+				View:      "workspace",
+			},
+			Mode: pythonruntime.ModeCode,
+			Code: "print('should-not-run')",
 			TempLayout: portablepython.TempLayoutConfig{
 				AllowSharedTemp: true,
 				SharedTempDir:   filepath.ToSlash(filepath.Join(scratchDir, ".tmp")),
@@ -53,11 +55,13 @@ func TestSharedTempRejectsSymlinkAndReadOnlyParentCannotWriteSharedTemp(t *testi
 
 		resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
 			ExecutionID: "exec-ro-shared-tmp",
-			SessionID:   "sess-ro-shared-tmp",
-			Actor:       "agent:coder",
-			View:        "workspace",
-			Mode:        pythonruntime.ModeCode,
-			ReadOnly:    true,
+			Caller: portablepython.Caller{
+				SessionID: "sess-ro-shared-tmp",
+				Actor:     "agent:coder",
+				View:      "workspace",
+			},
+			Mode:     pythonruntime.ModeCode,
+			ReadOnly: true,
 			TempLayout: portablepython.TempLayoutConfig{
 				AllowSharedTemp: true,
 				SharedTempDir:   filepath.ToSlash(sharedTmp),

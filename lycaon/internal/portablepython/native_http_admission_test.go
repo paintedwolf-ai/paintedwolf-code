@@ -27,7 +27,12 @@ func TestNativeGuestObserverRefusalEndsRun(t *testing.T) {
 	destination := server.URL + "/catalog"
 	code := fmt.Sprintf("import requests\ntry:\n requests.get(%q)\nexcept BaseException:\n print('caught')\nfinally:\n print('continued')", destination+"?page=4")
 	res, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
-		Mode: pythonruntime.ModeCode, Code: code, CallID: "admission", SessionID: "admission", Actor: "implement", View: "workspace",
+		Mode: pythonruntime.ModeCode, Code: code, Caller: portablepython.Caller{
+			CallID:    "admission",
+			SessionID: "admission",
+			Actor:     "implement",
+			View:      "workspace",
+		},
 		HTTP: pyhttpfixture.Authority(t, server),
 		Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 			if op.Family == pythonruntime.EffectHTTP {

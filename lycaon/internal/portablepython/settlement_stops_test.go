@@ -336,7 +336,13 @@ func (c *changedChat) start(t *testing.T, at *interruption) *changedEngine {
 	c.service.SetSettlementStore(e.store)
 	roots := []pythondocuments.HostRootConfig{{ID: "default", Dir: c.work}}
 	e.request = portablepython.ToolRequest{
-		CallID: stopsProgram, SessionID: stopsSession, Actor: "coordinator", View: "primary", Surface: "agent",
+		Caller: portablepython.Caller{
+			CallID:    stopsProgram,
+			SessionID: stopsSession,
+			Actor:     "coordinator",
+			View:      "primary",
+			Surface:   "agent",
+		},
 		Roots:        roots,
 		MutationDoor: interruptedDoor{native.NewPythonMutationDoor(tools.ToolContext{}, roots), at},
 		Settlement:   portablepython.SettlementOptions{ProjectID: "project", Call: portablepython.SettlementCall{ToolCallID: stopsProgram}},

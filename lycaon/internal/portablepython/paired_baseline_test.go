@@ -398,12 +398,14 @@ func runPairedPythonSample(ctx context.Context, t *testing.T, svc *portablepytho
 	roots := []pythondocuments.HostRootConfig{{ID: "ws-paired", Dir: ws}}
 	door := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
 	req := portablepython.ToolRequest{
-		ExecutionID:  fmt.Sprintf("paired-%s-%s-%s-%d", label, def.name, mode, idx),
-		CallID:       fmt.Sprintf("call-%s-%s-%s-%d", label, def.name, mode, idx),
-		SessionID:    "sess-paired-baseline",
-		Actor:        "coordinator",
-		View:         "primary",
-		Surface:      "implement_investigate",
+		ExecutionID: fmt.Sprintf("paired-%s-%s-%s-%d", label, def.name, mode, idx),
+		Caller: portablepython.Caller{
+			CallID:    fmt.Sprintf("call-%s-%s-%s-%d", label, def.name, mode, idx),
+			SessionID: "sess-paired-baseline",
+			Actor:     "coordinator",
+			View:      "primary",
+			Surface:   "implement_investigate",
+		},
 		Roots:        roots,
 		MutationDoor: door,
 	}

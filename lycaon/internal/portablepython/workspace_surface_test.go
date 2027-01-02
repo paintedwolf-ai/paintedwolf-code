@@ -23,7 +23,12 @@ func (s stagedDatabase) runWithContext(t *testing.T, ctx context.Context, code s
 	name := s.databases.Order[0]
 	resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
 		RawArgs:  map[string]any{"code": "import os, sqlite3\nPATH = os.environ['db'] + '/" + name + "'\n" + code},
-		ReadOnly: true, CallID: "staged-surface", Actor: "coordinator", View: "primary", Surface: "agent",
+		ReadOnly: true, Caller: portablepython.Caller{
+			CallID:  "staged-surface",
+			Actor:   "coordinator",
+			View:    "primary",
+			Surface: "agent",
+		},
 		Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir()}},
 		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) portablepython.Databases {
 			return s.databases

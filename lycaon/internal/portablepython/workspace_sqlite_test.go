@@ -54,7 +54,12 @@ try:
 except sqlite3.DatabaseError:
     pass
 `},
-		ReadOnly: true, CallID: "ungranted", Actor: "coordinator", View: "primary", Surface: "agent", Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: dir}},
+		ReadOnly: true, Caller: portablepython.Caller{
+			CallID:  "ungranted",
+			Actor:   "coordinator",
+			View:    "primary",
+			Surface: "agent",
+		}, Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: dir}},
 	})
 	testutil.FailErr(t, "run ungranted guest", err)
 	files, err := os.ReadDir(dir)

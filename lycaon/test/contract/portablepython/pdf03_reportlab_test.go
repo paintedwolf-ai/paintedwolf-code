@@ -22,12 +22,14 @@ func runPDF03Code(t *testing.T, svc *portablepython.Service, wsDir, execID, code
 	t.Helper()
 	roots := []pythondocuments.HostRootConfig{{ID: "ws-pdf03", Dir: wsDir}}
 	resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-		ExecutionID:  execID,
-		CallID:       execID + "-call",
-		SessionID:    "pdf03-reportlab-qual",
-		Actor:        "coordinator",
-		View:         "primary",
-		Surface:      "implement_investigate",
+		ExecutionID: execID,
+		Caller: portablepython.Caller{
+			CallID:    execID + "-call",
+			SessionID: "pdf03-reportlab-qual",
+			Actor:     "coordinator",
+			View:      "primary",
+			Surface:   "implement_investigate",
+		},
 		RawArgs:      map[string]any{"code": code},
 		Roots:        roots,
 		MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),

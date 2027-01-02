@@ -301,10 +301,12 @@ func runSingleWorkbookCall(
 
 	start := time.Now()
 	resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-		RawArgs:      map[string]any{"code": script},
-		Actor:        "coordinator",
-		SessionID:    "py06-native-perf",
-		CallID:       callID,
+		RawArgs: map[string]any{"code": script},
+		Caller: portablepython.Caller{
+			Actor:     "coordinator",
+			SessionID: "py06-native-perf",
+			CallID:    callID,
+		},
 		Roots:        roots,
 		MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 	})

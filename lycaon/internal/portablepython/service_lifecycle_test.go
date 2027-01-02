@@ -172,9 +172,9 @@ func TestServiceCloseDrainsThroughFinalizationAndReleasesScratchLast(t *testing.
 	go func() {
 		defer close(execDone)
 		execResp, execErr = svc.ExecuteTool(ctx, ToolRequest{
-			SessionID: "sess-drain-barrier",
-			Mode:      pythonruntime.ModeCode,
-			Code:      "print('ok')",
+			Caller: Caller{SessionID: "sess-drain-barrier"},
+			Mode:   pythonruntime.ModeCode,
+			Code:   "print('ok')",
 		})
 	}()
 
@@ -309,9 +309,9 @@ func TestServiceCloseConcurrentCallersShareCompletionAndError(t *testing.T) {
 	go func() {
 		defer close(execDone)
 		_, _ = svc.ExecuteTool(ctx, ToolRequest{
-			SessionID: "sess-concurrent-close",
-			Mode:      pythonruntime.ModeCode,
-			Code:      "print('ok')",
+			Caller: Caller{SessionID: "sess-concurrent-close"},
+			Mode:   pythonruntime.ModeCode,
+			Code:   "print('ok')",
 		})
 	}()
 

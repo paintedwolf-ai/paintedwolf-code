@@ -538,14 +538,16 @@ func checkInstalledNetworkRefusals(t *testing.T, ctx context.Context, svc *porta
 	}))
 	respDirectDeny, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
 		ExecutionID: "qual-tcp-direct-deny",
-		CallID:      "call-qual-tcp-direct-deny",
-		SessionID:   "sess-qual-tcp",
-		Actor:       "implement",
-		View:        "workspace",
-		Mode:        pythonruntime.ModeCode,
-		Code:        `import requests, sys; requests.get(sys.argv[1])`,
-		Args:        []string{deniedSrv.URL + "/forbidden"},
-		HTTP:        pyhttpfixture.Authority(t, deniedSrv),
+		Caller: portablepython.Caller{
+			CallID:    "call-qual-tcp-direct-deny",
+			SessionID: "sess-qual-tcp",
+			Actor:     "implement",
+			View:      "workspace",
+		},
+		Mode: pythonruntime.ModeCode,
+		Code: `import requests, sys; requests.get(sys.argv[1])`,
+		Args: []string{deniedSrv.URL + "/forbidden"},
+		HTTP: pyhttpfixture.Authority(t, deniedSrv),
 		Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 			if op.Family == pythonruntime.EffectHTTP {
 				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionStop, Condition: pythonadmission.ConditionEffectDenied, Reason: "denied destination"}
@@ -572,14 +574,16 @@ func checkInstalledNetworkRefusals(t *testing.T, ctx context.Context, svc *porta
 	}))
 	respRedirDeny, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
 		ExecutionID: "qual-tcp-redir-deny",
-		CallID:      "call-qual-tcp-redir-deny",
-		SessionID:   "sess-qual-tcp",
-		Actor:       "implement",
-		View:        "workspace",
-		Mode:        pythonruntime.ModeCode,
-		Code:        `import requests, sys; requests.get(sys.argv[1])`,
-		Args:        []string{redirEntrySrv.URL + "/start"},
-		HTTP:        pyhttpfixture.Authority(t, redirEntrySrv),
+		Caller: portablepython.Caller{
+			CallID:    "call-qual-tcp-redir-deny",
+			SessionID: "sess-qual-tcp",
+			Actor:     "implement",
+			View:      "workspace",
+		},
+		Mode: pythonruntime.ModeCode,
+		Code: `import requests, sys; requests.get(sys.argv[1])`,
+		Args: []string{redirEntrySrv.URL + "/start"},
+		HTTP: pyhttpfixture.Authority(t, redirEntrySrv),
 		Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 			if op.Family == pythonruntime.EffectHTTP && op.Target.RootID == redirTargetURL.Host {
 				return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionStop, Condition: pythonadmission.ConditionEffectDenied, Reason: "redirect target denied"}
@@ -621,15 +625,17 @@ func checkInstalledCredentialRedirect(t *testing.T, ctx context.Context, svc *po
 	authority.Tool.Local.LoopbackConnectPorts = append(authority.Tool.Local.LoopbackConnectPorts, uint16(recBSrv.Listener.Addr().(*net.TCPAddr).Port))
 	respDirectB, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
 		ExecutionID: "qual-cred-direct-b",
-		CallID:      "call-qual-cred-direct-b",
-		SessionID:   "sess-qual-cred",
-		Actor:       "implement",
-		View:        "workspace",
-		Mode:        pythonruntime.ModeCode,
-		Code:        `import requests, sys; requests.get(sys.argv[1], headers={"Authorization": "Bearer secret-for-a"})`,
-		Args:        []string{recBSrv.URL + "/steal"},
-		HTTP:        authority,
-		Policy:      allowAll,
+		Caller: portablepython.Caller{
+			CallID:    "call-qual-cred-direct-b",
+			SessionID: "sess-qual-cred",
+			Actor:     "implement",
+			View:      "workspace",
+		},
+		Mode:   pythonruntime.ModeCode,
+		Code:   `import requests, sys; requests.get(sys.argv[1], headers={"Authorization": "Bearer secret-for-a"})`,
+		Args:   []string{recBSrv.URL + "/steal"},
+		HTTP:   authority,
+		Policy: allowAll,
 	})
 	testutil.FailErr(t, "execute direct cross-recipient credential request to B", err)
 	if respDirectB.CleanCompletion || respDirectB.Stop == nil || respDirectB.Stop.Code != policycode.HttpRequestHostDenied || recBGotAuth != "" || recBLn.accepts.Load() != 0 || recBHits.Load() != 0 {
@@ -641,15 +647,17 @@ func checkInstalledCredentialRedirect(t *testing.T, ctx context.Context, svc *po
 	// with ZERO Authorization header (stripped on cross-origin redirect).
 	respRedirStrip, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
 		ExecutionID: "qual-cred-redir-strip",
-		CallID:      "call-qual-cred-redir-strip",
-		SessionID:   "sess-qual-cred",
-		Actor:       "implement",
-		View:        "workspace",
-		Mode:        pythonruntime.ModeCode,
-		Code:        `import requests, sys; r = requests.get(sys.argv[1], headers={"Authorization": "Bearer secret-for-a"}); print(r.status_code, r.text)`,
-		Args:        []string{recASrv.URL + "/redirect-to-b"},
-		HTTP:        pyhttpfixture.Authority(t, recASrv, recBSrv),
-		Policy:      allowAll,
+		Caller: portablepython.Caller{
+			CallID:    "call-qual-cred-redir-strip",
+			SessionID: "sess-qual-cred",
+			Actor:     "implement",
+			View:      "workspace",
+		},
+		Mode:   pythonruntime.ModeCode,
+		Code:   `import requests, sys; r = requests.get(sys.argv[1], headers={"Authorization": "Bearer secret-for-a"}); print(r.status_code, r.text)`,
+		Args:   []string{recASrv.URL + "/redirect-to-b"},
+		HTTP:   pyhttpfixture.Authority(t, recASrv, recBSrv),
+		Policy: allowAll,
 	})
 	testutil.FailErr(t, "execute allowed cross-origin redirect A -> B", err)
 	if !respRedirStrip.CleanCompletion || strings.TrimSpace(respRedirStrip.Stdout) != "200 redirected-b-ok" {
@@ -699,11 +707,13 @@ func checkInstalledPartialStreaming(t *testing.T, ctx context.Context, svc *port
 	}))
 	respStream, err := svc.ExecuteTool(streamCtx, portablepython.ToolRequest{
 		ExecutionID: "qual-partial-stream",
-		CallID:      "call-qual-partial-stream",
-		SessionID:   "sess-qual-stream",
-		Actor:       "implement",
-		View:        "workspace",
-		Mode:        pythonruntime.ModeCode,
+		Caller: portablepython.Caller{
+			CallID:    "call-qual-partial-stream",
+			SessionID: "sess-qual-stream",
+			Actor:     "implement",
+			View:      "workspace",
+		},
+		Mode: pythonruntime.ModeCode,
 		Code: `import requests, sys
 r = requests.get(sys.argv[1], stream=True)
 chunk = next(r.iter_content(chunk_size=64))

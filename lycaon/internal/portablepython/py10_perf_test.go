@@ -502,12 +502,14 @@ func runPY10Sample(ctx context.Context, t *testing.T, svc *portablepython.Servic
 	roots := []pythondocuments.HostRootConfig{{ID: "ws-py10", Dir: ws}}
 	door := native.NewPythonMutationDoor(tools.ToolContext{}, roots)
 	req := portablepython.ToolRequest{
-		ExecutionID:  fmt.Sprintf("py10-%s-%s-%d", sp.name, kind, idx),
-		CallID:       fmt.Sprintf("call-%s-%s-%d", sp.name, kind, idx),
-		SessionID:    "sess-py10-perf",
-		Actor:        "coordinator",
-		View:         "primary",
-		Surface:      "implement_investigate",
+		ExecutionID: fmt.Sprintf("py10-%s-%s-%d", sp.name, kind, idx),
+		Caller: portablepython.Caller{
+			CallID:    fmt.Sprintf("call-%s-%s-%d", sp.name, kind, idx),
+			SessionID: "sess-py10-perf",
+			Actor:     "coordinator",
+			View:      "primary",
+			Surface:   "implement_investigate",
+		},
 		Roots:        roots,
 		MutationDoor: door,
 	}

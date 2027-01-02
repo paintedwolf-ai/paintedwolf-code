@@ -164,7 +164,12 @@ func runDatabaseProgram(t *testing.T, svc *portablepython.Service, p PythonProgr
 	}
 	resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
 		RawArgs:  map[string]any{"code": p.Code},
-		ReadOnly: !p.Writable, CallID: "cartesian", Actor: "coordinator", View: "primary", Surface: "agent",
+		ReadOnly: !p.Writable, Caller: portablepython.Caller{
+			CallID:  "cartesian",
+			Actor:   "coordinator",
+			View:    "primary",
+			Surface: "agent",
+		},
 		Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: t.TempDir(), ReadOnly: !p.Writable}},
 		Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) portablepython.Databases {
 			return portablepython.Databases{

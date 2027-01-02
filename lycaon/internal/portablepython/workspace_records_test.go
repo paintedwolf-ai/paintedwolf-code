@@ -179,7 +179,12 @@ func TestWorkspaceRecordsDemoAttachAndTemp(t *testing.T) {
 		p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
 		resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
 			RawArgs: map[string]any{"code": code},
-			CallID:  "records-demo", Actor: "coordinator", View: "primary", Surface: "agent",
+			Caller: Caller{
+				CallID:  "records-demo",
+				Actor:   "coordinator",
+				View:    "primary",
+				Surface: "agent",
+			},
 			Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
 			Databases: DatabaseAccess{Open: func(context.Context, string) Databases {
 				return Databases{
@@ -471,7 +476,12 @@ except sqlite3.DatabaseError as e:
 `
 	resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
 		RawArgs: map[string]any{"code": code},
-		CallID:  "records-revoke-cursor", Actor: "coordinator", View: "primary", Surface: "agent",
+		Caller: Caller{
+			CallID:  "records-revoke-cursor",
+			Actor:   "coordinator",
+			View:    "primary",
+			Surface: "agent",
+		},
 		Roots: []pythondocuments.HostRootConfig{{
 			ID:  "r1",
 			Dir: rootDir,
@@ -562,7 +572,12 @@ with sqlite3.connect("$db/root.db") as db:
 	p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
 	resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
 		RawArgs: map[string]any{"code": code},
-		CallID:  "shallow-history", Actor: "coordinator", View: "primary", Surface: "agent",
+		Caller: Caller{
+			CallID:  "shallow-history",
+			Actor:   "coordinator",
+			View:    "primary",
+			Surface: "agent",
+		},
 		Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: t.TempDir()}},
 		Databases: DatabaseAccess{Open: func(context.Context, string) Databases {
 			return shallowRecordsDatabase(p)
@@ -673,7 +688,12 @@ for label, sql, all_at_once, want_reasons, want_rows in cases:
 `
 	resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
 		RawArgs: map[string]any{"code": code},
-		CallID:  "records-incomplete-reasons", Actor: "coordinator", View: "primary", Surface: "agent",
+		Caller: Caller{
+			CallID:  "records-incomplete-reasons",
+			Actor:   "coordinator",
+			View:    "primary",
+			Surface: "agent",
+		},
 		Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
 		Databases: DatabaseAccess{Open: func(context.Context, string) Databases {
 			return Databases{

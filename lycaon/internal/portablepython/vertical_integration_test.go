@@ -447,10 +447,12 @@ func TestEndToEndCPythonWASI_FrozenWorkloadReplay(t *testing.T) {
 			RawArgs: map[string]any{
 				"script": "program.py",
 			},
-			CallID:       "call-frozen-dep-review",
-			Actor:        "coordinator",
-			View:         "primary",
-			Surface:      "agent",
+			Caller: portablepython.Caller{
+				CallID:  "call-frozen-dep-review",
+				Actor:   "coordinator",
+				View:    "primary",
+				Surface: "agent",
+			},
 			Roots:        depRoots,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, depRoots),
 			Limits:       pythonruntime.ResourceLimits{Timeout: 90 * time.Second},
@@ -479,10 +481,12 @@ func TestEndToEndCPythonWASI_FrozenWorkloadReplay(t *testing.T) {
 			RawArgs: map[string]any{
 				"script": "program.py",
 			},
-			CallID:       "call-frozen-workbook",
-			Actor:        "coordinator",
-			View:         "primary",
-			Surface:      "agent",
+			Caller: portablepython.Caller{
+				CallID:  "call-frozen-workbook",
+				Actor:   "coordinator",
+				View:    "primary",
+				Surface: "agent",
+			},
 			Roots:        wbRoots,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, wbRoots),
 			Limits:       pythonruntime.ResourceLimits{Timeout: 120 * time.Second},
@@ -522,11 +526,13 @@ print("EVIDENCE_RUN_OK")
 `
 	evRoots := []pythondocuments.HostRootConfig{{ID: "ws-ev", Dir: wsDir}}
 	resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-		RawArgs:      map[string]any{"code": code},
-		CallID:       "call-evidence-e2e",
-		Actor:        "coordinator",
-		View:         "primary",
-		Surface:      "agent",
+		RawArgs: map[string]any{"code": code},
+		Caller: portablepython.Caller{
+			CallID:  "call-evidence-e2e",
+			Actor:   "coordinator",
+			View:    "primary",
+			Surface: "agent",
+		},
 		Roots:        evRoots,
 		MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, evRoots),
 		Limits:       pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
@@ -679,13 +685,15 @@ with open("pyproject.toml", "w", encoding="utf-8") as f:
 print("UPDATED_OK")
 `,
 		},
-		CallID:  "call-toml-edit-1",
-		Actor:   "coordinator",
-		View:    "primary",
-		Surface: "agent",
-		Roots:   roots,
-		Editor:  editor,
-		Limits:  pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
+		Caller: portablepython.Caller{
+			CallID:  "call-toml-edit-1",
+			Actor:   "coordinator",
+			View:    "primary",
+			Surface: "agent",
+		},
+		Roots:  roots,
+		Editor: editor,
+		Limits: pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
 	})
 	testutil.FailErr(t, "execute direct python tomlkit edit", err)
 	if !resp.CleanCompletion || resp.ExitCode != 0 {
@@ -733,13 +741,15 @@ with open("pyproject.toml", "w", encoding="utf-8") as f:
 raise RuntimeError("abort before settlement")
 `,
 		},
-		CallID:  "call-toml-fail-2",
-		Actor:   "coordinator",
-		View:    "primary",
-		Surface: "agent",
-		Roots:   roots,
-		Editor:  editor,
-		Limits:  pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
+		Caller: portablepython.Caller{
+			CallID:  "call-toml-fail-2",
+			Actor:   "coordinator",
+			View:    "primary",
+			Surface: "agent",
+		},
+		Roots:  roots,
+		Editor: editor,
+		Limits: pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
 	})
 	testutil.FailErr(t, "execute failing python script", err)
 	if resp.CleanCompletion {
@@ -799,12 +809,14 @@ func checkPythonRequiresMutationDoor(t *testing.T, svc *portablepython.Service, 
 		RawArgs: map[string]any{
 			"code": `open("should_not_land.txt", "w").write("blocked")`,
 		},
-		CallID:  "call-no-door",
-		Actor:   "coordinator",
-		View:    "primary",
-		Surface: "agent",
-		Roots:   []pythondocuments.HostRootConfig{{ID: "ws-nodoor", Dir: noDoorDir}},
-		Limits:  pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
+		Caller: portablepython.Caller{
+			CallID:  "call-no-door",
+			Actor:   "coordinator",
+			View:    "primary",
+			Surface: "agent",
+		},
+		Roots:  []pythondocuments.HostRootConfig{{ID: "ws-nodoor", Dir: noDoorDir}},
+		Limits: pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
 	})
 	testutil.FailErr(t, "execute without MutationDoor", err)
 	if resp.CleanCompletion {
@@ -829,14 +841,16 @@ print(json.dumps({"status": r.status_code, "body": data}))
 `,
 			"args": []string{allowedSrv.URL + "/ok"},
 		},
-		CallID:  "call-http-ok",
-		Actor:   "coordinator",
-		View:    "primary",
-		Surface: "agent",
-		Roots:   roots,
-		Policy:  policy,
-		HTTP:    pyhttpfixture.Authority(t, allowedSrv),
-		Limits:  pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
+		Caller: portablepython.Caller{
+			CallID:  "call-http-ok",
+			Actor:   "coordinator",
+			View:    "primary",
+			Surface: "agent",
+		},
+		Roots:  roots,
+		Policy: policy,
+		HTTP:   pyhttpfixture.Authority(t, allowedSrv),
+		Limits: pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
 	})
 	testutil.FailErr(t, "execute guest requests accepted destination", err)
 	if !resp.CleanCompletion || resp.ExitCode != 0 {
@@ -867,14 +881,16 @@ print("REDIR_OK", r.url, r.text)
 `,
 			"args": []string{allowedSrv.URL + "/redir-ok"},
 		},
-		CallID:  "call-http-redir-ok",
-		Actor:   "coordinator",
-		View:    "primary",
-		Surface: "agent",
-		Roots:   roots,
-		Policy:  policy,
-		HTTP:    pyhttpfixture.Authority(t, allowedSrv, allowedTargetSrv),
-		Limits:  pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
+		Caller: portablepython.Caller{
+			CallID:  "call-http-redir-ok",
+			Actor:   "coordinator",
+			View:    "primary",
+			Surface: "agent",
+		},
+		Roots:  roots,
+		Policy: policy,
+		HTTP:   pyhttpfixture.Authority(t, allowedSrv, allowedTargetSrv),
+		Limits: pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
 	})
 	testutil.FailErr(t, "execute guest requests allowed redirect", err)
 	if !resp.CleanCompletion || resp.ExitCode != 0 {
@@ -901,14 +917,16 @@ print("SHOULD_NOT_PRINT")
 `,
 			"args": []string{allowedSrv.URL + "/redir-blocked"},
 		},
-		CallID:  "call-http-redir-blocked",
-		Actor:   "coordinator",
-		View:    "primary",
-		Surface: "agent",
-		Roots:   roots,
-		Policy:  policy,
-		HTTP:    pyhttpfixture.Authority(t, allowedSrv),
-		Limits:  pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
+		Caller: portablepython.Caller{
+			CallID:  "call-http-redir-blocked",
+			Actor:   "coordinator",
+			View:    "primary",
+			Surface: "agent",
+		},
+		Roots:  roots,
+		Policy: policy,
+		HTTP:   pyhttpfixture.Authority(t, allowedSrv),
+		Limits: pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
 	})
 	testutil.FailErr(t, "execute guest requests refused redirect", err)
 	if refusedHits.Load() != 0 {
@@ -936,14 +954,16 @@ requests.get(sys.argv[1])
 `,
 			"args": []string{refusedSrv.URL + "/direct"},
 		},
-		CallID:  "call-http-direct-blocked",
-		Actor:   "coordinator",
-		View:    "primary",
-		Surface: "agent",
-		Roots:   roots,
-		Policy:  policy,
-		HTTP:    pyhttpfixture.Authority(t),
-		Limits:  pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
+		Caller: portablepython.Caller{
+			CallID:  "call-http-direct-blocked",
+			Actor:   "coordinator",
+			View:    "primary",
+			Surface: "agent",
+		},
+		Roots:  roots,
+		Policy: policy,
+		HTTP:   pyhttpfixture.Authority(t),
+		Limits: pythonruntime.ResourceLimits{Timeout: 60 * time.Second},
 	})
 	testutil.FailErr(t, "execute guest requests refused direct destination", err)
 	if refusedHits.Load() != 0 {

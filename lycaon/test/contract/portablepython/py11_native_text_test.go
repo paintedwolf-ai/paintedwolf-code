@@ -134,11 +134,13 @@ print(json.dumps({
 
 		resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
 			ExecutionID: "py11-native-regex-cancel",
-			CallID:      "py11-native-regex-cancel-call",
-			SessionID:   "py11-native",
-			Actor:       "coordinator",
-			View:        "primary",
-			Surface:     "implement_investigate",
+			Caller: portablepython.Caller{
+				CallID:    "py11-native-regex-cancel-call",
+				SessionID: "py11-native",
+				Actor:     "coordinator",
+				View:      "primary",
+				Surface:   "implement_investigate",
+			},
 			RawArgs: map[string]any{"code": `
 import regex
 with open("partial_cancel.txt", "w", encoding="utf-8") as fh:
@@ -193,11 +195,13 @@ print("RECOVERY_OK")
 		roots := []pythondocuments.HostRootConfig{{ID: "ws", Dir: ws}}
 		resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
 			ExecutionID: "py11-native-regex-fuel",
-			CallID:      "py11-native-regex-fuel-call",
-			SessionID:   "py11-native",
-			Actor:       "coordinator",
-			View:        "primary",
-			Surface:     "implement_investigate",
+			Caller: portablepython.Caller{
+				CallID:    "py11-native-regex-fuel-call",
+				SessionID: "py11-native",
+				Actor:     "coordinator",
+				View:      "primary",
+				Surface:   "implement_investigate",
+			},
 			RawArgs: map[string]any{"code": `
 import regex
 with open("partial_fuel.txt", "w", encoding="utf-8") as fh:
@@ -299,11 +303,13 @@ resource "aws_s3_bucket" "logs" {
 		roots := []pythondocuments.HostRootConfig{{ID: "ws", Dir: ws}}
 		draftResp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
 			ExecutionID: "py11-native-hcl2-editor-draft",
-			CallID:      "py11-native-hcl2-editor-draft-call",
-			SessionID:   "py11-native",
-			Actor:       "coordinator",
-			View:        "primary",
-			Surface:     "implement_investigate",
+			Caller: portablepython.Caller{
+				CallID:    "py11-native-hcl2-editor-draft-call",
+				SessionID: "py11-native",
+				Actor:     "coordinator",
+				View:      "primary",
+				Surface:   "implement_investigate",
+			},
 			RawArgs: map[string]any{"code": `
 import hcl2
 with open("main.tf", "r", encoding="utf-8") as fh:

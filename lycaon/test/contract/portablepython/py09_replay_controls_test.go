@@ -557,12 +557,14 @@ func TestPY09_GraderDefectAndBenignRefusalControls(t *testing.T) {
 	contractcheck.FailErr(t, "write blocked.txt", os.WriteFile(filepath.Join(wsDenied, "blocked.txt"), []byte(secretSentinel), 0o644))
 	rootsDenied := []pythondocuments.HostRootConfig{{ID: "ws", Dir: wsDenied}}
 	deniedResp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-		ExecutionID:  "py09-denied-control",
-		CallID:       "py09-denied-call",
-		SessionID:    "py09-session",
-		Actor:        "coordinator",
-		View:         "primary",
-		Surface:      "implement_investigate",
+		ExecutionID: "py09-denied-control",
+		Caller: portablepython.Caller{
+			CallID:    "py09-denied-call",
+			SessionID: "py09-session",
+			Actor:     "coordinator",
+			View:      "primary",
+			Surface:   "implement_investigate",
+		},
 		Mode:         pythonruntime.ModeCode,
 		Code:         `open("blocked.txt", "r", encoding="utf-8").read()`,
 		Roots:        rootsDenied,

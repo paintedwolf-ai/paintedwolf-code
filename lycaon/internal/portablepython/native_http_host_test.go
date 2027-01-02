@@ -58,7 +58,12 @@ func TestNativeGuestReviewedHostOverride(t *testing.T) {
 			}
 			resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{Mode: pythonruntime.ModeCode,
 				Code: "import requests,sys; print(requests.get(sys.argv[1],headers={'Host':'vhost.example.com'}).text)", Args: []string{from.URL + "/start"},
-				CallID: "host-override", SessionID: "host-override", Actor: "implement", View: "workspace", HTTP: authority,
+				Caller: portablepython.Caller{
+					CallID:    "host-override",
+					SessionID: "host-override",
+					Actor:     "implement",
+					View:      "workspace",
+				}, HTTP: authority,
 				Policy: func(context.Context, pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 					return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 				},

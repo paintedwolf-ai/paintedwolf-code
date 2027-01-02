@@ -191,11 +191,13 @@ func TestFinalizeResponseKeepsRunResultAndLogsWarningOnEachFailedSaveAndNormalRe
 				Stdout:          "ok\n",
 			}
 			svc.finalizeResponse(t.Context(), ToolRequest{
-				SessionID: "sess-1",
-				CallID:    "call-1",
-				Actor:     "agent",
-				View:      "workspace",
-				Code:      "print('ok')",
+				Caller: Caller{
+					SessionID: "sess-1",
+					CallID:    "call-1",
+					Actor:     "agent",
+					View:      "workspace",
+				},
+				Code: "print('ok')",
 			}, resp, time.Now().UTC(), memAdm, memDoc)
 
 			if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Stdout != "ok\n" {
@@ -260,11 +262,13 @@ func assertNormalReopenPreservesCompletedRun(t *testing.T) {
 		Stdout:          "hello\n",
 	}
 	svc.finalizeResponse(t.Context(), ToolRequest{
-		SessionID: "sess-reopen",
-		CallID:    "call-reopen",
-		Actor:     "agent",
-		View:      "workspace",
-		Code:      "print('hello')",
+		Caller: Caller{
+			SessionID: "sess-reopen",
+			CallID:    "call-reopen",
+			Actor:     "agent",
+			View:      "workspace",
+		},
+		Code: "print('hello')",
 	}, resp, time.Now().UTC(), memAdm, memDoc)
 
 	if len(handler.snapshot()) != 0 {
@@ -345,11 +349,13 @@ func TestFinalizeResponsePersistsRetainedStderrAcrossRestartAndLogsRetainedError
 			Stderr:          longStderr,
 		}
 		req := ToolRequest{
-			SessionID: "sess-long-err",
-			CallID:    "call-long-err",
-			Actor:     "agent",
-			View:      "workspace",
-			Code:      "import sys; sys.stderr.write('x'*90)",
+			Caller: Caller{
+				SessionID: "sess-long-err",
+				CallID:    "call-long-err",
+				Actor:     "agent",
+				View:      "workspace",
+			},
+			Code: "import sys; sys.stderr.write('x'*90)",
 		}
 		earlier := &ToolResponse{ExecutionID: "earlier", Stdout: "earlier-" + longStdout, Stderr: "earlier-" + longStderr}
 		svc.finalizeResponse(t.Context(), req, earlier, time.Now().UTC(), nil, nil)
@@ -434,10 +440,12 @@ func TestFinalizeResponsePersistsRetainedStderrAcrossRestartAndLogsRetainedError
 			Stderr:          "fedcba9876543210",
 		}
 		svc.finalizeResponse(t.Context(), ToolRequest{
-			SessionID: "sess-persist-err",
-			CallID:    "call-persist-err",
-			Actor:     "agent",
-			View:      "workspace",
+			Caller: Caller{
+				SessionID: "sess-persist-err",
+				CallID:    "call-persist-err",
+				Actor:     "agent",
+				View:      "workspace",
+			},
 		}, resp, time.Now().UTC(), nil, nil)
 
 		records := handler.snapshot()

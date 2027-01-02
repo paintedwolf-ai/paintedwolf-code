@@ -92,12 +92,14 @@ func runPY13Code(t *testing.T, svc *portablepython.Service, wsDir, execID, code 
 	t.Helper()
 	roots := []pythondocuments.HostRootConfig{{ID: "ws", Dir: wsDir}}
 	resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-		ExecutionID:  execID,
-		CallID:       execID + "-call",
-		SessionID:    "py13-numeric-qual",
-		Actor:        "coordinator",
-		View:         "primary",
-		Surface:      "implement_investigate",
+		ExecutionID: execID,
+		Caller: portablepython.Caller{
+			CallID:    execID + "-call",
+			SessionID: "py13-numeric-qual",
+			Actor:     "coordinator",
+			View:      "primary",
+			Surface:   "implement_investigate",
+		},
 		RawArgs:      map[string]any{"code": code},
 		Roots:        roots,
 		MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
@@ -388,12 +390,14 @@ while True:
 		}()
 		t0 := time.Now()
 		respCancel, err := svc.ExecuteTool(cancelCtx, portablepython.ToolRequest{
-			ExecutionID:  "py13-kernel-cancel",
-			CallID:       "py13-kernel-cancel-call",
-			SessionID:    "py13-numeric-qual",
-			Actor:        "coordinator",
-			View:         "primary",
-			Surface:      "implement_investigate",
+			ExecutionID: "py13-kernel-cancel",
+			Caller: portablepython.Caller{
+				CallID:    "py13-kernel-cancel-call",
+				SessionID: "py13-numeric-qual",
+				Actor:     "coordinator",
+				View:      "primary",
+				Surface:   "implement_investigate",
+			},
 			RawArgs:      map[string]any{"code": kernelSetup + "\nC = A @ B\nimport sys\nsys.stdin.buffer.read(1)\n" + kernelLoop},
 			Stdin:        kernelReadiness{ready: ready},
 			Roots:        roots,
@@ -416,12 +420,14 @@ while True:
 
 		// 3b. Fuel exhaustion inside numerical kernel
 		respFuel, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-			ExecutionID:  "py13-kernel-fuel",
-			CallID:       "py13-kernel-fuel-call",
-			SessionID:    "py13-numeric-qual",
-			Actor:        "coordinator",
-			View:         "primary",
-			Surface:      "implement_investigate",
+			ExecutionID: "py13-kernel-fuel",
+			Caller: portablepython.Caller{
+				CallID:    "py13-kernel-fuel-call",
+				SessionID: "py13-numeric-qual",
+				Actor:     "coordinator",
+				View:      "primary",
+				Surface:   "implement_investigate",
+			},
 			RawArgs:      map[string]any{"code": kernelSetup + kernelLoop},
 			Roots:        roots,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),

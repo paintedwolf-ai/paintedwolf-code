@@ -32,7 +32,12 @@ func runStreamingScript(t *testing.T, svc *portablepython.Service, server *httpt
 	}
 	resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
 		Mode: pythonruntime.ModeCode, Code: "import requests,sys\nurl=sys.argv[1]\n" + code, Args: []string{server.URL},
-		CallID: "stream-fixture", SessionID: "stream-session", View: "workspace", Actor: "implement", HTTP: authority,
+		Caller: portablepython.Caller{
+			CallID:    "stream-fixture",
+			SessionID: "stream-session",
+			View:      "workspace",
+			Actor:     "implement",
+		}, HTTP: authority,
 		Policy: func(context.Context, pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 		},
@@ -224,7 +229,12 @@ func TestNativeGuestPreparedHeaders(t *testing.T) {
 assert requests.get(url, headers={'cOnNeCtIoN':'close'}).text=='ok'
 assert requests.get(url+'/credentials',auth=('admin','fixture'),headers={'Cookie':'session=plain'}).text=='ok'`, 0, 0)
 	resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
-		Mode: pythonruntime.ModeCode, Code: "import requests,sys; requests.get(sys.argv[1],headers={'Upgrade':'other'})", Args: []string{server.URL}, CallID: "host-header", Actor: "implement", SessionID: "headers", View: "workspace", HTTP: pyhttpfixture.Authority(t, server),
+		Mode: pythonruntime.ModeCode, Code: "import requests,sys; requests.get(sys.argv[1],headers={'Upgrade':'other'})", Args: []string{server.URL}, Caller: portablepython.Caller{
+			CallID:    "host-header",
+			Actor:     "implement",
+			SessionID: "headers",
+			View:      "workspace",
+		}, HTTP: pyhttpfixture.Authority(t, server),
 		Policy: func(context.Context, pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 		},

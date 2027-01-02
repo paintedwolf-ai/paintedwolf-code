@@ -251,12 +251,14 @@ func TestPY09_NativeVsWazeroWASIFileAndStreamParity(t *testing.T) {
 		seedPY09ParityWorkspace(t, ws)
 		roots := []pythondocuments.HostRootConfig{{ID: "ws-py09", Dir: ws}}
 		resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-			ExecutionID:  "py09-parity-" + label,
-			CallID:       "call-py09-parity-" + label,
-			SessionID:    "sess-py09-parity",
-			Actor:        "coordinator",
-			View:         "primary",
-			Surface:      "implement_investigate",
+			ExecutionID: "py09-parity-" + label,
+			Caller: portablepython.Caller{
+				CallID:    "call-py09-parity-" + label,
+				SessionID: "sess-py09-parity",
+				Actor:     "coordinator",
+				View:      "primary",
+				Surface:   "implement_investigate",
+			},
 			Mode:         pythonruntime.ModeCode,
 			Code:         py09WASIParityScript,
 			Roots:        roots,
@@ -381,12 +383,14 @@ except OSError as e:
 print(json.dumps(res, sort_keys=True))
 `
 	resp, err := nativeSvc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-		ExecutionID:  "py09-uncovered-wasi",
-		CallID:       "call-py09-uncovered-wasi",
-		SessionID:    "sess-py09-uncovered",
-		Actor:        "coordinator",
-		View:         "primary",
-		Surface:      "implement_investigate",
+		ExecutionID: "py09-uncovered-wasi",
+		Caller: portablepython.Caller{
+			CallID:    "call-py09-uncovered-wasi",
+			SessionID: "sess-py09-uncovered",
+			Actor:     "coordinator",
+			View:      "primary",
+			Surface:   "implement_investigate",
+		},
 		Mode:         pythonruntime.ModeCode,
 		Code:         code,
 		Roots:        roots,
@@ -565,12 +569,14 @@ assert caught
 print("CAUGHT_PUBLICATION_OK")
 `
 		resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-			ExecutionID:  "py09-auth-caught",
-			CallID:       "call-py09-auth-caught",
-			SessionID:    "sess-py09-auth",
-			Actor:        "coordinator",
-			View:         "primary",
-			Surface:      "implement_investigate",
+			ExecutionID: "py09-auth-caught",
+			Caller: portablepython.Caller{
+				CallID:    "call-py09-auth-caught",
+				SessionID: "sess-py09-auth",
+				Actor:     "coordinator",
+				View:      "primary",
+				Surface:   "implement_investigate",
+			},
 			Mode:         pythonruntime.ModeCode,
 			Code:         code,
 			Roots:        roots,
@@ -663,12 +669,14 @@ assert ed_text == "EDITOR_DRAFT_BYTES_V1\n"
 pathlib.Path("shared/doc.txt").write_text("STALE_AGENT_WRITE\n", encoding="utf-8")
 `
 		resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-			ExecutionID:  "py09-auth-conflict",
-			CallID:       "call-py09-auth-conflict",
-			SessionID:    "sess-py09-auth",
-			Actor:        "coordinator",
-			View:         "primary",
-			Surface:      "implement_investigate",
+			ExecutionID: "py09-auth-conflict",
+			Caller: portablepython.Caller{
+				CallID:    "call-py09-auth-conflict",
+				SessionID: "sess-py09-auth",
+				Actor:     "coordinator",
+				View:      "primary",
+				Surface:   "implement_investigate",
+			},
 			Mode:         pythonruntime.ModeCode,
 			Code:         code,
 			Roots:        roots,
@@ -719,12 +727,14 @@ pathlib.Path("notes/should_rollback.txt").write_text("MUST_NOT_EXIST\n", encodin
 raise RuntimeError("boom after buffered writes")
 `
 		resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-			ExecutionID:  "py09-auth-uncaught",
-			CallID:       "call-py09-auth-uncaught",
-			SessionID:    "sess-py09-auth",
-			Actor:        "coordinator",
-			View:         "primary",
-			Surface:      "implement_investigate",
+			ExecutionID: "py09-auth-uncaught",
+			Caller: portablepython.Caller{
+				CallID:    "call-py09-auth-uncaught",
+				SessionID: "sess-py09-auth",
+				Actor:     "coordinator",
+				View:      "primary",
+				Surface:   "implement_investigate",
+			},
 			Mode:         pythonruntime.ModeCode,
 			Code:         code,
 			Roots:        roots,
@@ -830,12 +840,14 @@ except OSError as e:
 print(json.dumps(res, sort_keys=True))
 `
 	resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-		ExecutionID:  "py09-exdev-replace",
-		CallID:       "call-py09-exdev-replace",
-		SessionID:    "sess-py09-exdev",
-		Actor:        "coordinator",
-		View:         "primary",
-		Surface:      "implement_investigate",
+		ExecutionID: "py09-exdev-replace",
+		Caller: portablepython.Caller{
+			CallID:    "call-py09-exdev-replace",
+			SessionID: "sess-py09-exdev",
+			Actor:     "coordinator",
+			View:      "primary",
+			Surface:   "implement_investigate",
+		},
 		Mode:         pythonruntime.ModeCode,
 		Code:         code,
 		Roots:        roots,

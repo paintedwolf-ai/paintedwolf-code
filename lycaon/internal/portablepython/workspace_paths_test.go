@@ -33,7 +33,12 @@ func openWorkspaceBootstrapGuest(t *testing.T) (*Service, string, func(string) *
 		p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
 		resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
 			RawArgs: map[string]any{"code": code},
-			CallID:  "paths", Actor: "agent", View: "primary", Surface: "agent",
+			Caller: Caller{
+				CallID:  "paths",
+				Actor:   "agent",
+				View:    "primary",
+				Surface: "agent",
+			},
 			Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
 			Databases: DatabaseAccess{Open: func(context.Context, string) Databases {
 				return Databases{
@@ -215,7 +220,12 @@ except OSError as e:
 	p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
 	resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
 		RawArgs: map[string]any{"code": listErrCode},
-		CallID:  "list-err", Actor: "agent", View: "primary", Surface: "agent",
+		Caller: Caller{
+			CallID:  "list-err",
+			Actor:   "agent",
+			View:    "primary",
+			Surface: "agent",
+		},
 		Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
 		Databases: DatabaseAccess{Open: func(context.Context, string) Databases {
 			return Databases{
@@ -268,7 +278,12 @@ os.remove("db.txt")
 `
 	resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
 		RawArgs: map[string]any{"code": code},
-		CallID:  "unread", Actor: "agent", View: "primary", Surface: "agent",
+		Caller: Caller{
+			CallID:  "unread",
+			Actor:   "agent",
+			View:    "primary",
+			Surface: "agent",
+		},
 		Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
 		Databases: DatabaseAccess{Open: func(context.Context, string) Databases {
 			return Databases{Fault: workspace.ErrUnreadable, Refusal: func(err error) (code, text string) {

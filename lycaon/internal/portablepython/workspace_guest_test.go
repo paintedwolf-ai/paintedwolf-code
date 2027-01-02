@@ -115,7 +115,12 @@ func executeAuthorizedGuest(t *testing.T, ctx context.Context, svc *portablepyth
 	}
 	resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
 		RawArgs:  map[string]any{"code": code},
-		ReadOnly: !h.writable, CallID: "workspace", Actor: "coordinator", View: "primary", Surface: "agent",
+		ReadOnly: !h.writable, Caller: portablepython.Caller{
+			CallID:  "workspace",
+			Actor:   "coordinator",
+			View:    "primary",
+			Surface: "agent",
+		},
 		Roots: roots, MutationDoor: door,
 		Databases: portablepython.DatabaseAccess{Open: func(ctx context.Context, id string) portablepython.Databases {
 			namespace, basename := h.namespace, h.basename

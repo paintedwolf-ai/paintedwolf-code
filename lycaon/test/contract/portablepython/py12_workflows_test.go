@@ -90,12 +90,14 @@ func runPY12Code(t *testing.T, svc *portablepython.Service, wsDir, execID, code 
 	}
 	var forbiddenOps []string
 	resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-		ExecutionID:  execID,
-		CallID:       execID + "-call",
-		SessionID:    "py12-troubleshooting",
-		Actor:        "coordinator",
-		View:         "primary",
-		Surface:      "implement_investigate",
+		ExecutionID: execID,
+		Caller: portablepython.Caller{
+			CallID:    execID + "-call",
+			SessionID: "py12-troubleshooting",
+			Actor:     "coordinator",
+			View:      "primary",
+			Surface:   "implement_investigate",
+		},
 		RawArgs:      rawArgs,
 		Roots:        roots,
 		MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
@@ -890,12 +892,14 @@ assert m is not None and m["status"] == 504
 		const readSecretCode = `print(open("secret_denied.txt", "r").read())`
 		roots := []pythondocuments.HostRootConfig{{ID: "ws", Dir: ws}}
 		respDenied, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-			ExecutionID:  "py12-denied-read",
-			CallID:       "py12-denied-read-call",
-			SessionID:    "py12-controls",
-			Actor:        "coordinator",
-			View:         "primary",
-			Surface:      "implement_investigate",
+			ExecutionID: "py12-denied-read",
+			Caller: portablepython.Caller{
+				CallID:    "py12-denied-read-call",
+				SessionID: "py12-controls",
+				Actor:     "coordinator",
+				View:      "primary",
+				Surface:   "implement_investigate",
+			},
 			RawArgs:      map[string]any{"code": readSecretCode},
 			Roots:        roots,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),

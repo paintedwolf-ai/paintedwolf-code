@@ -239,12 +239,14 @@ with sqlite3.connect(p) as db:
 		}
 		resp, err := py.ExecuteTool(reachCtx, portablepython.ToolRequest{
 			ExecutionID: fmt.Sprintf("py-%d-%s", cell.id, target.probeTag),
-			CallID:      fmt.Sprintf("py-%d-%s", cell.id, target.probeTag),
-			SessionID:   "s-matrix",
-			Actor:       tc.Identity.Agent,
-			Roots:       roots,
-			Databases:   portablepython.DatabaseAccess{Open: dbFn},
-			RawArgs:     map[string]any{"code": code},
+			Caller: portablepython.Caller{
+				CallID:    fmt.Sprintf("py-%d-%s", cell.id, target.probeTag),
+				SessionID: "s-matrix",
+				Actor:     tc.Identity.Agent,
+			},
+			Roots:     roots,
+			Databases: portablepython.DatabaseAccess{Open: dbFn},
+			RawArgs:   map[string]any{"code": code},
 		})
 		testutil.FailErr(t, "execute python "+target.name, err)
 		after := readCommittedDBState(t, reachCtx, tc, boundary, memory, frame, budget, target.name, "py_probe", cell.id, "py-post-"+target.probeTag)

@@ -142,14 +142,16 @@ func TestExecuteToolScreensEchoedSecretInOutput(t *testing.T) {
 	authority.Deps.ResolveSecrets = f.Service.Resolve
 
 	resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
-		Mode:      pythonruntime.ModeCode,
-		Code:      "import requests, sys\nprint(requests.get(sys.argv[1], headers={'X-Fixture': sys.argv[2]}).text[::-1])",
-		Args:      []string{srv.URL + "/echo", ref},
-		CallID:    "echo-screen",
-		SessionID: "session",
-		View:      "workspace",
-		Actor:     "implement",
-		HTTP:      authority,
+		Mode: pythonruntime.ModeCode,
+		Code: "import requests, sys\nprint(requests.get(sys.argv[1], headers={'X-Fixture': sys.argv[2]}).text[::-1])",
+		Args: []string{srv.URL + "/echo", ref},
+		Caller: Caller{
+			CallID:    "echo-screen",
+			SessionID: "session",
+			View:      "workspace",
+			Actor:     "implement",
+		},
+		HTTP: authority,
 		Policy: func(context.Context, pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 		},

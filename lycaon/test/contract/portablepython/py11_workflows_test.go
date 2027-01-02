@@ -81,12 +81,14 @@ func runPY11Code(t *testing.T, svc *portablepython.Service, wsDir, execID, code 
 	roots := []pythondocuments.HostRootConfig{{ID: "ws", Dir: wsDir}}
 	// Use unchanged default production limits (zero ResourceLimits -> Service defaults).
 	resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-		ExecutionID:  execID,
-		CallID:       execID + "-call",
-		SessionID:    "py11-workflows",
-		Actor:        "coordinator",
-		View:         "primary",
-		Surface:      "implement_investigate",
+		ExecutionID: execID,
+		Caller: portablepython.Caller{
+			CallID:    execID + "-call",
+			SessionID: "py11-workflows",
+			Actor:     "coordinator",
+			View:      "primary",
+			Surface:   "implement_investigate",
+		},
 		RawArgs:      map[string]any{"code": code},
 		Roots:        roots,
 		MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),

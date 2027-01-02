@@ -89,7 +89,12 @@ func TestGuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
 		broker := &guestCopyBroker{readers: guestCopyReaders(syntheticSecret)}
 		resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
 			RawArgs: map[string]any{"code": code},
-			CallID:  "copy-guest", Actor: "agent", View: "primary", Surface: "agent",
+			Caller: Caller{
+				CallID:  "copy-guest",
+				Actor:   "agent",
+				View:    "primary",
+				Surface: "agent",
+			},
 			Roots: []pythondocuments.HostRootConfig{{ID: "r1", Dir: rootDir}},
 			Databases: DatabaseAccess{Open: func(context.Context, string) Databases {
 				return Databases{

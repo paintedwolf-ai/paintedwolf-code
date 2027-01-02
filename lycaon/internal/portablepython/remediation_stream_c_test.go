@@ -217,15 +217,17 @@ func checkPythonHTTPPolicyDefaults(t *testing.T, svc *portablepython.Service, st
 	// (a) Direct Service.ExecuteTool with Policy == nil fails closed.
 	respNilPol, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
 		ExecutionID: "exec-http-nil-policy",
-		CallID:      "call-http-nil-policy",
-		SessionID:   "sess-http-fc",
-		Actor:       "agent:coder",
-		View:        "workspace",
-		Mode:        pythonruntime.ModeCode,
-		Code:        `import requests, sys; requests.get(sys.argv[1])`,
-		Args:        []string{srv.URL + "/probe"},
-		HTTP:        pyhttpfixture.Authority(t),
-		Policy:      nil,
+		Caller: portablepython.Caller{
+			CallID:    "call-http-nil-policy",
+			SessionID: "sess-http-fc",
+			Actor:     "agent:coder",
+			View:      "workspace",
+		},
+		Mode:   pythonruntime.ModeCode,
+		Code:   `import requests, sys; requests.get(sys.argv[1])`,
+		Args:   []string{srv.URL + "/probe"},
+		HTTP:   pyhttpfixture.Authority(t),
+		Policy: nil,
 	})
 	testutil.FailErr(t, "execute http with nil policy", err)
 	if respNilPol.CleanCompletion || respNilPol.Stop == nil || respNilPol.Stop.Code != policycode.CommandEffectNotAllowed {
@@ -301,10 +303,12 @@ func checkPythonProtectedGitPaths(t *testing.T, svc *portablepython.Service) {
 
 	for _, target := range []string{".git/hooks/pre-commit", ".git/config"} {
 		resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-			ExecutionID:  "exec-prot-" + filepath.Base(target),
-			SessionID:    "sess-prot",
-			Actor:        "agent:coder",
-			View:         "workspace",
+			ExecutionID: "exec-prot-" + filepath.Base(target),
+			Caller: portablepython.Caller{
+				SessionID: "sess-prot",
+				Actor:     "agent:coder",
+				View:      "workspace",
+			},
 			Mode:         pythonruntime.ModeCode,
 			Code:         `import sys; open(sys.argv[1], "w").write("pwned")`,
 			Args:         []string{target},
@@ -399,12 +403,14 @@ func checkPythonScreenedOutputEvidence(t *testing.T) {
 	// (a) Secret screening redacts API keys & GitHub tokens before returning.
 	secretResp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
 		ExecutionID: "exec-secret-screen",
-		CallID:      "call-secret-screen",
-		SessionID:   "sess-evidence",
-		Actor:       "agent:coder",
-		View:        "workspace",
-		Mode:        pythonruntime.ModeCode,
-		Code:        `print("api_key=sk-live-secret1234567890abcdef tok=ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3")`,
+		Caller: portablepython.Caller{
+			CallID:    "call-secret-screen",
+			SessionID: "sess-evidence",
+			Actor:     "agent:coder",
+			View:      "workspace",
+		},
+		Mode: pythonruntime.ModeCode,
+		Code: `print("api_key=sk-live-secret1234567890abcdef tok=ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3")`,
 	})
 	testutil.FailErr(t, "execute secret screening run", err)
 	if !secretResp.CleanCompletion || secretResp.ExitCode != 0 {
@@ -428,12 +434,14 @@ func checkPythonScreenedOutputEvidence(t *testing.T) {
 	// retained in RetainedArtifactStore with a retrievable artifact ID.
 	bigResp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
 		ExecutionID: "exec-big-output",
-		CallID:      "call-big-output",
-		SessionID:   "sess-evidence",
-		Actor:       "agent:coder",
-		View:        "workspace",
-		Mode:        pythonruntime.ModeCode,
-		Code:        `print("A" * 100000)`,
+		Caller: portablepython.Caller{
+			CallID:    "call-big-output",
+			SessionID: "sess-evidence",
+			Actor:     "agent:coder",
+			View:      "workspace",
+		},
+		Mode: pythonruntime.ModeCode,
+		Code: `print("A" * 100000)`,
 	})
 	testutil.FailErr(t, "execute big output run", err)
 	if !bigResp.CleanCompletion || bigResp.ExitCode != 0 {

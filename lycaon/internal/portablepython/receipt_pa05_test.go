@@ -111,11 +111,13 @@ func TestExecuteToolUsesPlainUUIDAndRecordsGuestStartTime(t *testing.T) {
 	svc := newFakeService(rt, clk, store)
 
 	resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
-		SessionID: uuid.NewString(),
-		Actor:     "coordinator",
-		View:      "project",
-		Mode:      pythonruntime.ModeCode,
-		Code:      "print('ok')",
+		Caller: Caller{
+			SessionID: uuid.NewString(),
+			Actor:     "coordinator",
+			View:      "project",
+		},
+		Mode: pythonruntime.ModeCode,
+		Code: "print('ok')",
 	})
 	testutil.FailErr(t, "execute tool", err)
 
@@ -157,11 +159,13 @@ func TestExecuteToolA22ReceiptStoreFailureLeavesOutcomeUnchangedAndRunsOnce(t *t
 	svc := newFakeService(rt, clk, store)
 
 	resp, err := svc.ExecuteTool(t.Context(), ToolRequest{
-		SessionID: uuid.NewString(),
-		Actor:     "coordinator",
-		View:      "project",
-		Mode:      pythonruntime.ModeCode,
-		Code:      "print('script-output')",
+		Caller: Caller{
+			SessionID: uuid.NewString(),
+			Actor:     "coordinator",
+			View:      "project",
+		},
+		Mode: pythonruntime.ModeCode,
+		Code: "print('script-output')",
 	})
 	testutil.FailErr(t, "execute tool when receipt store fails", err)
 
