@@ -553,7 +553,7 @@ func TestRetentionPinsStoredObjectsWithoutStoringThemAgain(t *testing.T) {
 func TestAFailedRetentionBatchIsKeptByTheNextStart(t *testing.T) {
 	store, ctx, root := openLedgerOnDisk(t)
 	window := openTestWindow(t, store, ctx, root, "make")
-	const files = retainBatchFiles + 20
+	const files = sourceblob.PutTogether + 20
 	var paths []string
 	for i := range files {
 		paths = append(paths, fmt.Sprintf("f%03d.txt", i))
@@ -569,8 +569,8 @@ func TestAFailedRetentionBatchIsKeptByTheNextStart(t *testing.T) {
 	if err := store.Commands.retention.Retain(ctx, window.window, windowStart{snapshotID: start}); err == nil {
 		t.Fatal("retention reported success with an object's record refused")
 	}
-	if pins := windowPins(t, store, ctx, window); len(pins) != retainBatchFiles {
-		t.Fatalf("held after the failure = %d, want the first batch of %d", len(pins), retainBatchFiles)
+	if pins := windowPins(t, store, ctx, window); len(pins) != sourceblob.PutTogether {
+		t.Fatalf("held after the failure = %d, want the first batch of %d", len(pins), sourceblob.PutTogether)
 	}
 	_, err = store.sqlDB.ExecContext(ctx, `DROP TRIGGER refuse_object`)
 	testutil.FailErr(t, "drop trigger", err)

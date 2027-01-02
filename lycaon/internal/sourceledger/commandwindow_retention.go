@@ -10,6 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // Retain before-images unavailable from repository objects or history until the window settles.
@@ -18,11 +20,10 @@ const (
 	windowRetainBytes = 256 << 20
 )
 
-// A batch of before-images shares its flushes and its database write. The bytes
-// bound what it holds in memory.
 const (
-	retainBatchFiles = 256
-	retainBatchBytes = 16 << 20
+	// retainBatchBytes bounds what one batch holds in memory.
+	retainBatchBytes  = 16 << 20
+	retainReadsAtOnce = 16
 )
 
 // windowStart is how one observation of a window began.
@@ -101,62 +102,80 @@ func (r *startRetention) storeObjects(ctx context.Context, windowID, snapshotID 
 	if err != nil {
 		return err
 	}
-	var batch []sourceblob.Body
+	var batch []sourcesnapshot.Entry
 	var batchBytes int64
-	for _, entry := range entries {
+	for i := 0; i < len(entries); i++ {
+		entry := entries[i]
 		if _, ok := held.shas[entry.SHA256]; ok {
 			continue
 		}
-		if len(held.shas) >= r.files {
-			slog.InfoContext(ctx, "command window start retention bounded",
-				"window_id", windowID, "limit", r.files)
-			break
+		full := len(held.shas) >= r.files || held.bytes+entry.Size > r.bytes
+		if full && len(batch) == 0 {
+			slog.InfoContext(ctx, "command window start retention bounded", "window_id", windowID,
+				"retained_files", len(held.shas), "file_limit", r.files, "retained_bytes", held.bytes, "byte_limit", r.bytes)
+			return nil
 		}
-		if held.bytes+entry.Size > r.bytes {
-			slog.InfoContext(ctx, "command window start retention bounded by size",
-				"window_id", windowID, "retained_bytes", held.bytes, "limit", r.bytes)
-			break
-		}
-		if !entry.Stored {
-			raw, err := r.snapshots.Bytes(ctx, entry.Entry)
-			if errors.Is(err, sourcesnapshot.ErrContentUnavailable) && ctx.Err() == nil {
-				// The file already moved on; the pass that admits it records what it can.
-				continue
-			}
-			if err != nil {
-				held.drop(batch)
-				return err
-			}
-			batch = append(batch, sourceblob.Body{SHA256: entry.SHA256, Plain: raw})
-			batchBytes += entry.Size
-		}
-		held.shas[entry.SHA256] = struct{}{}
-		held.bytes += entry.Size
-		if len(batch) == retainBatchFiles || batchBytes >= retainBatchBytes {
-			if err := r.store(ctx, batch); err != nil {
-				held.drop(batch)
+		if full || len(batch) == sourceblob.PutTogether || batchBytes >= retainBatchBytes {
+			if err := r.store(ctx, batch, held); err != nil {
 				return err
 			}
 			batch, batchBytes = batch[:0], 0
+			// A file that moved on gave its room back.
+			i--
+			continue
+		}
+		held.add(entry.Entry)
+		if !entry.Stored {
+			batch, batchBytes = append(batch, entry.Entry), batchBytes+entry.Size
 		}
 	}
-	if err := r.store(ctx, batch); err != nil {
-		held.drop(batch)
+	return r.store(ctx, batch, held)
+}
+
+func (s *retainedSet) add(entry sourcesnapshot.Entry) {
+	s.shas[entry.SHA256] = struct{}{}
+	s.bytes += entry.Size
+}
+
+func (s *retainedSet) drop(entry sourcesnapshot.Entry) {
+	delete(s.shas, entry.SHA256)
+	s.bytes -= entry.Size
+}
+
+// store keeps the contents of held files, and records them once their objects
+// are stable. It lets go of what it could not store. A file that already moved
+// on is no error; the pass that admits it records what it can.
+func (r *startRetention) store(ctx context.Context, entries []sourcesnapshot.Entry, held *retainedSet) (err error) {
+	stored := false
+	read, contents := make([]bool, len(entries)), make([][]byte, len(entries))
+	defer func() {
+		for i, entry := range entries {
+			if !stored || !read[i] {
+				held.drop(entry)
+			}
+		}
+	}()
+	var reads errgroup.Group
+	reads.SetLimit(retainReadsAtOnce)
+	for i, entry := range entries {
+		reads.Go(func() error {
+			raw, err := r.snapshots.Bytes(ctx, entry)
+			if errors.Is(err, sourcesnapshot.ErrContentUnavailable) {
+				return ctx.Err()
+			}
+			read[i], contents[i] = err == nil, raw
+			return err
+		})
+	}
+	if err := reads.Wait(); err != nil {
 		return err
 	}
-	return nil
-}
-
-// drop forgets contents that did not reach the store.
-func (s *retainedSet) drop(bodies []sourceblob.Body) {
-	for _, body := range bodies {
-		delete(s.shas, body.SHA256)
-		s.bytes -= int64(len(body.Plain))
+	var bodies []sourceblob.Body
+	for i, entry := range entries {
+		if read[i] {
+			bodies = append(bodies, sourceblob.Body{SHA256: entry.SHA256, Plain: contents[i]})
+		}
 	}
-}
-
-// store keeps contents, and records them once their objects are stable.
-func (r *startRetention) store(ctx context.Context, bodies []sourceblob.Body) error {
 	if len(bodies) == 0 {
 		return nil
 	}
@@ -164,7 +183,7 @@ func (r *startRetention) store(ctx context.Context, bodies []sourceblob.Body) er
 	if err != nil {
 		return err
 	}
-	return db.InTx(ctx, r.sqlDB, r.queries, nil, func(q *db.Queries, _ *sql.Tx) error {
+	err = db.InTx(ctx, r.sqlDB, r.queries, nil, func(q *db.Queries, _ *sql.Tx) error {
 		for i, body := range bodies {
 			if err := q.UpsertSourceBlobObject(ctx, *objectParams(body, objects[i])); err != nil {
 				return err
@@ -172,4 +191,6 @@ func (r *startRetention) store(ctx context.Context, bodies []sourceblob.Body) er
 		}
 		return nil
 	})
+	stored = err == nil
+	return err
 }

@@ -3,6 +3,8 @@
 package fseffect
 
 import (
+	"sync"
+
 	"github.com/lycaon/lycaon/internal/fssync"
 	"golang.org/x/sys/unix"
 )
@@ -20,7 +22,10 @@ func unchangedSince(fd int, stable *unix.Stat_t) bool {
 
 // folderBatch holds one folder of each drive whose names were handed over. The
 // descriptors belong to replacements that stay open until the batch is flushed.
-type folderBatch struct{ drives map[uint64]int }
+type folderBatch struct {
+	mu     sync.Mutex
+	drives map[uint64]int
+}
 
 func (b *folderBatch) handOver(fd int) (bool, error) {
 	var info unix.Stat_t
@@ -30,6 +35,8 @@ func (b *folderBatch) handOver(fd int) (bool, error) {
 	if _, err := syncFolderFD(fd, fssync.DriveFD); err != nil {
 		return false, err
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.drives == nil {
 		b.drives = map[uint64]int{}
 	}
