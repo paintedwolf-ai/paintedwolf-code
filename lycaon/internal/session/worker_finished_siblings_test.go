@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -100,7 +101,7 @@ func TestWorkerFinishedNoticeCountsOnlyActiveSiblingRounds(t *testing.T) {
 
 			claimNext := func(label string) *api.WorkerTask {
 				t.Helper()
-				claimed, err := q.Claim(ctx)
+				claimed, err := q.ClaimNext(ctx, worker.ClaimRequest{ClaimedBy: "test-claimer"})
 				testutil.FailErr(t, "claim "+label, err)
 				if claimed == nil {
 					t.Fatalf("claim %s returned nil", label)
