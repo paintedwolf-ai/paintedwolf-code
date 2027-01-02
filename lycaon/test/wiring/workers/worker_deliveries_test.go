@@ -175,8 +175,8 @@ func TestAParkedCommandDeliversWhenItEnds(t *testing.T) {
 		t.Errorf("delivered unnamed source %q in %q", revision, root)
 	}
 	results := f.toolResults("parked")
-	if len(results) != 2 || results[1].WorkerReport == nil {
-		t.Errorf("the round made %d calls, the last with report %+v", len(results), results[len(results)-1].WorkerReport)
+	if last := results[len(results)-1]; len(results) != 2 || last.WorkerReport == nil || last.TurnEffect == nil {
+		t.Errorf("the round made %d calls, the last with report %+v and turn effect %+v", len(results), last.WorkerReport, last.TurnEffect)
 	}
 	if t.Failed() {
 		task, _, err := f.h.Workers.Tasks.ReadTask(f.ctx, f.worker("parked").Rounds[0].JobID)

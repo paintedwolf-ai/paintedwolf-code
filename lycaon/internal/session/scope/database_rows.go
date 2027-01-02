@@ -19,7 +19,7 @@ import (
 // superseded child bindings must never fall back to a coordinator scope. They
 // are workspace.ErrStale; any other error is a failure to read the queue.
 type DatabaseWorkers interface {
-	DatabaseAssignment(ctx context.Context, project, parent, child string) (string, int64, error)
+	DatabaseAssignment(ctx context.Context, project, parent, child string) (job string, run int64, err error)
 }
 
 func (m *Service) BindDatabaseWorkers(workers DatabaseWorkers) {
@@ -34,8 +34,9 @@ func (m *Service) BindDatabaseWorkers(workers DatabaseWorkers) {
 var errNoRound = fmt.Errorf("the worker runs no round: %w", workspace.ErrStale)
 
 type databaseAssignment struct {
-	id      string
-	attempt int64
+	id string
+	// run numbers the uninterrupted work on the job. See worker.TaskReads.
+	run     int64
 	session string
 	mode    api.SessionMode
 }
@@ -72,7 +73,7 @@ func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (da
 	if m.databaseViews.workers == nil {
 		return databaseAssignment{}, workspace.ErrUnavailable
 	}
-	id, attempt, err := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID)
+	id, run, err := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID)
 	if errors.Is(err, workspace.ErrStale) && workercontext.Job(ctx) == "" {
 		return databaseAssignment{}, errNoRound
 	}
@@ -89,7 +90,7 @@ func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (da
 	if parent == nil || parent.IsWorkerChild() || parent.Mode != mode || parent.ProjectID != sess.ProjectID || parent.OwnerPersonID != sess.OwnerPersonID {
 		return databaseAssignment{}, workspace.ErrStale
 	}
-	assignment.id, assignment.attempt = id, attempt
+	assignment.id, assignment.run = id, run
 	return assignment, nil
 }
 

@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workerdeliveries/deliverytest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -33,7 +32,7 @@ func TestWorkerLastTurnOffersOnlyTheCommandThatDelivers(t *testing.T) {
 			registry := toolstest.NewRegistry()
 			testutil.FailErr(t, "register the command", registry.Register("command", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 				tctx.Effects.Out.WorkerReport = &api.WorkerReportAcceptance{WorkerID: "job", Report: &api.WorkerCompletionReport{LegStatus: "partial", Brief: "bounded work"}, Grounding: &api.CitationGrounding{}}
-				tctx.Effects.Out.SetTurnEffect(tools.TurnEffect{Kind: recordrelations.TurnEnds, Operation: "deliveries.insert"})
+				tctx.Effects.Out.SetTurnEffect(tools.TurnEffect{Kind: api.TurnEffectKindEnds, Operation: "deliveries.insert"})
 				return `{"exit_code":0}`, nil
 			}))
 			testutil.FailErr(t, "register mutation sentinel", registry.Register("write", func(context.Context, map[string]any, tools.ToolContext) (string, error) {

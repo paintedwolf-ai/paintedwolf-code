@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Values that a careless encoding would confuse. Every one differs from every
@@ -27,7 +28,7 @@ func TestStoredRequestsKeepEveryValueApart(t *testing.T) {
 			requests = append(requests, WriteRequest{
 				Relation: SharedFindings, Service: "findings", Op: op, Columns: []string{"body"},
 				Values: map[string]any{"body": v}, Before: map[string]any{"ref": v}, ID: v,
-				Settles: SettleInvocationEnd, Turn: TurnParks, Effect: EffectHostState,
+				Settles: SettleInvocationEnd, Turn: api.TurnEffectKindParks, Effect: EffectHostState,
 			})
 		}
 	}

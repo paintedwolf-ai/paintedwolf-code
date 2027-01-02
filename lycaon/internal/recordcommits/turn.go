@@ -13,7 +13,7 @@ import (
 
 // turnRow returns the first request that ends or parks its call's turn.
 func turnRow(requests []recordrelations.WriteRequest) *recordrelations.WriteRequest {
-	i := slices.IndexFunc(requests, func(r recordrelations.WriteRequest) bool { return r.Turn != recordrelations.TurnContinues })
+	i := slices.IndexFunc(requests, func(r recordrelations.WriteRequest) bool { return r.Turn != "" })
 	if i < 0 {
 		return nil
 	}

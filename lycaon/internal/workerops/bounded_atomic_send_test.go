@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -98,7 +99,7 @@ func TestInstructBriefChangeAndMessageAreOneTransaction(t *testing.T) {
 		Worker: "surveyor", Instructions: "pivot to the decoder", Goal: "Fix the decoder",
 	}, f.enqueue("unused"))
 	testutil.FailErr(t, "retry instruct", err)
-	if first.Outcome != api.WorkerInstructOutcomeQueued || first.Round != 1 || first.InstructionSeq != 1 || first.JobID != "job-1" {
+	if first.Outcome != recordrelations.InstructQueued || first.Round != 1 || first.InstructionSeq != 1 || first.JobID != "job-1" {
 		t.Fatalf("first receipt = %+v", first)
 	}
 

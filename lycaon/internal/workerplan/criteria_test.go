@@ -420,6 +420,7 @@ func exerciseRoundCheck(t *testing.T, step, source string) {
 	repos := store.NewSQL(env.db)
 	history := &checkHistory{Transcript: repos.Transcript, EvidenceStore: inspector.NewJSONLStore(inspector.DefaultEvidenceDir)}
 	checks := verification.New(repos.Sessions, history, nil, transcript.New(repos.Sessions, history, nil, nil, nil))
+	checks.SetDeliveries(repos.Deliveries)
 	checks.SetDataDir(t.TempDir())
 	checks.SetEvidenceStore(history)
 	deps := env.deps()

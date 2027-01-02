@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -78,7 +79,7 @@ func TestAskInstructionRefusalLeavesWorkerHistoryUntouched(t *testing.T) {
 		Observed: onRound(1),
 	}, f.enqueue("job-2"))
 	testutil.FailErr(t, "instruct read-scoped worker", err)
-	if receipt.Outcome != api.WorkerInstructOutcomeStarted || receipt.Round != 2 || receipt.JobID != "job-2" || len(f.enqueued) != 1 {
+	if receipt.Outcome != recordrelations.InstructStarted || receipt.Round != 2 || receipt.JobID != "job-2" || len(f.enqueued) != 1 {
 		t.Fatalf("read instruction receipt = %+v, jobs = %v", receipt, f.enqueued)
 	}
 }

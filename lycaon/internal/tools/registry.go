@@ -541,6 +541,8 @@ type InvocationHost struct {
 	// root and roots generation.
 	RootRecordReaders func(rootID, incarnation string) *recordrelations.Readers `json:"-"`
 	RecordRequests    *shell.RecordRequestHost                                  `json:"-"`
+	// RecordRequestsInto is RecordRequests with out in place of the call's result.
+	RecordRequestsInto func(out *ToolInvocationOut) *shell.RecordRequestHost `json:"-"`
 	// BindRecordReadersForReach adds the relations whose rows depend on the
 	// reach of the connection that reads them, and on what that invocation can read.
 	BindRecordReadersForReach func(ToolContext, *recordrelations.Reach, *recordrelations.Readers) `json:"-"`

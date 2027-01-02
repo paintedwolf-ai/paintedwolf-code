@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -109,6 +110,15 @@ func SessionAddress(raw string) (area, rel string, ok bool) {
 		return strings.ToLower(name), rel, true
 	}
 	return "", "", false
+}
+
+// OnlyScratch reports whether paths names something and every path lies in the
+// scratch of the session that reads it.
+func OnlyScratch(paths []string) bool {
+	return len(paths) > 0 && !slices.ContainsFunc(paths, func(raw string) bool {
+		area, _, ok := SessionAddress(raw)
+		return !ok || area != VirtualScratchLabel
+	})
 }
 
 // SessionPath joins a relative operand under a session directory. It refuses a

@@ -2,7 +2,6 @@ package progressclosure_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -124,9 +123,7 @@ func TestAnAcknowledgementRowKeepsThatItsWorkerStopped(t *testing.T) {
 	record, err := f.commitRows(t, "both", acknowledgement("fixer#1"), acknowledgement("docs#1"))
 	testutil.FailErr(t, "acknowledge", err)
 	rows := record.CommitOutcome.Rows
-	var state api.ResultWorkerState
-	testutil.FailErr(t, "decode the facts of the stopped worker's row", json.Unmarshal(rows[0].Facts, &state))
-	if want := (api.ResultWorkerState{Worker: "fixer", WorkerStoppedWithWorkLeft: true}); state != want || rows[1].Facts != nil {
-		t.Fatalf("rows state %+v and %s, want %+v and nothing", state, rows[1].Facts, want)
+	if want := (api.ResultWorkerState{Worker: "fixer", WorkerStoppedWithWorkLeft: true}); rows[0].ResultWorker != want || rows[1].ResultWorker != (api.ResultWorkerState{}) {
+		t.Fatalf("rows state %+v and %+v, want %+v and nothing", rows[0].ResultWorker, rows[1].ResultWorker, want)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -65,10 +66,15 @@ func claimedDatabaseWorker(t *testing.T) (*SQLQueue, *api.WorkerTask) {
 
 func requireDatabaseClaim(t *testing.T, reads *TaskReads, task *api.WorkerTask) {
 	t.Helper()
-	id, attempt, err := reads.DatabaseAssignment(t.Context(), task.ProjectID, task.ParentSessionID, task.ChildSessionID)
+	requireDatabaseRun(t, reads, task, task.Attempt)
+}
+
+func requireDatabaseRun(t *testing.T, reads *TaskReads, task *api.WorkerTask, want int) {
+	t.Helper()
+	id, run, err := reads.DatabaseAssignment(t.Context(), task.ProjectID, task.ParentSessionID, task.ChildSessionID)
 	testutil.FailErr(t, "resolve worker database", err)
-	if id != task.ID || attempt != int64(task.Attempt) {
-		t.Fatalf("assignment = (%q, %d), want (%q, %d)", id, attempt, task.ID, task.Attempt)
+	if id != task.ID || run != int64(want) {
+		t.Fatalf("assignment = (%q, %d), want (%q, %d)", id, run, task.ID, want)
 	}
 }
 
@@ -96,20 +102,63 @@ func TestDatabaseAssignmentFollowsTheCurrentClaim(t *testing.T) {
 	requireNoDatabaseAssignment(t, ctx, q.reads, task.ProjectID, "parent", "child", workspace.ErrStale)
 }
 
-func TestDatabaseAssignmentRequiresRunningStatusEvenWithLiveLease(t *testing.T) {
+// A wait ends an attempt and not the work on the job: what the worker started
+// before it goes on with the same databases, until an attempt is lost.
+func TestDatabaseAssignmentOutlastsAWait(t *testing.T) {
 	t.Parallel()
+	ctx := t.Context()
 	q, task := claimedDatabaseWorker(t)
-	for _, status := range api.AllWorkerStatusValues() {
-		reason := ""
-		if status == api.WorkerStatusHeld {
-			reason = string(workerstate.HeldByPause)
+	claim := func() *api.WorkerTask {
+		t.Helper()
+		next, err := q.ClaimNext(ctx, ClaimRequest{ClaimedBy: "runner", ExecutionTarget: api.ExecutionTargetLocal})
+		testutil.FailErr(t, "claim worker", err)
+		q.store.now = func() time.Time { return next.LeaseExpiresAt.Add(-time.Nanosecond) }
+		return next
+	}
+	for range 2 {
+		won, err := q.Park(ctx, task)
+		testutil.FailErr(t, "park worker", err)
+		if !won {
+			t.Fatal("the worker did not park")
 		}
-		_, err := q.store.db.ExecContext(t.Context(), "UPDATE worker_jobs SET status = ?, hold_reason = ? WHERE id = ?", status, reason, task.ID)
-		testutil.FailErr(t, "set worker status "+string(status), err)
-		if status == api.WorkerStatusRunning {
-			requireDatabaseClaim(t, q.reads, task)
-		} else {
+		requireDatabaseRun(t, q.reads, task, 1)
+		_, err = q.store.queries.ResumeWaitingWorkerJob(ctx, task.ID)
+		testutil.FailErr(t, "end the wait", err)
+		requireDatabaseRun(t, q.reads, task, 1)
+		task = claim()
+		requireDatabaseRun(t, q.reads, task, 1)
+	}
+	_, err := q.Retry(ctx, task, errors.New("worker stopped"))
+	testutil.FailErr(t, "lose the attempt", err)
+	requireNoDatabaseAssignment(t, ctx, q.reads, task.ProjectID, "parent", "child", workspace.ErrStale)
+	requireDatabaseRun(t, q.reads, claim(), 4)
+}
+
+func TestDatabaseAssignmentFollowsTheStatusOfTheJob(t *testing.T) {
+	t.Parallel()
+	for _, waits := range []bool{false, true} {
+		q, task := claimedDatabaseWorker(t)
+		if waits {
+			_, err := q.store.db.ExecContext(t.Context(), "UPDATE worker_attempts SET status = ? WHERE worker_job_id = ?", db.WorkerAttemptStatusSuspended, task.ID)
+			testutil.FailErr(t, "end the attempt in a wait", err)
+		}
+		for _, status := range api.AllWorkerStatusValues() {
+			reason := ""
+			if status == api.WorkerStatusHeld {
+				reason = string(workerstate.HeldByPause)
+			}
+			_, err := q.store.db.ExecContext(t.Context(), "UPDATE worker_jobs SET status = ?, hold_reason = ? WHERE id = ?", status, reason, task.ID)
+			testutil.FailErr(t, "set worker status "+string(status), err)
+			if status == api.WorkerStatusRunning || waits && !status.IsTerminal() {
+				requireDatabaseClaim(t, q.reads, task)
+			} else {
+				requireNoDatabaseAssignment(t, t.Context(), q.reads, task.ProjectID, "parent", "child", workspace.ErrStale)
+			}
+			_, err = q.store.db.ExecContext(t.Context(), "UPDATE worker_jobs SET cancel_requested_at = ? WHERE id = ?", timelayout.Format(task.CreatedAt), task.ID)
+			testutil.FailErr(t, "request a stop", err)
 			requireNoDatabaseAssignment(t, t.Context(), q.reads, task.ProjectID, "parent", "child", workspace.ErrStale)
+			_, err = q.store.db.ExecContext(t.Context(), "UPDATE worker_jobs SET cancel_requested_at = NULL WHERE id = ?", task.ID)
+			testutil.FailErr(t, "withdraw the stop", err)
 		}
 	}
 }

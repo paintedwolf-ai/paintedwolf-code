@@ -1,6 +1,7 @@
 package recordrelations
 
 import (
+	"github.com/lycaon/lycaon/pkg/api"
 	"slices"
 	"strings"
 	"testing"
@@ -174,15 +175,15 @@ func TestATurnRuleNeedsTheEndOfTheCall(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		settles SettlePoint
-		turn    TurnRule
+		turn    api.TurnEffectKind
 		valid   bool
 	}{
-		{SettleCommit, TurnContinues, true},
-		{SettleInvocationEnd, TurnContinues, true},
-		{SettleInvocationEnd, TurnEnds, true},
-		{SettleInvocationEnd, TurnParks, true},
-		{SettleCommit, TurnEnds, false},
-		{SettleCommit, TurnParks, false},
+		{SettleCommit, "", true},
+		{SettleInvocationEnd, "", true},
+		{SettleInvocationEnd, api.TurnEffectKindEnds, true},
+		{SettleInvocationEnd, api.TurnEffectKindParks, true},
+		{SettleCommit, api.TurnEffectKindEnds, false},
+		{SettleCommit, api.TurnEffectKindParks, false},
 		{SettleInvocationEnd, "other", false},
 	} {
 		err := validateWriteOperation(&WriteOperation{

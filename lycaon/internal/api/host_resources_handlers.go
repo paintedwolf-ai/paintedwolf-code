@@ -74,7 +74,7 @@ func (s *Activity) handleUpdateHostResource(w http.ResponseWriter, r *http.Reque
 		}
 		if err := s.settingsSvc.Approvals.SetHostResourceRule(scope, projectDir, id, effect); err != nil {
 			if !settingsadmin.ProjectApprovalsWriteError(s.responses, w, err) {
-				s.responses.InternalError(w, r, err)
+				s.responses.SettingsSaveError(w, r, err)
 			}
 			return
 		}

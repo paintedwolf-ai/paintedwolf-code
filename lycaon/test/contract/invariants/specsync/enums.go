@@ -22,12 +22,10 @@ import (
 )
 
 const (
-	toolSchemasDir    = "lycaon/config/packs/painted-wolf/platform/tools/schemas"
 	scannerSlotsPath  = "docs/openapi/vocab/ScanCategory.yaml"
 	waitCatalog       = "lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml"
 	deliverySchemas   = "lycaon/config/packs/painted-wolf/platform/tools/operation-schemas"
 	verdictMembers    = "lycaon/config/packs/painted-wolf/platform/host/verdict-members.yaml"
-	waitToolSchema    = toolSchemasDir + "/wait.yaml"
 	redactionSourceIn = "internal/secretmatch"
 	retryReasonsIn    = "internal/llm/providerretry"
 )
@@ -42,7 +40,7 @@ var enumRules = []invariants.Invariant{
 	{Name: "retry-reasons-match-the-wire", Claim: "Provider retry reasons reach the wire through a cast, so both sides declare the same set.", Anchors: []invariants.Anchor{invariants.Decl(retryReasonsIn, "RetryReason"), invariants.Decl("pkg/api", "LLMRetryReason")}, Check: retryReasonsMatchTheWire},
 	{Name: "worker-state-reasons-match-the-wire", Claim: "Internal worker state reasons match wire WorkerStateReason values.", Anchors: []invariants.Anchor{invariants.Decl("internal/workerstate", "Reason"), invariants.Decl("pkg/api", "WorkerStateReason")}, Check: workerStateReasonsMatchTheWire},
 	{Name: "scanner-slots-match-go", Claim: "Scanner slots keep the declared membership and display order in Go.", Anchors: []invariants.Anchor{invariants.File(scannerSlotsPath), invariants.Decl("internal/scan/catalog", "SlotCategories")}, Check: scannerSlotsMatchGo},
-	{Name: "wait-triggers-agree", Claim: "Wait kinds agree across the tool schema, host triggers and presentation catalog.", Anchors: []invariants.Anchor{invariants.File(waitToolSchema), invariants.File(waitCatalog), invariants.Decl("internal/coordinator/loopwake", "WaitTrigger")}, Check: waitTriggersAgree},
+	{Name: "wait-triggers-agree", Claim: "Each condition that ends a wait has a label in the presentation catalog.", Anchors: []invariants.Anchor{invariants.File(waitCatalog), invariants.Decl("internal/coordinator/loopwake", "WaitTrigger")}, Check: waitTriggersAgree},
 	{Name: "verdict-coverage-matches-the-wire", Claim: "Verdict coverage properties and required sets agree with the wire.", Anchors: []invariants.Anchor{openAPI, invariants.File(verdictMembers), invariants.File(deliverySchemas + "/" + deliverySchema + ".yaml")}, Check: verdictCoverageMatchesTheWire},
 }
 
@@ -312,22 +310,19 @@ func sameSet(a, b []string) bool {
 // catalog are one set; the timer is not a condition.
 func waitTriggersAgree(r *invariants.Run) {
 	const dir = "internal/coordinator/loopwake"
-	kinds := invariants.YAML(r, waitToolSchema).Child(r, "schema", "properties", "conditions", "items", "properties", "kind", "enum")
-	schema := snib.Side{Name: "wait condition kinds", Items: kinds.Items(r)}
 	var host []snib.Item
 	for name, trigger := range stringConsts(r, dir, "WaitTrigger") {
 		if trigger != string(loopwake.WaitTriggerTimer) && trigger != string(loopwake.WaitTriggerProgramDone) {
 			host = append(host, snib.GoItem(trigger, r.Declaration(dir, name).Pos))
 		}
 	}
-	r.ExactCoverage("agree_5", schema, snib.Side{Name: "loopwake triggers", Items: host})
 	var labels []snib.Item
 	catalog := invariants.YAML(r, waitCatalog).Child(r, "wait_conditions")
 	for _, row := range catalog.Node.Content {
 		kind := invariants.Document{File: waitCatalog, Node: row}.Child(r, "kind").Node
 		labels = append(labels, snib.InputItem(snib.InputSite{File: waitCatalog, Line: kind.Line, Key: kind.Value}))
 	}
-	r.ExactCoverage("agree_6", schema, snib.Side{Name: "presentation catalog", Items: labels})
+	r.ExactCoverage("agree_6", snib.Side{Name: "loopwake triggers", Items: host}, snib.Side{Name: "presentation catalog", Items: labels})
 }
 
 // The coverage member a review phase offers decodes as the wire

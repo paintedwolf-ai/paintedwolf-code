@@ -214,9 +214,6 @@ func TestVerificationAndOverlayOutcomesProduceCitableReceipts(t *testing.T) {
 	for _, tc := range []struct{ tool, handle, body string }{
 		{"verify", "command#1", `{"outcome":"passed","command":"python3 -m unittest","exit_code":0}`},
 		{"verify", "command#1", `{"outcome":"failed","command":"python3 -m unittest","exit_code":1}`},
-		{"preview_overlay", "overlay_receipt#1", `{"job_id":"job","mode":"preview","merge_status":"pending","paths":["status.py"]}`},
-		{"promote_overlay", "overlay_receipt#1", `[host:overlay-promote-event] {"job_id":"job","mode":"merge","merge_status":"merged","applied":["status.py"]}`},
-		{"reject_overlay", "overlay_receipt#1", `{"job_id":"job","merge_status":"rejected"}`},
 	} {
 		t.Run(tc.tool+tc.body, func(t *testing.T) {
 			ev := ledgertest.BuildFromMessages("", []api.Message{

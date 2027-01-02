@@ -31,7 +31,9 @@ var schemaRules = []invariants.Invariant{
 	{Name: "person-actor-vocabulary-names-the-person", Claim: "Actor values that designate a person have a corresponding person reference.", Anchors: []invariants.Anchor{schema}, Exempt: derivedPersonTables, Check: personActorVocabularyNamesThePerson},
 	{Name: "every-table-declares-its-lifetime", Claim: "Each table declares its lifetime and a cascading reference to its owner when required.", Anchors: []invariants.Anchor{schema}, Check: everyTableDeclaresItsLifetime},
 	{Name: "enum-columns-match-go", Claim: "Each schema value list marked with a Go vocabulary admits exactly the constants that type declares.", Anchors: []invariants.Anchor{schema}, Check: enumColumnsMatchGo},
-	{Name: "vocabulary-lists-have-declared-sources", Claim: "A literal value list in SQL is rendered from its declared vocabulary, so a new value reaches every constraint and query.", Anchors: []invariants.Anchor{schema}, Check: vocabularyListsHaveDeclaredSources},
+	{Name: "vocabulary-lists-have-declared-sources", Claim: "A literal value list in SQL is rendered from its declared vocabulary, so a new value reaches every constraint and query.", Anchors: []invariants.Anchor{schema}, Exempt: []invariants.Exemption{
+		{Call: "check", Finding: "violation", Key: "internal/recordrelations/released_wait.go:waitForCondition:state", Reason: "text of a query that is shown to an agent and that the host does not run"},
+	}, Check: vocabularyListsHaveDeclaredSources},
 	{Name: "undecided-overlays-use-the-view", Claim: "SQL queries ask undecided_worker_overlays rather than filtering worker_jobs by merge_status = 'pending' directly.", Anchors: []invariants.Anchor{schema}, Check: undecidedOverlaysUseTheView},
 }
 
