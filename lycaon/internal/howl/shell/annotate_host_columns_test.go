@@ -15,9 +15,9 @@ import (
 func TestAnnotateHostColumnsHandlesLineCommentsWithApostrophes(t *testing.T) {
 	write := &recordrelations.WriteSpec{
 		Columns: map[string]recordrelations.WriteColumnSpec{
-			"id":    {Authority: recordrelations.ColumnAuthorityHost},
-			"title": {Authority: recordrelations.ColumnAuthorityAgent},
-			"state": {Authority: recordrelations.ColumnAuthorityHost},
+			"id":    {Authority: "host"},
+			"title": {Authority: "agent"},
+			"state": {Authority: "host"},
 		},
 	}
 	ddl := "CREATE TABLE sample (\n" +

@@ -6,9 +6,11 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
 // Pending-landing read tracking records only paths a prepared program declares
@@ -69,12 +71,13 @@ func TestPendingLandingReadsComeFromDeclaredReadTargetsAndSourceReads(t *testing
 			f := programtest.New(t, programtest.Options{
 				Context: func(_ string, tctx *tools.ToolContext) { tctx.Effects.Out = out },
 			})
-			testutil.FailErr(t, "mkdir site", os.MkdirAll(filepath.Join(f.Root, "site"), 0o755))
-			testutil.FailErr(t, "mkdir other", os.MkdirAll(filepath.Join(f.Root, "other"), 0o755))
-			testutil.FailErr(t, "write site/index.html", os.WriteFile(filepath.Join(f.Root, "site", "index.html"), []byte("hello world\n"), 0o644))
-			testutil.FailErr(t, "write other/a.txt", os.WriteFile(filepath.Join(f.Root, "other", "a.txt"), []byte("plain\n"), 0o644))
+			testutil.FailErr(t, "mkdir site", os.MkdirAll(filepath.Join(f.Dir, "site"), 0o755))
+			testutil.FailErr(t, "mkdir other", os.MkdirAll(filepath.Join(f.Dir, "other"), 0o755))
+			testutil.FailErr(t, "write site/index.html", os.WriteFile(filepath.Join(f.Dir, "site", "index.html"), []byte("hello world\n"), 0o644))
+			testutil.FailErr(t, "write other/a.txt", os.WriteFile(filepath.Join(f.Dir, "other", "a.txt"), []byte("plain\n"), 0o644))
 
-			_, err := f.Run(t, tc.cmd)
+			tool := &command.CommandTool{Runner: hostcmd.NewRunner(), Programs: f.Runtime, Boundary: f.Boundary, Background: f.Background}
+			_, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": tc.cmd}, tool.Run)
 			testutil.FailErr(t, "run "+tc.cmd, err)
 
 			got := out.ReadsAfterPendingLanding()
