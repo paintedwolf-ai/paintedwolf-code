@@ -234,8 +234,8 @@ func TestVisibilityClassMembership(t *testing.T) {
 		vis  Visibility
 		want []string
 	}{
-		{VisibilityCoordinatorInternal, []string{"git_status"}},
-		{VisibilityLongRunning, []string{"command", "python", "workers_insert"}},
+		{VisibilityCoordinatorInternal, []string{"git_status", "pack_board", "update_progress"}},
+		{VisibilityLongRunning, []string{"command", "delegate_dispatch", "python", "task", "wait", "workers_insert"}},
 	} {
 		got := cfg.ToolsWithVisibility(tc.vis)
 		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
@@ -503,18 +503,17 @@ func TestValidateRetirementsAndNewProperties(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects invalid program_activity, watch_role, and title_format", func(t *testing.T) {
+	t.Run("rejects invalid program_activity and title_format", func(t *testing.T) {
 		cfg, schemas, retirements := loadBundled(t)
 		cmd := cfg.Tools["command"]
 		cmd.ProgramActivity = "invalid"
-		cmd.WatchRole = "invalid"
 		cmd.TitleFormat = "invalid"
 		cfg.Tools["command"] = cmd
 		err := cfg.Validate(schemas, retirements)
 		if err == nil {
 			t.Fatal("expected invalid property values to fail validation")
 		}
-		for _, want := range []string{"program_activity", "watch_role", "title_format"} {
+		for _, want := range []string{"program_activity", "title_format"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("error should mention %q, got: %v", want, err)
 			}

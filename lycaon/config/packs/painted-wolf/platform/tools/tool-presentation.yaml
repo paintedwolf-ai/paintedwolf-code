@@ -25,12 +25,6 @@
 # generated from here, and a tool with no path_entry leaves its path's kind
 # to the host listing.
 #
-# chat_item marks a coordination tool that reaches the coordinator, and how
-# its call reads in the chat:
-#   note     — the sender keeps working.
-#   question — the sender stops until it is answered.
-# Codegen carries it to toolpresentation.ChatItems (Go).
-#
 # Visible calls form activity spans. activity weights each span's headline:
 #   incidental — bookkeeping that should not rename substantive work.
 #   supporting — orientation and small supporting actions.
@@ -48,7 +42,6 @@
 # discovery marks tools that browse the deferred tool or skill catalog.
 # output_read marks a stored call that read the output of a job.
 # wait_tool marks a stored call that waited on host conditions.
-# watch_role classifies watch-related tools (create | control | source).
 # status_from_action marks tools whose card status comes from result.action.
 # title_format selects a specialized argument-title formatter:
 #   pair | command_pipeline | recall | wait | page_act.
@@ -357,6 +350,7 @@ retired_tools:
     title_keys: [name]
     title_fallback: "Worker"
     running_label: "Spawning worker…"
+    visibility: long_running
     activity: {headline: "delegating work", salience: defining, role: coordination}
   delegate_dispatch: *start_worker
   worker_cancel:
@@ -365,14 +359,6 @@ retired_tools:
     title_keys: [worker, reason]
     activity: {headline: "directing workers", salience: primary, role: coordination}
     title_fallback: "Worker"
-
-# record_cards are the cards of a read of record relations.
-record_cards:
-  worker_records:
-    label: "Read worker history"
-    running_label: "Reading worker history…"
-    title_keys: []
-    activity: {headline: "reviewing workers", salience: supporting, role: investigation}
 
 tools:
   process_list:
@@ -393,7 +379,6 @@ tools:
     # Visible for the await window and while a yielded/background handle is live.
     visibility: long_running
     program_activity: form
-    watch_role: source
     title_format: command_pipeline
     activity: {headline: "running commands", salience: primary, role: command}
     noun: command

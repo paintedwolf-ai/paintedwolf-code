@@ -617,33 +617,6 @@ export const TOOL_STRUCTURED_OUTPUT_FIXTURES: Record<string, string> = {
     prompt: "Which API style?",
     response_type: "text",
   }),
-  instruct_worker: JSON.stringify({
-    worker: "implementer",
-    outcome: "started",
-    round: 2,
-    seq: 1,
-    job_id: "job-2",
-  }),
-  message_coordinator: JSON.stringify({
-    sent: true,
-    seq: 1,
-    needs_reply: false,
-  }),
-  shelve_overlay: JSON.stringify({
-    overlay_id: "result-1",
-    status: "shelved",
-    reason: "defer until migration",
-    accounted: true,
-  }),
-  worker_history: JSON.stringify({
-    worker: "implementer",
-    agent_type: "implementer",
-    scope_mode: "write",
-    state: "delivered",
-    brief: "Implement feature",
-    rounds: [{ round: 1, settled: true, overlay_id: "result-1", changed: true }],
-    messages: [{ seq: 1, from: "coordinator", round: 1, text: "Check edge cases." }],
-  }),
   ...Object.fromEntries(CATALOG_OK_TOOLS.map((tool) => [tool, OK])),
 };
 

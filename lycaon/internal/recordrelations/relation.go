@@ -135,7 +135,9 @@ type Relation struct {
 	Disambiguates []Require
 	Pattern       string
 	ReadsFrom     string
-	Presentation  Presentation
+	// Label is what a step that read only this relation is called.
+	Label        string
+	Presentation Presentation
 	// Columns are the visible DDL columns in order; Arguments are the hidden
 	// columns that carry table-valued arguments, after them.
 	Columns   []string

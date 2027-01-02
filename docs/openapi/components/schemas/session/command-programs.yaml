@@ -167,7 +167,7 @@ components:
       x-go-generate: true
       type: object
       additionalProperties: false
-      description: What each completed statement of a sqlite3 execution read. Absent when it was not recorded; empty when no statement completed.
+      description: What each completed statement of a sqlite3 execution read, and the record changes the execution asked for. Absent when it was not recorded; empty when no statement completed.
       required: [statements]
       properties:
         statements:
@@ -175,6 +175,19 @@ components:
           items:
             $ref: '#/components/schemas/CommandDatabaseStatement'
         omitted: {type: integer, minimum: 0, description: Later statements left out at the receipt's size ceiling.}
+        writes:
+          type: array
+          items:
+            $ref: '#/components/schemas/CommandDatabaseWrite'
+          description: Record changes that a commit of the execution asked for, one entry for each operation. A refused commit counts, a transaction that was rolled back does not.
+    CommandDatabaseWrite:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [operation, rows]
+      properties:
+        operation: {type: string, description: 'Declared operation on a record relation, such as plan.insert.'}
+        rows: {type: integer, minimum: 1, description: Rows the operation was asked for.}
     CommandDatabaseStatement:
       x-go-generate: true
       type: object

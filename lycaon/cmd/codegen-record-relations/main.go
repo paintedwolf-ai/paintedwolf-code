@@ -27,7 +27,6 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/toolpresentation"
 )
 
 func main() {
@@ -104,7 +103,7 @@ func vocabulary() (recordrelations.Vocabulary, error) {
 	if err != nil {
 		return recordrelations.Vocabulary{}, err
 	}
-	v := recordrelations.Vocabulary{Owners: map[string]bool{}, Tools: map[string]bool{}, HasCard: func(tool string) bool { return toolpresentation.Label(tool) != "" }, EvidenceKinds: map[string]bool{}}
+	v := recordrelations.Vocabulary{Owners: map[string]bool{}, Tools: map[string]bool{}, EvidenceKinds: map[string]bool{}}
 	for _, owner := range tools.RowOwners {
 		v.Owners[owner] = true
 	}
@@ -315,6 +314,12 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 	fmt.Fprintf(&b, "const OutcomeNoticesUnknown = %q\n\n", catalog.OutcomeNoticesUnknown)
 	fmt.Fprintf(&b, "// RowCounts is what a result says of the rows that a call wrote.\nvar RowCounts = RowCountText{Changed: %q, Same: %q}\n\n", catalog.RowCounts.Changed, catalog.RowCounts.Same)
 	fmt.Fprintf(&b, "// UnmatchedRows is what a result says of a statement that wrote no row.\nvar UnmatchedRows = UnmatchedText{Change: %q, Add: %q, Rows: %q}\n\n", catalog.Unmatched.Change, catalog.Unmatched.Add, catalog.Unmatched.Rows)
+	b.WriteString("var databaseLabels = map[Database]DatabaseLabels{\n")
+	for _, database := range slices.Sorted(maps.Keys(catalog.DatabaseLabels)) {
+		labels := catalog.DatabaseLabels[database]
+		fmt.Fprintf(&b, "\t%q: {Use: %s, Read: %s, Change: %s},\n", database, stepLabel(labels.Use), stepLabel(labels.Read), stepLabel(labels.Change))
+	}
+	b.WriteString("}\n\n")
 	b.WriteString("var compiled = []Relation{\n")
 	for _, r := range relations {
 		reads, pattern, watchSuffix := "", "", ""
@@ -336,9 +341,9 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 		if r.Watch != nil {
 			watchSuffix = ", Watch: " + renderWatch(r.Watch)
 		}
-		fmt.Fprintf(&b, "\t{Name: %s, Database: %q, Kind: %q, FurtherKinds: %s, Owner: %q, ExecutionCapability: %q, RequiresTool: %q, WorkerRows: %q, Evidence: Evidence{Kind: %q, Identity: %s, Content: %s},%s Untrusted: %s, Persistable: %t, Completeness: %q, Subject: %q, Requires: %s, Disambiguates: %s, ReadsFrom: %q%s,%s Columns: %s, Arguments: %s, Write: %s%s},\n",
+		fmt.Fprintf(&b, "\t{Name: %s, Database: %q, Kind: %q, FurtherKinds: %s, Owner: %q, ExecutionCapability: %q, RequiresTool: %q, WorkerRows: %q, Evidence: Evidence{Kind: %q, Identity: %s, Content: %s},%s Untrusted: %s, Persistable: %t, Completeness: %q, Subject: %q, Requires: %s, Disambiguates: %s, ReadsFrom: %q%s, Label: %q,%s Columns: %s, Arguments: %s, Write: %s%s},\n",
 			ident(string(r.Name)), r.Database, r.Kind, kinds(r.FurtherKinds), r.Owner, r.ExecutionCapability, r.RequiresTool, r.WorkerRows, r.Evidence.Kind, strs(r.Evidence.Identity), strs(r.Evidence.Content), reads,
-			strs(r.Untrusted), r.Persistable, r.Completeness, r.Subject, requires(r.Requires), requires(r.Disambiguates), r.ReadsFrom, pattern, presentation(r.Presentation), strs(r.Columns), strs(r.Arguments), writeSpec(r.Write), watchSuffix)
+			strs(r.Untrusted), r.Persistable, r.Completeness, r.Subject, requires(r.Requires), requires(r.Disambiguates), r.ReadsFrom, pattern, r.Label, presentation(r.Presentation), strs(r.Columns), strs(r.Arguments), writeSpec(r.Write), watchSuffix)
 	}
 	b.WriteString("}\n")
 	for _, r := range relations {
@@ -510,7 +515,7 @@ func releasedReads(reads map[string][]recordrelations.ReleasedRead) string {
 	return "map[string][]ReleasedRead{" + strings.Join(parts, ", ") + "}"
 }
 
-// presentation is empty for a relation that reads as a command.
+// presentation is empty for a relation whose reads state no number.
 func presentation(p recordrelations.Presentation) string {
 	if p == (recordrelations.Presentation{}) {
 		return ""
@@ -519,7 +524,7 @@ func presentation(p recordrelations.Presentation) string {
 	if p.Total != nil {
 		total = fmt.Sprintf("&Total{Sum: %q, Level: %q, Whole: %q}", p.Total.Sum, p.Total.Level, p.Total.Whole)
 	}
-	return fmt.Sprintf(" Presentation: Presentation{Tool: %q, Noun: %q, Total: %s},", p.Tool, p.Noun, total)
+	return fmt.Sprintf(" Presentation: Presentation{Noun: %q, Total: %s},", p.Noun, total)
 }
 
 func requires(list []recordrelations.Require) string {
@@ -651,9 +656,9 @@ func writeSpec(w *recordrelations.WriteSpec) string {
 			}
 			defaults = "map[string]any{" + strings.Join(defParts, ", ") + "}"
 		}
-		ops[i] = fmt.Sprintf("{ID: %q, Owner: []WriteOwnerRule{%s}, Forms: []WriteFormSpec{%s}, Discriminator: %s, Settles: %q, Turn: %q, Service: %q, Effect: %q, Ask: %q, StableKey: %s, IDColumn: %q, KeyAtCommit: %t, Defaults: %s, HostDefaults: %s, PermanentRows: %t, ImmutableRows: %t, ReadBackStagedOnly: %t, OpensNewRound: %t, Alone: %t, Facts: %s, Approval: %s, ReleasedTools: %s, ReleasedCalls: %s}",
+		ops[i] = fmt.Sprintf("{ID: %q, Owner: []WriteOwnerRule{%s}, Forms: []WriteFormSpec{%s}, Discriminator: %s, Settles: %q, Turn: %q, Service: %q, Effect: %q, Ask: %q, StableKey: %s, IDColumn: %q, KeyAtCommit: %t, Defaults: %s, HostDefaults: %s, PermanentRows: %t, ImmutableRows: %t, ReadBackStagedOnly: %t, OpensNewRound: %t, Alone: %t, Facts: %s, Label: %q, Several: %q, Chat: ChatItem{Step: %t, Result: %q, Message: %q}, Approval: %s, ReleasedTools: %s, ReleasedCalls: %s}",
 			op.ID, strings.Join(owners, ", "), strings.Join(forms, ", "), disc, op.Settles, op.Turn, op.Service, op.Effect, op.Ask,
-			strs(op.StableKey), op.IDColumn, op.KeyAtCommit, defaults, strs(op.HostDefaults), op.PermanentRows, op.ImmutableRows, op.ReadBackStagedOnly, op.OpensNewRound, op.Alone, operationFacts(op.Facts),
+			strs(op.StableKey), op.IDColumn, op.KeyAtCommit, defaults, strs(op.HostDefaults), op.PermanentRows, op.ImmutableRows, op.ReadBackStagedOnly, op.OpensNewRound, op.Alone, operationFacts(op.Facts), op.Label, op.Several, op.Chat.Step, op.Chat.Result, op.Chat.Message,
 			fmt.Sprintf("RowApproval{Tier: %q, Title: %q, Text: %q, IfWrong: %q, Unjudged: %q}", op.Approval.Tier, op.Approval.Title, op.Approval.Text, op.Approval.IfWrong, op.Approval.Unjudged), strs(op.ReleasedTools), releasedCalls(op.ReleasedCalls))
 	}
 	notices := "nil"
@@ -669,8 +674,12 @@ func writeSpec(w *recordrelations.WriteSpec) string {
 		}
 		notices = "map[string]string{" + strings.Join(noticeParts, ", ") + "}"
 	}
-	return fmt.Sprintf("&WriteSpec{Columns: map[string]WriteColumnSpec{%s}, OwnRows: %t, JobColumn: %q, OutcomeNotices: %s, Operations: []WriteOperation{%s}}",
-		strings.Join(cols, ", "), w.OwnRows, w.JobColumn, notices, strings.Join(ops, ", "))
+	return fmt.Sprintf("&WriteSpec{Columns: map[string]WriteColumnSpec{%s}, OwnRows: %t, JobColumn: %q, OutcomeNotices: %s, Label: %q, Operations: []WriteOperation{%s}}",
+		strings.Join(cols, ", "), w.OwnRows, w.JobColumn, notices, w.Label, strings.Join(ops, ", "))
+}
+
+func stepLabel(s recordrelations.StepLabel) string {
+	return fmt.Sprintf("StepLabel{Label: %q, Group: %q}", s.Label, s.Group)
 }
 
 func operationFacts(facts []recordrelations.OperationFact) string {

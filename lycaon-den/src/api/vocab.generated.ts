@@ -302,7 +302,6 @@ import type {
   WebSearchProvider,
   WorkerBlockerClass,
   WorkerDependencyState,
-  WorkerInstructOutcome,
   WorkerMergeStatus,
   WorkerMessageBlockReason,
   WorkerMessageReadState,
@@ -3142,11 +3141,6 @@ export const WORKER_DEPENDENCY_STATE = {
   BLOCKED: "blocked",
   UNREADABLE: "unreadable",
 } as const satisfies Record<string, WorkerDependencyState>;
-
-export const WORKER_INSTRUCT_OUTCOME = {
-  QUEUED: "queued",
-  STARTED: "started",
-} as const satisfies Record<string, WorkerInstructOutcome>;
 
 export const WORKER_MERGE_STATUS = {
   PENDING: "pending",

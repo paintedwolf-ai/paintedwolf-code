@@ -24574,10 +24574,6 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerDispatch'
           description: Producer-stated worker dispatch identity.
-        instruction:
-          x-go-pointer: true
-          $ref: '#/components/schemas/WorkerInstructReceipt'
-          description: What an instruction to a worker did.
         completion:
           x-go-pointer: true
           $ref: '#/components/schemas/ToolCompletion'
@@ -24616,6 +24612,11 @@ components:
           items:
             $ref: '#/components/schemas/WorkerDispatch'
           description: Workers that records of the call gave a round, one per round, in the order of the records. An entry says whether its round waits for other workers. Absent when it started none.
+        notes:
+          type: array
+          items:
+            $ref: '#/components/schemas/CoordinatorNote'
+          description: Notes that a worker's call left for its coordinator, in the order of the records. Absent when it left none.
         file_edits:
           type: array
           maxItems: 64
@@ -34404,32 +34405,6 @@ components:
         leg_id:
           type: string
           pattern: ^[A-Za-z0-9_.:-]+$
-    WorkerInstructOutcome:
-      type: string
-      description: What an instruction to a worker did.
-      enum:
-        - queued
-        - started
-    WorkerInstructReceipt:
-      x-go-generate: true
-      type: object
-      required:
-        - outcome
-        - instruction_seq
-      additionalProperties: false
-      properties:
-        outcome:
-          $ref: '#/components/schemas/WorkerInstructOutcome'
-        round:
-          type: integer
-          format: int64
-          minimum: 1
-          description: The worker round the instruction reached.
-        instruction_seq:
-          type: integer
-          format: int64
-          minimum: 1
-          description: The instruction's place in the worker conversation.
     ToolCompletion:
       x-go-generate: true
       type: object
@@ -34875,6 +34850,19 @@ components:
           type: boolean
         deleted:
           type: boolean
+    CoordinatorNote:
+      x-go-generate: true
+      type: object
+      required:
+        - text
+      additionalProperties: false
+      description: What a worker told its coordinator while it kept working.
+      properties:
+        text:
+          type: string
+        needs_reply:
+          type: boolean
+          description: The worker asks for an answer and goes on without it.
     FileEditSnapshot:
       x-go-generate: true
       type: object
@@ -37033,11 +37021,26 @@ components:
             type: integer
             format: int64
           description: Sums of a counting relation by its level. Absent unless every row counts its whole scope.
+    CommandDatabaseWrite:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - operation
+        - rows
+      properties:
+        operation:
+          type: string
+          description: Declared operation on a record relation, such as plan.insert.
+        rows:
+          type: integer
+          minimum: 1
+          description: Rows the operation was asked for.
     CommandDatabaseReads:
       x-go-generate: true
       type: object
       additionalProperties: false
-      description: What each completed statement of a sqlite3 execution read. Absent when it was not recorded; empty when no statement completed.
+      description: What each completed statement of a sqlite3 execution read, and the record changes the execution asked for. Absent when it was not recorded; empty when no statement completed.
       required:
         - statements
       properties:
@@ -37049,6 +37052,11 @@ components:
           type: integer
           minimum: 0
           description: Later statements left out at the receipt's size ceiling.
+        writes:
+          type: array
+          items:
+            $ref: '#/components/schemas/CommandDatabaseWrite'
+          description: Record changes that a commit of the execution asked for, one entry for each operation. A refused commit counts, a transaction that was rolled back does not.
     CommandExecutionReceipt:
       x-go-generate: true
       type: object

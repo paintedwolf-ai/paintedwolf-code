@@ -142,10 +142,6 @@ components:
           x-go-pointer: true
           $ref: "#/components/schemas/WorkerDispatch"
           description: Producer-stated worker dispatch identity.
-        instruction:
-          x-go-pointer: true
-          $ref: "#/components/schemas/WorkerInstructReceipt"
-          description: What an instruction to a worker did.
         completion:
           x-go-pointer: true
           $ref: "#/components/schemas/ToolCompletion"
@@ -180,6 +176,10 @@ components:
           type: array
           items: {$ref: "#/components/schemas/WorkerDispatch"}
           description: Workers that records of the call gave a round, one per round, in the order of the records. An entry says whether its round waits for other workers. Absent when it started none.
+        notes:
+          type: array
+          items: {$ref: "#/components/schemas/CoordinatorNote"}
+          description: Notes that a worker's call left for its coordinator, in the order of the records. Absent when it left none.
         file_edits:
           type: array
           maxItems: 64
@@ -427,24 +427,15 @@ components:
         id:
           type: string
           pattern: '^[A-Za-z0-9_.:-]+$'
-    WorkerInstructReceipt:
+    CoordinatorNote:
       x-go-generate: true
       type: object
-      required: [outcome, instruction_seq]
+      required: [text]
       additionalProperties: false
+      description: What a worker told its coordinator while it kept working.
       properties:
-        outcome:
-          $ref: '../worker-instruct-outcome.generated.yaml#/components/schemas/WorkerInstructOutcome'
-        round:
-          type: integer
-          format: int64
-          minimum: 1
-          description: The worker round the instruction reached.
-        instruction_seq:
-          type: integer
-          format: int64
-          minimum: 1
-          description: The instruction's place in the worker conversation.
+        text: {type: string}
+        needs_reply: {type: boolean, description: The worker asks for an answer and goes on without it.}
     WorkerDispatch:
       x-go-generate: true
       type: object
