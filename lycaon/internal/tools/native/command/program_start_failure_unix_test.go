@@ -3,6 +3,7 @@
 package command_test
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathrule"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -170,9 +172,9 @@ func TestStartFailureDoesNotRevealInterpreterOfUnreadableScript(t *testing.T) {
 		f := newProgramFixture(t)
 		script := filepath.Join(f.Dir, "ruled-script")
 		testutil.FailErr(t, "write ruled script", os.WriteFile(script, []byte("#!/secret-ruled-interpreter\n"), 0o755))
-		f.Configure = func(tc *tools.ToolContext) {
-			tc.Files.PathRules = []pathrule.Rule{{Below: f.Dir, Pattern: "ruled-script", Named: "ruled-script"}}
-		}
+		f.Runtime.Executor.Boundary.SetPathRulesSource(func(context.Context, hitl.ActionScope) []pathrule.Rule {
+			return []pathrule.Rule{{Below: f.Dir, Pattern: "ruled-script", Named: "ruled-script"}}
+		})
 
 		out, err := f.call(t, t.Context(), "./ruled-script\necho \"after $?\"")
 		testutil.FailErr(t, "call ruled script", err)
