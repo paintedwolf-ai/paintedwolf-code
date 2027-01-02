@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.server
 import json
 import os
 import pathlib
@@ -9,6 +10,7 @@ import platform
 import socket
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from typing import Any, Callable
@@ -92,11 +94,33 @@ class WaitWatchApplication(smoke.Application):
 def choose_watch_model(app: Any) -> None:
     """Choose a model for the app. The product refuses a standing watch whose runs would have none."""
     provider, model = "watch-fixture", "watch-model"
-    app.request("/v1/providers", recording_provider(
-        provider_id=provider, label="Watch fixture", endpoint="http://127.0.0.1:9", model_id=model,
-    ))
-    policy = app.request("/v1/settings/model-policy")
-    app.request("/v1/settings/model-policy", select_model(policy, provider, model), method="PATCH")
+    body = json.dumps({"data": [{"id": model, "object": "model"}]}).encode("utf-8")
+
+    class _CatalogHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, _format: str, *_args: Any) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _CatalogHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        endpoint = f"http://127.0.0.1:{server.server_address[1]}/v1"
+        app.request("/v1/providers", recording_provider(
+            provider_id=provider, label="Watch fixture", endpoint=endpoint, model_id=model,
+        ))
+        policy = app.request("/v1/settings/model-policy")
+        app.request("/v1/settings/model-policy", select_model(policy, provider, model), method="PATCH")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2.0)
 
 
 def _git_head(root: pathlib.Path = REPO_ROOT) -> str:
@@ -542,7 +566,11 @@ def run_case(
             wait_call_id, wait_res, wait_parsed = driver.call_wait(f"wait {handle}", timeout_ms=int(timeout_s * 1000))
             # Capture the next pending model turn (which carries the in-turn wait tool result).
             next_req = driver.await_pending("c01-fast-exit:post_wait_pending")
-            report_text, observed_exit = ended_wait(next_req.get("messages"), wait_parsed.get("program_id"))
+            report_text, observed_exit = ended_wait(
+                next_req.get("messages"),
+                wait_parsed.get("program_id"),
+                tool_call_id=wait_call_id,
+            )
             observed_handle = handle if report_text else ""
             report_ref = "rendered_input:pending.messages"
 

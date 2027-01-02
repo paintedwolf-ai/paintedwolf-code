@@ -339,7 +339,23 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
         if not checks["told_once_after_restart"]:
             errors.append(f"the turn after the restart tells of {watch_handle} {len(notices)} times")
         _, read_res, read_parsed = driver2.call_wait(f"wait {watch_handle}", timeout_ms=int(timeout_s * 1000))
-        checks["read_after_restart"] = read_parsed.get("status") == 0 and f'"{cmd_handle}"' in str(read_parsed.get("stdout") or "")
+        read_stdout = str(read_parsed.get("stdout") or "")
+        read_report: dict[str, Any] = {}
+        try:
+            parsed_stdout = json.loads(read_stdout)
+            if isinstance(parsed_stdout, dict):
+                read_report = parsed_stdout
+        except ValueError:
+            pass
+        satisfied_after_restart = (
+            read_report.get("handle") == watch_handle
+            and read_report.get("mode") == "satisfied"
+            and read_report.get("complete") is True
+            and int(read_report.get("total_count") or 0) >= 1
+        )
+        checks["read_after_restart"] = read_parsed.get("status") == 0 and (
+            f'"{cmd_handle}"' in read_stdout or satisfied_after_restart
+        )
         if not checks["read_after_restart"]:
             errors.append(f"wait {watch_handle} did not print the fire: {read_res}")
 

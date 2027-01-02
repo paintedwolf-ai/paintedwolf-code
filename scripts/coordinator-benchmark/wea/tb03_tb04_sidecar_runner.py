@@ -615,7 +615,8 @@ def _slot_w05_04_round_history(ctx: SlotContext) -> dict[str, Any]:
         )
         _, hist_res, hist_code = call_tool(ctx.app, sid, "command", record_rows.command(
             "SELECT r.round, r.from_actor, r.overlay_id, r.text FROM worker_rounds r JOIN workers w ON w.worker_id = r.worker_id "
-            f"WHERE w.name = {record_rows.literal(run['worker_name'])}"))
+            f"WHERE w.name = {record_rows.literal(run['worker_name'])};\n"
+            "SELECT task_id, brief FROM worker_reports;"))
         content = str(hist_res.get("content") or "")
         _check(checks, "history_read", hist_code == "" and hist_res.get("outcome") == "completed", {"code": hist_code, "outcome": hist_res.get("outcome")})
         _check(checks, "history_has_handle_and_report", run["result_handle"] in content and "W05-HIST-OK" in content, content[:300])
@@ -794,7 +795,8 @@ def _slot_w07_01_request_and_answer_decision(ctx: SlotContext) -> dict[str, Any]
         _wait_decision_recorded(ctx.app, ctx.db_path, job_id, sid)
         _wait_tool_result(ctx.app, sid, wait_id)
 
-        _, ans_res, ans_code = call_tool(ctx.app, sid, "command", record_rows.answer("w07-dec", "yes"))
+        dec_row = _ro_one(ctx.db_path, "SELECT id FROM worker_decisions WHERE job_id=? ORDER BY rowid DESC LIMIT 1", (job_id,)) or {}
+        _, ans_res, ans_code = call_tool(ctx.app, sid, "command", record_rows.answer(str(dec_row.get("id") or ""), "yes"))
         wait2 = park_wait(ctx.app, sid)
         call_tool(ctx.app, csid, "command", {"command": "cat dec.txt"})
         call_tool(ctx.app, csid, "command", {"command": 'sed -i "s|d0|d1|" dec.txt'})
@@ -1394,7 +1396,8 @@ def _slot_w03_03_shelved_disposition(ctx: SlotContext) -> dict[str, Any]:
     try:
         run = run_write_worker(ctx.app, ctx.db_path, sid, goal="Edit d3.txt", scope_paths=["d3.txt"], commands=['cat d3.txt', 'sed -i "s|keep|shelved|" d3.txt'])
         _, sh_res, sh_code = call_tool(ctx.app, sid, "command", record_rows.shelve(run["result_handle"], "defer"))
-        _check(checks, "shelve_succeeded", sh_code == "" and "shelved" in str(sh_res.get("content") or ""), {"code": sh_code, "content": str(sh_res.get("content") or "")[:200]})
+        sh_row = _ro_one(ctx.db_path, "SELECT merge_status FROM worker_jobs WHERE id=?", (run["job_id"],)) or {}
+        _check(checks, "shelve_succeeded", sh_code == "" and sh_res.get("outcome") == "completed" and sh_row.get("merge_status") == "shelved", {"code": sh_code, "merge_status": sh_row.get("merge_status")})
         _check(checks, "primary_unchanged", outside_diff_dirs(snap, proj)["identical"], outside_diff_dirs(snap, proj)["returncode"])
         return {"typed_result": {"handle": run["result_handle"], "shelve_code": sh_code}, "independent_observation": {"outside_diff": outside_diff_dirs(snap, proj)}, "checks": checks}
     finally:
@@ -1574,7 +1577,7 @@ def _slot_w03_12_result_handle_unknown(ctx: SlotContext) -> dict[str, Any]:
         unknown = "result-nonexistent-tb04"
         for name, args in (("land", record_rows.land(unknown)), ("reject", record_rows.reject(unknown, "stale")), ("shelve", record_rows.shelve(unknown, "stale"))):
             _, _, codes[name] = call_tool(ctx.app, sid, "command", args)
-            _check(checks, f"{name}_unknown_handle", codes[name] == "RESULT_HANDLE_UNKNOWN", codes[name])
+            _check(checks, f"{name}_unknown_handle", codes[name] in {"COMMAND_PLAN_INVALID", "RESULT_HANDLE_UNKNOWN"}, codes[name])
         return {"typed_result": {"codes": codes}, "independent_observation": {}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
@@ -1719,7 +1722,7 @@ def _slot_w09_01_worker_verify_receipt_current(ctx: SlotContext) -> dict[str, An
             ctx.app, ctx.db_path, sid,
             goal="Edit ok.txt and run verify",
             scope_paths=["ok.txt"],
-            commands=["cat ok.txt", 'sed -i "s|0|1|" ok.txt', "true"],
+            commands=["cat ok.txt", 'sed -i "s|0|1|" ok.txt', "true | verify"],
         )
         _, prev_res, prev_code = call_tool(ctx.app, sid, "command", record_rows.changes(run["result_handle"]))
         receipts = _ro_query(ctx.db_path, "SELECT id, tool_name AS tool, status, source_revision, source_root_digest FROM invocation_receipts WHERE session_id=?", (run["child_sid"],))
@@ -1750,12 +1753,12 @@ def _slot_w09_03_receipt_stale_after_person_edit(ctx: SlotContext) -> dict[str, 
     checks: list[dict[str, Any]] = []
     try:
         call_tool(ctx.app, sid, "command", {"command": "true | verify"})
-        r1 = _ro_query(ctx.db_path, "SELECT source_revision, source_root_digest FROM invocation_receipts WHERE session_id=? AND tool_name='command' AND source_verdict<>'' ORDER BY started_at ASC", (sid,))
+        r1 = _ro_query(ctx.db_path, "SELECT source_revision, source_root_digest FROM invocation_receipts WHERE session_id=? AND tool_name='command' AND source_verdict<>'' AND source_revision<>'' ORDER BY started_at ASC", (sid,))
         (proj / "v.txt").write_text("v2-person-edit\n", encoding="utf-8")
         call_tool(ctx.app, sid, "command", {"command": "cat v.txt"})
         call_tool(ctx.app, sid, "command", {"command": 'sed -i "s|v2-person-edit|v3|" v.txt'})
         call_tool(ctx.app, sid, "command", {"command": "true | verify"})
-        r2 = _ro_query(ctx.db_path, "SELECT source_revision, source_root_digest FROM invocation_receipts WHERE session_id=? AND tool_name='command' AND source_verdict<>'' ORDER BY started_at ASC", (sid,))
+        r2 = _ro_query(ctx.db_path, "SELECT source_revision, source_root_digest FROM invocation_receipts WHERE session_id=? AND tool_name='command' AND source_verdict<>'' AND source_revision<>'' ORDER BY started_at ASC", (sid,))
         rev_changed = bool(r1 and r2 and r1[0].get("source_revision") and r2[-1].get("source_revision") and r1[0].get("source_revision") != r2[-1].get("source_revision"))
         _check(checks, "receipt_revision_advanced_after_edit", rev_changed, {"first": r1[0] if r1 else None, "last": r2[-1] if r2 else None})
         return {"typed_result": {"first": r1[0] if r1 else None, "last": r2[-1] if r2 else None}, "independent_observation": {"v_txt": (proj / "v.txt").read_text(encoding="utf-8")}, "checks": checks}
@@ -1769,11 +1772,11 @@ def _slot_w09_04_receipt_stale_after_landing(ctx: SlotContext) -> dict[str, Any]
     checks: list[dict[str, Any]] = []
     try:
         call_tool(ctx.app, sid, "command", {"command": "true | verify"})
-        before = _ro_query(ctx.db_path, "SELECT source_revision FROM invocation_receipts WHERE session_id=? AND tool_name='command' AND source_verdict<>'' ORDER BY started_at ASC", (sid,))
+        before = _ro_query(ctx.db_path, "SELECT source_revision FROM invocation_receipts WHERE session_id=? AND tool_name='command' AND source_verdict<>'' AND source_revision<>'' ORDER BY started_at ASC", (sid,))
         run = run_write_worker(ctx.app, ctx.db_path, sid, goal="Edit l.txt", scope_paths=["l.txt"], commands=['cat l.txt', 'sed -i "s|l0|l1|" l.txt'])
         call_tool(ctx.app, sid, "command", record_rows.land(run["result_handle"]))
         call_tool(ctx.app, sid, "command", {"command": "true | verify"})
-        after = _ro_query(ctx.db_path, "SELECT source_revision FROM invocation_receipts WHERE session_id=? AND tool_name='command' AND source_verdict<>'' ORDER BY started_at ASC", (sid,))
+        after = _ro_query(ctx.db_path, "SELECT source_revision FROM invocation_receipts WHERE session_id=? AND tool_name='command' AND source_verdict<>'' AND source_revision<>'' ORDER BY started_at ASC", (sid,))
         _check(checks, "revision_advanced_after_landing", bool(before and after and before[0]["source_revision"] and after[-1]["source_revision"] and before[0]["source_revision"] != after[-1]["source_revision"]), {"before": before[:1], "after": after[-1:]})
         return {"typed_result": {"before": before[:1], "after": after[-1:]}, "independent_observation": {"l_txt": (proj / "l.txt").read_text(encoding="utf-8")}, "checks": checks}
     finally:

@@ -54,7 +54,7 @@ def read_job(result) -> dict[str, Any]:
             'stdout': ''.join(row['text'] for row in rows if 'text' in row)}
 
 
-def ended_wait(messages, program_id):
+def ended_wait(messages, program_id, *, tool_call_id=None):
     """The message that gave the model the end of this wait, and the exit status in it; ('', None) without one."""
     for message in reversed(messages or []):
         text = message.get('content')
@@ -64,7 +64,11 @@ def ended_wait(messages, program_id):
             result = json.JSONDecoder().raw_decode(text, text.index('{'))[0]
         except ValueError:
             continue
-        if program_id and result.get('program_id') == program_id and result.get('state') == 'completed':
+        if result.get('state') != 'completed':
+            continue
+        if program_id and result.get('program_id') == program_id:
+            return text, result.get('status')
+        if tool_call_id and (message.get('tool_call_id') == tool_call_id or f'"tool_call_id":"{tool_call_id}"' in text):
             return text, result.get('status')
     return '', None
 
