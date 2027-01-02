@@ -1,4 +1,4 @@
 steps:
-  - record: "deliveries"
-    set: {leg_status: "blocked", summary: "WHY NOTHING HAD TO CHANGE, AND WHAT SHOWS IT"}
-    say: "If nothing had to change, deliver with {{ call }}, and the coordinator decides."
+  - record: "instructions"
+    set: {worker_id: "WORKER", text: "WHAT TO DO"}
+    say: "If implementation work remains on that worker, call {% if load %}{{ load }}, then {% endif %}{{ call }} to instruct the same worker to make the change and deliver observed artifact evidence."
