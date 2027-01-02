@@ -32,7 +32,7 @@ func TestRootModifyTimeWithinBirthSecondIsRefused(t *testing.T) {
 	if earlierSameSecond.Unix() != birth.Unix() {
 		t.Fatalf("expected same second: birth=%v earlier=%v", birth, earlierSameSecond)
 	}
-	err = Times(TimesRequest{
+	_, err = ChangeTimes(TimesRequest{
 		Location: Location{Root: root, Rel: "."},
 		Modify:   &earlierSameSecond,
 	})
