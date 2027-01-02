@@ -3,6 +3,7 @@ package hitl
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
